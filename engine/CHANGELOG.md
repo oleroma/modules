@@ -8,6 +8,8 @@ The liquid fills any shape, not only the dot. Additive: the dot and everything a
 - Its grid grows with the shape at the dot's cell size (Liquid detail), and its cells coarsen past `FluidInput::most_cells` (40,000 by default). Sparkles keep the dot's density over the area.
 - New outputs say the grid's size: `cells_x`, `cells_y`, `reach_x`, `reach_y`, and the glints' `glint_cols`, `glint_rows`, `glint_cell`.
 - `material::LiquidPhysics`: swipely's `LiquidPhysics` (the liquid's settings to its motion), so an app gets the same motion from the same settings. Spec: `engine/spec/material`.
+- A shape that changes keeps its liquid where it was: `FluidInput::shift_x`, `shift_y` say where the new shape's middle is in the old one's, and its walls that moved push the liquid by them or draw it after them.
+- A shape's liquid wanders all through it as the dot's does (the dot's drift in each dot-sized tile), never still.
 - A shape feels a move all through it: the dot's push and eddies in each dot-sized tile of the shape, instead of round its middle.
 - `click`: swipely's click maker (`ClickTuning`, `RatchetSynth.fill`, `SoundFx`, `Melodies`, and the sound parts of `ClickSound`), so an app turns a click's settings into the notes `SynthMixer` plays. Spec and reference cases: `engine/spec/click`.
 - Spec: `engine/spec/fluid/DOMAIN.md`. Rust only for now: the Android bridge gets it when swipely needs a shape.

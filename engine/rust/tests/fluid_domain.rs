@@ -273,3 +273,45 @@ fn a_move_is_felt_all_through_a_long_frame_not_only_its_middle() {
         "{thirds:?}"
     );
 }
+
+#[test]
+fn a_frame_that_grows_on_one_side_keeps_its_liquid_where_it_was_and_its_wall_pulls() {
+    // Ink poured at the left end, then the frame grows 4 radii to the right only: its middle
+    // moves 2 radii right, so the ink stays at the left end, not drawn toward the new middle.
+    let small = frame(8.0);
+    let mut core = FluidCore::new();
+    let mut i = input(&small);
+    i.look.motion.slosh = 0.0;
+    i.fresh = true;
+    i.pour_x = -6.0;
+    let mut o = FluidOutput::default();
+    for _ in 0..60 {
+        core.step(&i, &mut o);
+        i.fresh = false;
+    }
+    let ink_x = |o: &FluidOutput| {
+        let cols = (o.cells_x + 2) as usize;
+        let rows = (o.cells_y + 2) as usize;
+        let (mut sum, mut at) = (0f32, 0f32);
+        for y in 1..rows - 1 {
+            for x in 1..cols - 1 {
+                // The poured ink is redder than the base liquid.
+                let c = o.ink[y * cols + x] as u32;
+                let a = (((c >> 16) & 0xFF) as f32 - 0x60 as f32).max(0.0);
+                sum += a;
+                at += a * ((x as f32 - 0.5) / o.cells_x as f32 * 2.0 - 1.0) * o.reach_x;
+            }
+        }
+        at / sum.max(1e-6)
+    };
+    let before = ink_x(&o);
+    let kinetic = o.kinetic;
+    i.domain = Some(frame(10.0));
+    i.shift_x = 2.0;
+    core.step(&i, &mut o);
+    let after = ink_x(&o);
+    // In the new frame's own terms, the ink is 2 radii further left than it was.
+    assert!((after - (before - 2.0)).abs() < 0.6, "{before} {after}");
+    // The right wall moved out 4 radii and drew the liquid after it.
+    assert!(o.kinetic > kinetic, "{} {kinetic}", o.kinetic);
+}
