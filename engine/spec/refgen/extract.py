@@ -45,12 +45,10 @@ except Exception:
 (out / "SOURCE").write_text(commit + "\n")
 print("swipely", commit)
 
-# FeedbackEngine.kt: SwingAhead (BounceTaps uses it), from its doc comment up to FeedbackEngine's.
-start = next(i for i, l in enumerate(src) if l.startswith("object SwingAhead"))
-end = next(i for i, l in enumerate(src) if l.startswith("object FeedbackEngine"))
+# FeedbackEngine.kt: everything from FingerState's doc comment to the end (FingerState, FeedbackSignals,
+# FeedbackEvent(s), SwingAhead, which BounceTaps uses, and the FeedbackEngine object).
+start = next(i for i, l in enumerate(src) if l.startswith("class FingerState"))
 while not src[start - 1].startswith("/**"):
     start -= 1
 start -= 1
-while not src[end].startswith("/**"):
-    end -= 1
-(out / "SwingAhead.kt").write_text("\n".join(head + [""] + src[start:end]) + "\n", encoding="utf-8")
+(out / "Feedback.kt").write_text("\n".join(head + [""] + src[start:]) + "\n", encoding="utf-8")

@@ -11,6 +11,8 @@ kotlinc "$here/build/swipely"/*.kt "$here/src"/*.kt -include-runtime -d "$here/b
 java -cp "$here/build/refgen.jar" refgen.BodyKt "$here/../body"
 java -cp "$here/build/refgen.jar" refgen.TrailKt "$here/../trail"
 java -cp "$here/build/refgen.jar" refgen.TapsKt "$here/../taps"
+java -cp "$here/build/refgen.jar" refgen.FeedbackKt "$here/../feedback"
 cp "$here/build/swipely/SOURCE" "$here/../body/SOURCE"
 cp "$here/build/swipely/SOURCE" "$here/../trail/SOURCE"
 cp "$here/build/swipely/SOURCE" "$here/../taps/SOURCE"
+cp "$here/build/swipely/SOURCE" "$here/../feedback/SOURCE"

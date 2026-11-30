@@ -20,6 +20,7 @@
 //! never dereferenced.
 
 mod body;
+mod feedback;
 mod io;
 mod trail;
 
@@ -141,6 +142,28 @@ fast_calls! {
             BounceTaps::kicked(x, v, hz, kick, top)
         }
     }
+    "oleroma/engine/GelFeedback" as gel_feedback {
+        fn nFinger(h: jlong, t: jlong, x: jfloat, y: jfloat), "(JJFF)V" => { feedback::fb_finger(h, t, x, y) }
+        fn nLift(h: jlong), "(J)V" => { feedback::fb_lift(h) }
+        fn nRow(h: jlong, dx: jfloat, dy: jfloat), "(JFF)V" => { feedback::fb_row(h, dx, dy) }
+        fn nDot(h: jlong, x: jfloat), "(JF)V" => { feedback::fb_dot(h, x) }
+        fn nBegin(h: jlong, now: jlong), "(JJ)V" => { feedback::fb_begin(h, now) }
+        fn nBind(h: jlong, body: jlong), "(JJ)V" => { feedback::fb_bind(h, body) }
+        // The frame's events go into the buffer; how many.
+        fn nEnd(h: jlong, energy: jfloat, flow: jfloat, spin: jfloat, side: jfloat, eddies: jfloat, shear: jfloat) -> jint, "(JFFFFFF)I" => {
+            feedback::fb_end(h, energy, flow, spin, side, eddies, shear)
+        }
+        fn nSleep(h: jlong) -> jint, "(J)I" => { feedback::fb_sleep(h) }
+        fn nFrameMs(h: jlong) -> jlong, "(J)J" => { feedback::fb_frame_ms(h) }
+        fn nFrameId(h: jlong) -> jlong, "(J)J" => { feedback::fb_frame_id(h) }
+    }
+    "oleroma/engine/GelDrive" as gel_drive {
+        fn nReset(h: jlong), "(J)V" => { feedback::drive_reset(h) }
+        fn nMove(h: jlong, mx: jfloat, my: jfloat, dt: jfloat, frame: jlong), "(JFFFJ)V" => { feedback::drive_move(h, mx, my, dt, frame) }
+        fn nDrop(h: jlong), "(J)V" => { feedback::drive_drop(h) }
+        fn nTake(h: jlong, room: jint) -> jint, "(JI)I" => { feedback::drive_take(h, room) }
+        fn nFrame(h: jlong) -> jlong, "(J)J" => { feedback::drive_frame(h) }
+    }
     "oleroma/engine/GelSwing" as gel_swing {
         fn nZeroIn(x: jfloat, v: jfloat, wd: jfloat, sigma: jfloat) -> jfloat, "(FFFF)F" => { SwingAhead::zero_in(x, v, wd, sigma) }
         fn nPeakIn(x: jfloat, v: jfloat, wd: jfloat, sigma: jfloat) -> jfloat, "(FFFF)F" => { SwingAhead::peak_in(x, v, wd, sigma) }
@@ -198,6 +221,30 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                     f(trail::taps_bind as *const ()),
                 ),
                 ("nMix", "([III[F[FFFFF)V", f(trail::taps_mix as *const ())),
+            ],
+        ),
+        (
+            "oleroma/engine/GelFeedback",
+            vec![
+                ("nNew", "()J", f(feedback::fb_new as *const ())),
+                ("nFree", "(J)V", f(feedback::fb_free as *const ())),
+                (
+                    "nBindBuffer",
+                    "(JLjava/nio/ByteBuffer;)Z",
+                    f(feedback::fb_bind_buffer as *const ()),
+                ),
+            ],
+        ),
+        (
+            "oleroma/engine/GelDrive",
+            vec![
+                ("nNew", "()J", f(feedback::drive_new as *const ())),
+                ("nFree", "(J)V", f(feedback::drive_free as *const ())),
+                (
+                    "nBind",
+                    "(JLjava/nio/ByteBuffer;)Z",
+                    f(feedback::drive_bind as *const ()),
+                ),
             ],
         ),
     ]

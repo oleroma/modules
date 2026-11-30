@@ -76,7 +76,7 @@ public final class GelBody implements AutoCloseable {
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
 
-    private long h() {
+    long h() {
         return handle.h;
     }
 

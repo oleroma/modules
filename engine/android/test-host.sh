@@ -9,3 +9,4 @@ javac --release 17 -d "$out/classes" $(find "$here/stubs" "$here/java" "$here/te
 lib="$here/target/debug"
 java -Djava.library.path="$lib" -cp "$out/classes" BodyReference "$here/../spec/body"
 java -Djava.library.path="$lib" -cp "$out/classes" TrailReference "$here/../spec"
+java -Djava.library.path="$lib" -cp "$out/classes" FeedbackReference "$here/../spec"
