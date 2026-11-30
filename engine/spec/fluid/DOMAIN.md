@@ -1,0 +1,53 @@
+# The liquid in a shape of its own
+
+swipely's liquid fills the goo dot: a square grid reaching `r` radii each way (2.6 at rest, more
+when the dot's parts reach further), the dot's shape (circle, rounded square, squircle, icon mask,
+round-cone parts) marking which cells are open. Everything in `scenes.txt` is that dot, and it
+still matches swipely bit for bit.
+
+An app can give the liquid any other closed shape instead (`FluidInput::domain`, a `Domain`).
+oryx-win does, for its frame: a long rounded rectangle round the chosen tab and the input.
+swipely has no such shape, so there is no Kotlin reference; `rust/tests/fluid_domain.rs` checks
+the behaviour below.
+
+## The shape
+
+- A `Domain` is a signed distance in radii (negative inside) sampled on an even grid over
+  `half_x` and `half_y` radii each way from the shape's middle, which is the input's (`cx`, `cy`).
+  `Domain::polygon(points, step)` makes one from a closed polygon in radii from its middle.
+  Between samples it is bilinear; past them, the nearest edge sample's value plus how far out.
+- A cell is open when its centre's distance is below 0. A sparkle stays inside by a margin
+  the same way the dot's does (`distance < -margin`); one that leaves is walked back in along the
+  distance's slope.
+
+## The grid
+
+- Cells are as big as the dot's at rest: `h = 2 · 2.6 / cells`, `cells` the Liquid detail.
+- The grid reaches 2 cells past the shape each way: `nx = ceil(2 · (half_x + 2h) / h)` across,
+  `ny` likewise down, at least 4 each. Its rows hold `nx + 2` cells (a wall cell each side).
+- **Most cells** (`FluidInput::most_cells`, 40,000 by default): when `(nx + 2) · (ny + 2)` would be
+  more, the cells grow (by the square root of the excess, 1% more each try) until it fits. The
+  buffers grow to whatever the grid needs; the dot keeps swipely's 82 × 82.
+- A new shape (another `Arc`) or a new Most cells refits the grid. The flow, depth, height and ink
+  are carried across, sampled at each new cell's place on the old grid; a change of Liquid detail
+  starts the grid afresh, as the dot does.
+- The glints' grid has `G² = 128²` cells or fewer, square, `2 · √(reach_x · reach_y) / G` radii
+  wide, `glint_cols` across and `glint_rows` down.
+
+## What follows the shape
+
+- **Sparkles:** as many to the area as the dot has (`260 · density · share · area / π`, at most
+  8,000), placed at random within the shape's box until inside.
+- **Ink** pours at (`pour_x`, `pour_y`), radii from the middle, instead of the dot's middle; the
+  body's push (`want_push`) and the core flow are read round that point too. All three default to
+  the middle, which is the dot's.
+- **Drift** nudges spread over the shape: the dot's spiral of spots, stretched by `half_x` and
+  `half_y`.
+- **A finger** pushes as on the dot, at 0.4 strength outside the shape, and is not pulled in.
+- **Sound pan** for glints and wall hits: `x / half_x`, from -1 to 1.
+
+## Outputs
+
+`cells_x`, `cells_y` (maps are `(cells_x + 2) · (cells_y + 2)`, rows `cells_x + 2` long),
+`reach_x`, `reach_y`, `glint_cols`, `glint_rows`, `glint_cell`. For the dot they are `cells`,
+`cells`, `reach`, `reach`, 128, 128 and `2 · reach / 128`.
