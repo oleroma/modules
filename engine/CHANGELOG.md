@@ -13,6 +13,7 @@ The liquid fills any shape, not only the dot. Additive: the dot and everything a
 - A shape's look reads the flow at the dot's own cell spacing on any grid (its surface's swirl, smoothing and slope, and the peak speed its calming follows), so a finer or coarser grid keeps its character: from 32 to 80 cells it moves and calms within about 20 % of 40 cells (`tests/fluid_resolution.rs`). The dot reads its own cells, as before.
 - A shape feels a move all through it: the dot's push and eddies in each dot-sized tile of the shape, instead of round its middle.
 - `click`: swipely's click maker (`ClickTuning`, `RatchetSynth.fill`, `SoundFx`, `Melodies`, and the sound parts of `ClickSound`), so an app turns a click's settings into the notes `SynthMixer` plays. Spec and reference cases: `engine/spec/click`.
+- The governor keeps the liquid grid at 40 cells or finer until liquid Hz, sparkles and rim lobes are down (`LIQUID_CELLS_KEPT`).
 - Spec: `engine/spec/fluid/DOMAIN.md`. Rust only for now: the Android bridge gets it when swipely needs a shape.
 
 ## 0.3.0

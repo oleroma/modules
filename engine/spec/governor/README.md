@@ -20,8 +20,9 @@ Never below 24 fps (`FLOOR_FPS`).
 Rung 0 is the user's settings (the base: `AnimQuality`). Each rung below changes one thing:
 
 1. the frame rate, from the top down to the kept rate, through 240, 165, 144, 120, 90, 72, 60, 45, 40, 30, 24;
-2. at the kept rate, the liquid grid first: cells 80, 64, 56, 40, 32, 24; then the liquid's rate, by
-   a quarter each time down to 30 Hz; then sparkles, by 25 % down to 50 %; then rim lobes down to 2;
+2. at the kept rate, the liquid grid down to 40 cells (80, 64, 56, 40): a coarser grid loses the
+   small eddies and changes the look; then the liquid's rate, by a quarter each time down to 30 Hz;
+   then sparkles, by 25 % down to 50 %; then rim lobes down to 2; then the grid below 40 (32, 24);
 3. the frame rate below the kept one, down to 24.
 
 ## Each frame
