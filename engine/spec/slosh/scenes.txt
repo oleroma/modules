@@ -1,0 +1,85 @@
+# The goo dot's surface liquid (swipely's Slosh): one row of frames.csv per step.
+#
+#   scene <name> [seed]                   a new liquid (java.util.Random(seed), 11 by default)
+#   motion <key>=<value> ...              SurfaceMotion: slosh settleMs curve inertiaMs drift turbulence finer drive squash
+#   body <vx> <vy>; finger <vx> <vy>      surface sizes a second
+#   switch                                one more item change (the switches count goes up)
+#   grid <flowX> <flowY> <spin> <kinetic>; nogrid    the grid liquid's measured state (on), or none
+#   shape <flat> <angle>                  the body's squash and the way it lies
+#   noise <0|1>                           with the drift's random wander, or without
+#   step <dtMs> [count]                   Slosh.step, count times
+
+# Left alone: only the drift moves it.
+scene calm
+step 16.667 90
+
+# A snap: the body flies off to the next item and stops; the liquid lags, swirls and settles.
+scene snap
+motion slosh=1
+step 8.333 2
+switch
+body 2.4 0
+step 8.333 6
+body 0.8 0.1
+step 8.333 4
+body 0 0
+step 8.333 80
+
+# The finger drags the liquid along.
+scene finger
+motion drive=1 slosh=0.5
+finger 1.5 -0.8
+step 16.667 40
+finger 0 0
+step 16.667 30
+
+# With the grid liquid running: its flow, spin and stir take over, and a snap turns the grid's way.
+scene grid 5
+motion slosh=1 turbulence=0.9
+grid 0.3 -0.2 1.4 6
+step 11.1 10
+switch
+body -1.6 0.9
+step 11.1 5
+grid -0.1 0.05 -0.7 1.5
+body 0 0
+switch
+step 11.1 20
+nogrid
+step 11.1 30
+
+# Long, short and odd frames: cut into steps of 9.5 ms at most, clamped to 1..100 ms.
+scene frames
+motion slosh=0.7 finer=1
+body 0.9 -0.4
+switch
+step 40
+step 100
+step 150
+step 0.5
+step 33.3 3
+body 0 0
+step 7 10
+
+# A thinning, wild liquid on a squashed body, with the settings at their edges.
+scene squash
+motion slosh=1.5 settleMs=30 curve=-0.5 inertiaMs=5 turbulence=1.2 squash=1 drift=2
+shape 0.3 0.7
+body 0 3
+switch
+step 16.667 10
+shape -0.2 2.1
+body 0 0
+switch
+step 16.667 40
+
+# Without the drift's noise (what the settings graph runs).
+scene quiet
+noise 0
+motion slosh=1 curve=1.5
+switch
+body 0 2.4
+step 8.333 20
+body 0 0
+switch
+step 8.333 60

@@ -11,3 +11,4 @@ java -Djava.library.path="$lib" -cp "$out/classes" BodyReference "$here/../spec/
 java -Djava.library.path="$lib" -cp "$out/classes" TrailReference "$here/../spec"
 java -Djava.library.path="$lib" -cp "$out/classes" FeedbackReference "$here/../spec"
 java -Djava.library.path="$lib" -cp "$out/classes" FluidReference "$here/../spec"
+java -Djava.library.path="$lib" -cp "$out/classes" SloshReference "$here/../spec"

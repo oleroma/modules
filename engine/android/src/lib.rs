@@ -23,6 +23,7 @@ mod body;
 mod feedback;
 mod fluid;
 mod io;
+mod slosh;
 mod trail;
 
 use engine::body::GelBody;
@@ -170,6 +171,10 @@ fast_calls! {
         fn nStep(h: jlong), "(J)V" => { fluid::fluid_step(h) }
         fn nSparkles(h: jlong) -> jint, "(J)I" => { fluid::fluid_sparkles(h) }
     }
+    "oleroma/engine/GelSlosh" as gel_slosh {
+        // Reads the frame's input from the buffer, writes the liquid's state after it.
+        fn nStep(h: jlong, switches: jlong), "(JJ)V" => { slosh::slosh_step(h, switches) }
+    }
     "oleroma/engine/GelSwing" as gel_swing {
         fn nZeroIn(x: jfloat, v: jfloat, wd: jfloat, sigma: jfloat) -> jfloat, "(FFFF)F" => { SwingAhead::zero_in(x, v, wd, sigma) }
         fn nPeakIn(x: jfloat, v: jfloat, wd: jfloat, sigma: jfloat) -> jfloat, "(FFFF)F" => { SwingAhead::peak_in(x, v, wd, sigma) }
@@ -264,6 +269,18 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                     f(fluid::fluid_bind as *const ()),
                 ),
                 ("nRegion", "(J[Z)V", f(fluid::fluid_region as *const ())),
+            ],
+        ),
+        (
+            "oleroma/engine/GelSlosh",
+            vec![
+                ("nNew", "(J)J", f(slosh::slosh_new as *const ())),
+                ("nFree", "(J)V", f(slosh::slosh_free as *const ())),
+                (
+                    "nBind",
+                    "(JLjava/nio/ByteBuffer;)Z",
+                    f(slosh::slosh_bind as *const ()),
+                ),
             ],
         ),
     ]

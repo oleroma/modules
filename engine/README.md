@@ -14,6 +14,7 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 | Spring forecast and bounce taps | `rust/src/taps.rs` (`SwingAhead`, `BounceTaps`) | `menu/FeedbackEngine.kt` (`SwingAhead`), `menu/BounceTaps.kt` | `spec/taps/` | matches swipely, in Rust and through the bridge (`GelSwing`, `GelTaps`) |
 | Feedback core (frame clock, finger, sound signals, snap events, body drive) | `rust/src/feedback.rs` (`Feedback`, `FingerState`, `BodyDrive`) | `menu/FeedbackEngine.kt` (`FeedbackEngine`, `FingerState`, `FeedbackSignals`, `FeedbackEvents`, `BodyDrive`) | `spec/feedback/` | matches swipely bit for bit, in Rust and through the bridge (`GelFeedback`, `GelDrive`) |
 | Liquid (the 2D fluid inside the dot: flow, ink, depth, sparkles, glints, its four maps) | `rust/src/fluid.rs` (`FluidCore`, `FluidInput`, `FluidOutput`, `FluidLook`), `rust/src/jm.rs` (Java's maths and `java.util.Random`) | `menu/FluidSim.kt` (`FluidCore`), `menu/SurfaceMotion.kt` (`LiquidMotion`) | `spec/fluid/` | matches swipely bit for bit on all 7 scenes (every value, every map's CRC), in Rust and through the bridge (`GelFluid`) |
+| Surface liquid (the dot's slosh: drift, stir, spin, squash, the shader's pattern motion) | `rust/src/slosh.rs` (`Slosh`), `rust/src/jm.rs` (`StrictMath.log`, `Random.nextGaussian`) | `menu/SurfaceMotion.kt` (`Slosh`) | `spec/slosh/` | matches swipely bit for bit on all 7 scenes, in Rust and through the bridge (`GelSlosh`) |
 
 Everything else in PLAN.md is still to come.
 
@@ -58,7 +59,7 @@ and the app's repo in the token's repository list.
   (`GooTrail`; its body is a `GelBody` view, freed with it), `GelPhysics` (`GooPhysics`, a value),
   `GelTaps` (`BounceTaps`, one per app instead of a global), `GelSwing` (`SwingAhead`), `GelFeedback` (`FeedbackEngine`: the app hands its signals and events on to
   its audio thread), `GelDrive` (`BodyDrive`),
-  `GelFluid` (`FluidCore`: the input and output are slots in one shared buffer, the maps copied out
+  `GelSlosh` (`Slosh`), `GelFluid` (`FluidCore`: the input and output are slots in one shared buffer, the maps copied out
   only when drawn; the icon mask goes in by `region()` when it changes).
 - `test-host.sh`: builds the bridge for the PC and runs the reference scenes through the Java classes.
   The bridge matches swipely bit for bit, the same as the Rust tests, and `step()` matches its three calls.
