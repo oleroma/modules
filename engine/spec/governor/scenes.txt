@@ -1,0 +1,20 @@
+# The governor's reference scenes. One per line:
+#   <name> <mode> <screen Hz> <cells> <liquid Hz> <sparkles %> <rim lobes> <segment> [<segment> ...]
+# mode: battery, normal, performance or custom:<fps>.
+# A segment is <frames>x<fixed ms>+<liquid ms>: that many frames of a made-up device whose frame's
+# work is <fixed ms> plus <liquid ms> times (cells / 40)^3 times (liquid steps per frame, at most 1),
+# times (0.5 + 0.5 * sparkles), plus 0.3 ms per rim lobe over 2. A frame comes at the frame period,
+# or when its work ends if that's later. "pause" is a 1 s gap.
+# expected.csv has the plan after each segment (and every 120 frames within one).
+idle-normal normal 120 40 60 100 3 600x2+1
+idle-battery battery 120 32 30 50 2 300x2+1
+idle-performance performance 120 56 120 100 4 600x2+1
+heavy-normal normal 120 56 120 100 4 600x3+9 600x2+1
+heavy-performance performance 120 56 120 100 4 600x3+9 600x2+1
+spike normal 120 40 60 100 3 300x2+1 4x40+0 600x2+1
+burst normal 120 40 60 100 3 300x2+2 120x8+14 pause 900x2+2
+floor normal 120 56 120 100 4 600x30+30
+slow-phone battery 60 32 30 50 2 600x26+20 600x4+2
+pc-144 normal 144 64 120 100 4 600x4+4 600x1+1
+custom-90 custom:90 120 40 60 100 3 600x6+6
+edge normal 120 40 60 100 3 2000x5+3
