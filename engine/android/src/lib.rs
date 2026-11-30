@@ -24,6 +24,7 @@ mod feedback;
 mod fluid;
 mod io;
 mod slosh;
+mod sound;
 mod trail;
 
 use engine::body::GelBody;
@@ -175,6 +176,25 @@ fast_calls! {
         // Reads the frame's input from the buffer, writes the liquid's state after it.
         fn nStep(h: jlong, switches: jlong), "(JJ)V" => { slosh::slosh_step(h, switches) }
     }
+    "oleroma/engine/GelMixer" as gel_mixer {
+        // A note whose patch Java wrote into the buffer.
+        fn nStart(h: jlong), "(J)V" => { sound::mixer_start(h) }
+        // The engine's signals, written into the buffer, of a frame age_s seconds old.
+        fn nFollow(h: jlong, age_s: jfloat), "(JF)V" => { sound::mixer_follow(h, age_s) }
+        fn nSettings(h: jlong, max_voices: jint, room: jfloat, stereo: jfloat, volume: jfloat, viscosity: jfloat, settle_ms: jfloat), "(JIFFFFF)V" => {
+            sound::mixer_settings(h, max_voices, room, stereo, volume, viscosity, settle_ms)
+        }
+        // One block; it goes into the buffer after the input.
+        fn nRender(h: jlong, filter_k: jfloat) -> jboolean, "(JF)Z" => { sound::mixer_render(h, filter_k) }
+        fn nEvent(h: jlong, kind: jint, delay_ms: jfloat, size: jfloat, way: jfloat), "(JIFFF)V" => {
+            sound::with(h, |m| m.event(kind, delay_ms, size, way))
+        }
+        fn nPulse(h: jlong, k: jint, delay_ms: jfloat, size: jfloat), "(JIFF)V" => { sound::with(h, |m| m.pulse(k, delay_ms, size)) }
+        fn nLiquid(h: jlong, energy: jfloat, flow: jfloat, side: jfloat), "(JFFF)V" => { sound::with(h, |m| m.liquid(energy, flow, side)) }
+        fn nChurn(h: jlong, eddies: jfloat, shear: jfloat), "(JFF)V" => { sound::with(h, |m| m.churn(eddies, shear)) }
+        fn nReleaseHeld(h: jlong), "(J)V" => { sound::with(h, |m| m.release_held()) }
+        fn nReset(h: jlong), "(J)V" => { sound::with(h, |m| m.reset()) }
+    }
     "oleroma/engine/GelSwing" as gel_swing {
         fn nZeroIn(x: jfloat, v: jfloat, wd: jfloat, sigma: jfloat) -> jfloat, "(FFFF)F" => { SwingAhead::zero_in(x, v, wd, sigma) }
         fn nPeakIn(x: jfloat, v: jfloat, wd: jfloat, sigma: jfloat) -> jfloat, "(FFFF)F" => { SwingAhead::peak_in(x, v, wd, sigma) }
@@ -281,6 +301,19 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                     "(JLjava/nio/ByteBuffer;)Z",
                     f(slosh::slosh_bind as *const ()),
                 ),
+            ],
+        ),
+        (
+            "oleroma/engine/GelMixer",
+            vec![
+                ("nNew", "(I)J", f(sound::mixer_new as *const ())),
+                ("nFree", "(J)V", f(sound::mixer_free as *const ())),
+                (
+                    "nBind",
+                    "(JLjava/nio/ByteBuffer;)Z",
+                    f(sound::mixer_bind as *const ()),
+                ),
+                ("nBank", "(J[I)Z", f(sound::mixer_bank as *const ())),
             ],
         ),
     ]

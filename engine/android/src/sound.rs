@@ -1,0 +1,236 @@
+//! `oleroma.engine.GelMixer`: the live synth's mixer (swipely's `SynthMixer`). The buffer holds
+//! [`IN`] slots Java writes before a call (a struck note's [`Patch`], or a frame's signals), then the
+//! last mixed block, stereo interleaved, which [`mixer_render`] writes. Slots that hold whole numbers
+//! (a patch's instrument, ring, seed, wobble alone and source) are written as ints, bit for bit.
+
+use crate::io::{free, new, obj};
+use engine::sound::{Effect, Patch, Sound, SoundBank, SynthMixer};
+use jni::objects::{JByteBuffer, JClass, JIntArray};
+use jni::sys::{jboolean, jfloat, jint, jlong};
+use jni::JNIEnv;
+
+/// The slots before the block: a patch's 32 fields, or the engine's 20 signals.
+pub const IN: usize = 32;
+
+pub struct GelMixer {
+    m: SynthMixer,
+    ptr: *mut f32,
+}
+
+impl GelMixer {
+    fn input(&self) -> Option<&[f32]> {
+        // SAFETY: `ptr` points at a direct buffer of at least IN + 2 * block floats that the Java
+        // object holds for as long as this handle lives (checked by `mixer_bind`).
+        (!self.ptr.is_null()).then(|| unsafe { std::slice::from_raw_parts(self.ptr, IN) })
+    }
+}
+
+fn int(x: f32) -> i32 {
+    x.to_bits() as i32
+}
+
+fn patch_of(i: &[f32]) -> Patch {
+    Patch {
+        instrument: int(i[0]),
+        hz: i[1],
+        level: i[2],
+        pan: i[3],
+        sharp: i[4],
+        ring: int(i[5]),
+        body: i[6],
+        delay_ms: i[7],
+        vary: i[8],
+        seed: int(i[9]),
+        attack_ms: i[10],
+        hold: i[11],
+        release_ms: i[12],
+        glide_from_hz: i[13],
+        glide_ms: i[14],
+        wob_depth: i[15],
+        wob_hz: i[16],
+        wob_settle_ms: i[17],
+        wob_overshoot: i[18],
+        wob_squash: i[19],
+        wob_ring_ms: i[20],
+        wob_alone: int(i[21]) != 0,
+        reverb: i[22],
+        ring_k: i[23],
+        body_k: i[24],
+        source: int(i[25]),
+        kick: i[26],
+        size: i[27],
+        place: i[28],
+        viscosity: i[29],
+        settle_ms: i[30],
+        liquid_hold: i[31],
+    }
+}
+
+pub fn mixer_start(h: jlong) {
+    let Some(t) = obj::<GelMixer>(h) else { return };
+    let Some(i) = t.input() else { return };
+    let mut p = patch_of(i);
+    t.m.start(&mut p);
+}
+
+pub fn mixer_follow(h: jlong, age_s: jfloat) {
+    let Some(t) = obj::<GelMixer>(h) else { return };
+    let Some(i) = t.input() else { return };
+    let mut s = [0f32; engine::feedback::signal::N];
+    s.copy_from_slice(&i[..engine::feedback::signal::N]);
+    t.m.follow(&s, age_s);
+}
+
+pub fn mixer_settings(
+    h: jlong,
+    max_voices: jint,
+    room: jfloat,
+    stereo: jfloat,
+    volume: jfloat,
+    viscosity: jfloat,
+    settle_ms: jfloat,
+) {
+    with(h, |m| {
+        m.max_voices = max_voices;
+        m.room = room;
+        m.stereo = stereo;
+        m.volume = volume;
+        m.viscosity = viscosity;
+        m.settle_ms = settle_ms;
+    })
+}
+
+pub fn mixer_render(h: jlong, filter_k: jfloat) -> jboolean {
+    let Some(t) = obj::<GelMixer>(h) else {
+        return 0;
+    };
+    if t.ptr.is_null() {
+        return 0;
+    }
+    let any = t.m.render(filter_k);
+    // SAFETY: as in `input`.
+    let out = unsafe { std::slice::from_raw_parts_mut(t.ptr.add(IN), t.m.out.len()) };
+    out.copy_from_slice(&t.m.out);
+    any as jboolean
+}
+
+pub fn with(h: jlong, f: impl FnOnce(&mut SynthMixer)) {
+    if let Some(t) = obj::<GelMixer>(h) {
+        f(&mut t.m)
+    }
+}
+
+pub extern "system" fn mixer_new(_env: JNIEnv, _c: JClass, block: jint) -> jlong {
+    let block = (block.clamp(1, engine::sound::MAX_BLOCK as i32)) as usize;
+    new(GelMixer {
+        m: SynthMixer::new(block),
+        ptr: std::ptr::null_mut(),
+    })
+}
+
+pub extern "system" fn mixer_free(_env: JNIEnv, _c: JClass, h: jlong) {
+    free::<GelMixer>(h)
+}
+
+pub extern "system" fn mixer_bind(env: JNIEnv, _c: JClass, h: jlong, buf: JByteBuffer) -> jboolean {
+    let Some(t) = obj::<GelMixer>(h) else {
+        return 0;
+    };
+    let (Ok(ptr), Ok(cap)) = (
+        env.get_direct_buffer_address(&buf),
+        env.get_direct_buffer_capacity(&buf),
+    ) else {
+        return 0;
+    };
+    if cap < (IN + t.m.out.len()) * 4 || !(ptr as usize).is_multiple_of(4) {
+        return 0;
+    }
+    t.ptr = ptr as *mut f32;
+    1
+}
+
+/// A new bank, from Java's numbers: the click's effects (a count, then six ints each: signal,
+/// param, amount, curve, smooth, fade), then the sounds (a count, then each sound's 18 ints: on,
+/// trigger, instrument, hz, sharp, ring, body, attack, release, glide, glideMs, level, reverb, vary,
+/// pentatonic, chance, gap, gate; then its effects as the click's). False when they don't add up.
+pub extern "system" fn mixer_bank(env: JNIEnv, _c: JClass, h: jlong, data: JIntArray) -> jboolean {
+    let Some(t) = obj::<GelMixer>(h) else {
+        return 0;
+    };
+    let Ok(n) = env.get_array_length(&data) else {
+        return 0;
+    };
+    let mut d = vec![0i32; n as usize];
+    if env.get_int_array_region(&data, 0, &mut d).is_err() {
+        return 0;
+    }
+    match bank_of(&d) {
+        Some(b) => {
+            t.m.set_bank(b);
+            1
+        }
+        None => 0,
+    }
+}
+
+fn bank_of(d: &[i32]) -> Option<SoundBank> {
+    let mut at = 0usize;
+    let mut next = || -> Option<i32> {
+        let x = *d.get(at)?;
+        at += 1;
+        Some(x)
+    };
+    fn effects(next: &mut dyn FnMut() -> Option<i32>) -> Option<Vec<Effect>> {
+        let n = next()?;
+        if !(0..=1024).contains(&n) {
+            return None;
+        }
+        (0..n)
+            .map(|_| {
+                Some(Effect {
+                    signal: next()?,
+                    param: next()?,
+                    amount_pct: next()?,
+                    curve: next()?,
+                    smooth: next()?,
+                    fade_ms: next()?,
+                })
+            })
+            .collect()
+    }
+    let click_effects = effects(&mut next)?;
+    let n = next()?;
+    if !(0..=1024).contains(&n) {
+        return None;
+    }
+    let mut sounds = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        let mut s = Sound {
+            on: next()? != 0,
+            trigger: next()?,
+            instrument: next()?,
+            hz: next()?,
+            sharp_pct: next()?,
+            ring_level: next()?,
+            body_pct: next()?,
+            attack_ms: next()?,
+            release_ms: next()?,
+            glide_pct: next()?,
+            glide_ms: next()?,
+            level_pct: next()?,
+            reverb_pct: next()?,
+            vary_pct: next()?,
+            pentatonic: next()? != 0,
+            chance_pct: next()?,
+            gap_ms: next()?,
+            gate_pct: next()?,
+            effects: Vec::new(),
+        };
+        s.effects = effects(&mut next)?;
+        sounds.push(s);
+    }
+    Some(SoundBank {
+        click_effects,
+        sounds,
+    })
+}
