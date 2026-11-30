@@ -64,3 +64,10 @@ def upto(name, stop):
     return "\n".join(src[:end]) + "\n"
 (out / "FluidCore.kt").write_text(upto("FluidSim.kt", "object FluidSim"), encoding="utf-8")
 (out / "Slosh.kt").write_text(upto("SurfaceMotion.kt", "object SurfaceStir"), encoding="utf-8")
+
+# The sound: the voices, the reverb, the low cut and the wobble (Synth.kt), the mixer (SynthMixer.kt)
+# and the goo's sounds and effects (SoundBank.kt). SoundBank.kt reads and writes JSON and names the
+# Haptic enum: refgen/src/Json.kt and refgen/src/Haptic.kt stand in for them (the scenes use neither).
+gesture = root / "app/src/main/java/app/swipely/gesture"
+for name in ("Synth.kt", "SynthMixer.kt", "SoundBank.kt"):
+    (out / name).write_text((gesture / name).read_text(encoding="utf-8"), encoding="utf-8")

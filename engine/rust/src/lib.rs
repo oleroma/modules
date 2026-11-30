@@ -7,5 +7,6 @@ pub mod fluid;
 pub mod jm;
 pub mod physics;
 pub mod slosh;
+pub mod sound;
 pub mod taps;
 pub mod trail;
