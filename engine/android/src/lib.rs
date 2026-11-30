@@ -23,6 +23,7 @@ mod body;
 mod feedback;
 mod fluid;
 mod frame;
+mod governor;
 mod io;
 mod slosh;
 mod sound;
@@ -196,6 +197,15 @@ fast_calls! {
         fn nReleaseHeld(h: jlong), "(J)V" => { sound::with(h, |m| m.release_held()) }
         fn nReset(h: jlong), "(J)V" => { sound::with(h, |m| m.reset()) }
     }
+    "oleroma/engine/GelGovernor" as gel_governor {
+        fn nSet(h: jlong, mode: jint, fps_cap: jint, screen_hz: jint, cells: jint, liquid_hz: jint, sparkle_pct: jint, rim_lobes: jint), "(JIIIIIII)V" => {
+            governor::with(h, |t| governor::set(t, mode, fps_cap, screen_hz, cells, liquid_hz, sparkle_pct, rim_lobes))
+        }
+        fn nFrame(h: jlong, work_ms: jfloat, interval_ms: jfloat) -> jint, "(JFF)I" => {
+            governor::with(h, |t| governor::frame(t, work_ms, interval_ms))
+        }
+        fn nFixed(h: jlong, fixed: jboolean), "(JZ)V" => { governor::with(h, |t| t.g.fixed = fixed != 0) }
+    }
     "oleroma/engine/GelFrame" as gel_frame {
         fn nGlowFrame(h: jlong, now: jlong, fx: jfloat, fy: jfloat, hovered: jlong), "(JJFFJ)V" => {
             frame::with(h, |t| t.glow.frame(now, fx, fy, hovered))
@@ -368,6 +378,18 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                     f(sound::voice_render as *const ()),
                 ),
                 ("nLengthMs", "([F)F", f(sound::voice_length as *const ())),
+            ],
+        ),
+        (
+            "oleroma/engine/GelGovernor",
+            vec![
+                ("nNew", "()J", f(governor::governor_new as *const ())),
+                ("nFree", "(J)V", f(governor::governor_free as *const ())),
+                (
+                    "nBind",
+                    "(JLjava/nio/ByteBuffer;)Z",
+                    f(governor::governor_bind as *const ()),
+                ),
             ],
         ),
         (
