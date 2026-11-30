@@ -18,8 +18,9 @@ version="$commit${dirty:+ (with uncommitted changes)}"
 
 rm -rf "$work" && mkdir -p "$work/classes" "$work/aar/jni" "$work/gen/oleroma/engine"
 
-# The native library, release, arm64 only (API 36, swipely's minSdk).
-(cd "$here" && cargo ndk -t arm64-v8a -P 36 -o "$work/aar/jni" build --release)
+# The native library, release, arm64 only. Linked against API 33 (every NDK has it; it runs on
+# anything newer, swipely is minSdk 36).
+(cd "$here" && cargo ndk -t arm64-v8a -P 33 -o "$work/aar/jni" build --release)
 
 # The Java side, with the engine's version compiled in.
 cat > "$work/gen/oleroma/engine/Version.java" <<JAVA
