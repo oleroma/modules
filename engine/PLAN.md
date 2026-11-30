@@ -88,6 +88,23 @@ curve, smooth, fadeMs)`). The engine makes that the rule for every part, not jus
 Later, if wanted: swap whole parts (another body model, another material, another instrument)
 behind the same ports, so the editor can pick a part and not just wire one.
 
+## Four goals (Olex, 2026-11-30)
+
+1. **Physics.** Real units and laws (cP, density, surface tension, springs in closed form), fixed step,
+   deterministic: the same inputs give the same frames on every platform.
+2. **Pixel-perfect animations and effects.** The engine hands the renderer exact numbers (maps and a
+   uniform block), and the picture must be the same on phone and PC. So the shader gets **one source**
+   (written once, generated to AGSL for Android and HLSL for Windows, later GLSL/WGSL for Linux) in place of
+   today's two hand-kept ones (`goo.agsl` 1725 lines, `goo.hlsl`), checked by golden images: the reference
+   scenes rendered on the phone and on the PC and compared pixel by pixel within a small tolerance.
+3. **Crisp sound.** swipely's mixer as it is: no clicks, clipping or aliasing (its tests ported), plus
+   low latency: 4 ms blocks and a 16 ms buffer as `LiveSynth` uses, events timed to the sample from the
+   engine's forecast, not to the frame.
+4. **Snappy.** A touch moves the dot in the next frame (input applied before the step, never queued
+   behind it); no allocations or locks in the step or the audio thread; the engine sleeps when nothing
+   moves (`EngineSleep`) and scales with the quality presets. Measured as touch-to-frame and
+   touch-to-sound time on the phone, which must not be worse than swipely's today.
+
 ## The bar: as good as swipely today
 
 The Rust core replaces nothing until it is at least as good as swipely's Kotlin on every count below.
