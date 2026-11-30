@@ -624,15 +624,14 @@ impl Voice {
         let sharp = jm::coerce(p.sharp, 0.0, 1.0);
         self.rng = p.seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) | 1;
         let vary = p.vary;
-        let ring_k;
-        let tone;
-        if ratchet {
-            ring_k = p.ring_k * 0.2 * 15.0f64.powf(r.min(50) as f64 / 50.0) as f32;
-            tone = at_least((r - 50) as f32 / 50.0, 0.0);
+        let (ring_k, tone) = if ratchet {
+            (
+                p.ring_k * 0.2 * 15.0f64.powf(r.min(50) as f64 / 50.0) as f32,
+                at_least((r - 50) as f32 / 50.0, 0.0),
+            )
         } else {
-            ring_k = p.ring_k * 2.0f64.powf((r - 50) as f64 / 25.0) as f32;
-            tone = 0.0;
-        }
+            (p.ring_k * 2.0f64.powf((r - 50) as f64 / 25.0) as f32, 0.0)
+        };
         self.parts = 0;
         let mut bound = 0.0f32;
         let mut f0 = 0.0f32;
