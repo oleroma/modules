@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Full checks: every module's shared test cases against each of its implementations, with
+# warnings as errors. Run once per feature before the merge by agent-check (in the cloud session
+# or the fallback with checks). modules has no build hook, so this is its only test run.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+export CARGO_TARGET_DIR="$PWD/build/target"
+ran=0
+for m in */; do
+  m="${m%/}"
+  [ -f "$m/VERSION" ] || continue
+  echo "== $m"
+  if [ -f "$m/rust/Cargo.toml" ]; then
+    (cd "$m/rust" && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
+  fi
+  # The Java bridge (its JNI crate is built by the script) against the same reference cases.
+  if [ -f "$m/android/test-host.sh" ]; then env -u CARGO_TARGET_DIR bash "$m/android/test-host.sh"; fi
+  # A Kotlin implementation, once a module has one.
+  if [ -f "$m/kotlin/gradlew" ]; then (cd "$m/kotlin" && ./gradlew --no-daemon check); fi
+  ran=$((ran + 1))
+done
+[ "$ran" -gt 0 ] || { echo "No module has a VERSION file: nothing was checked."; exit 1; }
