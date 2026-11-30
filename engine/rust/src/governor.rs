@@ -201,7 +201,13 @@ pub fn ladder(mode: Mode, screen_hz: i32, base: Base) -> Vec<Plan> {
 fn guesses(rungs: &[Plan]) -> Vec<f32> {
     let mut g: Vec<f32> = rungs
         .windows(2)
-        .map(|w| if w[0].fps != w[1].fps { 1.0 } else { GUESS_RATIO })
+        .map(|w| {
+            if w[0].fps != w[1].fps {
+                1.0
+            } else {
+                GUESS_RATIO
+            }
+        })
         .collect();
     g.push(1.0);
     g
@@ -366,7 +372,11 @@ impl Governor {
             } else {
                 self.learn = None;
                 // Down: `was` is the upper rung's work, now the lower's is read. Up: the reverse.
-                let r = if down { was / self.fast } else { self.fast / was };
+                let r = if down {
+                    was / self.fast
+                } else {
+                    self.fast / was
+                };
                 if r.is_finite() && r > 0.0 {
                     let r = r.clamp(1.0, 8.0);
                     self.ratio[upper] = 0.5 * (self.ratio[upper] + r);
@@ -388,7 +398,8 @@ impl Governor {
                 self.hold_ms = (self.hold_ms * 2.0).min(UP_HOLD_MAX_MS);
             }
             // A frame that was only late (the GPU, the system) says nothing about the work's ratio.
-            self.learn = (self.rung == from + 1 && !late).then_some((from, self.fast, LEARN_FRAMES, true));
+            self.learn =
+                (self.rung == from + 1 && !late).then_some((from, self.fast, LEARN_FRAMES, true));
             self.over_run = 0;
             self.calm_ms = 0.0;
             self.settle = SETTLE_FRAMES;

@@ -77,7 +77,17 @@ pub fn with<R: Default>(h: jlong, f: impl FnOnce(&mut GelGovernor) -> R) -> R {
 }
 
 /// New settings: swipely's quality mode and frame cap, the screen's rate, and the base fidelity.
-pub fn set(t: &mut GelGovernor, mode: i32, fps_cap: i32, screen_hz: i32, cells: i32, liquid_hz: i32, sparkle_pct: i32, rim_lobes: i32) {
+#[allow(clippy::too_many_arguments)]
+pub fn set(
+    t: &mut GelGovernor,
+    mode: i32,
+    fps_cap: i32,
+    screen_hz: i32,
+    cells: i32,
+    liquid_hz: i32,
+    sparkle_pct: i32,
+    rim_lobes: i32,
+) {
     let base = Base {
         liquid_cells: cells,
         liquid_hz,
@@ -97,7 +107,12 @@ pub fn frame(t: &mut GelGovernor, work_ms: f32, interval_ms: f32) -> i32 {
 }
 
 pub extern "system" fn governor_new(_env: JNIEnv, _c: JClass) -> jlong {
-    let base = Base { liquid_cells: 40, liquid_hz: 60, sparkles: 1.0, rim_lobes: 3 };
+    let base = Base {
+        liquid_cells: 40,
+        liquid_hz: 60,
+        sparkles: 1.0,
+        rim_lobes: 3,
+    };
     new(GelGovernor {
         g: Governor::new(Mode::Normal, 120, base),
         ptr: None,
@@ -108,7 +123,12 @@ pub extern "system" fn governor_free(_env: JNIEnv, _c: JClass, h: jlong) {
     free::<GelGovernor>(h)
 }
 
-pub extern "system" fn governor_bind(env: JNIEnv, _c: JClass, h: jlong, buf: JByteBuffer) -> jboolean {
+pub extern "system" fn governor_bind(
+    env: JNIEnv,
+    _c: JClass,
+    h: jlong,
+    buf: JByteBuffer,
+) -> jboolean {
     let Some(t) = obj::<GelGovernor>(h) else {
         return 0;
     };
