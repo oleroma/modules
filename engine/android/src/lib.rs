@@ -22,6 +22,7 @@
 mod body;
 mod feedback;
 mod fluid;
+mod frame;
 mod io;
 mod slosh;
 mod sound;
@@ -195,6 +196,53 @@ fast_calls! {
         fn nReleaseHeld(h: jlong), "(J)V" => { sound::with(h, |m| m.release_held()) }
         fn nReset(h: jlong), "(J)V" => { sound::with(h, |m| m.reset()) }
     }
+    "oleroma/engine/GelFrame" as gel_frame {
+        fn nGlowFrame(h: jlong, now: jlong, fx: jfloat, fy: jfloat, hovered: jlong), "(JJFFJ)V" => {
+            frame::with(h, |t| t.glow.frame(now, fx, fy, hovered))
+        }
+        fn nSeed(h: jlong, now: jlong, frame_id: jlong, hovered: jlong, switches: jlong), "(JJJJJ)V" => {
+            frame::with(h, |t| t.glow.seed(now, frame_id, hovered, switches))
+        }
+        fn nSleepFrame(h: jlong, id: jlong, now: jlong, pushed: jboolean, energy: jfloat, drifts: jboolean) -> jint, "(JJJZFZ)I" => {
+            frame::with(h, |t| t.sleep.frame(id, now, pushed != 0, energy, drifts != 0))
+        }
+        fn nMoved(h: jlong, x: jfloat, y: jfloat, r: jfloat) -> jboolean, "(JFFF)Z" => {
+            frame::with(h, |t| t.sleep.moved(x, y, r) as jboolean)
+        }
+        fn nInput(h: jlong, now: jlong), "(JJ)V" => { frame::with(h, |t| t.sleep.input(now)) }
+        fn nSkip(h: jlong, id: jlong), "(JJ)V" => { frame::with(h, |t| t.sleep.skip(id)) }
+        fn nResumes(h: jlong, id: jlong) -> jboolean, "(JJ)Z" => { frame::with(h, |t| t.sleep.resumes(id) as jboolean) }
+        fn nSleepReset(h: jlong), "(J)V" => { frame::with(h, |t| t.sleep.reset()) }
+        fn nQuality(h: jlong, mode: jint, fps_cap: jint, liquid_hz: jint, sparkle_pct: jint, cells: jint), "(JIIIII)V" => {
+            frame::with(h, |t| t.quality.read(mode, fps_cap, liquid_hz, sparkle_pct, cells))
+        }
+        fn nEnergy(body: jfloat, stir: jfloat, flow: jfloat, fluid_top: jfloat, drifts: jboolean) -> jfloat, "(FFFFZ)F" => {
+            engine::frame::sleep::energy(body, stir, flow, fluid_top, drifts != 0)
+        }
+        fn nFlare(live: jboolean, energy: jfloat) -> jfloat, "(ZF)F" => { engine::frame::glow::GlowMotion::flare(live != 0, energy) }
+        fn nGain(strength: jfloat, motion: jfloat, snap: jfloat, flare: jfloat) -> jfloat, "(FFFF)F" => {
+            frame::fx(0.0, strength, 0.0, motion).gain(snap, flare)
+        }
+        fn nThicknessNow(thickness: jfloat, motion: jfloat, flare: jfloat) -> jfloat, "(FFF)F" => {
+            frame::fx(thickness, 0.0, 0.0, motion).thickness_now(flare)
+        }
+        fn nAnimated(motion: jfloat, snap: jfloat, flare: jfloat) -> jboolean, "(FFF)Z" => {
+            frame::fx(0.0, 0.0, 0.0, motion).animated(snap, flare) as jboolean
+        }
+        fn nTau(clarity: jfloat) -> jfloat, "(F)F" => { frame::fx(0.0, 0.0, clarity, 0.0).tau() }
+        fn nWay(cz: jfloat, h: jfloat, n: jfloat) -> jfloat, "(FFF)F" => { engine::frame::glow::way(cz, h, n) }
+        fn nShellLight(cz: jfloat, h: jfloat, k: jfloat, n: jfloat) -> jfloat, "(FFFF)F" => { engine::frame::glow::shell_light(cz, h, k, n) }
+        fn nShellCover(cz: jfloat, h: jfloat, k: jfloat, n: jfloat) -> jfloat, "(FFFF)F" => { engine::frame::glow::shell_cover(cz, h, k, n) }
+        fn nDomeCos(x: jfloat) -> jfloat, "(F)F" => { engine::frame::glow::dome_cos(x) }
+        fn nThicknessOf(depth: jint, falloff: jint) -> jint, "(II)I" => { engine::frame::glow::thickness_of(depth, falloff) }
+        fn nClarityOf(additive: jboolean, falloff: jint) -> jint, "(ZI)I" => { engine::frame::glow::clarity_of(additive != 0, falloff) }
+        fn nGlowOf(strength: jint, falloff: jint, alpha: jint, top: jint) -> jint, "(IIII)I" => {
+            engine::frame::glow::glow_of(strength, falloff, alpha, top)
+        }
+        fn nFalloffOf(falloff: jint, hot: jint) -> jint, "(II)I" => { engine::frame::glow::falloff_of(falloff, hot) }
+        fn nThicknessStep(pm: jint) -> jint, "(I)I" => { engine::frame::glow::thickness_step(pm) as jint }
+        fn nPctOf(alpha: jint) -> jint, "(I)I" => { engine::frame::lamp::pct_of(alpha) }
+    }
     "oleroma/engine/GelSwing" as gel_swing {
         fn nZeroIn(x: jfloat, v: jfloat, wd: jfloat, sigma: jfloat) -> jfloat, "(FFFF)F" => { SwingAhead::zero_in(x, v, wd, sigma) }
         fn nPeakIn(x: jfloat, v: jfloat, wd: jfloat, sigma: jfloat) -> jfloat, "(FFFF)F" => { SwingAhead::peak_in(x, v, wd, sigma) }
@@ -314,6 +362,19 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                     f(sound::mixer_bind as *const ()),
                 ),
                 ("nBank", "(J[I)Z", f(sound::mixer_bank as *const ())),
+            ],
+        ),
+        (
+            "oleroma/engine/GelFrame",
+            vec![
+                ("nNew", "()J", f(frame::frame_new as *const ())),
+                ("nFree", "(J)V", f(frame::frame_free as *const ())),
+                (
+                    "nBind",
+                    "(JLjava/nio/ByteBuffer;)Z",
+                    f(frame::frame_bind as *const ()),
+                ),
+                ("nLamp", "(IZIIIII[F)Z", f(frame::lamp_of as *const ())),
             ],
         ),
     ]

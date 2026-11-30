@@ -392,6 +392,15 @@ pub mod glow {
             }
         }
 
+        /// Takes over from another GlowMotion (the app switching engines): its last frame's time,
+        /// frame count, hovered item and switches, so frames count on without a jump.
+        pub fn seed(&mut self, now: i64, frame_id: i64, hovered: i64, switches: i64) {
+            self.last_now = now;
+            self.frame_id = frame_id;
+            self.last_key = hovered;
+            self.switches = switches;
+        }
+
         /// The last frame's time, ms.
         pub fn now(&self) -> i64 {
             self.last_now

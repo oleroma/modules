@@ -16,6 +16,7 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 | Liquid (the 2D fluid inside the dot: flow, ink, depth, sparkles, glints, its four maps) | `rust/src/fluid.rs` (`FluidCore`, `FluidInput`, `FluidOutput`, `FluidLook`), `rust/src/jm.rs` (Java's maths and `java.util.Random`) | `menu/FluidSim.kt` (`FluidCore`), `menu/SurfaceMotion.kt` (`LiquidMotion`) | `spec/fluid/` | matches swipely bit for bit on all 7 scenes (every value, every map's CRC), in Rust and through the bridge (`GelFluid`) |
 | Surface liquid (the dot's slosh: drift, stir, spin, squash, the shader's pattern motion) | `rust/src/slosh.rs` (`Slosh`), `rust/src/jm.rs` (`StrictMath.log`, `Random.nextGaussian`) | `menu/SurfaceMotion.kt` (`Slosh`) | `spec/slosh/` | matches swipely bit for bit on all 7 scenes, in Rust and through the bridge (`GelSlosh`) |
 | Sound (struck notes, the wobble they bend with, room, low cut, mixer and limiter, the goo's sounds and effects) | `rust/src/sound.rs` (`Voice`, `WobbleFollower`, `Reverb`, `LowCut`, `SynthMixer`, `SoundBank`, `fx`, `offline`) | `gesture/Synth.kt`, `gesture/SynthMixer.kt`, `gesture/SoundBank.kt` | `spec/sound/` | matches swipely bit for bit on all 5 mixer scenes (413 blocks, every sample's CRC) and 4 offline notes in Rust; the mixer the same through the bridge (`GelMixer`) |
+| Frame's CPU parts (the Lamp, the skin glow's shell and flare, what animates it, the engine's sleep, animation quality) | `rust/src/frame.rs` (`lamp`, `glow`, `sleep`, `quality`) | `data/Lamp.kt`, `menu/InnerFx.kt` (`InnerFx`, `GlowMotion`), `menu/EngineSleep.kt`, `menu/AnimQuality.kt` | `spec/frame/` | matches swipely bit for bit on every row (51,245 values), in Rust and through the bridge (`GelFrame`); the goo shader (`goo.agsl`) stays on the GPU, fed by these |
 
 Everything else in PLAN.md is still to come.
 
@@ -61,7 +62,7 @@ and the app's repo in the token's repository list.
   `GelTaps` (`BounceTaps`, one per app instead of a global), `GelSwing` (`SwingAhead`), `GelFeedback` (`FeedbackEngine`: the app hands its signals and events on to
   its audio thread), `GelDrive` (`BodyDrive`),
   `GelSlosh` (`Slosh`), `GelMixer` (`SynthMixer`, for the audio thread: a note's patch and the frame's signals go in
-  through the buffer, each block comes back in it; the bank goes in as numbers when it changes), `GelFluid` (`FluidCore`: the input and output are slots in one shared buffer, the maps copied out
+  through the buffer, each block comes back in it; the bank goes in as numbers when it changes), `GelFrame` (`GlowMotion`, `EngineSleep` and `AnimQuality` in one object whose state is read with no call; `InnerFx`'s shell and flare, the sleep's energy and `Lamp.of` as statics), `GelFluid` (`FluidCore`: the input and output are slots in one shared buffer, the maps copied out
   only when drawn; the icon mask goes in by `region()` when it changes).
 - `test-host.sh`: builds the bridge for the PC and runs the reference scenes through the Java classes.
   The bridge matches swipely bit for bit, the same as the Rust tests, and `step()` matches its three calls.
