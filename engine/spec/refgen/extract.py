@@ -13,10 +13,11 @@ out = pathlib.Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
 menu = root / "app/src/main/java/app/swipely/menu"
 
-# Whole files that need nothing outside kotlin.math: GooPhysics, GooTrail, and BounceTaps (GooTrail's
-# haptics planner, which the scenes never call). GooTrail also reads AnimQuality.rimLobes, which reads
-# Android settings: refgen/src/AnimQuality.kt stands in for it with just that field.
-for name in ("GooPhysics.kt", "GooTrail.kt", "BounceTaps.kt"):
+# Whole files that need nothing outside kotlin.math: GooPhysics, GooTrail, BounceTaps (GooTrail's
+# haptics planner, which the scenes never call), and the frame's parts: AnimQuality (it reads
+# Android settings: refgen/src/Prefs.kt stands in for them), EngineSleep, and InnerFx with GlowMotion
+# (GlowMotion reads the surface liquid's stepper: refgen/src/SurfaceStir.kt stands in for it).
+for name in ("GooPhysics.kt", "GooTrail.kt", "BounceTaps.kt", "AnimQuality.kt", "EngineSleep.kt", "InnerFx.kt"):
     (out / name).write_text((menu / name).read_text(encoding="utf-8"), encoding="utf-8")
 
 # FeedbackEngine.kt: its package and imports, then OscStep and GooBody, up to BodyDrive's doc comment.
@@ -71,3 +72,7 @@ def upto(name, stop):
 gesture = root / "app/src/main/java/app/swipely/gesture"
 for name in ("Synth.kt", "SynthMixer.kt", "SoundBank.kt"):
     (out / name).write_text((gesture / name).read_text(encoding="utf-8"), encoding="utf-8")
+
+# The Lamp (data/Lamp.kt): the one light outside the goo, its way and the shadow's.
+data = root / "app/src/main/java/app/swipely/data"
+(out / "Lamp.kt").write_text((data / "Lamp.kt").read_text(encoding="utf-8"), encoding="utf-8")

@@ -38,13 +38,16 @@ fun main(args: Array<String>) {
                 trail = GooTrail()
                 physics = null
                 now = 0L
-                AnimQuality.rimLobes = 3
+                AnimQuality.read(app.swipely.data.Prefs().apply { animQuality = AnimQuality.BALANCED })
                 rows.append(TRAIL_HEADER).append('\n')
             }
             "physics" -> physics = GooPhysics.of(opt(a[0]), opt(a[1]), opt(a[2]), opt(a[3]), opt(a[4]), opt(a[5]), opt(a[6]),
                 opt(a[7]), opt(a[8]), opt(a[9]), opt(a[10]), opt(a[11]), opt(a[12]), opt(a[13]))
             "nophysics" -> physics = null
-            "lobes" -> AnimQuality.rimLobes = a[0].toInt()
+            // The rim's most lobes, as the quality that allows them: 2 Battery saver, 3 Balanced, 4 Smooth.
+            "lobes" -> AnimQuality.read(app.swipely.data.Prefs().apply {
+                animQuality = when (a[0].toInt()) { 2 -> AnimQuality.BATTERY; 3 -> AnimQuality.BALANCED; else -> AnimQuality.SMOOTH }
+            })
             "reset" -> trail.reset()
             "cue" -> {
                 val to = a[0].toInt()
