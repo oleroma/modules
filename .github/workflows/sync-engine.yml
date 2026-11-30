@@ -1,20 +1,14 @@
 name: Sync engine to apps
 
-# On every merge to main that changes the engine, send it to the apps as a PR in each, named
-# "Engine <commit>" on branch engine-sync (opened, or updated while one is open):
+# On each engine release (an engine-v<version> tag, which module-tags.yml makes and starts this
+# workflow on), send it to the apps as a PR in each, named "Engine <version>" on branch
+# engine-sync (opened, or updated while one is open):
 #   - oryx-win (Rust): the engine's source in engine/, built with the app as a path dependency;
 #   - swipely (Android): engine.aar (the engine, its JNI bridge and the Java classes) in app/libs/engine/.
 # The apps never fetch this private repo, so their builds and CI need no access to it. Their main
 # changes only when Olex merges that PR, after the app's thread has built and he has tested it.
 # Like sync-to-grip.yml in the Blender add-ons, but a PR instead of a push to main.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "engine/rust/Cargo.toml"
-      - "engine/rust/src/**"
-      - "engine/android/**"
-      - "engine/sync.sh"
   workflow_dispatch:
 
 concurrency:
@@ -70,7 +64,7 @@ jobs:
           else
             rm -rf "app/$DEST" && mkdir -p "app/$DEST"
             cp "$RUNNER_TEMP/aar/engine.aar" "app/$DEST/engine.aar"
-            echo "$GITHUB_SHA" > "app/$DEST/ENGINE_VERSION"
+            echo "$GITHUB_REF_NAME ($GITHUB_SHA)" > "app/$DEST/ENGINE_VERSION"
             # The reference scenes and swipely's traces, for the app's on-device checks (not packaged).
             mkdir -p "app/$DEST/spec"
             for part in engine/spec/*/; do
@@ -95,7 +89,7 @@ jobs:
           REPO: ${{ matrix.repo }}
           DEST: ${{ matrix.dest }}
         run: |
-          short="${GITHUB_SHA::7}"
+          short="${GITHUB_REF_NAME#engine-}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           open="$(gh api "repos/$REPO/pulls?head=oleroma:engine-sync&state=open" --jq '.[0].number // empty')"

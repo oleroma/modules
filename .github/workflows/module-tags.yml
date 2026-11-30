@@ -1,0 +1,41 @@
+name: Module releases
+
+# After each merge to main: every module whose <module>/VERSION has no tag yet gets one,
+# <module>-v<version> (such as engine-v0.2.0), so only modules whose version was bumped are
+# released. Then, when the module has a .github/workflows/sync-<module>.yml, it starts it on that
+# tag, which opens or updates the release's PR in each app that uses the module. (A tag pushed with
+# this workflow's token can't start workflows itself; a workflow_dispatch can.)
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write # pushes the tags
+  actions: write # starts the sync workflows
+
+concurrency:
+  group: module-tags
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Tag new module versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch -q --tags
+          for f in */VERSION; do
+            [ -f "$f" ] || continue
+            m="${f%/VERSION}"
+            v="$(tr -d ' \r\n' <"$f")"
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$f holds \"$v\", not a version like 1.2.0"; exit 1; }
+            tag="$m-v$v"
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then continue; fi
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+            echo "Released $tag"
+            if [ -f ".github/workflows/sync-$m.yml" ]; then gh workflow run "sync-$m.yml" --ref "$tag"; fi
+          done
