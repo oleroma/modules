@@ -21,6 +21,7 @@
 
 mod body;
 mod feedback;
+mod fluid;
 mod io;
 mod trail;
 
@@ -164,6 +165,11 @@ fast_calls! {
         fn nTake(h: jlong, room: jint) -> jint, "(JI)I" => { feedback::drive_take(h, room) }
         fn nFrame(h: jlong) -> jlong, "(J)J" => { feedback::drive_frame(h) }
     }
+    "oleroma/engine/GelFluid" as gel_fluid {
+        // Reads the step's input from the buffer and writes what it gives (and its maps) after it.
+        fn nStep(h: jlong), "(J)V" => { fluid::fluid_step(h) }
+        fn nSparkles(h: jlong) -> jint, "(J)I" => { fluid::fluid_sparkles(h) }
+    }
     "oleroma/engine/GelSwing" as gel_swing {
         fn nZeroIn(x: jfloat, v: jfloat, wd: jfloat, sigma: jfloat) -> jfloat, "(FFFF)F" => { SwingAhead::zero_in(x, v, wd, sigma) }
         fn nPeakIn(x: jfloat, v: jfloat, wd: jfloat, sigma: jfloat) -> jfloat, "(FFFF)F" => { SwingAhead::peak_in(x, v, wd, sigma) }
@@ -245,6 +251,19 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                     "(JLjava/nio/ByteBuffer;)Z",
                     f(feedback::drive_bind as *const ()),
                 ),
+            ],
+        ),
+        (
+            "oleroma/engine/GelFluid",
+            vec![
+                ("nNew", "()J", f(fluid::fluid_new as *const ())),
+                ("nFree", "(J)V", f(fluid::fluid_free as *const ())),
+                (
+                    "nBind",
+                    "(JLjava/nio/ByteBuffer;)Z",
+                    f(fluid::fluid_bind as *const ()),
+                ),
+                ("nRegion", "(J[Z)V", f(fluid::fluid_region as *const ())),
             ],
         ),
     ]

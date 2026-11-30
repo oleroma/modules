@@ -1,0 +1,131 @@
+package oleroma.engine;
+
+import dalvik.annotation.optimization.CriticalNative;
+import dalvik.annotation.optimization.FastNative;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+
+/**
+ * The goo dot's liquid (engine/rust {@code fluid::FluidCore}, a port of swipely's {@code FluidCore}:
+ * its height field, flow, ink, flakes and glints). The app writes a step's input into the slots
+ * below ({@link #put}, {@link #putInt}), calls {@link #step}, then reads what it gives ({@link #out},
+ * {@link #outInt}) and copies the maps it drew ({@link #map}). One thread at a time: the step is the
+ * liquid thread's.
+ */
+public final class GelFluid implements AutoCloseable {
+    // Input slots, each four bytes: a float, or an int where the name says so.
+    /** The dot: cx, cy, r, shape (int: 1 rounded, 2 squircle, 3 icon), squash, angle. */
+    public static final int CX = 0, CY = 1, R = 2, SHAPE = 3, SQUASH = 4, ANGLE = 5;
+    /**
+     * The look, {@code FluidLook}'s fields in order from {@code LOOK}: density, brightness, size,
+     * twinkle, ink, inkPour, inkDiffusion, flakeGloss, flakeReflect, flakeGlow, halfX, halfY, halfZ,
+     * pearl, surfaceFromLiquid, compress, seeThrough, then the ints depthGlow, flowGlow, flowClear
+     * (0 or 1), then cloud.
+     */
+    public static final int LOOK = 6, DEPTH_GLOW = LOOK + 17, FLOW_GLOW = LOOK + 18, FLOW_CLEAR = LOOK + 19, CLOUD = LOOK + 20;
+    /** {@code LiquidMotion}'s fields in order: slosh, settleMs, curve, inertiaMs, drift, turbulence, finer, drive, squash. */
+    public static final int MOTION = 27;
+    public static final int PARTS_MAX = 8;
+    /** How many parts (int), then the parts, six floats each. */
+    public static final int PART_N = 36, PARTS = 37;
+    public static final int BASE_COLOR = PARTS + 6 * PARTS_MAX, INK_COLOR = BASE_COLOR + 1, SPARKLES = BASE_COLOR + 2,
+        FINGER_X = BASE_COLOR + 3, FINGER_Y = BASE_COLOR + 4, FINGER_VX = BASE_COLOR + 5, FINGER_VY = BASE_COLOR + 6,
+        BODY_VX = BASE_COLOR + 7, BODY_VY = BASE_COLOR + 8;
+    public static final int TICKS = 8;
+    public static final int TICK_AX = BODY_VY + 1, TICK_AY = TICK_AX + TICKS, TICK_N = TICK_AY + TICKS;
+    public static final int DRIFT_X = TICK_N + 1, DRIFT_Y = TICK_N + 2, DRIFT_WAY = TICK_N + 3, DT = TICK_N + 4, SLOW = TICK_N + 5;
+    /** Ints: the grid's cells across, and the fresh and forget flags (0 or 1). */
+    public static final int CELLS = TICK_N + 6, FRESH = TICK_N + 7, FORGET = TICK_N + 8;
+    /** Four floats, then the int wantPush. */
+    public static final int RIM = TICK_N + 9, WANT_PUSH = RIM + 4;
+    public static final int IN = WANT_PUSH + 1;
+
+    // What a step gives, from IN.
+    public static final int INK_UNREST = IN, REACH = IN + 1, TOP = IN + 2, SWIRL = IN + 3, FLOW_X = IN + 4, FLOW_Y = IN + 5,
+        CORE_X = IN + 6, CORE_Y = IN + 7, KINETIC = IN + 8, CURL = IN + 9, SHEAR = IN + 10, PUSH = IN + 11;
+    /** Ints: the cells, the drawn maps' bits ({@link #GLINTS} ...), the glint and wall event counts. */
+    public static final int OUT_CELLS = IN + 17, DRAWN = IN + 18, GLINT_N = IN + 19, WALL_N = IN + 20;
+    public static final int EVENTS_MAX = 6;
+    /** Each {@link #EVENTS_MAX} pairs. */
+    public static final int GLINT_EV = IN + 21, WALL_EV = GLINT_EV + 2 * EVENTS_MAX;
+    private static final int MAPS = IN + 48;
+
+    /** The maps, as {@link #DRAWN}'s bits. */
+    public static final int GLINTS = 0, HEIGHT = 1, LIQUID = 2, INK = 3;
+    public static final int G = 128, MAX_W = 82, MASK_N = 256;
+    private static final int[] MAP_AT = {MAPS, MAPS + G * G, MAPS + G * G + MAX_W * MAX_W, MAPS + G * G + 2 * MAX_W * MAX_W};
+    private static final int SIZE = MAPS + G * G + 3 * MAX_W * MAX_W;
+
+    private static final boolean FAST = Engine.fastCalls();
+
+    private final FloatBuffer f;
+    private final IntBuffer i;
+    private final IntBuffer maps;
+    private final Handle handle;
+    @SuppressWarnings("unused")
+    private final ByteBuffer keep;
+
+    public GelFluid() {
+        Engine.require();
+        ByteBuffer bytes = ByteBuffer.allocateDirect(SIZE * 4).order(ByteOrder.nativeOrder());
+        f = bytes.asFloatBuffer();
+        i = bytes.asIntBuffer();
+        maps = bytes.asIntBuffer();
+        keep = bytes;
+        long h = J.nNew();
+        handle = new Handle(h, J::nFree);
+        Cleanup.register(this, handle);
+        if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
+    }
+
+    public void put(int slot, float v) { f.put(slot, v); }
+    public void putInt(int slot, int v) { i.put(slot, v); }
+    public void putBool(int slot, boolean v) { i.put(slot, v ? 1 : 0); }
+
+    /** The icon's mask ({@link #MASK_N} square), or null: kept until the next call. */
+    public void region(boolean[] mask) {
+        if (mask != null && mask.length != MASK_N * MASK_N) throw new IllegalArgumentException("mask " + mask.length);
+        J.nRegion(handle.h, mask);
+    }
+
+    /** One step: reads the input slots and writes what it gives. */
+    public void step() {
+        if (FAST) C.nStep(handle.h); else J.nStep(handle.h);
+    }
+
+    public float out(int slot) { return f.get(slot); }
+    public int outInt(int slot) { return i.get(slot); }
+    public boolean drawn(int map) { return (i.get(DRAWN) & (1 << map)) != 0; }
+
+    /** The first {@code n} values of a map the last step drew into {@code dest}. */
+    public void map(int which, int[] dest, int n) {
+        maps.position(MAP_AT[which]);
+        maps.get(dest, 0, n);
+    }
+
+    /** How many flakes the liquid holds. */
+    public int sparkleCount() {
+        return FAST ? C.nSparkles(handle.h) : J.nSparkles(handle.h);
+    }
+
+    @Override
+    public void close() { handle.run(); }
+
+    static final class C {
+        private C() {}
+        @CriticalNative static native void nStep(long h);
+        @CriticalNative static native int nSparkles(long h);
+    }
+
+    static final class J {
+        private J() {}
+        static native long nNew();
+        static native void nFree(long h);
+        @FastNative static native boolean nBind(long h, ByteBuffer io);
+        static native void nRegion(long h, boolean[] mask);
+        static native void nStep(long h);
+        static native int nSparkles(long h);
+    }
+}
