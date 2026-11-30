@@ -1,7 +1,7 @@
 name: Engine
 
 # Every change to the engine: the Rust reference tests, the Java bridge against the same references,
-# and engine.aar built for Android (kept as an artifact for a few days, to try a branch on the phone).
+# and engine.aar built for Android (its contents and size are in the job's log).
 on:
   pull_request:
     paths: ["engine/**", ".github/workflows/engine.yml", ".github/workflows/sync-engine.yml"]
@@ -37,8 +37,3 @@ jobs:
           cargo install --locked cargo-ndk
       - name: Build engine.aar
         run: bash engine/android/build-aar.sh "$RUNNER_TEMP/engine.aar"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: engine-aar
-          path: ${{ runner.temp }}/engine.aar
-          retention-days: 14

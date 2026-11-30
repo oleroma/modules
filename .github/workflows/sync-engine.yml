@@ -25,28 +25,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Test before shipping
-        run: |
-          (cd engine/rust && cargo test --quiet)
-          bash engine/android/test-host.sh
-      - name: Android toolchain
-        run: |
-          rustup target add aarch64-linux-android
-          cargo install --locked cargo-ndk
-      - name: Build engine.aar
-        run: bash engine/android/build-aar.sh "$RUNNER_TEMP/engine.aar"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: engine-aar
-          path: ${{ runner.temp }}/engine.aar
-          retention-days: 7
-
   sync:
-    needs: build
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -61,6 +40,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test before shipping
+        run: |
+          (cd engine/rust && cargo test --quiet)
+          bash engine/android/test-host.sh
+
+      - name: Build engine.aar
+        if: matrix.kind == 'aar'
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install --locked cargo-ndk
+          bash engine/android/build-aar.sh "$RUNNER_TEMP/aar/engine.aar"
+
       - uses: actions/checkout@v4
         with:
           repository: ${{ matrix.repo }}
@@ -68,12 +59,6 @@ jobs:
           path: app
           token: ${{ secrets.ENGINE_SYNC_TOKEN }}
           lfs: false
-
-      - uses: actions/download-artifact@v4
-        if: matrix.kind == 'aar'
-        with:
-          name: engine-aar
-          path: ${{ runner.temp }}/aar
 
       - name: Put the engine in the app
         env:

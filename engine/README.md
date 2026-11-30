@@ -43,8 +43,8 @@ saved in this repo as the Actions secret `ENGINE_SYNC_TOKEN`.
   The bridge matches swipely bit for bit, the same as the Rust tests.
 - `build-aar.sh`: the `.aar` (needs cargo-ndk and an NDK; CI has both).
 
-`.github/workflows/engine.yml` runs all of it on every PR and keeps the `.aar` as an artifact, to try a
-branch on the phone before it merges.
+`.github/workflows/engine.yml` runs all of it on every PR (the `.aar` is about 160 KB, its library 300 KB
+unpacked). To try a branch on the phone before it merges, build the `.aar` locally and copy it into the app.
 
 ## How the reference works
 
