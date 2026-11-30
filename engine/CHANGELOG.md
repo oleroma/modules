@@ -1,5 +1,14 @@
 # engine changelog
 
+## 0.3.0
+
+The frame-time governor, new: it keeps the frame rate up by lowering fidelity to what the device manages right now, and raising it again when there is room. Additive: nothing an app calls changed.
+
+- Modes: battery 30 fps, normal (Balanced) 60 up to the screen's rate, performance (Smooth) 120, custom its own cap; never below 24 fps.
+- One ladder from the user's settings down: the frame rate above what the mode keeps, then fidelity, liquid grid first (cells, liquid rate, sparkles, rim lobes), then the frame rate down to 24.
+- Down fast (3 frames over budget), up slowly (1 s of room, longer after a bounce), learning what each step costs.
+- Rust `engine::governor`, Android `oleroma.engine.GelGovernor`; spec and reference scenes in `engine/spec/governor`. A fixed governor stays at the settings, so bit-exact runs are untouched.
+
 ## 0.2.0
 
 Everything swipely's goo dot does now runs on the engine, bit for bit with swipely's own Kotlin, in Rust and through the Android bridge. Additive: nothing an app calls changed.

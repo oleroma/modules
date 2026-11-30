@@ -1,7 +1,7 @@
 name: Sync engine to apps
 
 # On each engine release (an engine-v<version> tag, which module-tags.yml makes and starts this
-# workflow on), send it to the apps as a PR in each, named "Engine <version>" on branch
+# workflow on), send it to the apps with engine/send.sh as a PR in each, named "Engine <version>" on branch
 # engine-sync (opened, or updated while one is open):
 #   - oryx-win (Rust): the engine's source in engine/, built with the app as a path dependency;
 #   - swipely (Android): engine.aar (the engine, its JNI bridge and the Java classes) in app/libs/engine/.
@@ -34,18 +34,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Test before shipping
-        run: |
-          (cd engine/rust && cargo test --quiet)
-          bash engine/android/test-host.sh
-
-      - name: Build engine.aar
-        if: matrix.kind == 'aar'
-        run: |
-          rustup target add aarch64-linux-android
-          cargo install --locked cargo-ndk
-          bash engine/android/build-aar.sh "$RUNNER_TEMP/aar/engine.aar"
-
       - uses: actions/checkout@v4
         with:
           repository: ${{ matrix.repo }}
@@ -54,74 +42,19 @@ jobs:
           token: ${{ secrets.ENGINE_SYNC_TOKEN }}
           lfs: false
 
-      - name: Put the engine in the app
-        env:
-          KIND: ${{ matrix.kind }}
-          DEST: ${{ matrix.dest }}
+      - name: Tools for the .aar
+        if: matrix.kind == 'aar'
         run: |
-          if [ "$KIND" = source ]; then
-            bash engine/sync.sh "app/$DEST"
-          else
-            rm -rf "app/$DEST" && mkdir -p "app/$DEST"
-            cp "$RUNNER_TEMP/aar/engine.aar" "app/$DEST/engine.aar"
-            echo "$GITHUB_REF_NAME ($GITHUB_SHA)" > "app/$DEST/ENGINE_VERSION"
-            # The reference scenes and swipely's traces, for the app's on-device checks (not packaged).
-            mkdir -p "app/$DEST/spec"
-            for part in engine/spec/*/; do
-              name="$(basename "$part")"
-              [ "$name" = refgen ] && continue
-              mkdir -p "app/$DEST/spec/$name"
-              cp "$part"scenes.txt "$part"*.csv "$part"SOURCE "app/$DEST/spec/$name/" 2>/dev/null || true
-              cp "$part"*.txt "app/$DEST/spec/$name/" 2>/dev/null || true
-            done
-            printf '%s\n' "# engine (built)" "" \
-              "engine.aar is the shared engine from oleroma/modules (commit in ENGINE_VERSION), built there:" \
-              "the engine and its JNI bridge for arm64-v8a, and the Java classes (oleroma.engine.*)." \
-              "spec/ holds the reference scenes and swipely's own traces for them, for on-device checks (not packaged)." \
-              "Don't change it here: change the engine in modules; every merge there opens a PR here named \"Engine <commit>\"." \
-              > "app/$DEST/README.md"
-          fi
+          rustup target add aarch64-linux-android
+          cargo install --locked cargo-ndk
 
-      - name: Push engine-sync and open or update its PR
-        working-directory: app
+      # The same script the PC runs while CI is off: test, build, put it in the app, push
+      # engine-sync, open or update its PR.
+      - name: Send the engine
         env:
           GH_TOKEN: ${{ secrets.ENGINE_SYNC_TOKEN }}
-          REPO: ${{ matrix.repo }}
-          DEST: ${{ matrix.dest }}
+          MATRIX_REPO: ${{ matrix.repo }}
         run: |
-          short="${GITHUB_REF_NAME#engine-}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          open="$(gh api "repos/$REPO/pulls?head=oleroma:engine-sync&state=open" --jq '.[0].number // empty')"
-          # The new engine is staged aside, so the branch can be switched under it.
-          new="$(mktemp -d)"
-          cp -rT "$DEST" "$new"
-          git reset -q --hard && git clean -fdq -- "$DEST"
-          if [ -n "$open" ]; then
-            # A sync PR is open: the app's thread may have added its own commits to it. Build on it.
-            git fetch origin engine-sync
-            git checkout -B engine-sync FETCH_HEAD
-          else
-            # None open (the last one merged or closed): start again from the app's main.
-            git checkout -B engine-sync
-          fi
-          rm -rf "$DEST" && mkdir -p "$DEST" && cp -rT "$new" "$DEST"
-          git add -A "$DEST"
-          if git diff --cached --quiet; then
-            echo "The app already has this engine"
-            exit 0
-          fi
-          git commit -m "Engine $short: sync from oleroma/modules@$short"
-          if [ -n "$open" ]; then
-            git push origin engine-sync
-          else
-            # No open PR, so nothing on an old engine-sync is waiting for review: replace it.
-            git push --force origin engine-sync
-          fi
-          body="The shared engine from oleroma/modules@${GITHUB_SHA}, in \`$DEST\`. Sent by modules' sync-engine workflow; don't edit it here. If the app needs changes for it, add them to this PR as commits: the next sync adds on top of them. Build, test, and merge it as any feature."
-          if [ -n "$open" ]; then
-            gh api -X PATCH "repos/$REPO/pulls/$open" -f title="Engine $short" -f body="$body" > /dev/null
-            echo "Updated PR #$open"
-          else
-            gh api "repos/$REPO/pulls" -f title="Engine $short" -f head=engine-sync -f base=main -f body="$body" --jq '"Opened PR #\(.number)"'
-          fi
+          git -C app config user.name "github-actions[bot]"
+          git -C app config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash engine/send.sh "${MATRIX_REPO#*/}" app
