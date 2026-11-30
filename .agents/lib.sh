@@ -496,11 +496,16 @@ checks_failed() {
 # (one with .agents/hooks/cloud-setup) with the PC online ends "use-pc"; everything else runs in CI.
 # A library repo (no build hook) checks on the PC too; offline, in the cloud session when it has
 # cloud-setup, else CI. <pc state> is --pc-online or --pc-offline, from the agent's device list.
+# With --no-ci as <ci> (CI is off: AGENTS.md "CI off"), nothing runs in CI or the cloud: the PC
+# online ends "use-pc", offline "pc-needed".
 pick_mode() {
   case "$2" in
     --pc-online | --pc-offline) ;;
     *) die "auto needs --pc-online or --pc-offline: the PC is online when your device list shows its folder with Remote Control state \"served\"." ;;
   esac
+  if [ "${3:-}" = --no-ci ]; then
+    no_ci_pc "$2" "bash .agents/$SCRIPT_NAME pc $1"
+  fi
   if [ ! -f "$WORKTREE/.agents/hooks/build" ] && [ "$2" = --pc-offline ]; then
     if [ -f "$WORKTREE/.agents/hooks/cloud-setup" ]; then MODE=cloud; else MODE=ci; fi
     return 0
@@ -509,6 +514,16 @@ pick_mode() {
     finish use-pc "This feature builds on the PC: hand the PC session \"bash .agents/$SCRIPT_NAME pc $1\"."
   fi
   MODE=ci
+}
+
+# no_ci_pc <pc state> <PC command>: CI is off, so the work goes to the PC: "use-pc" with the
+# command to hand the PC session when it's online, "pc-needed" when it's offline.
+no_ci_pc() {
+  if [ "$1" = --pc-online ]; then
+    finish use-pc "CI is off: hand the PC session \"$2\"."
+  fi
+  status "🔌 CI is off and the PC is offline: turn the PC on, then I'll run it there."
+  finish pc-needed "CI is off and the PC is offline." "Ask Olex to turn the PC on, then run this again."
 }
 
 # Olex tests changes to the pipeline himself (.agents/docs/pipeline.md), so a branch that

@@ -14,3 +14,4 @@ java -Djava.library.path="$lib" -cp "$out/classes" FluidReference "$here/../spec
 java -Djava.library.path="$lib" -cp "$out/classes" SloshReference "$here/../spec"
 java -Djava.library.path="$lib" -cp "$out/classes" SoundReference "$here/../spec"
 java -Djava.library.path="$lib" -cp "$out/classes" FrameReference "$here/../spec"
+java -Djava.library.path="$lib" -cp "$out/classes" GovernorReference "$here/../spec"
