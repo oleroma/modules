@@ -8,6 +8,7 @@ Status: **planned** (copies exist in apps, nothing extracted yet), **active**
 
 | Module | Purpose | Languages | Version | Status | Used by |
 |---|---|---|---|---|---|
+| engine | Simulation engine: physics, materials, lighting, animation and sound, as swipely's goo dot does it (see `engine/PLAN.md`) | Rust (one core) | none | in progress | reference: swipely `menu/FeedbackEngine.kt` and friends; gel body ported |
 | glow | Neon light inside a panel, worked out as light (rim, halo, bloom, OKLCH colours) | Kotlin, Rust | none | planned | copies: swipely `data/GlowModel.kt`, `data/Lamp*.kt`; oryx-win `src/glow.rs` |
 | goo | The goo dot's liquid: fluid simulation, dye, sparkles, surface motion and the spring that moves it between items | Kotlin, Rust | none | planned | copies: swipely `menu/FluidSim.kt`, `menu/GooPhysics.kt`, `menu/SurfaceMotion.kt`, `data/LiquidPhysics.kt`; oryx-win `src/goo.rs`, `src/spring.rs` (branch `stable-prompt-lines`) |
 | quickcalc | Typed maths, unit and currency conversion, durations, exchange-rate format | Kotlin, Rust | none | planned | copies: oryx `Calculator.kt`, `Converter.kt`, `ExchangeRates.kt`, `PhoneActions.parseDuration`; oryx-win `src/calc.rs`, `src/units.rs`, `src/duration.rs`, `src/rates.rs` |
