@@ -39,12 +39,19 @@ and the app's repo in the token's repository list.
 ### The Android bridge (`engine/android`)
 
 - `src/lib.rs`: one native object per Java object, as a handle. Each call that changes it writes its whole
-  state into a direct buffer the Java object owns, so Java reads values with no JNI call each. No
-  allocation per call.
-- `java/oleroma/engine/`: `Engine` (loads the library lazily; `available()`, so an app can fall back),
-  `GelBody` (swipely's `GooBody`: same methods and values).
+  state into a direct buffer the Java object shares with it (inputs that aren't single numbers go in at its
+  front), so Java reads values with no JNI call each. No allocation per call.
+- **Fast calls:** every per-frame call takes and gives only numbers, so on ART it runs as
+  `@CriticalNative`: a plain C call, tens of ns instead of the ~0.3 µs of a JNI transition. Each class
+  has its natives twice (`C` marked critical, `J` plain), the library binds both in `JNI_OnLoad`, and
+  `Engine.fastCalls()` probes once which works (critical on ART; plain on a desktop JVM, or if an app
+  build dropped the marks). `stubs/` holds compile-time stand-ins for Android's annotations (not in
+  the jar); `proguard.txt` in the `.aar` keeps the classes and marks through R8.
+- `java/oleroma/engine/`: `Engine` (loads the library lazily; `available()`, so an app can fall back;
+  `fastCalls()`), `GelBody` (swipely's `GooBody`: same methods and values, plus `step(now, hz, settleMs,
+  tension, modeDamp, skin)`: a frame's configure, rimSprings and advanceTo in one call).
 - `test-host.sh`: builds the bridge for the PC and runs the reference scenes through the Java classes.
-  The bridge matches swipely bit for bit, the same as the Rust tests.
+  The bridge matches swipely bit for bit, the same as the Rust tests, and `step()` matches its three calls.
 - `build-aar.sh`: the `.aar` (needs cargo-ndk and an NDK; CI has both).
 
 `.github/workflows/engine.yml` runs all of it on every PR (the `.aar` is about 160 KB, its library 300 KB

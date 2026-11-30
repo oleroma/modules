@@ -1,0 +1,5 @@
+# The engine's natives are bound by name when its library loads (JNI_OnLoad), and ART needs the
+# @CriticalNative / @FastNative marks on them: keep the classes, names and marks as they are.
+-keep class oleroma.engine.** { *; }
+-keepattributes RuntimeInvisibleAnnotations,RuntimeVisibleAnnotations,AnnotationDefault
+-keep @interface dalvik.annotation.optimization.**
