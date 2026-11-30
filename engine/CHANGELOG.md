@@ -7,6 +7,7 @@ The liquid fills any shape, not only the dot. Additive: the dot and everything a
 - `fluid::Domain`: a shape as a signed distance (`Domain::polygon` makes one from an outline), given as `FluidInput::domain`. Ink pours, and the body's push and the core flow are read, at `FluidInput::pour_x`, `pour_y`.
 - Its grid grows with the shape at the dot's cell size (Liquid detail), and its cells coarsen past `FluidInput::most_cells` (40,000 by default). Sparkles keep the dot's density over the area.
 - New outputs say the grid's size: `cells_x`, `cells_y`, `reach_x`, `reach_y`, and the glints' `glint_cols`, `glint_rows`, `glint_cell`.
+- `material::LiquidPhysics`: swipely's `LiquidPhysics` (the liquid's settings to its motion), so an app gets the same motion from the same settings. Spec: `engine/spec/material`.
 - Spec: `engine/spec/fluid/DOMAIN.md`. Rust only for now: the Android bridge gets it when swipely needs a shape.
 
 ## 0.3.0
