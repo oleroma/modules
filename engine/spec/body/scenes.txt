@@ -1,0 +1,84 @@
+# Gel body reference scenes. One op per line; both swipely's Kotlin (spec/refgen) and the Rust
+# engine run them and write one row per `frame`. Times in ms on a frame clock starting at 0.
+#
+#   scene <name>                     start a new body at rest, clock 0, and advance to 0
+#   configure <hz> <settleMs>        GooBody.configure
+#   springs <tension> <modeDamp> <skin>   GooBody.rimSprings
+#   kick <way> <gain> <carry> <top> <lobes> <breathes 0|1>   GooBody.kick
+#   push <d0> <d1> <d2> <d3> <d4> <dFlat>   GooBody.push (rim shapes 0..4, then flat)
+#   tug <dv>                         GooBody.tug
+#   reset                            GooBody.reset
+#   frame <dtMs> [count]             advance the clock by dtMs, count times (default 1), one row each
+
+scene plain
+kick 1 1 1 4 2 0
+frame 16 60
+frame 7 20
+frame 33 10
+
+scene row
+configure 5 160
+kick 1 1 1 4 2 0
+frame 16 12
+kick -1 1 0.6 4 2 0
+frame 17 12
+kick 1 1.2 0.6 4 2 0
+frame 16 12
+kick 1 0.8 0.6 4 2 0
+frame 17 12
+kick -1 1 0.6 4 2 0
+frame 16 60
+
+scene lobes
+configure 6 220
+springs 800 0.3 400
+kick 1 1.5 1 4 4 1
+frame 16 40
+kick -1 1 0.8 3 4 1
+frame 8 80
+
+scene pileup
+configure 4 600
+kick 1 3 1 2.5 3 0
+frame 16 3
+kick 1 3 1 2.5 3 0
+frame 16 3
+kick 1 3 1 2.5 3 0
+frame 16 3
+kick 1 3 1 2.5 3 0
+frame 16 60
+
+scene push
+configure 5 300
+springs 300 0.1 0
+kick 1 0.3 1 4 3 0
+frame 16 4
+push 2 -1 0.5 0 1.5 3
+frame 16 4
+push 30 0 -20 5 0 -10
+frame 16 4
+tug 4
+frame 16 4
+tug -80
+frame 16 40
+
+scene reconfigure
+configure 5 160
+kick -1 1 1 4 2 0
+frame 16 5
+configure 9 400
+frame 16 5
+frame 120
+frame 16 20
+configure 0.1 20000
+frame 16 10
+
+scene rest
+kick 1 0.002 1 4 2 0
+frame 16 5
+push 0 0 0 0 0 0.001
+frame 16 3
+kick 1 1 1 4 4 1
+frame 16 10
+reset
+frame 16 3
