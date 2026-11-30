@@ -860,15 +860,37 @@ impl FluidCore {
         self.domain = Some(d.clone());
         self.most = most_cells;
         let most = jm::max(most_cells as f32, (Self::MIN_N * Self::MIN_N) as f32);
-        let mut h = 2.0 * Self::MIN_R / self.n as f32;
-        let (mut nx, mut ny);
+        // A shape's cells come in fixed levels, each twice the last's area (√2 the size, every
+        // other level exactly twice it) round the dot's own (40 across it): 80, 56, 40, 28 …
+        // It takes the finest level no finer than Liquid detail asks that keeps under Most cells,
+        // so it is only ever on one of a few grids, each tuned like the dot's.
+        let level_h = |k: i32| {
+            let two = if k >= 0 {
+                (1u32 << (k / 2)) as f32
+            } else {
+                1.0 / (1u32 << ((-k + 1) / 2)) as f32
+            };
+            let odd = if k.rem_euclid(2) == 1 {
+                std::f32::consts::SQRT_2
+            } else {
+                1.0
+            };
+            Self::H_REF * two * odd
+        };
+        let want = 2.0 * Self::MIN_R / self.n as f32;
+        let mut level = -8;
+        while level < 20 && level_h(level) < want * 0.999 {
+            level += 1;
+        }
+        let (mut h, mut nx, mut ny);
         loop {
+            h = level_h(level);
             nx = (((2.0 * (d.half_x + 2.0 * h)) / h).ceil() as usize).max(4);
             ny = (((2.0 * (d.half_y + 2.0 * h)) / h).ceil() as usize).max(4);
-            if ((nx + 2) * (ny + 2)) as f32 <= most {
+            if ((nx + 2) * (ny + 2)) as f32 <= most || level >= 20 {
                 break;
             }
-            h *= (((nx + 2) * (ny + 2)) as f32 / most).sqrt() * 1.01;
+            level += 1;
         }
         self.h = h;
         self.nx = nx;

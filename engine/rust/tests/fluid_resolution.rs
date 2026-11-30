@@ -60,7 +60,7 @@ pub fn run(cells: i32) -> Vec<(f32, f32, f32)> {
 #[test]
 fn it_moves_and_calms_alike_on_the_governors_grids() {
     let base = run(40);
-    for cells in [32, 56, 64, 80] {
+    for cells in [28, 56, 80] {
         let c = run(cells);
         // From a second on (the shake's own burst aside), the energy stays within 35 % of the
         // dot's grid's: a speed within about 20 %.
@@ -78,7 +78,7 @@ fn it_moves_and_calms_alike_on_the_governors_grids() {
 #[test]
 #[ignore]
 fn print_curves() {
-    for cells in [24, 40, 64] {
+    for cells in [28, 40, 56, 80] {
         let c = run(cells);
         println!("cells {cells}");
         for (k, (kin, curl, shear)) in c.iter().enumerate() {
