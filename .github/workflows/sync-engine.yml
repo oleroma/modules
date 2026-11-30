@@ -19,7 +19,14 @@ on:
       - "engine/android/**"
       - "engine/sync.sh"
       - "engine/apps.json"
+  # By hand (Actions -> Sync engine to apps -> Run), from any branch: sends that branch's engine, so an
+  # app's thread can build on engine work before it reaches main. "app" limits it to one app.
   workflow_dispatch:
+    inputs:
+      app:
+        description: "Only this app (owner/repo, as in engine/apps.json); empty for all"
+        required: false
+        default: ""
 
 concurrency:
   group: sync-engine
@@ -36,7 +43,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: read
-        run: echo "list=$(jq -c . engine/apps.json)" >> "$GITHUB_OUTPUT"
+        env:
+          APP: ${{ inputs.app }}
+        run: |
+          list="$(jq -c --arg a "$APP" 'if $a == "" then . else map(select(.repo == $a)) end' engine/apps.json)"
+          [ "$list" != "[]" ] || { echo "No app $APP in engine/apps.json" >&2; exit 1; }
+          echo "list=$list" >> "$GITHUB_OUTPUT"
 
   sync:
     needs: apps
@@ -104,6 +116,8 @@ jobs:
           DEST: ${{ matrix.dest }}
         run: |
           short="${GITHUB_SHA::7}"
+          from="oleroma/modules@$short"
+          [ "$GITHUB_REF_NAME" = main ] || from="$from (branch $GITHUB_REF_NAME, not yet on main)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           open="$(gh api "repos/$REPO/pulls?head=oleroma:engine-sync&state=open" --jq '.[0].number // empty')"
@@ -125,14 +139,14 @@ jobs:
             echo "The app already has this engine"
             exit 0
           fi
-          git commit -m "Engine $short: sync from oleroma/modules@$short"
+          git commit -m "Engine $short: sync from $from"
           if [ -n "$open" ]; then
             git push origin engine-sync
           else
             # No open PR, so nothing on an old engine-sync is waiting for review: replace it.
             git push --force origin engine-sync
           fi
-          body="The shared engine from oleroma/modules@${GITHUB_SHA}, in \`$DEST\`. Sent by modules' sync-engine workflow; don't edit it here. If the app needs changes for it, add them to this PR as commits: the next sync adds on top of them. Build, test, and merge it as any feature."
+          body="The shared engine from $from, in \`$DEST\`. Sent by modules' sync-engine workflow; don't edit it here. If the app needs changes for it, add them to this PR as commits: the next sync adds on top of them. Build, test, and merge it as any feature."
           if [ -n "$open" ]; then
             gh api -X PATCH "repos/$REPO/pulls/$open" -f title="Engine $short" -f body="$body" > /dev/null
             echo "Updated PR #$open"
