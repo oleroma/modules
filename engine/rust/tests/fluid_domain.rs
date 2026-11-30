@@ -234,3 +234,36 @@ fn the_same_run_gives_the_same_numbers_and_the_dot_is_untouched() {
     assert_eq!(dot(&mut used), fresh);
     assert_eq!(fresh.1, 40);
 }
+
+#[test]
+fn a_move_is_felt_all_through_a_long_frame_not_only_its_middle() {
+    let d = frame(10.0);
+    let mut core = FluidCore::new();
+    let mut i = input(&d);
+    i.look.motion.drift = 0.0;
+    i.fresh = true;
+    let mut o = FluidOutput::default();
+    core.step(&i, &mut o);
+    i.fresh = false;
+    for _ in 0..3 {
+        i.tick_ax[0] = 6000.0;
+        i.tick_ay[0] = 0.0;
+        i.tick_n = 1;
+        core.step(&i, &mut o);
+    }
+    i.tick_n = 0;
+    core.step(&i, &mut o);
+    // How far each third of the frame's columns is from still (the liquid map's rg).
+    let cols = (o.cells_x + 2) as usize;
+    let rows = (o.cells_y + 2) as usize;
+    let mut thirds = [0f32; 3];
+    for y in 1..rows - 1 {
+        for x in 1..cols - 1 {
+            let c = o.liquid[y * cols + x] as u32;
+            let (r, g) = (((c >> 16) & 0xFF) as f32 - 128.0, ((c >> 8) & 0xFF) as f32 - 128.0);
+            thirds[(3 * (x - 1) / (cols - 2)).min(2)] += r.abs() + g.abs();
+        }
+    }
+    assert!(thirds[1] > 0.0, "{thirds:?}");
+    assert!(thirds[0] > 0.3 * thirds[1] && thirds[2] > 0.3 * thirds[1], "{thirds:?}");
+}
