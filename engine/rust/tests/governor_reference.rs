@@ -1,7 +1,7 @@
 //! The frame-time governor's reference scenes (engine/spec/governor). `GOVERNOR_REGEN=1 cargo test
 //! --test governor_reference` writes expected.csv again, after a change to the spec.
 
-use engine::governor::{ladder, Base, Governor, Mode, Plan, FLOOR_FPS};
+use engine::governor::{ladder, pick_cells, Base, Governor, Mode, Plan, FLOOR_FPS};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -135,30 +135,72 @@ fn ladder_order_and_floor() {
         rim_lobes: 4,
     };
     let l = ladder(Mode::Normal, 120, base);
-    // Frame rate above 60 first, then the liquid grid, and 24 fps last.
-    assert_eq!((l[0].fps, l[1].fps, l[2].fps), (120, 90, 72));
-    let first_fid = l.iter().position(|p| p.liquid_cells < 80).unwrap();
-    assert_eq!(l[first_fid].fps, 60);
-    assert!(l[..first_fid].iter().all(|p| p.liquid_cells == 80));
-    assert_eq!(l.last().unwrap().fps, FLOOR_FPS);
-    assert_eq!(l.last().unwrap().liquid_cells, 28);
-    // The grid stays at 40 or finer until the liquid's rate, sparkles and rim lobes are down.
-    let coarse = l.iter().position(|p| p.liquid_cells < 40).unwrap();
-    assert!(l[..coarse].iter().all(|p| p.fps >= 60));
-    assert_eq!(l[coarse - 1].rim_lobes, 2);
-    assert_eq!(l[coarse - 1].liquid_hz, 30);
+    // The frame rate down to 24, then the brake (one grid level coarser) last.
+    let fps: Vec<i32> = l.iter().map(|p| p.fps).collect();
+    assert_eq!(fps, [120, 90, 72, 60, 45, 40, 30, 24, 24]);
+    let cells: Vec<i32> = l.iter().map(|p| p.liquid_cells).collect();
+    assert_eq!(cells, [80, 80, 80, 80, 80, 80, 80, 80, 56]);
+    // Nothing else ever changes.
+    assert!(l
+        .iter()
+        .all(|p| p.liquid_hz == 120 && p.sparkles == 1.0 && p.rim_lobes == 4));
     // Each rung changes one thing.
     for w in l.windows(2) {
-        let d = (w[0].fps != w[1].fps) as i32
-            + (w[0].liquid_cells != w[1].liquid_cells) as i32
-            + (w[0].liquid_hz != w[1].liquid_hz) as i32
-            + (w[0].sparkles != w[1].sparkles) as i32
-            + (w[0].rim_lobes != w[1].rim_lobes) as i32;
+        let d = (w[0].fps != w[1].fps) as i32 + (w[0].liquid_cells != w[1].liquid_cells) as i32;
         assert_eq!(d, 1, "{:?} -> {:?}", w[0], w[1]);
     }
+    // At the coarsest level there's no brake.
+    let low = Base {
+        liquid_cells: 28,
+        ..base
+    };
+    assert!(ladder(Mode::Normal, 120, low)
+        .iter()
+        .all(|p| p.liquid_cells == 28));
     assert_eq!(Mode::Battery.targets(120), (30, 30));
     assert_eq!(Mode::Performance.targets(60), (60, 60));
     assert_eq!(Mode::Normal.targets(144), (144, 60));
+}
+
+#[test]
+fn the_brake_sticks_but_the_frame_rate_comes_back() {
+    let base = Base {
+        liquid_cells: 56,
+        liquid_hz: 120,
+        sparkles: 1.0,
+        rim_lobes: 4,
+    };
+    let mut g = Governor::new(Mode::Normal, 120, base);
+    // Far too slow even at 24 fps: down through the frame rates and the brake.
+    for _ in 0..200 {
+        let p = g.plan();
+        g.frame(45.0, 45.0f32.max(p.period_ms()));
+    }
+    assert!(g.braked);
+    assert_eq!(g.plan().liquid_cells, 40);
+    // Then light for a long while: back to 120 fps, still at 40 cells.
+    for _ in 0..20_000 {
+        let p = g.plan();
+        g.frame(1.0, p.period_ms());
+    }
+    assert_eq!((g.plan().fps, g.plan().liquid_cells), (120, 40));
+    assert!(g.rungs().iter().all(|p| p.liquid_cells == 40));
+}
+
+#[test]
+fn launch_picks_the_finest_grid_that_fits() {
+    // A step costs 1 ms at 40 cells, growing with the cells' cube (area times solver sweeps).
+    let cost = |c: i32| (c as f32 / 40.0).powi(3);
+    // Normal keeps 60 fps: the liquid may take 0.35 x 16.7 = 5.8 ms a frame, 2 steps at 120 Hz.
+    assert_eq!(pick_cells(Mode::Normal, 120, 80, 120, cost), 56);
+    assert_eq!(pick_cells(Mode::Normal, 120, 40, 120, cost), 40);
+    // Performance keeps 120: 2.9 ms, 1 step.
+    assert_eq!(pick_cells(Mode::Performance, 120, 80, 120, cost), 56);
+    // A slow device gets the coarsest level.
+    assert_eq!(
+        pick_cells(Mode::Normal, 60, 80, 120, |c| 10.0 * cost(c)),
+        28
+    );
 }
 
 #[test]

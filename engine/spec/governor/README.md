@@ -1,8 +1,13 @@
-# governor: the frame-time budget governor (spec)
+# governor: the frame-time governor (spec)
 
-Keeps the frame rate up by lowering the engine's fidelity to what the device manages right now, and
-raising it again when there is room. New in the engine (not a swipely port). The same code runs on
-the PC and the phone.
+Keeps the frame rate up on what the device manages right now. It changes the frame rate only: the
+liquid steps at its own fixed rate, so it looks and moves the same at any frame rate. Its one
+change to fidelity is an emergency brake. New in the engine (not a swipely port). The same code
+runs on the PC and the phone.
+
+The grid a device runs at is picked once, at launch (`pick_cells`): the finest level (80, 56, 40,
+28) at or under the user's Liquid detail whose liquid work a frame fits 35 % of the kept frame
+period (`LIQUID_SHARE`), from a few timed steps of the app's own liquid.
 
 ## Modes
 
@@ -17,13 +22,18 @@ Never below 24 fps (`FLOOR_FPS`).
 
 ## The ladder
 
-Rung 0 is the user's settings (the base: `AnimQuality`). Each rung below changes one thing:
+Rung 0 is the user's settings (the base: `AnimQuality`, with the grid picked at launch). Each rung
+below changes one thing:
 
-1. the frame rate, from the top down to the kept rate, through 240, 165, 144, 120, 90, 72, 60, 45, 40, 30, 24;
-2. at the kept rate, the liquid grid down to 40 cells (80, 56, 40): a coarser grid loses the
-   small eddies and changes the look; then the liquid's rate, by a quarter each time down to 30 Hz;
-   then sparkles, by 25 % down to 50 %; then rim lobes down to 2; then the grid below 40 (28);
-3. the frame rate below the kept one, down to 24.
+1. the frame rate, from the top down to 24, through 240, 165, 144, 120, 90, 72, 60, 45, 40, 30, 24
+   (the mode's kept rate on the way: what it holds when the device is busy but not overloaded);
+2. last, the brake: the liquid grid one level coarser, at 24 fps.
+
+The liquid's rate, sparkles and rim lobes stay at the base.
+
+The brake sticks. Once on, the ladder is made again from the coarser grid with no brake left, at
+the same frame rate, so the frame rate climbs back as before but the grid stays coarser for as long
+as the governor lives. The look changes at most once a session.
 
 ## Each frame
 
