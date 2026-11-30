@@ -3,6 +3,8 @@
 
 pub mod body;
 pub mod feedback;
+pub mod fluid;
+pub mod jm;
 pub mod physics;
 pub mod taps;
 pub mod trail;

@@ -1,0 +1,124 @@
+# The goo dot's liquid (swipely's FluidCore): one row of steps.csv per step, and maps.csv per `maps`.
+#
+#   scene <name>                          a new liquid, input as FluidInput starts
+#   look <key>=<value> ...                FluidLook (and its SurfaceMotion: slosh settleMs curve turbulence drive)
+#   dot <cx> <cy> <r> <shape> <squash> <angle>   the dot, px (shape: 0 circle 1 rounded 2 squircle)
+#   part <ax> <ay> <ar> <bx> <by> <br>    one more goo part, px;  noparts: none
+#   colors <base argb hex> <ink argb hex>
+#   sparkles <share>; finger <x> <y> <vx> <vy>; nofinger; body <vx> <vy>
+#   tick <ax> <ay>                        one body acceleration tick for the next step, px/s²
+#   drift <x> <y> <way>                   the surface liquid's drift (Slosh.driftX, driftY, driftWay)
+#   cells <n>; rim <c3> <s3> <c4> <s4>; push <0|1>; fresh; forget (next step only); dt <s>; slow <k>
+#   step [count]                          FluidCore.step, count times (ticks, fresh, forget used up)
+#   maps                                  each map's CRC-32, nonzero pixels and channel sums
+
+# Left alone: sparkles drift with the liquid's drift.
+scene calm
+dot 500 900 60 0 0 0
+drift 0.05 -0.03 1.2
+fresh
+step 40
+maps
+
+# A snap thrown by the body: eddies at random spots, sparkles carried, flashes and wall taps.
+scene snap
+look slosh=1 turbulence=0.6 twinkle=0.8
+dot 500 900 60 0 0 0
+drift 0.02 0.01 0.4
+body 900 0
+fresh
+step
+tick 54000 0
+tick 30000 -2000
+step
+tick -20000 1000
+step
+body 0 0
+tick -30000 0
+step 30
+finger 520 905 400 -200
+step 10
+nofinger
+step 20
+maps
+
+# Ink: an item's dye pours in and marbles with the flow, then the water's own returns.
+scene ink
+look ink=0.8 inkPour=0.6 inkDiffusion=0.3 pearl=0.4 slosh=0.8
+colors 66FFE0A0 FF2050E0
+dot 300 400 50 0 0 0
+drift 0.04 0.02 2
+fresh
+step 5
+tick 0 40000
+step 25
+maps
+colors 66FFE0A0 00000000
+step 20
+maps
+
+# A liquid soft to squeezing: it piles, its surface tilts the light, its depth glows.
+scene compress
+look compress=0.6 seeThrough=0.5 surfaceFromLiquid=0.7 depthGlow=1 slosh=1 turbulence=1.2
+dot 300 400 50 0 0 0
+drift 0.03 0.03 0.7
+fresh
+step 3
+tick 50000 20000
+step
+tick 20000 10000
+step 30
+maps
+
+# A squashed rounded dot with rim lobes, a drop pulled toward the finger, a coarser grid; the rim push measured.
+scene drop
+cells 24
+look slosh=0.9 drive=1
+dot 300 400 50 1 0.3 0.6
+rim 0.05 -0.02 0.03 0.01
+push 1
+part 300 400 30 380 450 18
+fresh
+step 5
+part 300 400 30 420 470 16
+rim 0.02 0.03 -0.04 0.02
+finger 430 470 600 300
+step 5
+noparts
+dot 300 400 50 2 -0.2 1.1
+rim 0 0 0 0
+step 10
+forget
+step 10
+maps
+
+# A cloudy gel: glowing sparkles shed light into it; the flow map is drawn for Flow glow.
+scene cloud
+look cloud=0.5 flowGlow=1 flowClear=1 density=1.5 size=1.3
+dot 200 200 40 0 0 0
+drift 0.05 0 0
+fresh
+tick 0 -30000
+step 20
+maps
+
+# Its rate: the flow keeps its own step at 120, 30 Hz and a calm liquid stepping slower.
+scene rates
+look slosh=1
+dot 300 400 50 0 0 0
+drift 0.02 0.02 0.2
+dt 0.008333334
+fresh
+tick 40000 0
+step 12
+dt 0.033333335
+tick -40000 0
+step 8
+dt 0.06666667
+slow 4
+step 6
+cells 56
+dt 0.016666668
+slow 1
+step 6
+maps

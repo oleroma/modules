@@ -52,3 +52,15 @@ while not src[start - 1].startswith("/**"):
     start -= 1
 start -= 1
 (out / "Feedback.kt").write_text("\n".join(head + [""] + src[start:]) + "\n", encoding="utf-8")
+
+# FluidSim.kt: FluidLook, FluidInput, FluidOutput and FluidCore (the liquid itself), up to FluidSim's
+# doc comment; SurfaceMotion.kt: SurfaceMotion and Slosh (FluidInput holds one), up to SurfaceStir's.
+# FluidCore reads DiscShape's ids: refgen/src/DiscShape.kt stands in for it (FanShapes.kt draws paths).
+def upto(name, stop):
+    src = (menu / name).read_text(encoding="utf-8").splitlines()
+    end = next(i for i, l in enumerate(src) if l.startswith(stop))
+    while not src[end].startswith("/**"):
+        end -= 1
+    return "\n".join(src[:end]) + "\n"
+(out / "FluidCore.kt").write_text(upto("FluidSim.kt", "object FluidSim"), encoding="utf-8")
+(out / "Slosh.kt").write_text(upto("SurfaceMotion.kt", "object SurfaceStir"), encoding="utf-8")
