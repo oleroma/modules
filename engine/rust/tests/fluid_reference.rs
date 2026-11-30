@@ -198,8 +198,8 @@ fn fluid_matches_swipely() {
             }
             "cells" => inp.cells = w[1].parse().unwrap(),
             "rim" => {
-                for k in 0..4 {
-                    inp.rim[k] = x(k);
+                for (k, r) in inp.rim.iter_mut().enumerate() {
+                    *r = x(k);
                 }
             }
             "push" => inp.want_push = w[1] == "1",
