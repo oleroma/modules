@@ -52,24 +52,54 @@ engine/
     bus        signals (numbers) and events
     sound      sound bank, instruments, mixer → fills a stereo float buffer
     haptics    tap planner → a list of (time, strength)
-  kotlin/      only if we keep two implementations (see the decision below)
+  android/     thin Kotlin binding over the crate (JNI), no engine logic
 ```
 
 Each app keeps: the shader that draws the maps (`goo.agsl`, `goo.hlsl`), the audio output
 (AudioTrack / WASAPI) that plays the buffer the mixer fills, the vibrator, and touch or mouse input.
+
+## Built for an editor: everything can be remapped
+
+swipely's sound mapping editor (`goo-sound`) already works this way for sound. Sim parts put out
+**events** (snap, landing, rim, flash, wall, bubble…), **states** (wobble, fast, stir…) and **numbers**
+(core swing, flow, shear, finger speed…). A sound sits on an event or a state, and its effects tie a number
+to one of its parameters with an amount, a curve, smoothing and a fade (`GooEffect(signal, param, amountPct,
+curve, smooth, fadeMs)`). The engine makes that the rule for every part, not just sound.
+
+- **Every part has ports.** Body, fluid, material, light, sound and haptics each declare their outputs
+  (events, states, numbers) and their inputs (parameters), each with a name, a unit, a range and a default.
+  That list (the registry) lives in `spec/` and is what any editor shows, on any platform.
+- **One mapping layer, the patch bay.** A route ties a source to a target: event → play/kick/flash,
+  number → parameter, with amount, curve, smoothing, fade, and a condition. Sound, lighting and even
+  physics are remapped the same way. For example finger speed could thin the viscosity, the sound's loudness
+  could feed the skin glow, or a landing could flash the lamp.
+- **The mapping is data.** It's a JSON file, so it can be saved as a preset, shared, versioned and diffed. The
+  default mapping is exactly what swipely does today, and the reference scenes run with it, so the editor
+  can't silently change what "the goo" is.
+- **Physics stays safe.** Routes into physics are applied between steps, clamped to the parameter's range,
+  and rate-limited (smoothing), so a mapping can't blow up the solver. A loop (glow → sound → glow) reads
+  last step's value, so it is a delay and never an instant feedback loop.
+- **Live and cheap.** Routes compile to a flat table, and a step reads it with no allocations, so
+  editing while the sim runs is fine (as the sound editor's live preview already does).
+- **The editor UI stays in each app.** It's the Android settings screen or a Windows window, but both build
+  from the same registry and write the same mapping file. A later desktop editor could show the graph and
+  preview the sim headless.
+
+Later, if wanted: swap whole parts (another body model, another material, another instrument)
+behind the same ports, so the editor can pick a part and not just wire one.
 
 ## Steps
 
 1. **Merge `goo-sound` into swipely `main`** first (or tell me to start from the branch), so the reference includes sound.
 2. **Spec and reference.** Settings table, reference scenes for body, liquid, light and sound
    (sound: render fixed event lists to WAV and compare). Extend `GooReferenceTest` to dump body and sound too.
-3. **Rust engine, part by part, in this order:** clock and body (small, exact, easy to compare), materials,
+3. **Rust engine, part by part, in this order:** registry and patch bay (ports, routes, mapping file), clock and body (small, exact, easy to compare), materials,
    fluid, light, bus, sound, haptics. Each part lands only when it matches swipely's reference.
 4. **oryx-win switches** to the crate part by part, replacing `spring.rs`, then `goo.rs`, `glow.rs`, and gaining sound.
-5. **swipely switches** through JNI (if chosen), keeping the Kotlin code as the reference until the phone passes the scenes.
+5. **swipely switches** through JNI, keeping the Kotlin code as the reference until the phone passes the scenes.
 
-## Decision needed
+## Decisions
 
-Two implementations (Kotlin and Rust, both passing the spec) doubles 8 500 lines and every future change.
-One Rust core used by swipely through JNI (cargo-ndk, arm64-v8a) means one engine but adds native code to swipely.
-Recommended: **one Rust core**.
+- 2026-11-30: **One Rust core** (Olex). swipely uses it through JNI (cargo-ndk, arm64-v8a); its Kotlin code stays as
+  the reference until the Rust core passes the scenes on the phone. No `kotlin/` twin. Only a thin Kotlin binding.
+- 2026-11-30: **Built for an editor** (Olex): sound, effects, lighting and physics can all be remapped (see above).
