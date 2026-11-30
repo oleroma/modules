@@ -1,0 +1,128 @@
+# Trail reference scenes. One op per line; swipely's Kotlin (spec/refgen) and the Rust engine both run
+# them and write one row per `step`. Times in ms on a frame clock starting at 0.
+#
+#   scene <name>            a new GooTrail, no physics, rim lobes 3, clock 0
+#   physics <14 settings>   GooPhysics.of, as in physics.txt ("-" null)
+#   nophysics               no physics (null)
+#   lobes <n>               AnimQuality.rimLobes
+#   reset                   GooTrail.reset
+#   liquid <flowAlong> <perItem> <angle> <dtS> <p0..p5 | ->   GooTrail.liquidPush (- : no push)
+#   step <to> <dtMs> [count] [fingerItemsPerS]   advance the clock by dtMs and step toward item <to>, count times
+#   cue <to> <follow> [delayMs]   GooTrail.cue for item <to>, then BounceTaps.take delayMs later with
+#                           Follow snap strength <follow>: one row of cues.csv (not a step row)
+
+# One snap with Olex's 2026-11-30 settings, 120 Hz frames.
+scene snap
+physics 38 32 400 151 137 100 100 400 72 -35 100 100 100 50
+lobes 4
+step 0 8 10
+step 1 8 150
+
+# The same snap thrown by a fast finger, then a slow one, at 60 Hz.
+scene thrown
+physics 38 32 400 151 137 100 100 400 72 -35 100 100 100 50
+lobes 4
+step 2 16 5
+step 3 16 1 14
+step 3 16 60 14
+step 2 16 1 2
+step 2 16 60
+
+# A fast run on, item by item, then back: snaps in a row build up, then cancel.
+scene run
+physics 38 32 400 151 137 100 100 400 72 -35 100 100 100 50
+lobes 4
+step 0 8 4
+step 1 8 6 9
+step 2 8 6 9
+step 3 8 6 9
+step 4 8 6 9
+step 5 8 6 9
+step 4 8 6 9
+step 3 8 6 9
+step 2 8 6 9
+step 1 8 6 9
+step 1 8 120
+
+# Turning back mid-flight, before the head lands.
+scene reversal
+physics 100 100 100 100 100 50 100 400 100 37 50 50 40 100
+step 3 16 3
+step 4 16 2
+step 3 16 2
+step 4 7 1
+step 5 9 3
+step 5 16 50
+
+# A stalled frame (300 ms) mid-swing, then a hidden accent shrinking away and growing back.
+scene stall
+physics 60 40 200 300 30 30 50 250 30 100 0 30 0 30
+lobes 2
+step 0 16 3
+step 1 16 4
+step 1 300
+step 1 16 20
+step -1 16 15
+step 2 16 15
+reset
+step 2 16 3
+step 3 16 30
+
+# The liquid pushes the body back: flow along the path tugs the core, motion at the wall drives the rim.
+scene liquid
+physics 38 32 400 151 137 100 100 400 72 -35 100 100 100 50
+lobes 4
+step 0 16 2
+liquid 2 1 0 0.016 0.1 0.1 0.1 0.1 0.1 0.1
+step 0 16 1
+step 1 16 3
+liquid 3 1 0.3 0.016 0.5 -0.2 0.3 0.1 -0.4 0.6
+step 1 16 1
+liquid -4 2 1.2 0.016 -0.8 0.4 -0.3 0.7 0.2 -0.5
+step 1 16 1
+liquid 1 1 0 0.016 -
+step 1 16 1
+liquid 5 0.5 -0.7 0.1 1 1 1 1 1 1
+step 1 16 1
+lobes 3
+liquid 2 1 0.5 0.016 0.5 0.5 0.5 0.5 0.5 0.5
+step 1 16 1
+lobes 2
+liquid 2 1 0.5 0.016 0.5 0.5 0.5 0.5 0.5 0.5
+step 1 16 40
+
+# Without physics it only slides.
+scene plain
+step 0 16 2
+step 2 16 20
+nophysics
+step 1 16 20
+
+# Haptic taps: each tick cues what the next step does to the body, the taps are taken as it plays.
+scene cued
+physics 38 32 400 151 137 100 100 400 72 -35 100 100 100 50
+lobes 4
+cue 0 0.5
+step 0 8 4
+cue 1 0.5
+step 1 8 6 9
+cue 2 0.5 3
+step 2 8 6 9
+cue 3 1
+step 3 8 6 9
+cue 2 0
+step 2 8 6 3
+cue 2 0.5
+step 2 8 30
+cue 3 0.5 60
+step 3 8 3 20
+cue 2 0.7
+step 2 8 1 20
+cue 1 0.7
+step 1 8 200
+cue 1 0.5
+step 1 8 2
+cue 2 0.5
+nophysics
+cue 2 0.5
+step 2 8 3

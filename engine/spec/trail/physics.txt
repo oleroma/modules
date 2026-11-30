@@ -1,0 +1,10 @@
+# GooPhysics.of reference settings, one per line, "-" for null. Columns:
+# elasticity softness stiffness damping density throwPct carryPct buildPct tensionPct viscosityStep rimPct compressPct liquidRimPct skinPct
+38 32 400 151 137 100 100 400 72 -35 100 100 100 50
+- - - - - - - - - - - - - -
+0 0 100 100 100 - - - - - - - - -
+100 0 - - - - - - - - - - - -
+0 100 25 10 300 0 0 100 0 0 0 0 0 0
+100 100 100 100 100 50 100 400 100 37 50 50 40 100
+150 -5 999 0 10 200 -1 50 200 200 200 200 200 200
+60 40 200 300 30 30 50 250 30 100 0 30 0 30

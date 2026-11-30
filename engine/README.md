@@ -9,8 +9,16 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 | Part | Rust | swipely source | Reference | Status |
 |---|---|---|---|---|
 | Spring step and gel body | `rust/src/body.rs` (`OscStep`, `GelBody`) | `menu/FeedbackEngine.kt` (`OscStep`, `GooBody`) | `spec/body/` | matches swipely bit for bit on all 7 scenes, in Rust and through the Android bridge |
+| Physics settings | `rust/src/physics.rs` (`GooPhysics`) | `menu/GooPhysics.kt` | `spec/trail/physics.csv` | matches swipely bit for bit on 8 settings, in Rust and through the bridge (`GelPhysics`) |
+| Trail (head, tail, size, squash, rim lobes, liquid push, haptics cue) | `rust/src/trail.rs` (`GooTrail`) | `menu/GooTrail.kt` | `spec/trail/` | matches swipely on all 8 scenes and 12 cues, at most one unit in the last place off, in Rust and through the bridge (`GelTrail`) |
+| Spring forecast and bounce taps | `rust/src/taps.rs` (`SwingAhead`, `BounceTaps`) | `menu/FeedbackEngine.kt` (`SwingAhead`), `menu/BounceTaps.kt` | `spec/taps/` | matches swipely, in Rust and through the bridge (`GelSwing`, `GelTaps`) |
+| Feedback core (frame clock, finger, sound signals, snap events, body drive) | `rust/src/feedback.rs` (`Feedback`, `FingerState`, `BodyDrive`) | `menu/FeedbackEngine.kt` (`FeedbackEngine`, `FingerState`, `FeedbackSignals`, `FeedbackEvents`, `BodyDrive`) | `spec/feedback/` | matches swipely bit for bit, in Rust and through the bridge (`GelFeedback`, `GelDrive`) |
+| Liquid (the 2D fluid inside the dot: flow, ink, depth, sparkles, glints, its four maps) | `rust/src/fluid.rs` (`FluidCore`, `FluidInput`, `FluidOutput`, `FluidLook`), `rust/src/jm.rs` (Java's maths and `java.util.Random`) | `menu/FluidSim.kt` (`FluidCore`), `menu/SurfaceMotion.kt` (`LiquidMotion`) | `spec/fluid/` | matches swipely bit for bit on all 7 scenes (every value, every map's CRC), in Rust and through the bridge (`GelFluid`) |
+| Surface liquid (the dot's slosh: drift, stir, spin, squash, the shader's pattern motion) | `rust/src/slosh.rs` (`Slosh`), `rust/src/jm.rs` (`StrictMath.log`, `Random.nextGaussian`) | `menu/SurfaceMotion.kt` (`Slosh`) | `spec/slosh/` | matches swipely bit for bit on all 7 scenes, in Rust and through the bridge (`GelSlosh`) |
+| Sound (struck notes, the wobble they bend with, room, low cut, mixer and limiter, the goo's sounds and effects) | `rust/src/sound.rs` (`Voice`, `WobbleFollower`, `Reverb`, `LowCut`, `SynthMixer`, `SoundBank`, `fx`, `offline`) | `gesture/Synth.kt`, `gesture/SynthMixer.kt`, `gesture/SoundBank.kt` | `spec/sound/` | matches swipely bit for bit on all 5 mixer scenes (413 blocks, every sample's CRC) and 4 offline notes, in Rust and through the bridge (`GelMixer`, its `renderOffline` and `lengthMs`) |
+| Frame's CPU parts (the Lamp, the skin glow's shell and flare, what animates it, the engine's sleep, animation quality) | `rust/src/frame.rs` (`lamp`, `glow`, `sleep`, `quality`) | `data/Lamp.kt`, `menu/InnerFx.kt` (`InnerFx`, `GlowMotion`), `menu/EngineSleep.kt`, `menu/AnimQuality.kt` | `spec/frame/` | matches swipely bit for bit on every row (51,245 values), in Rust and through the bridge (`GelFrame`); the goo shader (`goo.agsl`) stays on the GPU, fed by these |
 
-Everything else in PLAN.md is still to come (the physics and trail are on the `goo-parity` branch).
+Everything else in PLAN.md is still to come.
 
 ## How apps get the engine
 
@@ -29,18 +37,35 @@ The app's `main` changes only when Olex merges that PR. Never edit the copy in a
 here. During work on a branch, a thread runs the same scripts by hand (`engine/sync.sh <app>/engine`,
 or `build-aar.sh` and copy the file) and commits the result.
 
-Setup, once: a token with **Contents** and **Pull requests** read and write on swipely and oryx-win only,
-saved in this repo as the Actions secret `ENGINE_SYNC_TOKEN`.
+The apps are listed in `engine/apps.json`, one line each: `repo`, `kind` (`source` for a Rust app,
+`aar` for an Android app) and `dest` (the folder in the app).
+
+Setup, once: a token with **Contents** and **Pull requests** read and write on the apps in that list only,
+saved in this repo as the Actions secret `ENGINE_SYNC_TOKEN`. **To add an app:** a line in `engine/apps.json`,
+and the app's repo in the token's repository list.
 
 ### The Android bridge (`engine/android`)
 
 - `src/lib.rs`: one native object per Java object, as a handle. Each call that changes it writes its whole
-  state into a direct buffer the Java object owns, so Java reads values with no JNI call each. No
-  allocation per call.
-- `java/oleroma/engine/`: `Engine` (loads the library lazily; `available()`, so an app can fall back),
-  `GelBody` (swipely's `GooBody`: same methods and values).
+  state into a direct buffer the Java object shares with it (inputs that aren't single numbers go in at its
+  front), so Java reads values with no JNI call each. No allocation per call.
+- **Fast calls:** every per-frame call takes and gives only numbers, so on ART it runs as
+  `@CriticalNative`: a plain C call, tens of ns instead of the ~0.3 µs of a JNI transition. Each class
+  has its natives twice (`C` marked critical, `J` plain), the library binds both in `JNI_OnLoad`, and
+  `Engine.fastCalls()` probes once which works (critical on ART; plain on a desktop JVM, or if an app
+  build dropped the marks). `stubs/` holds compile-time stand-ins for Android's annotations (not in
+  the jar); `proguard.txt` in the `.aar` keeps the classes and marks through R8.
+- `java/oleroma/engine/`: `Engine` (loads the library lazily; `available()`, so an app can fall back;
+  `fastCalls()`), `GelBody` (swipely's `GooBody`: same methods and values, plus `step(now, hz, settleMs,
+  tension, modeDamp, skin)`: a frame's configure, rimSprings and advanceTo in one call), `GelTrail`
+  (`GooTrail`; its body is a `GelBody` view, freed with it), `GelPhysics` (`GooPhysics`, a value),
+  `GelTaps` (`BounceTaps`, one per app instead of a global), `GelSwing` (`SwingAhead`), `GelFeedback` (`FeedbackEngine`: the app hands its signals and events on to
+  its audio thread), `GelDrive` (`BodyDrive`),
+  `GelSlosh` (`Slosh`), `GelMixer` (`SynthMixer`, for the audio thread: a note's patch and the frame's signals go in
+  through the buffer, each block comes back in it; the bank goes in as numbers when it changes), `GelFrame` (`GlowMotion`, `EngineSleep` and `AnimQuality` in one object whose state is read with no call; `InnerFx`'s shell and flare, the sleep's energy and `Lamp.of` as statics), `GelFluid` (`FluidCore`: the input and output are slots in one shared buffer, the maps copied out
+  only when drawn; the icon mask goes in by `region()` when it changes).
 - `test-host.sh`: builds the bridge for the PC and runs the reference scenes through the Java classes.
-  The bridge matches swipely bit for bit, the same as the Rust tests.
+  The bridge matches swipely bit for bit, the same as the Rust tests, and `step()` matches its three calls.
 - `build-aar.sh`: the `.aar` (needs cargo-ndk and an NDK; CI has both).
 
 `.github/workflows/engine.yml` runs all of it on every PR (the `.aar` is about 160 KB, its library 300 KB

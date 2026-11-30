@@ -29,6 +29,21 @@ public final class Engine {
         }
     }
 
+    private static volatile Boolean fast;
+
+    /**
+     * Whether the engine's per-frame calls run as {@code @CriticalNative} (a plain C call) here, which
+     * they do on ART. False on a desktop JVM, or when the library didn't load: the calls then go
+     * through ordinary JNI, with the same results.
+     */
+    public static boolean fastCalls() {
+        Boolean f = fast;
+        if (f != null) return f;
+        f = available() && Calls.fast();
+        fast = f;
+        return f;
+    }
+
     /** Why it didn't load; null when it did or hasn't been tried. */
     public static Throwable failure() {
         return failure;

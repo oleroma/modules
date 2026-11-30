@@ -16,7 +16,7 @@ commit="$(git -C "$here" rev-parse HEAD)"
 dirty="$(git -C "$here/.." status --porcelain -- rust android | head -1)"
 version="$commit${dirty:+ (with uncommitted changes)}"
 
-rm -rf "$work" && mkdir -p "$work/classes" "$work/aar/jni" "$work/gen/oleroma/engine"
+rm -rf "$work" && mkdir -p "$work/stubs" "$work/classes" "$work/aar/jni" "$work/gen/oleroma/engine"
 
 # The native library, release, arm64 only. Linked against API 33 (every NDK has it; it runs on
 # anything newer, swipely is minSdk 36).
@@ -29,13 +29,18 @@ package oleroma.engine;
 /** The modules commit this engine was built from. */
 public final class Version {
     private Version() {}
-    public static final String COMMIT = "$version";
+    // Not a compile-time constant, so apps read it from the library at run time, not a copy baked in when they compiled.
+    public static final String COMMIT = String.valueOf("$version");
 }
 JAVA
-javac --release 17 -d "$work/classes" $(find "$here/java" "$work/gen" -name '*.java')
+# The @CriticalNative / @FastNative marks are Android's own classes: compile against stand-ins
+# (stubs/), and leave them out of the jar so the platform's are used.
+javac --release 17 -d "$work/stubs" $(find "$here/stubs" -name '*.java')
+javac --release 17 -cp "$work/stubs" -d "$work/classes" $(find "$here/java" "$work/gen" -name '*.java')
 jar --create --file "$work/aar/classes.jar" -C "$work/classes" .
 
 cp "$here/AndroidManifest.xml" "$work/aar/"
+cp "$here/proguard.txt" "$work/aar/proguard.txt"
 : > "$work/aar/R.txt"
 echo "$version" > "$work/aar/ENGINE_VERSION"
 mkdir -p "$(dirname "$out")"

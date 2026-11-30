@@ -1,0 +1,165 @@
+# The sound (swipely's SynthMixer, Voice, Reverb, LowCut, WobbleFollower, GooFx): one row of
+# blocks.csv per mixed block (its CRC-32 and a few of its samples), one of offline.csv per offline note.
+#
+#   scene <name> [block]                  a new mixer (block samples a block, 192 by default) and an empty bank
+#   settings <maxVoices> <room> <stereo> <volume> <viscosity> <settleMs>
+#   click <signal> <param> <amount> [curve smooth fade]      one more effect of the click's
+#   sound <trigger> <instrument> <hz> <sharp> <ring> <body> <attack> <release> <glide> <glideMs> <level> <reverb> <vary> <penta> <chance> <gap> <gate> <on>
+#   fx <signal> <param> <amount> [curve smooth fade]         one more effect of the last sound's
+#   bank                                  the mixer takes the bank as built so far (a new bank: what played stops)
+#   note <key>=<value> ...                a Patch (its defaults, then these) struck: SynthMixer.start
+#   event <kind> <delayMs> <size> <way>   one of the engine's events (1 snap 2 landing 3 rim 4 flash 5 wall)
+#   pulse <k> <delayMs> <size>            an event read as a number (GooSignal.ENVELOPES' place)
+#   follow <ageS> <20 signals>            the engine's signals (FeedbackSignals' order)
+#   liquid <energy> <flow> <side>; churn <eddies> <shear>; release; reset
+#   render <blocks> [filterK]             SynthMixer.render, blocks times
+#   offline <ms> <key>=<value> ...        VoiceRender.renderOffline of a Patch
+
+# Clicks: the metal click at several rings and sharpnesses, one past the voices, held and let go.
+scene clicks
+settings 4 0.5 0 0.5 0.37 160
+note instrument=0 hz=1800 level=0.3 sharp=0.65 ring=13 body=0.35 seed=3 vary=0.3
+render 3
+note instrument=0 hz=1200 level=0.3 sharp=0.2 ring=60 body=0.6 seed=9 vary=1 pan=-0.6
+note instrument=0 hz=2400 level=0.25 sharp=1 ring=90 seed=21 delayMs=12 pan=0.7 reverb=0.4
+render 4
+note instrument=0 hz=900 level=0.3 ring=100 seed=5 hold=0.6 releaseMs=80
+note instrument=0 hz=3000 level=0.3 ring=0 seed=6 delayMs=5
+note instrument=0 hz=1500 level=0.3 seed=7
+note instrument=0 hz=700 level=0.3 seed=8 ringK=1.6 bodyK=0.5
+render 10
+release
+render 30 0.6
+
+# Every instrument: partials, plain waves, low notes with their overtones, glides, attacks.
+scene instruments
+settings 8 0.7 0 0.7 0.37 160
+note instrument=1 hz=440 level=0.3 seed=11 attackMs=20
+note instrument=2 hz=180 level=0.3 seed=12 pan=-0.3
+render 6
+note instrument=3 hz=620 level=0.3 seed=13 sharp=0.9 glideFromHz=310 glideMs=60
+note instrument=4 hz=95 level=0.3 seed=14 sharp=0.3
+note instrument=5 hz=1000 level=0.3 seed=15 vary=1
+render 8
+note instrument=6 hz=330 level=0.3 seed=16 ring=70 reverb=0.5
+note instrument=7 hz=520 level=0.3 seed=17 body=1
+note instrument=8 hz=880 level=0.3 seed=18 ring=40 delayMs=30
+note instrument=9 hz=2600 level=0.3 seed=19 sharp=0.8
+note instrument=10 hz=260 level=0.3 seed=20 attackMs=50 hold=0.5
+render 20
+note instrument=9 hz=11500 level=0.3 seed=22
+note instrument=1 hz=60 level=0.3 seed=23 glideFromHz=200 glideMs=200
+render 40
+
+# The wobble: the dot's body ringing, adopted from the engine's signals, and a note bending with it.
+scene wobble
+settings 6 0.5 0.5 0.5 0.37 160
+follow 0.01 1000 1 0.8 -12 0.2 3 6 180 1 1 1.2 0.3 0.4 0.1 0.2 900 500 4 0 0
+note instrument=1 hz=660 level=0.3 seed=31 wobDepth=120 wobHz=6 wobSettleMs=180 wobOvershoot=0.8 wobSquash=0.5 wobRingMs=600 ring=40
+render 10
+follow 0.02 1016 1 0.4 -20 0.1 -6 6 180 1 1 1.2 0.2 0.3 0.1 -0.4 400 500 4 0 0
+render 10
+follow 0 1100 1 0.43 -18 0.12 -5 6 180 2 1 1.2 0.2 0.3 0.1 -0.4 400 500 4 0 0
+render 10
+follow 0 1200 0 0 0 0 0 6 180 2 1 1.2 0 0 0 0 0 500 0 0 0
+render 40
+note instrument=0 hz=1800 level=0.3 seed=32 wobDepth=80 wobHz=5 wobSettleMs=160 wobOvershoot=0.6 wobSquash=0.4 wobAlone=1 wobRingMs=300
+render 30
+
+# The goo's sounds: a bank like swipely's presets, struck by the engine's events, held by the liquid,
+# bubbling in the eddies, and shaped by effects, live ones and struck ones, of every curve and smoothing.
+scene goo
+settings 6 0.6 0.8 0.6 0.5 220
+click swing pitch 40
+click rim level 60
+click swing hold 100
+click kick level 50
+click kick brightness 50
+click viscosity decay -40
+click viscosity brightness -40 late
+click damping decay -40 early
+click eddies hold 30 lin 1
+click stir brightness 60 bell 2
+sound flash glass 2600 80 40 0 0 100 100 0 40 60 50 1 50 45 3 1
+fx size brightness 40
+fx size decay -40
+fx size level 40
+fx place pan 70
+sound wall wood 3200 90 5 0 0 60 100 0 30 0 50 0 100 25 3 1
+fx size level 100
+fx size brightness 50
+fx place pan 80
+fx viscosity level -60
+sound shear noise 1500 35 50 0 30 200 100 0 50 0 50 0 100 0 3 1
+fx flow brightness 60
+sound bubble sine 2200 50 8 0 1 60 85 36 50 0 50 0 100 0 3 1
+fx size pitch -100
+fx size level 50
+fx eddies level 65 lin 2
+fx place pan 50
+fx viscosity pitch -40
+sound rim sine 420 50 14 0 2 60 60 75 50 0 50 0 100 0 3 1
+fx size level 100
+fx size pitch -25
+fx tension pitch 100
+sound landing sine 190 30 25 0 4 80 50 90 50 0 50 0 100 0 3 1
+fx size level 100
+fx env_snap level 80 lin 0 120
+fx env_pick pitch 30 early 0 300
+bank
+follow 0.004 2000 1 0.9 -10 0.3 4 7.5 220 1 1 1.3 0.6 0.5 0.2 0.4 1200 500 5 0.5 0.4
+event 1 0 1.3 1
+event 2 60 0.7 1
+event 3 25 0.5 0
+event 3 90 0.3 0
+render 5
+note instrument=0 hz=1800 level=0.3 seed=41 source=-1 kick=1.4 viscosity=0.5 settleMs=220
+pulse 0 0 1
+event 4 0 0.8 -0.4
+event 4 0 0.6 0.3
+event 5 10 0.9 0.8
+render 12
+liquid 0.7 0.8 -0.5
+churn 0.6 0.5
+render 30
+event 1 0 0.8 -1
+event 2 40 0.5 -1
+render 20
+liquid 0 0 0
+render 40
+reset
+render 2
+
+# Sounds on a state's start and end, held drones let go, a NaN dropped, the limiter at work, a new bank.
+scene edges
+settings 10 0.4 0 1 0.37 160
+sound stir_on pluck 700 60 30 0 0 100 100 0 80 20 50 0 100 0 20 1
+sound stir_off bell 500 40 40 0 0 150 100 0 80 20 50 0 100 0 20 1
+sound wobble soft 300 50 30 0 10 200 100 0 60 0 50 0 100 0 5 1
+sound fast saw 400 50 20 0 5 100 100 0 60 0 50 0 100 0 10 1
+fx finger pitch 50 lin 1
+bank
+liquid 0.5 0.3 0.2
+follow 0 3000 1 0.9 5 0.1 1 5 160 3 1 1 0.5 0.3 0 0.2 2400 0 5 0 0
+render 20
+liquid 0.05 0.02 0
+render 40
+note instrument=0 hz=1200 level=1 seed=51
+note instrument=0 hz=1250 level=1 seed=52
+note instrument=0 hz=1300 level=1 seed=53
+note instrument=1 hz=300 level=1 seed=54
+note instrument=4 hz=200 level=1 seed=55 sharp=1
+render 10
+note instrument=1 hz=440 level=NaN seed=56
+render 3
+sound pick sine 1000 50 20 0 0 120 100 0 50 0 50 0 100 0 3 1
+bank
+note instrument=1 hz=800 level=0.3 seed=57
+render 10
+
+# Notes alone, offline (the settings' graph and the click's waveform).
+scene offline
+offline 120 instrument=0 hz=1800 level=0.3 seed=61 ring=13 sharp=0.65 body=0.35
+offline 400 instrument=8 hz=880 level=0.3 seed=62 ring=50
+offline 300 instrument=1 hz=520 level=0.3 seed=63 wobDepth=100 wobHz=5 wobSettleMs=160 wobOvershoot=0.7 wobSquash=0.5 wobRingMs=400
+offline 200 instrument=3 hz=150 level=0.3 seed=64 glideFromHz=300 glideMs=40

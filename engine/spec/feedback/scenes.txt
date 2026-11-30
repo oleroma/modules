@@ -1,0 +1,156 @@
+# Feedback core reference: swipely's FeedbackEngine (finger, frame clock, signals, snap events) and
+# BodyDrive. One engine runs the whole file, as swipely has one; `scene` only names the rows. Times ms.
+#
+#   scene <name>                     names the rows that follow
+#   frame <now>                      FeedbackEngine.beginFrame
+#   finger <t> <x> <y>               a touch sample (FingerState.add);  lift: FingerState.reset
+#   row <dx> <dy>                    FeedbackEngine.rowStep;  dot <x>: dotX
+#   make <i>                         a new GooBody in slot i
+#   config <i> <hz> <settleMs>       GooBody.configure;  springs <i> <tension> <modeDamp> <skin>: rimSprings
+#   kick <i> <way> <gain> <carry> <top> <lobes> <breathes 0|1>
+#   advance <i>                      GooBody.advanceTo(frame time)
+#   bind <i>                         FeedbackEngine.bind
+#   end <energy> <flow> <spin> <side> <eddies> <shear>    endFrame: one row of frames.csv, its events in events.csv
+#   sleep                            FeedbackEngine.sleep: one row
+#   dreset | dmove <mx> <my> <dt s> <frameId> | ddrop | dtake <size> [from]   BodyDrive: one row of drive.csv each
+
+scene idle
+frame 1000
+end 0 0 0 0 0 0
+frame 1016
+end NaN 2 NaN -3 NaN 1.5
+
+scene finger
+frame 2000
+finger 1990 100 500
+finger 1994 104 500
+finger 1998 109 501
+row 120 0
+end 0 0 0 0 0 0
+frame 2016
+finger 2004 118 502
+finger 2008 126 503
+finger 2012 137 503
+dot 420.5
+end 0.2 0.1 0.5 0.3 0.1 0.05
+frame 2033
+finger 2020 150 504
+finger 2028 166 505
+row 0 -90
+end 0.3 0.2 1 -0.5 0.2 0.1
+frame 2140
+end 0.1 0 0 0 0 0
+lift
+frame 2156
+end 0 0 0 0 0 0
+
+scene snap
+make 0
+config 0 8.543576 105.960266
+springs 0 134.86063 2.7777778E-4 180.10228
+frame 3000
+advance 0
+bind 0
+end 0 0 0 0 0 0
+frame 3008
+advance 0
+kick 0 1 1.2 1 4 4 1
+bind 0
+end 0.1 0.2 0.3 0.4 0 0
+frame 3016
+advance 0
+bind 0
+end 0.2 0.2 0.3 0.4 0 0
+frame 3024
+advance 0
+kick 0 -1 2.5 1 4 4 1
+bind 0
+end 0.2 0.2 0.3 0.4 0 0
+frame 3040
+advance 0
+bind 0
+end 0 0 0 0 0 0
+
+# A second body bound first takes the events; the first one's kick is no snap of the frame's.
+scene twobodies
+make 1
+config 1 5 160
+springs 1 400 0.2 100
+frame 3100
+advance 0
+advance 1
+bind 1
+bind 0
+end 0 0 0 0 0 0
+frame 3116
+advance 0
+advance 1
+kick 0 1 1 1 4 3 1
+kick 1 1 0.8 1 4 3 0
+bind 1
+bind 0
+end 0 0 0 0 0 0
+frame 3132
+advance 1
+end 0 0 0 0 0 0
+frame 3148
+bind 0
+end 0 0 0 0 0 0
+frame 3164
+advance 0
+kick 0 1 0.5 0.6 2 2 1
+bind 0
+end 0 0 0 0 0 0
+sleep
+frame 3300
+end 0 0 0 0 0 0
+
+# A frame clock jump and wrap of TIME.
+scene clock
+frame 1048570
+end 0 0 0 0 0 0
+frame 1048600
+finger 1048590 10 10
+finger 1048596 30 20
+end 0 0 0 0 0 0
+frame 1048601
+end 0 0 0 0 0 0
+frame 2000000
+end 0 0 0 0 0 0
+
+scene drive
+dmove 3 0 0.016 1
+dmove 4 1 0.016 2
+dmove 6 2 0.016 3
+dmove 6 2 0.016 3
+dtake 8
+dmove 9 -3 0.016 4
+dmove 2 -1 0.008 5
+dmove 1 0 0.008 6
+dmove 0 0 0.008 7
+dmove -5 4 0.05 8
+dmove 20 20 0.3 9
+dtake 2
+dtake 8 1
+dmove 3 3 0.016 11
+dmove 3 3 0 12
+dmove 4 3 0.016 13
+dmove 5 3 0.016 14
+ddrop
+dmove 9 3 0.016 15
+dmove 1 1 0.016 16
+dmove 1 1 0.016 17
+dmove 30 1 0.016 18
+dmove -30 1 0.016 19
+dmove 30 1 0.016 20
+dmove -30 1 0.016 21
+dmove 30 1 0.016 22
+dmove -30 1 0.016 23
+dmove 30 1 0.016 24
+dmove -30 1 0.016 25
+dmove 30 1 0.016 26
+dmove -30 1 0.016 27
+dtake 8
+dreset
+dmove 1 1 0.016 30
+dtake 8

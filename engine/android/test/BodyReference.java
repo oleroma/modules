@@ -89,6 +89,52 @@ public final class BodyReference {
         if (scenes < 7) throw new AssertionError("expected the 7 reference scenes, ran " + scenes);
         System.out.printf("bridge matches swipely: %d scenes, %d frames, %d of %d values bit for bit, worst %.0f%% of tolerance%n",
                 scenes, frames, exact, values, worst * 100);
+        stepMatchesItsCalls();
+        System.out.println("calls: " + (Engine.fastCalls() ? "critical natives" : "plain JNI (not ART)"));
+    }
+
+    /** step() gives exactly what configure, rimSprings and advanceTo give, frame by frame. */
+    static void stepMatchesItsCalls() {
+        try (GelBody a = new GelBody(); GelBody b = new GelBody()) {
+            long now = 0;
+            int compared = 0;
+            for (int f = 0; f < 600; f++) {
+                now += 8 + (f % 5);
+                float hz = 3f + (f / 100) * 0.7f, settle = 300f + (f / 150) * 60f;
+                float tension = 300f + (f / 120) * 200f, damp = 0.2f + (f / 200) * 0.1f, skin = (f / 300) * 0.4f;
+                if (f % 90 == 10) {
+                    float way = (f % 180 == 10) ? 1f : -1f;
+                    a.kick(way, 1.2f, 0.8f, GelBody.MAX_SWING, 3, f % 270 == 10);
+                    b.kick(way, 1.2f, 0.8f, GelBody.MAX_SWING, 3, f % 270 == 10);
+                }
+                if (f % 130 == 50) {
+                    float[] dv = {0.3f, -0.2f, 0.1f, 0f, 0.05f, -0.4f};
+                    a.push(dv);
+                    b.push(dv);
+                }
+                a.configure(hz, settle);
+                a.rimSprings(tension, damp, skin);
+                a.advanceTo(now);
+                b.step(now, hz, settle, tension, damp, skin);
+                float[] x = values(a), y = values(b);
+                for (int i = 0; i < x.length; i++) {
+                    if (Float.floatToIntBits(x[i]) != Float.floatToIntBits(y[i]))
+                        throw new AssertionError("step differs at frame " + f + " value " + i + ": " + y[i] + " vs " + x[i]);
+                    compared++;
+                }
+            }
+            System.out.println("step() = configure + rimSprings + advanceTo: " + compared + " values bit for bit");
+        }
+    }
+
+    static float[] values(GelBody b) {
+        float[] r = new float[25];
+        r[0] = b.getSwing(); r[1] = b.getSwingVel(); r[2] = b.getFlat(); r[3] = b.getFlatVel();
+        for (int j = 0; j < GelBody.RIMS; j++) { r[4 + j] = b.rim(j); r[9 + j] = b.rimVel(j); }
+        r[14] = b.getAwake() ? 1f : 0f; r[15] = b.getEnergy(); r[16] = b.getLevel(); r[17] = b.getRimHz();
+        r[18] = b.getHz(); r[19] = b.getSettleMs(); r[20] = b.getKicks(); r[21] = b.getWay(); r[22] = b.getGain();
+        r[23] = b.getSwingQuad(); r[24] = b.getFlatQuad();
+        return r;
     }
 
     static float f(String[] w, int i) { return Float.parseFloat(w[i]); }
