@@ -8,9 +8,43 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 
 | Part | Rust | swipely source | Reference | Status |
 |---|---|---|---|---|
-| Spring step and gel body | `rust/src/body.rs` (`OscStep`, `GelBody`) | `menu/FeedbackEngine.kt` (`OscStep`, `GooBody`) | `spec/body/` | matches swipely bit for bit on all 7 scenes |
+| Spring step and gel body | `rust/src/body.rs` (`OscStep`, `GelBody`) | `menu/FeedbackEngine.kt` (`OscStep`, `GooBody`) | `spec/body/` | matches swipely bit for bit on all 7 scenes, in Rust and through the Android bridge |
 
-Everything else in PLAN.md is still to come.
+Everything else in PLAN.md is still to come (the physics and trail are on the `goo-parity` branch).
+
+## How apps get the engine
+
+Apps never fetch this private repo. On every merge to `main` that changes the engine,
+`.github/workflows/sync-engine.yml` tests it and sends it to each app as a PR named "Engine `<commit>`"
+on branch `engine-sync` (opened, or updated while one is open, on top of any commits the app's thread
+added to it):
+
+| App | Gets | Where | Built how |
+|---|---|---|---|
+| oryx-win (Rust) | the engine's source (`engine/sync.sh`) | `engine/` | with the app, as a path dependency |
+| swipely (Android) | `engine.aar` (`engine/android/build-aar.sh`) | `app/libs/engine/` | here: the engine and its JNI bridge for arm64-v8a, and the Java classes `oleroma.engine.*` |
+
+Each copy carries `ENGINE_VERSION` (the modules commit); in the `.aar`, also `oleroma.engine.Version.COMMIT`.
+The app's `main` changes only when Olex merges that PR. Never edit the copy in an app: change the engine
+here. During work on a branch, a thread runs the same scripts by hand (`engine/sync.sh <app>/engine`,
+or `build-aar.sh` and copy the file) and commits the result.
+
+Setup, once: a token with **Contents** and **Pull requests** read and write on swipely and oryx-win only,
+saved in this repo as the Actions secret `ENGINE_SYNC_TOKEN`.
+
+### The Android bridge (`engine/android`)
+
+- `src/lib.rs`: one native object per Java object, as a handle. Each call that changes it writes its whole
+  state into a direct buffer the Java object owns, so Java reads values with no JNI call each. No
+  allocation per call.
+- `java/oleroma/engine/`: `Engine` (loads the library lazily; `available()`, so an app can fall back),
+  `GelBody` (swipely's `GooBody`: same methods and values).
+- `test-host.sh`: builds the bridge for the PC and runs the reference scenes through the Java classes.
+  The bridge matches swipely bit for bit, the same as the Rust tests.
+- `build-aar.sh`: the `.aar` (needs cargo-ndk and an NDK; CI has both).
+
+`.github/workflows/engine.yml` runs all of it on every PR (the `.aar` is about 160 KB, its library 300 KB
+unpacked). To try a branch on the phone before it merges, build the `.aar` locally and copy it into the app.
 
 ## How the reference works
 

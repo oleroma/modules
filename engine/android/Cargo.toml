@@ -1,0 +1,22 @@
+[package]
+name = "engine-jni"
+version = "0.1.0"
+edition = "2021"
+description = "The engine for Android apps: a JNI bridge over engine/rust, shipped as engine.aar"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+name = "engine_jni"
+crate-type = ["cdylib"]
+
+[dependencies]
+engine = { path = "../rust" }
+jni = { version = "0.21", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
