@@ -584,6 +584,8 @@ impl FluidCore {
     /// each radius it moved (oryx-win's own liquid's `WALL_PUSH`).
     pub const WALL_PUSH: f32 = 12.0;
     pub const MIN_R: f32 = 2.6;
+    /// The dot's own cell spacing at rest (radii): what the look's gradients are read over on any grid.
+    pub const H_REF: f32 = 2.0 * Self::MIN_R / Self::CELLS as f32;
     const MAX_R: f32 = 7.0;
     const MAX_DT: f32 = 0.07;
     pub const MASK_N: usize = 256;
@@ -1704,8 +1706,27 @@ impl FluidCore {
         }
         self.project(&f, dt);
         let mut top = 0f32;
-        for c in 0..ww {
-            top = jm::max(top, self.u[c].abs() + self.v[c].abs());
+        let span = Self::H_REF / self.h;
+        if self.domain.is_none() || (span - 1.0).abs() < 1e-4 {
+            for c in 0..ww {
+                top = jm::max(top, self.u[c].abs() + self.v[c].abs());
+            }
+        } else {
+            // A shape on a finer or coarser grid: its peak speed as the dot's cells would see it
+            // (averaged over the dot's cell spacing), so its liquid calms at the same pace.
+            let (w, wy) = (self.w, self.wy);
+            for j in 1..wy - 1 {
+                for i in 1..w - 1 {
+                    let mut su = 0f32;
+                    let mut sv = 0f32;
+                    for (dx, dy) in [(0.0, 0.0), (-0.5, 0.0), (0.5, 0.0), (0.0, -0.5), (0.0, 0.5)] {
+                        let (x, y) = (i as f32 + dx * span, j as f32 + dy * span);
+                        su += sample(&self.u, w, wy, x, y);
+                        sv += sample(&self.v, w, wy, x, y);
+                    }
+                    top = jm::max(top, (su.abs() + sv.abs()) / 5.0);
+                }
+            }
         }
         let e = jm::min(top / 4.0, 1.0);
         let calm = jm::exp(-dt * m.calm_rate(e));
@@ -2019,7 +2040,19 @@ impl FluidCore {
     fn height(&mut self, dt: f32, f: &FluidLook, o: &mut FluidOutput) {
         let lift = f.surface_from_liquid > 0.0;
         let (nx, ny, w, wy) = (self.nx, self.ny, self.w, self.wy);
-        let h2 = 2.0 * self.h;
+        // A shape's surface reads the flow over the dot's own cell spacing whatever its grid's
+        // cells are, so a finer or coarser grid (Liquid detail, the governor) gives the same
+        // look. The dot reads its own cells, as swipely's Kotlin does (its reference traces).
+        let span = Self::H_REF / self.h;
+        let exact = self.domain.is_none() || (span - 1.0).abs() < 1e-4;
+        let h2 = if exact {
+            2.0 * self.h
+        } else {
+            2.0 * Self::H_REF
+        };
+        let at = |f: &[f32], i: usize, j: usize, dx: f32, dy: f32| {
+            sample(f, w, wy, i as f32 + dx * span, j as f32 + dy * span)
+        };
         for j in 1..=ny {
             for i in 1..=nx {
                 let c = j * w + i;
@@ -2028,7 +2061,13 @@ impl FluidCore {
                     continue;
                 }
                 let (u, v) = (&self.u, &self.v);
-                let cu = ((v[c + 1] - v[c - 1]) - (u[c + w] - u[c - w])) / h2;
+                let cu = if exact {
+                    ((v[c + 1] - v[c - 1]) - (u[c + w] - u[c - w])) / h2
+                } else {
+                    ((at(v, i, j, 1.0, 0.0) - at(v, i, j, -1.0, 0.0))
+                        - (at(u, i, j, 0.0, 1.0) - at(u, i, j, 0.0, -1.0)))
+                        / h2
+                };
                 let swirl = -jm::min(cu.abs() / 12.0, 1.0) * 0.5;
                 let sp2 = u[c] * u[c] + v[c] * v[c];
                 let fast = -jm::min(sp2 / 4.0, 1.0) * 0.2;
@@ -2045,10 +2084,18 @@ impl FluidCore {
                 }
                 let mut sum = self.h_target[c] * 2.0;
                 let mut wt = 2.0f32;
-                for d in self.next {
-                    let q = (c as isize + d) as usize;
-                    if !self.solid[q] {
-                        sum += self.h_target[q];
+                if exact {
+                    for d in self.next {
+                        let q = (c as isize + d) as usize;
+                        if !self.solid[q] {
+                            sum += self.h_target[q];
+                            wt += 1.0;
+                        }
+                    }
+                } else {
+                    let t = &self.h_target;
+                    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                        sum += at(t, i, j, dx, dy);
                         wt += 1.0;
                     }
                 }
@@ -2065,13 +2112,18 @@ impl FluidCore {
                 let mut hy = 0f32;
                 if inner && !self.solid[c] {
                     let (hgt, solid) = (&self.hgt, &self.solid);
-                    let h0 = hgt[c];
-                    let xp = if solid[c + 1] { h0 } else { hgt[c + 1] };
-                    let xm = if solid[c - 1] { h0 } else { hgt[c - 1] };
-                    let yp = if solid[c + w] { h0 } else { hgt[c + w] };
-                    let ym = if solid[c - w] { h0 } else { hgt[c - w] };
-                    hx = (xp - xm) * k;
-                    hy = (yp - ym) * k;
+                    if exact {
+                        let h0 = hgt[c];
+                        let xp = if solid[c + 1] { h0 } else { hgt[c + 1] };
+                        let xm = if solid[c - 1] { h0 } else { hgt[c - 1] };
+                        let yp = if solid[c + w] { h0 } else { hgt[c + w] };
+                        let ym = if solid[c - w] { h0 } else { hgt[c - w] };
+                        hx = (xp - xm) * k;
+                        hy = (yp - ym) * k;
+                    } else {
+                        hx = (at(hgt, i, j, 1.0, 0.0) - at(hgt, i, j, -1.0, 0.0)) * k;
+                        hy = (at(hgt, i, j, 0.0, 1.0) - at(hgt, i, j, 0.0, -1.0)) * k;
+                    }
                 }
                 let r = coerce_i((128.0 + hx * e) as i32, 1, 255);
                 let g = coerce_i((128.0 + hy * e) as i32, 1, 255);
