@@ -1,11 +1,14 @@
 name: Sync engine to apps
 
-# On every merge to main that changes the engine, send it to the apps as a PR in each, named
-# "Engine <commit>" on branch engine-sync (opened, or updated while one is open):
-#   - oryx-win (Rust): the engine's source in engine/, built with the app as a path dependency;
-#   - swipely (Android): engine.aar (the engine, its JNI bridge and the Java classes) in app/libs/engine/.
+# On every merge to main that changes the engine, send it to each app in engine/apps.json as a PR named
+# "Engine <commit>" on branch engine-sync (opened, or updated while one is open, on top of any commits
+# the app's thread added to it). Each app is one line there: its repo, what it gets, and where:
+#   - kind "source": the engine's source (engine/sync.sh), built with the app as a path dependency (Rust apps);
+#   - kind "aar": engine.aar, the engine with its JNI bridge for arm64-v8a and the Java classes, plus the
+#     reference scenes for on-device checks (Android apps).
 # The apps never fetch this private repo, so their builds and CI need no access to it. Their main
-# changes only when Olex merges that PR, after the app's thread has built and he has tested it.
+# changes only when Olex merges that PR. To add an app: a line in engine/apps.json, and the repo in
+# the ENGINE_SYNC_TOKEN token's repository list (Contents and Pull requests, read and write).
 # Like sync-to-grip.yml in the Blender add-ons, but a PR instead of a push to main.
 on:
   push:
@@ -15,6 +18,7 @@ on:
       - "engine/rust/src/**"
       - "engine/android/**"
       - "engine/sync.sh"
+      - "engine/apps.json"
   workflow_dispatch:
 
 concurrency:
@@ -25,18 +29,22 @@ permissions:
   contents: read
 
 jobs:
+  apps:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.read.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: echo "list=$(jq -c . engine/apps.json)" >> "$GITHUB_OUTPUT"
+
   sync:
+    needs: apps
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - repo: oleroma/oryx-win
-            kind: source
-            dest: engine
-          - repo: oleroma/swipely
-            kind: aar
-            dest: app/libs/engine
+        include: ${{ fromJSON(needs.apps.outputs.list) }}
     steps:
       - uses: actions/checkout@v4
 

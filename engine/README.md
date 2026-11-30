@@ -29,8 +29,12 @@ The app's `main` changes only when Olex merges that PR. Never edit the copy in a
 here. During work on a branch, a thread runs the same scripts by hand (`engine/sync.sh <app>/engine`,
 or `build-aar.sh` and copy the file) and commits the result.
 
-Setup, once: a token with **Contents** and **Pull requests** read and write on swipely and oryx-win only,
-saved in this repo as the Actions secret `ENGINE_SYNC_TOKEN`.
+The apps are listed in `engine/apps.json`, one line each: `repo`, `kind` (`source` for a Rust app,
+`aar` for an Android app) and `dest` (the folder in the app).
+
+Setup, once: a token with **Contents** and **Pull requests** read and write on the apps in that list only,
+saved in this repo as the Actions secret `ENGINE_SYNC_TOKEN`. **To add an app:** a line in `engine/apps.json`,
+and the app's repo in the token's repository list.
 
 ### The Android bridge (`engine/android`)
 
