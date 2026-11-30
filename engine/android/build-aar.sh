@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Builds engine.aar: the engine and its JNI bridge for arm64-v8a, and the Java classes apps call.
+#   engine/android/build-aar.sh [<output .aar>]      (default: engine/android/target/engine.aar)
+# Needs: cargo with the aarch64-linux-android target, cargo-ndk, an Android NDK (ANDROID_NDK_HOME
+# or ANDROID_NDK_LATEST_HOME, as GitHub's runners have it), and a JDK. No Android Gradle plugin:
+# an .aar is a zip of classes.jar, the manifest and the native library.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$(realpath -m "${1:-$here/target/engine.aar}")"
+work="$here/target/aar"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+[ -n "$ANDROID_NDK_HOME" ] || { echo "Set ANDROID_NDK_HOME to an Android NDK." >&2; exit 1; }
+command -v cargo-ndk >/dev/null || { echo "Install cargo-ndk: cargo install cargo-ndk" >&2; exit 1; }
+
+commit="$(git -C "$here" rev-parse HEAD)"
+dirty="$(git -C "$here/.." status --porcelain -- rust android | head -1)"
+version="$commit${dirty:+ (with uncommitted changes)}"
+
+rm -rf "$work" && mkdir -p "$work/classes" "$work/aar/jni" "$work/gen/oleroma/engine"
+
+# The native library, release, arm64 only (API 36, swipely's minSdk).
+cargo ndk --manifest-path "$here/Cargo.toml" -t arm64-v8a -P 36 -o "$work/aar/jni" build --release
+
+# The Java side, with the engine's version compiled in.
+cat > "$work/gen/oleroma/engine/Version.java" <<JAVA
+package oleroma.engine;
+
+/** The modules commit this engine was built from. */
+public final class Version {
+    private Version() {}
+    public static final String COMMIT = "$version";
+}
+JAVA
+javac --release 17 -d "$work/classes" $(find "$here/java" "$work/gen" -name '*.java')
+jar --create --file "$work/aar/classes.jar" -C "$work/classes" .
+
+cp "$here/AndroidManifest.xml" "$work/aar/"
+: > "$work/aar/R.txt"
+echo "$version" > "$work/aar/ENGINE_VERSION"
+mkdir -p "$(dirname "$out")"
+rm -f "$out"
+(cd "$work/aar" && jar --create --file "$out" --no-manifest .)
+echo "engine.aar $version -> $out ($(du -h "$out" | cut -f1))"
+unzip -l "$out"
