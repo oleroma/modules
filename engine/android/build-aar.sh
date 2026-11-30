@@ -29,7 +29,8 @@ package oleroma.engine;
 /** The modules commit this engine was built from. */
 public final class Version {
     private Version() {}
-    public static final String COMMIT = "$version";
+    // Not a compile-time constant, so apps read it from the library at run time, not a copy baked in when they compiled.
+    public static final String COMMIT = String.valueOf("$version");
 }
 JAVA
 # The @CriticalNative / @FastNative marks are Android's own classes: compile against stand-ins
