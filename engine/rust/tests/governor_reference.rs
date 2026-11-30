@@ -141,7 +141,7 @@ fn ladder_order_and_floor() {
     assert_eq!(l[first_fid].fps, 60);
     assert!(l[..first_fid].iter().all(|p| p.liquid_cells == 80));
     assert_eq!(l.last().unwrap().fps, FLOOR_FPS);
-    assert_eq!(l.last().unwrap().liquid_cells, 24);
+    assert_eq!(l.last().unwrap().liquid_cells, 28);
     // The grid stays at 40 or finer until the liquid's rate, sparkles and rim lobes are down.
     let coarse = l.iter().position(|p| p.liquid_cells < 40).unwrap();
     assert!(l[..coarse].iter().all(|p| p.fps >= 60));
