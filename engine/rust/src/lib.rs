@@ -3,4 +3,5 @@
 
 pub mod body;
 pub mod physics;
+pub mod taps;
 pub mod trail;

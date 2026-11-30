@@ -9,8 +9,9 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 | Part | Rust | swipely source | Reference | Status |
 |---|---|---|---|---|
 | Spring step and gel body | `rust/src/body.rs` (`OscStep`, `GelBody`) | `menu/FeedbackEngine.kt` (`OscStep`, `GooBody`) | `spec/body/` | matches swipely bit for bit on all 7 scenes, in Rust and through the Android bridge |
-| Physics settings | `rust/src/physics.rs` (`GooPhysics`) | `menu/GooPhysics.kt` | `spec/trail/physics.csv` | matches swipely bit for bit on 8 settings |
-| Trail (head, tail, size, squash, rim lobes, liquid push) | `rust/src/trail.rs` (`GooTrail`) | `menu/GooTrail.kt` (all but `cue`, the haptics planner) | `spec/trail/` | matches swipely on all 7 scenes, at most one unit in the last place off |
+| Physics settings | `rust/src/physics.rs` (`GooPhysics`) | `menu/GooPhysics.kt` | `spec/trail/physics.csv` | matches swipely bit for bit on 8 settings, in Rust and through the bridge (`GelPhysics`) |
+| Trail (head, tail, size, squash, rim lobes, liquid push, haptics cue) | `rust/src/trail.rs` (`GooTrail`) | `menu/GooTrail.kt` | `spec/trail/` | matches swipely on all 8 scenes and 12 cues, at most one unit in the last place off, in Rust and through the bridge (`GelTrail`) |
+| Spring forecast and bounce taps | `rust/src/taps.rs` (`SwingAhead`, `BounceTaps`) | `menu/FeedbackEngine.kt` (`SwingAhead`), `menu/BounceTaps.kt` | `spec/taps/` | matches swipely, in Rust and through the bridge (`GelSwing`, `GelTaps`) |
 
 Everything else in PLAN.md is still to come.
 
@@ -51,7 +52,9 @@ and the app's repo in the token's repository list.
   the jar); `proguard.txt` in the `.aar` keeps the classes and marks through R8.
 - `java/oleroma/engine/`: `Engine` (loads the library lazily; `available()`, so an app can fall back;
   `fastCalls()`), `GelBody` (swipely's `GooBody`: same methods and values, plus `step(now, hz, settleMs,
-  tension, modeDamp, skin)`: a frame's configure, rimSprings and advanceTo in one call).
+  tension, modeDamp, skin)`: a frame's configure, rimSprings and advanceTo in one call), `GelTrail`
+  (`GooTrail`; its body is a `GelBody` view, freed with it), `GelPhysics` (`GooPhysics`, a value),
+  `GelTaps` (`BounceTaps`, one per app instead of a global), `GelSwing` (`SwingAhead`).
 - `test-host.sh`: builds the bridge for the PC and runs the reference scenes through the Java classes.
   The bridge matches swipely bit for bit, the same as the Rust tests, and `step()` matches its three calls.
 - `build-aar.sh`: the `.aar` (needs cargo-ndk and an NDK; CI has both).

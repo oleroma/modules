@@ -3,6 +3,7 @@
 //! (`engine/spec/trail/*.csv`, from `spec/refgen`).
 
 use engine::physics::{GooPhysics, Settings};
+use engine::taps::BounceTaps;
 use engine::trail::GooTrail;
 use std::fs;
 use std::path::PathBuf;
@@ -50,8 +51,15 @@ fn ops(text: &str) -> impl Iterator<Item = Vec<&str>> {
     })
 }
 
-/// Each scene's name and its rows, as the Rust trail gives them.
-fn run_scenes() -> Vec<(String, Vec<Vec<f32>>)> {
+/// One `cue` op's result: scene, time, item, follow, delay, then the taps (count, ms and level each).
+type Cue = (String, Vec<f32>);
+/// Each scene's name and rows.
+type Scenes = Vec<(String, Vec<Vec<f32>>)>;
+
+/// Each scene's name and its rows, as the Rust trail gives them, and the cue ops' taps.
+fn run_scenes() -> (Scenes, Vec<Cue>) {
+    let mut cues: Vec<Cue> = Vec::new();
+    let mut taps = BounceTaps::new();
     let text = fs::read_to_string(spec().join("scenes.txt")).expect("scenes.txt");
     let mut out: Vec<(String, Vec<Vec<f32>>)> = Vec::new();
     let mut trail = GooTrail::new();
@@ -73,9 +81,32 @@ fn run_scenes() -> Vec<(String, Vec<Vec<f32>>)> {
             "nophysics" => physics = None,
             "lobes" => lobes = a[0].parse().unwrap(),
             "reset" => trail.reset(),
+            "cue" => {
+                let to: i32 = a[0].parse().unwrap();
+                let follow = n(1);
+                let delay: i64 = a.get(2).map_or(0, |d| d.parse().unwrap());
+                trail.cue(to, physics.as_ref(), now, &mut taps);
+                let mut ms = [0f32; BounceTaps::MAX];
+                let mut level = [0f32; BounceTaps::MAX];
+                let k = taps.take(now + delay, follow, &mut ms, &mut level);
+                let mut row = vec![now as f32, to as f32, follow, delay as f32, k as f32];
+                for i in 0..BounceTaps::MAX {
+                    row.push(ms[i]);
+                    row.push(level[i]);
+                }
+                cues.push((out.last().expect("cue before scene").0.clone(), row));
+            }
             "liquid" => {
                 let push = (a[4] != "-").then(|| std::array::from_fn::<f32, 6, _>(|i| n(4 + i)));
-                trail.liquid_push(physics.as_ref().unwrap(), n(0), n(1), push.as_ref(), n(2), n(3), lobes);
+                trail.liquid_push(
+                    physics.as_ref().unwrap(),
+                    n(0),
+                    n(1),
+                    push.as_ref(),
+                    n(2),
+                    n(3),
+                    lobes,
+                );
             }
             "step" => {
                 let to: i32 = a[0].parse().unwrap();
@@ -112,7 +143,7 @@ fn run_scenes() -> Vec<(String, Vec<Vec<f32>>)> {
             op => panic!("unknown op: {op}"),
         }
     }
-    out
+    (out, cues)
 }
 
 fn close(g: f32, e: f32) -> bool {
@@ -122,15 +153,21 @@ fn close(g: f32, e: f32) -> bool {
 fn table(csv: &str) -> (Vec<String>, Vec<Vec<String>>) {
     let mut lines = csv.lines();
     let header = lines.next().unwrap().split(',').map(String::from).collect();
-    (header, lines.map(|l| l.split(',').map(String::from).collect()).collect())
+    (
+        header,
+        lines
+            .map(|l| l.split(',').map(String::from).collect())
+            .collect(),
+    )
 }
 
 #[test]
 fn trail_matches_swipely() {
-    let scenes = run_scenes();
+    let (scenes, _) = run_scenes();
     assert!(scenes.len() >= 7, "expected the reference scenes");
     for (name, rows) in &scenes {
-        let csv = fs::read_to_string(spec().join(format!("{name}.csv"))).unwrap_or_else(|_| panic!("{name}.csv"));
+        let csv = fs::read_to_string(spec().join(format!("{name}.csv")))
+            .unwrap_or_else(|_| panic!("{name}.csv"));
         let (header, want) = table(&csv);
         assert_eq!(want.len(), rows.len(), "{name}: frame count");
         for (i, (got, exp)) in rows.iter().zip(&want).enumerate() {
@@ -190,7 +227,33 @@ fn physics_matches_swipely() {
         ];
         for (c, g) in got.iter().enumerate() {
             let e: f32 = exp[c + 2].parse().unwrap();
-            assert!(close(*g, e), "{} {}: rust {g} swipely {e}", exp[0], header[c + 2]);
+            assert!(
+                close(*g, e),
+                "{} {}: rust {g} swipely {e}",
+                exp[0],
+                header[c + 2]
+            );
+        }
+    }
+}
+
+#[test]
+fn cues_match_swipely() {
+    let (_, cues) = run_scenes();
+    let csv = fs::read_to_string(spec().join("cues.csv")).expect("cues.csv");
+    let (header, want) = table(&csv);
+    assert_eq!(cues.len(), want.len(), "cue count");
+    assert!(cues.len() >= 10);
+    for ((scene, got), exp) in cues.iter().zip(&want) {
+        assert_eq!(scene, &exp[0]);
+        for (c, g) in got.iter().enumerate() {
+            let e: f32 = exp[c + 1].parse().unwrap();
+            assert!(
+                close(*g, e),
+                "{scene} t {} {}: rust {g} swipely {e}",
+                exp[1],
+                header[c + 1]
+            );
         }
     }
 }

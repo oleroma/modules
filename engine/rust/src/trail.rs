@@ -1,7 +1,7 @@
 //! The goo accent's motion along a row of items: where it is drawn, as a fractional item index.
 //!
-//! Port of swipely `menu/GooTrail.kt` (all but `cue`, which plans haptic taps, and the
-//! `BodyDrive` it holds for the liquid, which come with the engine's bus). Same `f32` state and the
+//! Port of swipely `menu/GooTrail.kt` (all but the `BodyDrive` it holds for the liquid, which is
+//! the app's to feed: see `drive.rs`). Same `f32` state and the
 //! same order of operations, so a scene gives swipely's numbers (`engine/spec/trail`).
 
 // `!(a > b)` is kept as swipely writes it: true for NaN, which `a <= b` is not.
@@ -9,6 +9,7 @@
 
 use crate::body::GelBody;
 use crate::physics::GooPhysics;
+use crate::taps::BounceTaps;
 
 /// Kotlin's `exp`, `cos` and `sin` on a `Float` go through `double`; so do these.
 #[inline]
@@ -91,6 +92,8 @@ impl GooTrail {
     pub const TAIL_MS: f32 = 42.0;
     pub const SIZE_MS: f32 = 22.0;
     const FRAME_MS: f32 = 8.3;
+    /// A frame older than this, ms, no longer says what the body does or how fast the finger moves (`cue`).
+    pub const CUE_FRAME_MS: i64 = 100;
     /// The longest frame the accent steps over at once, ms: a stall doesn't jump it.
     pub const MAX_STEP_MS: f32 = 50.0;
     /// How far full Elasticity throws the head past the item at one swing, in items, and how much
@@ -153,7 +156,11 @@ impl GooTrail {
     /// How much smaller its radius is drawn so its lobes keep its area.
     pub fn rim_size(&self) -> f32 {
         1.0 / (1.0
-            + 0.5 * (self.rim3x * self.rim3x + self.rim3y * self.rim3y + self.rim4x * self.rim4x + self.rim4y * self.rim4y))
+            + 0.5
+                * (self.rim3x * self.rim3x
+                    + self.rim3y * self.rim3y
+                    + self.rim4x * self.rim4x
+                    + self.rim4y * self.rim4y))
             .sqrt()
     }
     /// Which way along the row it last moved: -1 back, 1 on, 0 not yet.
@@ -199,7 +206,10 @@ impl GooTrail {
         }
         let dt = dt_s.min(0.05);
         if physics.overshoot > 0.0 && per_item > 0.05 && flow_along.is_finite() {
-            self.body.tug(l * Self::TUG_RATE * dt * flow_along / (Self::OVERSHOOT * physics.overshoot * per_item));
+            self.body.tug(
+                l * Self::TUG_RATE * dt * flow_along
+                    / (Self::OVERSHOOT * physics.overshoot * per_item),
+            );
         }
         let Some(push) = push else { return };
         if physics.squash <= 0.0 {
@@ -212,14 +222,18 @@ impl GooTrail {
             if lobes >= 3 {
                 let c = cos(3.0 * angle);
                 let s = sin(3.0 * angle);
-                self.pushed[GelBody::RIM3] = k * (push[0] * c + push[1] * s) / (gain * GooPhysics::RIM3_K);
-                self.pushed[GelBody::RIM3 + 1] = k * (-push[0] * s + push[1] * c) / (gain * GooPhysics::RIM3_K);
+                self.pushed[GelBody::RIM3] =
+                    k * (push[0] * c + push[1] * s) / (gain * GooPhysics::RIM3_K);
+                self.pushed[GelBody::RIM3 + 1] =
+                    k * (-push[0] * s + push[1] * c) / (gain * GooPhysics::RIM3_K);
             }
             if lobes >= 4 {
                 let c = cos(4.0 * angle);
                 let s = sin(4.0 * angle);
-                self.pushed[GelBody::RIM4] = k * (push[2] * c + push[3] * s) / (gain * GooPhysics::RIM4_K);
-                self.pushed[GelBody::RIM4 + 1] = k * (-push[2] * s + push[3] * c) / (gain * GooPhysics::RIM4_K);
+                self.pushed[GelBody::RIM4] =
+                    k * (push[2] * c + push[3] * s) / (gain * GooPhysics::RIM4_K);
+                self.pushed[GelBody::RIM4 + 1] =
+                    k * (-push[2] * s + push[3] * c) / (gain * GooPhysics::RIM4_K);
             }
         }
         let breath = physics.squash * physics.breath;
@@ -237,6 +251,35 @@ impl GooTrail {
         }
         let pushed = self.pushed;
         self.body.push(&pushed);
+    }
+
+    /// A tick is about to play for item `to` (-1: none), at `now`, ms: tells the haptics (`taps`)
+    /// what the next [`step`](Self::step) does to the body, the snap it makes of it and how hard, by
+    /// the finger's speed as the last frame had it. Without `physics` there is no body, and no taps.
+    pub fn cue(&self, to: i32, physics: Option<&GooPhysics>, now: i64, taps: &mut BounceTaps) {
+        let Some(physics) = physics else {
+            taps.clear();
+            return;
+        };
+        let snap = to >= 0 && self.target >= 0 && to != self.target && self.size > 0.5;
+        let recent = (0..=Self::CUE_FRAME_MS).contains(&now.wrapping_sub(self.time));
+        let kick = if snap {
+            (if to > self.target { 1.0 } else { -1.0 })
+                * physics.throw_gain(if recent { self.finger_speed } else { f32::NAN })
+        } else {
+            0.0
+        };
+        let ringing = self.body.awake() && recent;
+        taps.cue(
+            now,
+            if ringing { self.body.swing() } else { 0.0 },
+            if ringing { self.body.swing_vel() } else { 0.0 },
+            physics.hz,
+            physics.settle_ms,
+            kick,
+            physics.carry,
+            physics.build_top,
+        );
     }
 
     /// Forgets the motion: the next step puts the accent straight where it belongs.
@@ -260,7 +303,14 @@ impl GooTrail {
     /// (`None`: none) as it snaps to the next item, kicked harder the faster the finger moves along
     /// the row (`finger_items`, items a second; NaN unknown). `rim_lobes` is the animation
     /// quality's most lobes (swipely `AnimQuality.rimLobes`). True while it still moves.
-    pub fn step(&mut self, to: i32, now: i64, physics: Option<&GooPhysics>, finger_items: f32, rim_lobes: i32) -> bool {
+    pub fn step(
+        &mut self,
+        to: i32,
+        now: i64,
+        physics: Option<&GooPhysics>,
+        finger_items: f32,
+        rim_lobes: i32,
+    ) -> bool {
         let before = self.head();
         self.jumped = false;
         self.finger_speed = finger_items;
@@ -284,7 +334,8 @@ impl GooTrail {
             return moved;
         };
         self.body.configure(physics.hz, physics.settle_ms);
-        self.body.rim_springs(physics.tension, physics.mode_damp, physics.skin_tension);
+        self.body
+            .rim_springs(physics.tension, physics.mode_damp, physics.skin_tension);
         self.body.advance_to(now);
         let breathes = physics.breath > 0.0 && physics.squash > 0.0;
         if snap {
@@ -316,15 +367,23 @@ impl GooTrail {
                 + physics.squash
                     * physics.breath
                     * GooPhysics::BREATH_K
-                    * GelBody::limit(self.body.rim[GelBody::BREATH], Self::RIM_KNEE, Self::RIM_TOP);
+                    * GelBody::limit(
+                        self.body.rim[GelBody::BREATH],
+                        Self::RIM_KNEE,
+                        Self::RIM_TOP,
+                    );
         }
         // Thrown past the item and back; never so far it reads as the next item.
-        self.offset =
-            GelBody::limit(physics.overshoot * Self::OVERSHOOT * self.body.swing(), Self::OFFSET_KNEE, Self::OFFSET_TOP);
+        self.offset = GelBody::limit(
+            physics.overshoot * Self::OVERSHOOT * self.body.swing(),
+            Self::OFFSET_KNEE,
+            Self::OFFSET_TOP,
+        );
         // Drawn out along its path while the tail lags, flattened as it lands.
         self.squash = physics.squash
             * (((self.pos - self.tail).abs() * 0.8).min(0.7)
-                - Self::FLATTEN * GelBody::limit(self.body.flat(), Self::FLAT_KNEE, Self::FLAT_TOP));
+                - Self::FLATTEN
+                    * GelBody::limit(self.body.flat(), Self::FLAT_KNEE, Self::FLAT_TOP));
         self.head_before = if self.jumped { self.head() } else { before };
         moved || self.body.awake()
     }
@@ -360,7 +419,8 @@ impl GooTrail {
             self.pos = approach(self.pos, t, dt, Self::HEAD_MS);
             self.tail = approach(self.tail, t, dt, Self::TAIL_MS);
             self.size = approach(self.size, 1.0, dt, Self::SIZE_MS);
-            self.moving = (self.pos - t).abs() > 0.002 || (self.tail - t).abs() > 0.002 || self.size < 0.998;
+            self.moving =
+                (self.pos - t).abs() > 0.002 || (self.tail - t).abs() > 0.002 || self.size < 0.998;
         } else {
             self.size = approach(self.size, 0.0, dt, Self::SIZE_MS);
             self.moving = self.size > 0.002;

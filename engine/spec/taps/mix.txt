@@ -1,0 +1,6 @@
+# BounceTaps.mix: step_ms size each_ms attack_ms decay_ms k, then taps as at_ms level pairs (amps start 200 140 80 0 ...)
+4 60 12 3 4 0.8 40 1 100 0.5 160 0.2
+4 60 12 3 4 0.8 2 1.4
+5 40 20 6 8 1 0 0.7 50 0.3 190 2
+4 30 12 3 0 0.5 100 1
+4 60 12 0 4 0.8 33 1

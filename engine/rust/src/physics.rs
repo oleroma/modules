@@ -88,7 +88,9 @@ impl GooPhysics {
         }
         let w = 2.0 * PI * self.hz;
         let free = w * w + 6.0 * self.tension;
-        (free / (free + 6.0 * self.skin_tension)).sqrt().clamp(Self::SKIN_YIELD_LEAST, 1.0)
+        (free / (free + 6.0 * self.skin_tension))
+            .sqrt()
+            .clamp(Self::SKIN_YIELD_LEAST, 1.0)
     }
 
     /// How many lobes a snap rings the rim in at most (2: only its squash), as the animation quality allows.
@@ -166,7 +168,8 @@ impl GooPhysics {
 
     /// The ring, Hz: the root of its stiffness (%) over the mass of its liquid (density, % of water).
     pub fn hz_of(stiffness: Option<i32>, density: Option<i32>) -> f32 {
-        Self::HZ * (stiffness.unwrap_or(100).clamp(25, 400) as f32 / 100.0 / density_of(density)).sqrt()
+        Self::HZ
+            * (stiffness.unwrap_or(100).clamp(25, 400) as f32 / 100.0 / density_of(density)).sqrt()
     }
 
     /// The settling, ms, at Wobble damping `damping` %.

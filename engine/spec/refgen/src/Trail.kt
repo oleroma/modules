@@ -1,6 +1,7 @@
 package refgen
 
 import app.swipely.menu.AnimQuality
+import app.swipely.menu.BounceTaps
 import app.swipely.menu.GooPhysics
 import app.swipely.menu.GooTrail
 import java.io.File
@@ -17,6 +18,9 @@ fun main(args: Array<String>) {
     var now = 0L
     var name: String? = null
     val rows = StringBuilder()
+    val cues = StringBuilder(CUES_HEADER).append('\n')
+    val tapMs = FloatArray(BounceTaps.MAX)
+    val tapLevel = FloatArray(BounceTaps.MAX)
     fun flush() {
         name?.let { File(dir, "$it.csv").writeText(rows.toString()) }
         rows.setLength(0)
@@ -42,6 +46,19 @@ fun main(args: Array<String>) {
             "nophysics" -> physics = null
             "lobes" -> AnimQuality.rimLobes = a[0].toInt()
             "reset" -> trail.reset()
+            "cue" -> {
+                val to = a[0].toInt()
+                val follow = a[1].toFloat()
+                val delay = if (a.size > 2) a[2].toLong() else 0L
+                trail.cue(to, physics, now)
+                tapMs.fill(0f)
+                tapLevel.fill(0f)
+                val n = BounceTaps.take(now + delay, follow, tapMs, tapLevel)
+                cues.append(name).append(',').append(now).append(',').append(to).append(',').append(f(follow)).append(',').append(delay)
+                    .append(',').append(n)
+                for (i in 0 until BounceTaps.MAX) cues.append(',').append(f(tapMs[i])).append(',').append(f(tapLevel[i]))
+                cues.append('\n')
+            }
             "liquid" -> trail.liquidPush(physics!!, a[0].toFloat(), a[1].toFloat(),
                 if (a[4] == "-") null else FloatArray(6) { a[4 + it].toFloat() }, a[2].toFloat(), a[3].toFloat(), AnimQuality.rimLobes)
             "step" -> repeat(if (a.size > 2) a[2].toInt() else 1) {
@@ -59,6 +76,7 @@ fun main(args: Array<String>) {
         }
     }
     flush()
+    File(dir, "cues.csv").writeText(cues.toString())
 }
 
 private fun opt(s: String): Int? = if (s == "-") null else s.toInt()
@@ -88,4 +106,5 @@ private fun physicsTable(dir: File) {
 }
 
 const val TRAIL_HEADER = "t_ms,head,tail,size,bounce,squash,rim3x,rim3y,rim4x,rim4y,rim_size,head_before,step_ms,direction,swing,flat,awake,moving"
+const val CUES_HEADER = "scene,t_ms,to,follow,delay_ms,n,ms0,level0,ms1,level1,ms2,level2"
 const val PHYSICS_HEADER = "settings,kind,overshoot,squash,hz,settle_ms,throw_k,carry,build_top,tension,mode_damp,rim,breath,liquid_rim,skin_tension,skin_yield,throw_nan,throw_0,throw_3,throw_6,throw_12,throw_40,lobes2,lobes3,lobes4"

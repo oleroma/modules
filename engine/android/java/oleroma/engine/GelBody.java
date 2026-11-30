@@ -42,19 +42,37 @@ public final class GelBody implements AutoCloseable {
     }
 
     private final FloatBuffer s;
-    private final Handle handle;
+    final Handle handle;
     // The engine keeps a pointer into this buffer: holding it here keeps it alive as long as this object.
     @SuppressWarnings("unused")
     private final ByteBuffer keep;
+    /** The trail whose body this is a view of (null: its own body). */
+    @SuppressWarnings("unused")
+    private final Object owner;
 
     public GelBody() {
         Engine.require();
         ByteBuffer bytes = ByteBuffer.allocateDirect(SIZE * 4).order(ByteOrder.nativeOrder());
         s = bytes.asFloatBuffer();
         keep = bytes;
+        owner = null;
         long h = J.nNew();
-        handle = new Handle(h);
+        handle = new Handle(h, J::nFree);
         Cleanup.register(this, handle);
+        if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
+    }
+
+    /**
+     * A view onto a body {@code owner} holds (a {@link GelTrail}'s), through handle {@code h}: it reads
+     * and drives that body. The owner frees it, with itself; {@link #close()} on a view does nothing.
+     */
+    GelBody(long h, Object owner) {
+        ByteBuffer bytes = ByteBuffer.allocateDirect(SIZE * 4).order(ByteOrder.nativeOrder());
+        s = bytes.asFloatBuffer();
+        keep = bytes;
+        this.owner = owner;
+        // The engine frees the view with its trail; this handle is only zeroed then.
+        handle = new Handle(h, x -> {});
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
 
@@ -125,18 +143,8 @@ public final class GelBody implements AutoCloseable {
     }
 
     @Override
-    public void close() { handle.run(); }
-
-    /** Frees the native body once, whether by close() or by the cleaner. */
-    private static final class Handle implements Runnable {
-        volatile long h;
-        Handle(long h) { this.h = h; }
-        @Override
-        public synchronized void run() {
-            long x = h;
-            h = 0;
-            if (x != 0) J.nFree(x);
-        }
+    public void close() {
+        if (owner == null) handle.run();
     }
 
     /** The natives as {@code @CriticalNative}: what ART calls (see {@link Calls}). */
