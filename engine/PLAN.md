@@ -88,6 +88,23 @@ curve, smooth, fadeMs)`). The engine makes that the rule for every part, not jus
 Later, if wanted: swap whole parts (another body model, another material, another instrument)
 behind the same ports, so the editor can pick a part and not just wire one.
 
+## The bar: as good as swipely today
+
+The Rust core replaces nothing until it is at least as good as swipely's Kotlin on every count below.
+The Kotlin code stays in swipely, untouched, as the reference until then.
+
+- **Same motion.** Each part matches swipely's reference scenes: body traces exactly (closed-form springs
+  leave no excuse), liquid stats within 5 % with peaks on the same step and depth clamps hit on the same steps,
+  and the same maps handed to the shader.
+- **Same sound.** Fixed event lists render to WAV on both and compare. swipely's own sound tests
+  (`ArtifactTest`, `GooSoundTest`, `LiquidSoundTest`, `SynthQualityTest`: no clicks, no clipping, no aliasing,
+  fuzzed configurations) are ported and must pass on the Rust mixer too.
+- **Same cost or less.** On the phone: frame time, liquid step time and audio block time no worse than
+  Kotlin's at each quality preset, no allocations per step, and the JNI crossing done once per frame and
+  once per audio block (not per call).
+- **Same feel, judged by Olex.** swipely gets a hidden switch, Kotlin or Rust engine, live, so the two can be
+  compared side by side on the phone. Kotlin is dropped only when Olex can't tell them apart (or finds Rust better).
+
 ## Steps
 
 1. **Merge `goo-sound` into swipely `main`** first (or tell me to start from the branch), so the reference includes sound.
