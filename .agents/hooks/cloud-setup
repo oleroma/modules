@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Sourced by agent-check cloud: the full checks need Rust (with rustfmt and clippy) and a JDK 17
+# for the Java bridge, which the cloud session has. Nothing to set up beyond checking for them.
+command -v cargo >/dev/null || { echo "No cargo in this session."; return 1; }
+command -v javac >/dev/null || { echo "No javac in this session."; return 1; }
+rustup component add rustfmt clippy >/dev/null 2>&1 || true

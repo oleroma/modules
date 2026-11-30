@@ -1,0 +1,48 @@
+name: Fallback checks
+
+# The full checks in CI (AGENTS.md step 5), started by agent-check ci on a feature branch:
+#   gh workflow run fallback.yml --ref <branch> -f checks=true
+# modules is a library repo with no build hook, so there's nothing to build: a run without checks
+# fails at once. Every job has a timeout-minutes. Keep its actions on the Node 24 runtime.
+# Linux only for now: no module has Windows-only code yet. Add a windows-latest job when one does.
+on:
+  workflow_dispatch:
+    inputs:
+      checks:
+        description: Run the full checks (modules has no build)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  statuses: write # marks the commit checked
+
+concurrency:
+  group: fallback-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: No build in a library repo
+        if: ${{ !inputs.checks }}
+        run: echo "modules has no build; run agent-check instead." && exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ". -> build/target"
+          cache-on-failure: true
+      - name: Full checks
+        run: bash .agents/hooks/full-check
+      - name: Mark the commit checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA"
+          -f state=success -f context=full-check -f description="Passed in CI"
+          -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
