@@ -260,10 +260,16 @@ fn a_move_is_felt_all_through_a_long_frame_not_only_its_middle() {
     for y in 1..rows - 1 {
         for x in 1..cols - 1 {
             let c = o.liquid[y * cols + x] as u32;
-            let (r, g) = (((c >> 16) & 0xFF) as f32 - 128.0, ((c >> 8) & 0xFF) as f32 - 128.0);
+            let (r, g) = (
+                ((c >> 16) & 0xFF) as f32 - 128.0,
+                ((c >> 8) & 0xFF) as f32 - 128.0,
+            );
             thirds[(3 * (x - 1) / (cols - 2)).min(2)] += r.abs() + g.abs();
         }
     }
     assert!(thirds[1] > 0.0, "{thirds:?}");
-    assert!(thirds[0] > 0.3 * thirds[1] && thirds[2] > 0.3 * thirds[1], "{thirds:?}");
+    assert!(
+        thirds[0] > 0.3 * thirds[1] && thirds[2] > 0.3 * thirds[1],
+        "{thirds:?}"
+    );
 }
