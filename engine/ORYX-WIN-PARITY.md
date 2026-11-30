@@ -11,8 +11,10 @@ look similar: it should come from the same engine, so later the Android app can 
 **The four goals** (Olex): real physics; pixel-perfect animations and effects; crisp sound; snappy performance.
 **The bar:** as good as swipely today. swipely (Kotlin, on the phone) is the reference for everything.
 
-Follow oryx-win's own `AGENTS.md` workflow (branch, scripts, builds, Olex says "merge"). One feature
-branch per task below, so Olex can test and merge each one alone.
+Follow oryx-win's own `AGENTS.md` workflow (scripts, builds, Olex says "merge"). **Everything happens on one
+branch, `goo-parity`, in separate commits** (Olex, 2026-11-30): one feature for the whole parity, one draft PR,
+a build after each task so Olex can test it, and one merge at the end. Same in `oleroma/modules`: one branch for
+all the engine work, one or more commits per task.
 
 ---
 
@@ -36,11 +38,11 @@ swipely won't converge, and it wouldn't give a core the phone can share. Instead
 
 ### Prerequisites (before task 1)
 
-1. **Merge modules PR #1** ([link](https://github.com/oleroma/modules/pull/1)) and tag `engine-v0.1.0`.
+1. **Merge modules PR #1** ([link](https://github.com/oleroma/modules/pull/1)), the engine's start; the parity work branches from `main` after it.
 2. **Give the oryx-win thread access to `oleroma/modules`** too: engine parts are added there (in
    `engine/`, same method as PR #1) and oryx-win pins them:
-   `engine = { git = "https://github.com/oleroma/modules", tag = "engine-v0.x.y" }`.
-   While a part is in progress, pin the branch's commit (`rev = "…"`) and switch to a tag when it merges.
+   `engine = { git = "https://github.com/oleroma/modules", rev = "<commit>" }`, moved to each new engine
+   commit as the tasks go, and switched to a tag (`engine-v1.0.0`) when the modules branch merges at the end.
 3. Read: `D:\dev\modules\engine\PLAN.md`, `engine\README.md`, `D:\dev\modules\HANDOFF.md`
    (section "Liquid parity"), `D:\dev\parity\ANSWERS.md`.
 
@@ -97,9 +99,9 @@ between pills. Use this mapping in one place (`oryx-win/src/goo_bridge.rs` or si
 ## 4. Tasks, in order
 
 Each task: port in `modules/engine` (new module, reference scenes from swipely's Kotlin via `refgen`, a Rust
-test that matches), release a tag, then wire it into oryx-win on its own feature branch, build, and hand to
-Olex with **what to compare on the phone**. Don't start a task before the one before it is merged, unless Olex
-says so.
+test that matches) as commits on the modules branch, move oryx-win's `rev` pin to it, wire it into oryx-win as
+commits on `goo-parity`, build, and hand to Olex with **what to compare on the phone**. Start the next task once
+Olex has tested this one (or says go on); nothing merges until all of them are done and Olex says "merge".
 
 ### Task 1: the gel body and the trail (spring parity)
 
