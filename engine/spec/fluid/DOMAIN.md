@@ -41,6 +41,8 @@ the behaviour below.
 - **Ink** pours at (`pour_x`, `pour_y`), radii from the middle, instead of the dot's middle; the
   body's push (`want_push`) and the core flow are read round that point too. All three default to
   the middle, which is the dot's.
+  The ink moves every `INK_EVERY = 2` steps, by their summed time at once (always on the first
+  step, a fresh one, and after a regrid); on the steps between, the last ink picture stands.
 - **Drift** nudges spread over the shape: the dot's spiral of spots, stretched by `half_x` and
   `half_y`.
 - **A finger** pushes as on the dot, at 0.4 strength outside the shape, and is not pulled in.
