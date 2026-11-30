@@ -25,7 +25,7 @@ fun main(args: Array<String>) {
     for (raw in File(dir, "scenes.txt").readLines()) {
         val line = raw.substringBefore('#').trim()
         if (line.isEmpty()) continue
-        val w = line.split(Regex("\s+"))
+        val w = line.split(Regex("\\s+"))
         val a = w.drop(1)
         when (w[0]) {
             "scene" -> {
@@ -69,7 +69,7 @@ private fun physicsTable(dir: File) {
     for (raw in File(dir, "physics.txt").readLines()) {
         val line = raw.substringBefore('#').trim()
         if (line.isEmpty()) continue
-        val a = line.split(Regex("\s+"))
+        val a = line.split(Regex("\\s+"))
         val p = GooPhysics.of(opt(a[0]), opt(a[1]), opt(a[2]), opt(a[3]), opt(a[4]), opt(a[5]), opt(a[6]), opt(a[7]),
             opt(a[8]), opt(a[9]), opt(a[10]), opt(a[11]), opt(a[12]), opt(a[13]))
         out.append(a.joinToString(" "))

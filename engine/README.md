@@ -9,6 +9,8 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 | Part | Rust | swipely source | Reference | Status |
 |---|---|---|---|---|
 | Spring step and gel body | `rust/src/body.rs` (`OscStep`, `GelBody`) | `menu/FeedbackEngine.kt` (`OscStep`, `GooBody`) | `spec/body/` | matches swipely bit for bit on all 7 scenes |
+| Physics settings | `rust/src/physics.rs` (`GooPhysics`) | `menu/GooPhysics.kt` | `spec/trail/physics.csv` | matches swipely bit for bit on 8 settings |
+| Trail (head, tail, size, squash, rim lobes, liquid push) | `rust/src/trail.rs` (`GooTrail`) | `menu/GooTrail.kt` (all but `cue`, the haptics planner) | `spec/trail/` | matches swipely on all 7 scenes, at most one unit in the last place off |
 
 Everything else in PLAN.md is still to come.
 
