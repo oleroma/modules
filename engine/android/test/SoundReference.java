@@ -8,8 +8,8 @@ import oleroma.engine.GelMixer;
 
 /**
  * Runs engine/spec/sound's mixer scenes through the Java bridge and checks every mixed block against
- * swipely's own (its CRC over every sample, and its first and last samples), bit for bit. The
- * offline notes aren't the mixer's: they're checked in Rust only.
+ * swipely's own (its CRC over every sample, and its first and last samples), bit for bit, and
+ * the offline notes (GelMixer.renderOffline) the same way.
  *   java -Djava.library.path=<dir of libengine_jni> -cp <classes> SoundReference <engine/spec>
  */
 public final class SoundReference {
@@ -64,6 +64,8 @@ public final class SoundReference {
         Path dir = Path.of(args.length > 0 ? args[0] : "../spec").resolve("sound");
         if (!Engine.available()) throw new IllegalStateException("library didn't load", Engine.failure());
         List<String> rows = Files.readAllLines(dir.resolve("blocks.csv"));
+        List<String> notes = Files.readAllLines(dir.resolve("offline.csv"));
+        int notesAt = 1;
         int r = 1, blocks = 0, n = 0;
         GelMixer m = null;
         float[] out = null;
@@ -155,14 +157,33 @@ public final class SoundReference {
                     }
                     break;
                 }
-                case "offline": break;
+                case "offline": {
+                    float[] p = new float[GelMixer.SLOTS];
+                    for (int k = 0; k < KEYS.size(); k++) p[k] = INT_KEYS.contains(KEYS.get(k)) ? Float.intBitsToFloat((int) DEFAULTS[k]) : DEFAULTS[k];
+                    for (int k = 2; k < w.length; k++) {
+                        String[] kv = w[k].split("=");
+                        int slot = at(KEYS, kv[0]);
+                        p[slot] = INT_KEYS.contains(kv[0]) ? Float.intBitsToFloat(Integer.parseInt(kv[1])) : f(kv[1]);
+                    }
+                    float[] o = GelMixer.renderOffline(p, f(w[1]));
+                    String[] e = notes.get(notesAt++).split(",");
+                    if (o.length != i(e[2]) || crc(o, o.length) != Long.parseLong(e[3]))
+                        throw new AssertionError("offline note " + notesAt + ": samples differ");
+                    float[] got = {o[0], o[o.length / 4], o[o.length / 2], o[o.length - 1], GelMixer.lengthMs(p)};
+                    for (int k = 0; k < 5; k++) {
+                        if (Float.floatToIntBits(got[k]) != Float.floatToIntBits(f(e[4 + k])))
+                            throw new AssertionError("offline note " + notesAt + " value " + k + ": bridge " + got[k] + ", swipely " + e[4 + k]);
+                    }
+                    break;
+                }
                 default: throw new IllegalArgumentException("unknown op: " + line);
             }
         }
         if (m != null) m.close();
         if (r != rows.size()) throw new AssertionError("blocks left unchecked: " + (rows.size() - r));
+        if (notesAt != notes.size()) throw new AssertionError("offline notes left unchecked: " + (notes.size() - notesAt));
         System.out.println("GelMixer (" + (Engine.fastCalls() ? "critical" : "plain") + " natives): " + blocks
-            + " blocks bit for bit, every sample");
+            + " blocks and " + (notesAt - 1) + " offline notes bit for bit, every sample");
     }
 
     static float f(String s) { return Float.parseFloat(s); }

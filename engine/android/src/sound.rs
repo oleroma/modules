@@ -5,8 +5,8 @@
 
 use crate::io::{free, new, obj};
 use engine::sound::{Effect, Patch, Sound, SoundBank, SynthMixer};
-use jni::objects::{JByteBuffer, JClass, JIntArray};
-use jni::sys::{jboolean, jfloat, jint, jlong};
+use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray};
+use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
 use jni::JNIEnv;
 
 /// The slots before the block: a patch's 32 fields, or the engine's 20 signals.
@@ -233,4 +233,43 @@ fn bank_of(d: &[i32]) -> Option<SoundBank> {
         click_effects,
         sounds,
     })
+}
+
+/// A note alone, rendered offline (swipely's `VoiceRender.renderOffline`): `patch` holds the 32
+/// slots as `GelMixer`'s buffer does (whole numbers as their int bits), `ms` its length. Mono,
+/// unnormalised; null when the patch is short.
+pub extern "system" fn voice_render<'a>(
+    env: JNIEnv<'a>,
+    _c: JClass,
+    patch: JFloatArray,
+    ms: jfloat,
+) -> jfloatArray {
+    let Some(p) = patch_from(&env, &patch) else {
+        return std::ptr::null_mut();
+    };
+    let o = engine::sound::offline::render(&p, ms);
+    let Ok(n) = i32::try_from(o.len()) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(a) = env.new_float_array(n) else {
+        return std::ptr::null_mut();
+    };
+    if env.set_float_array_region(&a, 0, &o).is_err() {
+        return std::ptr::null_mut();
+    }
+    a.into_raw()
+}
+
+/// How long the note sounds, ms (`VoiceRender.lengthMs`); -1 when the patch is short.
+pub extern "system" fn voice_length(env: JNIEnv, _c: JClass, patch: JFloatArray) -> jfloat {
+    patch_from(&env, &patch).map_or(-1.0, |p| engine::sound::offline::length_ms(&p))
+}
+
+fn patch_from(env: &JNIEnv, a: &JFloatArray) -> Option<Patch> {
+    let mut i = [0f32; IN];
+    if env.get_array_length(a).ok()? < IN as i32 {
+        return None;
+    }
+    env.get_float_array_region(a, 0, &mut i).ok()?;
+    Some(patch_of(&i))
 }

@@ -362,6 +362,12 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                     f(sound::mixer_bind as *const ()),
                 ),
                 ("nBank", "(J[I)Z", f(sound::mixer_bank as *const ())),
+                (
+                    "nRenderOffline",
+                    "([FF)[F",
+                    f(sound::voice_render as *const ()),
+                ),
+                ("nLengthMs", "([F)F", f(sound::voice_length as *const ())),
             ],
         ),
         (

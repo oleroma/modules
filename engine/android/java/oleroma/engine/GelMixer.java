@@ -119,6 +119,29 @@ public final class GelMixer implements AutoCloseable {
     @Override
     public void close() { handle.run(); }
 
+    /** The slots a note takes ({@link #renderOffline}, {@link #lengthMs}): one float each, ints as their bits. */
+    public static final int SLOTS = IN;
+
+    /**
+     * A note alone, rendered offline ({@code VoiceRender.renderOffline}): {@code patch} holds its
+     * {@link #SLOTS} slots (ints as {@link Float#intBitsToFloat}), {@code ms} its length. Mono,
+     * unnormalised.
+     */
+    public static float[] renderOffline(float[] patch, float ms) {
+        Engine.require();
+        float[] o = J.nRenderOffline(patch, ms);
+        if (o == null) throw new IllegalArgumentException("patch needs " + SLOTS + " slots");
+        return o;
+    }
+
+    /** How long the note sounds, ms ({@code VoiceRender.lengthMs}). */
+    public static float lengthMs(float[] patch) {
+        Engine.require();
+        float l = J.nLengthMs(patch);
+        if (l < 0f) throw new IllegalArgumentException("patch needs " + SLOTS + " slots");
+        return l;
+    }
+
     static final class C {
         private C() {}
         @CriticalNative static native void nStart(long h);
@@ -139,6 +162,8 @@ public final class GelMixer implements AutoCloseable {
         static native void nFree(long h);
         @FastNative static native boolean nBind(long h, ByteBuffer io);
         static native boolean nBank(long h, int[] data);
+        static native float[] nRenderOffline(float[] patch, float ms);
+        static native float nLengthMs(float[] patch);
         static native void nStart(long h);
         static native void nFollow(long h, float ageS);
         static native void nSettings(long h, int maxVoices, float room, float stereo, float volume, float viscosity, float settleMs);
