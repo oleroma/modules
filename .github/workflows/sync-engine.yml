@@ -86,9 +86,19 @@ jobs:
             rm -rf "app/$DEST" && mkdir -p "app/$DEST"
             cp "$RUNNER_TEMP/aar/engine.aar" "app/$DEST/engine.aar"
             echo "$GITHUB_SHA" > "app/$DEST/ENGINE_VERSION"
+            # The reference scenes and swipely's traces, for the app's on-device checks (not packaged).
+            mkdir -p "app/$DEST/spec"
+            for part in engine/spec/*/; do
+              name="$(basename "$part")"
+              [ "$name" = refgen ] && continue
+              mkdir -p "app/$DEST/spec/$name"
+              cp "$part"scenes.txt "$part"*.csv "$part"SOURCE "app/$DEST/spec/$name/" 2>/dev/null || true
+              cp "$part"*.txt "app/$DEST/spec/$name/" 2>/dev/null || true
+            done
             printf '%s\n' "# engine (built)" "" \
               "engine.aar is the shared engine from oleroma/modules (commit in ENGINE_VERSION), built there:" \
               "the engine and its JNI bridge for arm64-v8a, and the Java classes (oleroma.engine.*)." \
+              "spec/ holds the reference scenes and swipely's own traces for them, for on-device checks (not packaged)." \
               "Don't change it here: change the engine in modules; every merge there opens a PR here named \"Engine <commit>\"." \
               > "app/$DEST/README.md"
           fi
