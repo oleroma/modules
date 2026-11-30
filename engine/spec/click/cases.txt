@@ -1,0 +1,27 @@
+# The click maker (swipely's ClickTuning, RatchetSynth.fill, SoundFx, Melodies): one row of
+# patches.csv per `fill`, one of notes.csv per `note`.
+#
+#   fill <kind> <variant> <cents> <key>=<value> ...   RatchetSynth.fill of a ClickTuning (its defaults, then these);
+#                                                     kind 0 pick (TICK), 1 run (CLICK), 2 open (HEAVY)
+#   note <melody> <mode> <scale> <stepCents> <direction> <place> <count>   SoundFx.noteAt (empty: none)
+fill 0 0 0
+fill 1 0 0
+fill 2 0 0
+fill 2 3 0 contrast=100 variation=50
+fill 0 2 -350 pitchNote=42 instrument=soft sharpness=17 ring=20 body=35 attack=0 hold=0 release=150 repeat=2 gap=1 fade=30
+fill 0 1 1250 pitchPct=60 octave=1 wobbleDepth=40 wobbleOvershoot=60 wobbleSquash=30 wobbleHz=63 wobbleSettle=240
+fill 1 0 -3600 instrument=bell ring=100 attack=12 hold=40 release=900 double=50
+fill 2 1 700 instrument=nope ring=150 body=-4 sharpness=300 release=1 contrast=40
+note music_box place off 40 up 0 10
+note music_box place off 40 up 3 10
+note music_box place off 40 up 13 10
+note music_box place off 40 up 27 10
+note music_box sequence off 40 up 3 10
+note ode_to_joy place off 40 up 5 8
+note off place smooth 40 up 2 7
+note off place smooth 300 up 0 30
+note off place major 40 up 6 9
+note off place blues 40 up 0 25
+note off place pentatonic_minor 40 up 24 25
+note off place off 40 up 3 5
+note off place fifths 40 up 1 1

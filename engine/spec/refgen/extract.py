@@ -76,3 +76,15 @@ for name in ("Synth.kt", "SynthMixer.kt", "SoundBank.kt"):
 # The Lamp (data/Lamp.kt): the one light outside the goo, its way and the shadow's.
 data = root / "app/src/main/java/app/swipely/data"
 (out / "Lamp.kt").write_text((data / "Lamp.kt").read_text(encoding="utf-8"), encoding="utf-8")
+
+# The click maker: ClickTuning, Pitch and RatchetSynth (RatchetSynth.kt), the tunes (Melodies.kt),
+# and ClickSound.kt up to the ClickSound class (SoundSetup, SoundFx, ClickAt, SoundLook), less its
+# Android import (only ClickSound itself reads a Context).
+for name in ("RatchetSynth.kt", "Melodies.kt"):
+    (out / name).write_text((gesture / name).read_text(encoding="utf-8"), encoding="utf-8")
+src = (gesture / "ClickSound.kt").read_text(encoding="utf-8").splitlines()
+end = next(i for i, l in enumerate(src) if l.startswith("class ClickSound"))
+while not src[end].startswith("/**"):
+    end -= 1
+keep = [l for l in src[:end] if not l.startswith("import android.")]
+(out / "ClickSetup.kt").write_text("\n".join(keep) + "\n", encoding="utf-8")

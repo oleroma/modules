@@ -1,5 +1,23 @@
 # engine changelog
 
+## 0.4.0
+
+The liquid fills any shape, not only the dot. Additive: the dot and everything an app calls are unchanged, and every swipely reference scene still matches bit for bit.
+
+- `fluid::Domain`: a shape as a signed distance (`Domain::polygon` makes one from an outline), given as `FluidInput::domain`. Ink pours, and the body's push and the core flow are read, at `FluidInput::pour_x`, `pour_y`.
+- Its grid grows with the shape at the dot's cell size (Liquid detail), and its cells coarsen past `FluidInput::most_cells` (40,000 by default). Sparkles keep the dot's density over the area.
+- New outputs say the grid's size: `cells_x`, `cells_y`, `reach_x`, `reach_y`, and the glints' `glint_cols`, `glint_rows`, `glint_cell`.
+- `material::LiquidPhysics`: swipely's `LiquidPhysics` (the liquid's settings to its motion), so an app gets the same motion from the same settings. Spec: `engine/spec/material`.
+- A shape that changes keeps its liquid where it was: `FluidInput::shift_x`, `shift_y` say where the new shape's middle is in the old one's, and its walls that moved push the liquid by them or draw it after them.
+- A shape's liquid wanders all through it as the dot's does (the dot's drift in each dot-sized tile), never still.
+- A shape's cells come in fixed levels round the dot's 40, each twice the last's area (80, 56, 40, 28 …): it takes the finest level no finer than Liquid detail that keeps under Most cells, so it only ever runs on a few grids, each tested (`tests/fluid_resolution.rs`).
+- A shape's look reads the flow at the dot's own cell spacing on any grid (its surface's swirl, smoothing and slope, and the peak speed its calming follows), so a finer or coarser grid keeps its character: from 32 to 80 cells it moves and calms within about 20 % of 40 cells (`tests/fluid_resolution.rs`). The dot reads its own cells, as before.
+- A shape feels a move all through it: the dot's push and eddies in each dot-sized tile of the shape, instead of round its middle.
+- `click`: swipely's click maker (`ClickTuning`, `RatchetSynth.fill`, `SoundFx`, `Melodies`, and the sound parts of `ClickSound`), so an app turns a click's settings into the notes `SynthMixer` plays. Spec and reference cases: `engine/spec/click`.
+- The governor changes only the frame rate, down to 24 fps; the liquid steps at its own rate, so it looks the same at any frame rate. Its one change to fidelity is a brake, last on the ladder: the grid one level coarser (levels 80, 56, 40, 28, `CELLS`), and it sticks for the governor's life while the frame rate climbs back. It no longer lowers the liquid's rate, sparkles or rim lobes (`MIN_LIQUID_HZ`, `MIN_SPARKLES`, `MIN_RIM_LOBES` are deprecated). Apps pick the grid once at launch with `governor::pick_cells`, from a few timed steps of their own liquid. Spec and cases: `engine/spec/governor`.
+- A shape's ink moves every other step, by both steps' time at once (`INK_EVERY`): it drifts slowly, so it looks the same, and a step costs about a fifth less. Its calming peak is rounded only where the liquid is fastest. The dot's ink is unchanged.
+- Spec: `engine/spec/fluid/DOMAIN.md`. Rust only for now: the Android bridge gets it when swipely needs a shape.
+
 ## 0.3.0
 
 The frame-time governor, new: it keeps the frame rate up by lowering fidelity to what the device manages right now, and raising it again when there is room. Additive: nothing an app calls changed.
