@@ -13,6 +13,7 @@
     clippy::manual_range_contains
 )]
 
+use crate::blocks::field::{Depth, Ink, Liquid, Sparkles};
 use crate::blocks::grid::{sample, Grid};
 pub use crate::blocks::grid::Domain;
 use crate::jm::{self, coerce, coerce_i, JRandom};
@@ -383,15 +384,6 @@ pub struct FluidCore {
     sweeps: usize,
     omega: f32,
     resized: bool,
-    u: Vec<f32>,
-    v: Vec<f32>,
-    su: Vec<f32>,
-    sv: Vec<f32>,
-    u0: Vec<f32>,
-    v0: Vec<f32>,
-    p: Vec<f32>,
-    div: Vec<f32>,
-    curl: Vec<f32>,
     region: Option<std::sync::Arc<Vec<bool>>>,
     head_rim: [f32; 4],
     prev_rim: [f32; 4],
@@ -418,52 +410,16 @@ pub struct FluidCore {
     time: f32,
     calm_loss: f32,
     jiggles: i32,
-    flow_u: Vec<f32>,
-    flow_v: Vec<f32>,
     flow_acc: f32,
     top_now: f32,
-    dep: Vec<f32>,
-    deep: bool,
     crowd_mean: f32,
     shed: Vec<f32>,
-    hgt: Vec<f32>,
-    h_target: Vec<f32>,
     count: Vec<f32>,
     next: [isize; 4],
-    /// The dye: red, green, blue absorbance times amount, and the amount ([swipely `ir`, `ig`, `ib`, `iq`]).
-    dye: [Vec<f32>; 4],
-    ink_set: bool,
-    ink_base: i32,
-    pour_dye: [f32; 4],
-    base_dye: [f32; 4],
-    ink_far: f32,
-    /// A shape's ink time not yet carried, and the grid its picture was drawn on.
-    ink_wait: f32,
-    ink_grid: (usize, usize),
-    ink_old: Vec<f32>,
-    dep_was: Vec<f32>,
-    ink_fwd: Vec<f32>,
-    ink_lo: Vec<f32>,
-    ink_hi: Vec<f32>,
-    dye_near: Vec<i32>,
-    dye_far: Vec<f32>,
-    near_known: bool,
-    gx: Vec<f32>,
-    gy: Vec<f32>,
-    gph: Vec<f32>,
-    grate: Vec<f32>,
-    gaz: Vec<f32>,
-    gb: Vec<f32>,
-    gp_prev: Vec<f32>,
-    gwall: Vec<f32>,
-    bounced: f32,
-    gn: usize,
-    u_back: Vec<f32>,
-    v_back: Vec<f32>,
-    u_lo: Vec<f32>,
-    u_hi: Vec<f32>,
-    v_lo: Vec<f32>,
-    v_hi: Vec<f32>,
+    liquid: Liquid,
+    depth: Depth,
+    ink: Ink,
+    sparkles: Sparkles,
 }
 
 impl Default for FluidCore {
@@ -602,15 +558,6 @@ impl FluidCore {
             sweeps: 14,
             omega: 1.45,
             resized: false,
-            u: z(),
-            v: z(),
-            su: z(),
-            sv: z(),
-            u0: z(),
-            v0: z(),
-            p: z(),
-            div: z(),
-            curl: z(),
             region: None,
             head_rim: [0.0; 4],
             prev_rim: [0.0; 4],
@@ -637,16 +584,10 @@ impl FluidCore {
             time: 0.0,
             calm_loss: 0.0,
             jiggles: 0,
-            flow_u: z(),
-            flow_v: z(),
             flow_acc: 0.0,
             top_now: 0.0,
-            dep: vec![1.0; mw],
-            deep: false,
             crowd_mean: 0.0,
             shed: z(),
-            hgt: z(),
-            h_target: z(),
             count: z(),
             next: [
                 -1,
@@ -654,38 +595,10 @@ impl FluidCore {
                 -((Self::CELLS + 2) as isize),
                 (Self::CELLS + 2) as isize,
             ],
-            dye: [z(), z(), z(), z()],
-            ink_set: false,
-            ink_base: 0,
-            pour_dye: [0.0; 4],
-            base_dye: [0.0; 4],
-            ink_far: -1.0,
-            ink_wait: 0.0,
-            ink_grid: (0, 0),
-            ink_old: z(),
-            dep_was: vec![1.0; mw],
-            ink_fwd: z(),
-            ink_lo: z(),
-            ink_hi: z(),
-            dye_near: vec![0; mw],
-            dye_far: z(),
-            near_known: false,
-            gx: vec![0.0; Self::DOMAIN_MAXP],
-            gy: vec![0.0; Self::DOMAIN_MAXP],
-            gph: vec![0.0; Self::DOMAIN_MAXP],
-            grate: vec![0.0; Self::DOMAIN_MAXP],
-            gaz: vec![0.0; Self::DOMAIN_MAXP],
-            gb: vec![0.0; Self::DOMAIN_MAXP],
-            gp_prev: vec![0.0; Self::DOMAIN_MAXP],
-            gwall: vec![-10.0; Self::DOMAIN_MAXP],
-            bounced: 0.0,
-            gn: 0,
-            u_back: z(),
-            v_back: z(),
-            u_lo: z(),
-            u_hi: z(),
-            v_lo: z(),
-            v_hi: z(),
+            liquid: Liquid::new(mw),
+            depth: Depth::new(mw),
+            ink: Ink::new(mw),
+            sparkles: Sparkles::new(Self::DOMAIN_MAXP),
         }
     }
 
@@ -703,28 +616,28 @@ impl FluidCore {
         self.sweeps = 8.max((14.0 * self.g.n as f32 / Self::CELLS as f32 + 0.5) as i32) as usize;
         self.omega = 2.0 / (1.0 + jm::sin(PI_F / (0.2 * self.g.n as f32)));
         for f in [
-            &mut self.u,
-            &mut self.v,
-            &mut self.su,
-            &mut self.sv,
-            &mut self.flow_u,
-            &mut self.flow_v,
-            &mut self.u0,
-            &mut self.v0,
-            &mut self.p,
-            &mut self.div,
-            &mut self.curl,
+            &mut self.liquid.u,
+            &mut self.liquid.v,
+            &mut self.liquid.su,
+            &mut self.liquid.sv,
+            &mut self.liquid.flow_u,
+            &mut self.liquid.flow_v,
+            &mut self.liquid.u0,
+            &mut self.liquid.v0,
+            &mut self.liquid.p,
+            &mut self.liquid.div,
+            &mut self.liquid.curl,
         ] {
             f.fill(0.0);
         }
         self.g.solid.fill(true);
-        self.dep.fill(1.0);
-        self.dep_was.fill(1.0);
-        self.hgt.fill(0.0);
-        self.h_target.fill(0.0);
+        self.depth.dep.fill(1.0);
+        self.depth.dep_was.fill(1.0);
+        self.depth.hgt.fill(0.0);
+        self.depth.h_target.fill(0.0);
         self.count.fill(0.0);
-        self.deep = false;
-        self.ink_set = false;
+        self.depth.deep = false;
+        self.ink.ink_set = false;
         self.resized = true;
     }
 
@@ -785,14 +698,14 @@ impl FluidCore {
         self.grows = ((2.0 * self.g.ry / self.gcell).ceil() as usize).clamp(1, Self::G * Self::G);
         self.gcols =
             ((2.0 * self.g.rx / self.gcell).ceil() as usize).clamp(1, Self::G * Self::G / self.grows);
-        self.near_known = false;
+        self.ink.near_known = false;
         self.grow((nx + 2) * (ny + 2));
         if carry {
             self.rescale_at(old, true, shift);
-            for k in 0..self.gn {
-                if self.gx[k] <= 100.0 {
-                    self.gx[k] -= shift.0;
-                    self.gy[k] -= shift.1;
+            for k in 0..self.sparkles.gn {
+                if self.sparkles.gx[k] <= 100.0 {
+                    self.sparkles.gx[k] -= shift.0;
+                    self.sparkles.gy[k] -= shift.1;
                 }
             }
             if let Some(was) = was {
@@ -824,9 +737,9 @@ impl FluidCore {
                     continue;
                 }
                 let fade = |d: f32| jm::exp(-jm::max(d, 0.0) / Self::WALL);
-                self.u[k] += Self::WALL_PUSH
+                self.liquid.u[k] += Self::WALL_PUSH
                     * (moved_in[0] * fade(x + now.0) - moved_in[1] * fade(now.0 - x));
-                self.v[k] += Self::WALL_PUSH
+                self.liquid.v[k] += Self::WALL_PUSH
                     * (moved_in[2] * fade(y + now.1) - moved_in[3] * fade(now.1 - y));
             }
         }
@@ -834,47 +747,47 @@ impl FluidCore {
 
     /// Makes every field hold at least `len` cells (new ones as a fresh grid has them).
     fn grow(&mut self, len: usize) {
-        if self.u.len() >= len {
+        if self.liquid.u.len() >= len {
             return;
         }
         for f in [
-            &mut self.u,
-            &mut self.v,
-            &mut self.su,
-            &mut self.sv,
-            &mut self.u0,
-            &mut self.v0,
-            &mut self.p,
-            &mut self.div,
-            &mut self.curl,
+            &mut self.liquid.u,
+            &mut self.liquid.v,
+            &mut self.liquid.su,
+            &mut self.liquid.sv,
+            &mut self.liquid.u0,
+            &mut self.liquid.v0,
+            &mut self.liquid.p,
+            &mut self.liquid.div,
+            &mut self.liquid.curl,
             &mut self.tmp,
-            &mut self.flow_u,
-            &mut self.flow_v,
+            &mut self.liquid.flow_u,
+            &mut self.liquid.flow_v,
             &mut self.shed,
-            &mut self.hgt,
-            &mut self.h_target,
+            &mut self.depth.hgt,
+            &mut self.depth.h_target,
             &mut self.count,
-            &mut self.ink_old,
-            &mut self.ink_fwd,
-            &mut self.ink_lo,
-            &mut self.ink_hi,
-            &mut self.dye_far,
-            &mut self.u_back,
-            &mut self.v_back,
-            &mut self.u_lo,
-            &mut self.u_hi,
-            &mut self.v_lo,
-            &mut self.v_hi,
+            &mut self.ink.ink_old,
+            &mut self.ink.ink_fwd,
+            &mut self.ink.ink_lo,
+            &mut self.ink.ink_hi,
+            &mut self.ink.dye_far,
+            &mut self.liquid.u_back,
+            &mut self.liquid.v_back,
+            &mut self.liquid.u_lo,
+            &mut self.liquid.u_hi,
+            &mut self.liquid.v_lo,
+            &mut self.liquid.v_hi,
         ] {
             f.resize(len, 0.0);
         }
-        for f in self.dye.iter_mut() {
+        for f in self.ink.dye.iter_mut() {
             f.resize(len, 0.0);
         }
-        self.dep.resize(len, 1.0);
-        self.dep_was.resize(len, 1.0);
+        self.depth.dep.resize(len, 1.0);
+        self.depth.dep_was.resize(len, 1.0);
         self.g.solid.resize(len, true);
-        self.dye_near.resize(len, -1);
+        self.ink.dye_near.resize(len, -1);
     }
 
     fn wall(
@@ -931,8 +844,8 @@ impl FluidCore {
                     open += 1;
                 }
                 if !inside {
-                    self.u[j * w + i] = 0.0;
-                    self.v[j * w + i] = 0.0;
+                    self.liquid.u[j * w + i] = 0.0;
+                    self.liquid.v[j * w + i] = 0.0;
                 }
             }
         }
@@ -1059,7 +972,7 @@ impl FluidCore {
     }
 
     fn keep(&mut self, ox: f32, oy: f32, nx: f32, ny: f32, m: f32) -> bool {
-        self.bounced = 0.0;
+        self.sparkles.bounced = 0.0;
         if self.inside(nx, ny, m) {
             self.kx = nx;
             self.ky = ny;
@@ -1069,15 +982,15 @@ impl FluidCore {
             if self.inside(nx, oy, m) {
                 self.kx = nx;
                 self.ky = oy;
-                self.bounced = (ny - oy).abs();
+                self.sparkles.bounced = (ny - oy).abs();
             } else if self.inside(ox, ny, m) {
                 self.kx = ox;
                 self.ky = ny;
-                self.bounced = (nx - ox).abs();
+                self.sparkles.bounced = (nx - ox).abs();
             } else {
                 self.kx = ox;
                 self.ky = oy;
-                self.bounced = jm::hypot(nx - ox, ny - oy);
+                self.sparkles.bounced = jm::hypot(nx - ox, ny - oy);
             }
             return true;
         }
@@ -1225,17 +1138,17 @@ impl FluidCore {
         self.resized = false;
         if fresh {
             for a in [
-                &mut self.u,
-                &mut self.v,
-                &mut self.su,
-                &mut self.sv,
-                &mut self.flow_u,
-                &mut self.flow_v,
+                &mut self.liquid.u,
+                &mut self.liquid.v,
+                &mut self.liquid.su,
+                &mut self.liquid.sv,
+                &mut self.liquid.flow_u,
+                &mut self.liquid.flow_v,
             ] {
                 a.fill(0.0);
             }
-            self.dep.fill(1.0);
-            self.hgt.fill(0.0);
+            self.depth.dep.fill(1.0);
+            self.depth.hgt.fill(0.0);
         }
         let dt = coerce(i.dt, 0.001, Self::MAX_DT);
         if self.domain.is_none() {
@@ -1261,7 +1174,7 @@ impl FluidCore {
         }
         self.rim_known = true;
         self.wall(i.shape, i.squash, i.angle, cx, cy, r, parts, part_n);
-        self.near_known = false;
+        self.ink.near_known = false;
         self.time = (self.time + dt) % 600.0;
         let rr = jm::max(r, 1.0);
         self.last_vx = i.body_vx / rr;
@@ -1294,8 +1207,8 @@ impl FluidCore {
             } else {
                 (s + 1).min(tick_n)
             };
-            self.u0.fill(0.0);
-            self.v0.fill(0.0);
+            self.liquid.u0.fill(0.0);
+            self.liquid.v0.fill(0.0);
             if m.slosh > 0.0 {
                 let share = Self::TICK / dt;
                 let churn = (1.0 - Self::EDDY_TURN)
@@ -1375,36 +1288,36 @@ impl FluidCore {
                 );
             }
             for k in 0..ww {
-                self.flow_u[k] += self.u0[k] * dt;
-                self.flow_v[k] += self.v0[k] * dt;
+                self.liquid.flow_u[k] += self.liquid.u0[k] * dt;
+                self.liquid.flow_v[k] += self.liquid.v0[k] * dt;
             }
             if s < steps {
                 self.flow(i, h, dt, rim_moves);
             }
         }
-        if f.compress <= 0.0 && self.deep {
-            self.dep.fill(1.0);
-            self.deep = false;
+        if f.compress <= 0.0 && self.depth.deep {
+            self.depth.dep.fill(1.0);
+            self.depth.deep = false;
         }
         if f.brightness > 0.0 {
             self.particles(dt, &f, o);
         }
         if f.reads() {
             let grid = (self.g.w, self.g.wy);
-            self.ink_wait += dt;
+            self.ink.ink_wait += dt;
             if self.domain.is_none()
                 || fresh
-                || !self.ink_set
-                || grid != self.ink_grid
-                || self.ink_wait >= Self::INK_EVERY * dt - 1e-6
+                || !self.ink.ink_set
+                || grid != self.ink.ink_grid
+                || self.ink.ink_wait >= Self::INK_EVERY * dt - 1e-6
             {
                 let wait = if self.domain.is_none() {
                     dt
                 } else {
-                    self.ink_wait
+                    self.ink.ink_wait
                 };
-                self.ink_wait = 0.0;
-                self.ink_grid = grid;
+                self.ink.ink_wait = 0.0;
+                self.ink.ink_grid = grid;
                 self.paint(wait, &f, i.base_color, i.ink_color, fresh, o);
             } else {
                 // The picture drawn last step still stands.
@@ -1420,7 +1333,7 @@ impl FluidCore {
             self.height(dt, &f, o);
         }
         let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
-        let (u, v) = (&self.u, &self.v);
+        let (u, v) = (&self.liquid.u, &self.liquid.v);
         let mut turn = 0f32;
         let mut sum_u = 0f32;
         let mut sum_v = 0f32;
@@ -1506,18 +1419,18 @@ impl FluidCore {
         let m = f.motion;
         let ww = self.g.w * self.g.wy;
         for k in 0..ww {
-            self.u[k] += self.flow_u[k];
-            self.v[k] += self.flow_v[k];
-            self.flow_u[k] = 0.0;
-            self.flow_v[k] = 0.0;
+            self.liquid.u[k] += self.liquid.flow_u[k];
+            self.liquid.v[k] += self.liquid.flow_v[k];
+            self.liquid.flow_u[k] = 0.0;
+            self.liquid.flow_v[k] = 0.0;
         }
         if i.drift_x != 0.0 || i.drift_y != 0.0 {
             self.jiggles += 1;
             let a = i.drift_way + self.jiggles as f32 * 2.3999631;
             let d = jm::sqrt(self.jiggles as f32 * 0.618034 % 1.0) * 0.8 * Self::WALL;
             let jig = Self::JIGGLE / Self::SLOSH_DRIFT / jm::sqrt(jm::max(dt / Self::FLOW_S, 1.0));
-            self.u0.fill(0.0);
-            self.v0.fill(0.0);
+            self.liquid.u0.fill(0.0);
+            self.liquid.v0.fill(0.0);
             match self.domain.clone() {
                 // A shape wider than the dot: the dot's drift in each dot-sized tile of it, so
                 // the whole of it wanders as the dot's liquid does, never still.
@@ -1557,8 +1470,8 @@ impl FluidCore {
                 ),
             }
             for k in 0..ww {
-                self.u[k] += self.u0[k] * dt;
-                self.v[k] += self.v0[k] * dt;
+                self.liquid.u[k] += self.liquid.u0[k] * dt;
+                self.liquid.v[k] += self.liquid.v0[k] * dt;
             }
         }
         let turb = jm::max(m.turbulence, 0.0);
@@ -1580,8 +1493,8 @@ impl FluidCore {
                         continue;
                     }
                     if self.part_move(self.g.at(c0), self.g.at_y(j)) {
-                        self.u[c] += (self.kx * idt - self.u[c]) * 0.35;
-                        self.v[c] += (self.ky * idt - self.v[c]) * 0.35;
+                        self.liquid.u[c] += (self.kx * idt - self.liquid.u[c]) * 0.35;
+                        self.liquid.v[c] += (self.ky * idt - self.liquid.v[c]) * 0.35;
                     }
                 }
             }
@@ -1605,9 +1518,9 @@ impl FluidCore {
                     let ey = y / l;
                     let wgt = jm::min((l - 0.5) * 2.0, 1.0) * take;
                     let wall = lobes_at(ex, ey, &self.rim_rate) * l;
-                    let has = self.u[c] * ex + self.v[c] * ey;
-                    self.u[c] += (wall - has) * wgt * ex;
-                    self.v[c] += (wall - has) * wgt * ey;
+                    let has = self.liquid.u[c] * ex + self.liquid.v[c] * ey;
+                    self.liquid.u[c] += (wall - has) * wgt * ex;
+                    self.liquid.v[c] += (wall - has) * wgt * ey;
                 }
             }
         }
@@ -1628,7 +1541,7 @@ impl FluidCore {
         let span = Self::H_REF / self.g.h;
         if self.domain.is_none() || (span - 1.0).abs() < 1e-4 {
             for c in 0..ww {
-                top = jm::max(top, self.u[c].abs() + self.v[c].abs());
+                top = jm::max(top, self.liquid.u[c].abs() + self.liquid.v[c].abs());
             }
         } else {
             // A shape on a finer or coarser grid: its peak speed as the dot's cells would see it
@@ -1638,21 +1551,21 @@ impl FluidCore {
             let (w, wy) = (self.g.w, self.g.wy);
             let mut raw = 0f32;
             for c in 0..ww {
-                raw = jm::max(raw, self.u[c].abs() + self.v[c].abs());
+                raw = jm::max(raw, self.liquid.u[c].abs() + self.liquid.v[c].abs());
             }
             let near = 0.5 * raw;
             for j in 1..wy - 1 {
                 for i in 1..w - 1 {
                     let c = j * w + i;
-                    if self.u[c].abs() + self.v[c].abs() < near {
+                    if self.liquid.u[c].abs() + self.liquid.v[c].abs() < near {
                         continue;
                     }
                     let mut su = 0f32;
                     let mut sv = 0f32;
                     for (dx, dy) in [(0.0, 0.0), (-0.5, 0.0), (0.5, 0.0), (0.0, -0.5), (0.0, 0.5)] {
                         let (x, y) = (i as f32 + dx * span, j as f32 + dy * span);
-                        su += sample(&self.u, w, wy, x, y);
-                        sv += sample(&self.v, w, wy, x, y);
+                        su += sample(&self.liquid.u, w, wy, x, y);
+                        sv += sample(&self.liquid.v, w, wy, x, y);
                     }
                     top = jm::max(top, (su.abs() + sv.abs()) / 5.0);
                 }
@@ -1663,15 +1576,15 @@ impl FluidCore {
         self.calm_loss = 1.0 - calm * calm;
         for k in 0..ww {
             if self.g.solid[k] {
-                self.u[k] = 0.0;
-                self.v[k] = 0.0;
-                self.su[k] = 0.0;
-                self.sv[k] = 0.0;
+                self.liquid.u[k] = 0.0;
+                self.liquid.v[k] = 0.0;
+                self.liquid.su[k] = 0.0;
+                self.liquid.sv[k] = 0.0;
             } else {
-                self.u[k] *= calm;
-                self.v[k] *= calm;
-                self.su[k] *= calm;
-                self.sv[k] *= calm;
+                self.liquid.u[k] *= calm;
+                self.liquid.v[k] *= calm;
+                self.liquid.su[k] *= calm;
+                self.liquid.sv[k] *= calm;
             }
         }
         if f.compress > 0.0 {
@@ -1700,7 +1613,7 @@ impl FluidCore {
                 let il = 1.0 / jm::sqrt(l2);
                 let ex = x * il;
                 let ey = y * il;
-                let go = self.u[c] * ex + self.v[c] * ey;
+                let go = self.liquid.u[c] * ex + self.liquid.v[c] * ey;
                 let c2 = ex * ex - ey * ey;
                 let s2 = 2.0 * ex * ey;
                 push[0] += go * (c2 * ex - s2 * ey);
@@ -1734,7 +1647,7 @@ impl FluidCore {
                 if self.g.solid[q] {
                     continue;
                 }
-                let dep = &self.dep;
+                let dep = &self.depth.dep;
                 let solid = &self.g.solid;
                 let h0 = dep[q];
                 let xp = if solid[q + 1] { h0 } else { dep[q + 1] };
@@ -1745,14 +1658,14 @@ impl FluidCore {
                     Self::GRAVITY * c * (1.0 + 3.0 * (h0 - 1.0) * (h0 - 1.0)),
                     most,
                 ) * k;
-                self.u[q] -= (xp - xm) * stiff;
-                self.v[q] -= (yp - ym) * stiff;
+                self.liquid.u[q] -= (xp - xm) * stiff;
+                self.liquid.v[q] -= (yp - ym) * stiff;
             }
         }
     }
 
     fn pile(&mut self, dt: f32) {
-        self.deep = true;
+        self.depth.deep = true;
         let d = dt / self.g.h;
         let (nx, ny, w, wy) = (self.g.nx, self.g.ny, self.g.w, self.g.wy);
         let (nfx, nfy) = (nx as f32, ny as f32);
@@ -1763,7 +1676,7 @@ impl FluidCore {
                     self.tmp[q] = 1.0;
                     continue;
                 }
-                let (u, v, solid) = (&self.u, &self.v, &self.g.solid);
+                let (u, v, solid) = (&self.liquid.u, &self.liquid.v, &self.g.solid);
                 let x = coerce(i as f32 - d * u[q], 0.5, nfx + 0.5);
                 let y = coerce(j as f32 - d * v[q], 0.5, nfy + 0.5);
                 let ur = if solid[q + 1] { -u[q] } else { u[q + 1] };
@@ -1771,7 +1684,7 @@ impl FluidCore {
                 let vu = if solid[q + w] { -v[q] } else { v[q + w] };
                 let vd = if solid[q - w] { -v[q] } else { v[q - w] };
                 let dv = (ur - ul + vu - vd) / (2.0 * self.g.h);
-                self.tmp[q] = coerce(sample(&self.dep, w, wy, x, y) * (1.0 - dv * dt), 0.15, 3.0);
+                self.tmp[q] = coerce(sample(&self.depth.dep, w, wy, x, y) * (1.0 - dv * dt), 0.15, 3.0);
             }
         }
         let mut sum = 0f32;
@@ -1784,7 +1697,7 @@ impl FluidCore {
         }
         let back = if sum > 0.0 { cnt as f32 / sum } else { 1.0 };
         for q in 0..w * wy {
-            self.dep[q] = if self.g.solid[q] {
+            self.depth.dep[q] = if self.g.solid[q] {
                 1.0
             } else {
                 coerce(self.tmp[q] * back, 0.15, 3.0)
@@ -1803,12 +1716,12 @@ impl FluidCore {
         let mut total = 0f32;
         let (nx, ny) = (self.g.nx as i32, self.g.ny as i32);
         if sparkles {
-            for k in 0..self.gn {
-                if self.gx[k] > 100.0 {
+            for k in 0..self.sparkles.gn {
+                if self.sparkles.gx[k] > 100.0 {
                     continue;
                 }
-                let sx = (self.gx[k] + self.g.rx) / self.g.h + 0.5;
-                let sy = (self.gy[k] + self.g.ry) / self.g.h + 0.5;
+                let sx = (self.sparkles.gx[k] + self.g.rx) / self.g.h + 0.5;
+                let sy = (self.sparkles.gy[k] + self.g.ry) / self.g.h + 0.5;
                 let i = jm::floor(sx) as i32;
                 let j = jm::floor(sy) as i32;
                 if i < 0 || j < 0 || i > nx || j > ny {
@@ -1950,13 +1863,13 @@ impl FluidCore {
         let ev = 127.0 / Self::VEL;
         self.near();
         for k in 0..self.g.w * self.g.wy {
-            let s = if self.dye_near[k] < 0 {
+            let s = if self.ink.dye_near[k] < 0 {
                 k
             } else {
-                self.dye_near[k] as usize
+                self.ink.dye_near[k] as usize
             };
-            let r = coerce_i((128.0 + self.u[s] * ev) as i32, 1, 255);
-            let g = coerce_i((128.0 + self.v[s] * ev) as i32, 1, 255);
+            let r = coerce_i((128.0 + self.liquid.u[s] * ev) as i32, 1, 255);
+            let g = coerce_i((128.0 + self.liquid.v[s] * ev) as i32, 1, 255);
             let b = if glow {
                 coerce_i((self.shed[s] * 255.0 + 0.5) as i32, 0, 255)
             } else {
@@ -1987,10 +1900,10 @@ impl FluidCore {
             for i in 1..=nx {
                 let c = j * w + i;
                 if self.g.solid[c] {
-                    self.h_target[c] = 0.0;
+                    self.depth.h_target[c] = 0.0;
                     continue;
                 }
-                let (u, v) = (&self.u, &self.v);
+                let (u, v) = (&self.liquid.u, &self.liquid.v);
                 let cu = if exact {
                     ((v[c + 1] - v[c - 1]) - (u[c + w] - u[c - w])) / h2
                 } else {
@@ -2001,7 +1914,7 @@ impl FluidCore {
                 let swirl = -jm::min(cu.abs() / 12.0, 1.0) * 0.5;
                 let sp2 = u[c] * u[c] + v[c] * v[c];
                 let fast = -jm::min(sp2 / 4.0, 1.0) * 0.2;
-                self.h_target[c] = (self.dep[c] - 1.0) * 0.6 + swirl + fast;
+                self.depth.h_target[c] = (self.depth.dep[c] - 1.0) * 0.6 + swirl + fast;
             }
         }
         let ease = jm::min(1.0, dt * 10.0);
@@ -2009,27 +1922,27 @@ impl FluidCore {
             for i in 1..=nx {
                 let c = j * w + i;
                 if self.g.solid[c] {
-                    self.hgt[c] += (0.0 - self.hgt[c]) * ease;
+                    self.depth.hgt[c] += (0.0 - self.depth.hgt[c]) * ease;
                     continue;
                 }
-                let mut sum = self.h_target[c] * 2.0;
+                let mut sum = self.depth.h_target[c] * 2.0;
                 let mut wt = 2.0f32;
                 if exact {
                     for d in self.next {
                         let q = (c as isize + d) as usize;
                         if !self.g.solid[q] {
-                            sum += self.h_target[q];
+                            sum += self.depth.h_target[q];
                             wt += 1.0;
                         }
                     }
                 } else {
-                    let t = &self.h_target;
+                    let t = &self.depth.h_target;
                     for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
                         sum += at(t, i, j, dx, dy);
                         wt += 1.0;
                     }
                 }
-                self.hgt[c] += (sum / wt - self.hgt[c]) * ease;
+                self.depth.hgt[c] += (sum / wt - self.depth.hgt[c]) * ease;
             }
         }
         let e = 127.0 / Self::SLOPE;
@@ -2041,7 +1954,7 @@ impl FluidCore {
                 let mut hx = 0f32;
                 let mut hy = 0f32;
                 if inner && !self.g.solid[c] {
-                    let (hgt, solid) = (&self.hgt, &self.g.solid);
+                    let (hgt, solid) = (&self.depth.hgt, &self.g.solid);
                     if exact {
                         let h0 = hgt[c];
                         let xp = if solid[c + 1] { h0 } else { hgt[c + 1] };
@@ -2059,7 +1972,7 @@ impl FluidCore {
                 let g = coerce_i((128.0 + hy * e) as i32, 1, 255);
                 let open = inner && !self.g.solid[c];
                 let thick = if open {
-                    coerce(0.5 + (self.dep[c] - 1.0) * 0.8, 0.0, 1.0)
+                    coerce(0.5 + (self.depth.dep[c] - 1.0) * 0.8, 0.0, 1.0)
                 } else {
                     0.0
                 };
@@ -2077,7 +1990,7 @@ impl FluidCore {
         }
         self.near();
         for c in 0..w * wy {
-            let s = self.dye_near[c];
+            let s = self.ink.dye_near[c];
             if s >= 0 && s as usize != c {
                 o.height[c] = o.height[s as usize];
             }
@@ -2095,11 +2008,11 @@ impl FluidCore {
 
     /// How much dye the liquid holds: `c` 3 its amount, 0..2 that times its absorbance.
     pub fn ink_total(&self, c: usize) -> f32 {
-        let src = &self.dye[c.min(3)];
+        let src = &self.ink.dye[c.min(3)];
         let mut sum = 0f32;
         for k in 0..self.g.w * self.g.wy {
             if !self.g.solid[k] {
-                sum += src[k] * self.dep[k];
+                sum += src[k] * self.depth.dep[k];
             }
         }
         sum
@@ -2108,7 +2021,7 @@ impl FluidCore {
     /// The liquid's mean swirl (|curl|).
     pub fn swirl_mean(&self) -> f32 {
         let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
-        let (u, v) = (&self.u, &self.v);
+        let (u, v) = (&self.liquid.u, &self.liquid.v);
         let mut sum = 0f32;
         let mut cnt = 0i32;
         for j in 1..=ny {
@@ -2131,7 +2044,7 @@ impl FluidCore {
     /// How hard the flow squeezes and parts on average (|divergence|).
     pub fn squeeze_mean(&self) -> f32 {
         let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
-        let (u, v, solid) = (&self.u, &self.v, &self.g.solid);
+        let (u, v, solid) = (&self.liquid.u, &self.liquid.v, &self.g.solid);
         let mut sum = 0f32;
         let mut cnt = 0i32;
         for j in 1..=ny {
@@ -2156,27 +2069,27 @@ impl FluidCore {
     }
 
     pub fn sparkle_count(&self) -> usize {
-        self.gn
+        self.sparkles.gn
     }
     pub fn sparkle_x(&self, k: usize) -> f32 {
-        if self.gx[k] > 100.0 {
+        if self.sparkles.gx[k] > 100.0 {
             f32::NAN
         } else {
-            self.gx[k]
+            self.sparkles.gx[k]
         }
     }
     pub fn sparkle_y(&self, k: usize) -> f32 {
-        self.gy[k]
+        self.sparkles.gy[k]
     }
     pub fn sparkle_phase(&self, k: usize) -> f32 {
-        self.gph[k]
+        self.sparkles.gph[k]
     }
 
     pub fn depth_top(&self) -> f32 {
         let mut top = 0f32;
         for c in 0..self.g.w * self.g.wy {
             if !self.g.solid[c] {
-                top = jm::max(top, self.dep[c]);
+                top = jm::max(top, self.depth.dep[c]);
             }
         }
         top
@@ -2201,8 +2114,8 @@ impl FluidCore {
                 if self.g.solid[k] {
                     continue;
                 }
-                let x = coerce(i as f32 - d * self.u[k], 0.5, nfx + 0.5);
-                let y = coerce(j as f32 - d * self.v[k], 0.5, nfy + 0.5);
+                let x = coerce(i as f32 - d * self.liquid.u[k], 0.5, nfx + 0.5);
+                let y = coerce(j as f32 - d * self.liquid.v[k], 0.5, nfy + 0.5);
                 dst[k] = sample(src, w, wy, x, y);
                 if bound {
                     let i0 = coerce_i(x as i32, 0, w as i32 - 2) as usize;
@@ -2211,41 +2124,41 @@ impl FluidCore {
                     let b = src[j0 * w + i0 + 1];
                     let c = src[(j0 + 1) * w + i0];
                     let e = src[(j0 + 1) * w + i0 + 1];
-                    self.ink_lo[k] = jm::min(jm::min(a, b), jm::min(c, e));
-                    self.ink_hi[k] = jm::max(jm::max(a, b), jm::max(c, e));
+                    self.ink.ink_lo[k] = jm::min(jm::min(a, b), jm::min(c, e));
+                    self.ink.ink_hi[k] = jm::max(jm::max(a, b), jm::max(c, e));
                 }
             }
         }
     }
 
     fn nearer(&mut self, k: usize, from: usize, step: f32) {
-        let d = self.dye_far[from] + step;
-        if d < self.dye_far[k] {
-            self.dye_far[k] = d;
-            self.dye_near[k] = self.dye_near[from];
+        let d = self.ink.dye_far[from] + step;
+        if d < self.ink.dye_far[k] {
+            self.ink.dye_far[k] = d;
+            self.ink.dye_near[k] = self.ink.dye_near[from];
         }
     }
 
     fn dye_out(&mut self) {
         self.near();
         for k in 0..self.g.w * self.g.wy {
-            let s = self.dye_near[k];
+            let s = self.ink.dye_near[k];
             if s < 0 || s as usize == k {
                 continue;
             }
             let s = s as usize;
             for c in 0..4 {
-                self.dye[c][k] = self.dye[c][s];
+                self.ink.dye[c][k] = self.ink.dye[c][s];
             }
         }
     }
 
     fn near(&mut self) {
-        if self.near_known {
+        if self.ink.near_known {
             return;
         }
         self.nearest();
-        self.near_known = true;
+        self.ink.near_known = true;
     }
 
     fn nearest(&mut self) {
@@ -2254,14 +2167,14 @@ impl FluidCore {
             for i in 0..w {
                 let k = j * w + i;
                 let open = (1..=nx).contains(&i) && (1..=ny).contains(&j) && !self.g.solid[k];
-                self.dye_near[k] = if open { k as i32 } else { -1 };
-                self.dye_far[k] = if open { 0.0 } else { 1e9 };
+                self.ink.dye_near[k] = if open { k as i32 } else { -1 };
+                self.ink.dye_far[k] = if open { 0.0 } else { 1e9 };
             }
         }
         for j in 0..wy {
             for i in 0..w {
                 let k = j * w + i;
-                if self.dye_far[k] == 0.0 {
+                if self.ink.dye_far[k] == 0.0 {
                     continue;
                 }
                 if i > 0 {
@@ -2281,7 +2194,7 @@ impl FluidCore {
         for j in (0..wy).rev() {
             for i in (0..w).rev() {
                 let k = j * w + i;
-                if self.dye_far[k] == 0.0 {
+                if self.ink.dye_far[k] == 0.0 {
                     continue;
                 }
                 if i < w - 1 {
@@ -2347,39 +2260,39 @@ impl FluidCore {
         let (nx, ny, w, wy) = (self.g.nx, self.g.ny, self.g.w, self.g.wy);
         let ww = w * wy;
         if f.ink > 0.0 {
-            Self::dye_of(base, (base as u32 >> 24) as f32 / 255.0, &mut self.base_dye);
+            Self::dye_of(base, (base as u32 >> 24) as f32 / 255.0, &mut self.ink.base_dye);
             if ink != 0 {
                 Self::dye_of(
                     ink,
                     f.ink * (ink as u32 >> 24) as f32 / 255.0,
-                    &mut self.pour_dye,
+                    &mut self.ink.pour_dye,
                 );
                 for c in 0..4 {
-                    self.pour_dye[c] += self.base_dye[c] * (1.0 - f.ink);
+                    self.ink.pour_dye[c] += self.ink.base_dye[c] * (1.0 - f.ink);
                 }
             } else {
-                self.pour_dye = self.base_dye;
+                self.ink.pour_dye = self.ink.base_dye;
             }
-            if fresh || !self.ink_set || base != self.ink_base {
+            if fresh || !self.ink.ink_set || base != self.ink.ink_base {
                 for c in 0..4 {
-                    self.dye[c].fill(self.base_dye[c]);
+                    self.ink.dye[c].fill(self.ink.base_dye[c]);
                 }
-                self.dep_was.copy_from_slice(&self.dep);
-                self.ink_set = true;
-                self.ink_base = base;
-                self.ink_far = -1.0;
+                self.depth.dep_was.copy_from_slice(&self.depth.dep);
+                self.ink.ink_set = true;
+                self.ink.ink_base = base;
+                self.ink.ink_far = -1.0;
             }
             let d = dt / self.g.h;
             let blur = Self::DIFFUSION * f.ink_diffusion * f.ink_diffusion * dt / (self.g.h * self.g.h);
             for c in 0..4 {
-                let mut src = std::mem::take(&mut self.dye[c]);
-                let mut old = std::mem::take(&mut self.ink_old);
-                let mut fwd = std::mem::take(&mut self.ink_fwd);
+                let mut src = std::mem::take(&mut self.ink.dye[c]);
+                let mut old = std::mem::take(&mut self.ink.ink_old);
+                let mut fwd = std::mem::take(&mut self.ink.ink_fwd);
                 let mut tmp = std::mem::take(&mut self.tmp);
                 let mut before = 0f32;
                 for k in 0..ww {
                     if !self.g.solid[k] {
-                        before += src[k] * self.dep_was[k];
+                        before += src[k] * self.depth.dep_was[k];
                     }
                 }
                 self.ink_wall(&mut src);
@@ -2397,8 +2310,8 @@ impl FluidCore {
                         }
                         src[k] = coerce(
                             fwd[k] + 0.5 * (old[k] - tmp[k]),
-                            self.ink_lo[k],
-                            self.ink_hi[k],
+                            self.ink.ink_lo[k],
+                            self.ink.ink_hi[k],
                         );
                     }
                 }
@@ -2438,7 +2351,7 @@ impl FluidCore {
                 let mut after = 0f32;
                 for k in 0..ww {
                     if !self.g.solid[k] {
-                        after += src[k] * self.dep[k];
+                        after += src[k] * self.depth.dep[k];
                     }
                 }
                 if after > 1e-9 && before != after {
@@ -2449,17 +2362,17 @@ impl FluidCore {
                         }
                     }
                 }
-                self.dye[c] = src;
-                self.ink_old = old;
-                self.ink_fwd = fwd;
+                self.ink.dye[c] = src;
+                self.ink.ink_old = old;
+                self.ink.ink_fwd = fwd;
                 self.tmp = tmp;
             }
-            self.dep_was.copy_from_slice(&self.dep);
+            self.depth.dep_was.copy_from_slice(&self.depth.dep);
             let rate = dt * Self::POUR_FAST * f.ink_pour * f.ink_pour;
             let r2 = Self::POUR_R * Self::POUR_R;
             let mut far = 0f32;
             let mut open = 0i32;
-            let pd = self.pour_dye;
+            let pd = self.ink.pour_dye;
             let at = Self::absorb_top();
             for j in 1..=ny {
                 for i in 1..=nx {
@@ -2473,14 +2386,14 @@ impl FluidCore {
                     if s > 0.0 {
                         let wgt = 1.0 - jm::exp(-rate * s * s);
                         for c in 0..4 {
-                            self.dye[c][k] += (pd[c] - self.dye[c][k]) * wgt;
+                            self.ink.dye[c][k] += (pd[c] - self.ink.dye[c][k]) * wgt;
                         }
                     }
                     let [ir, ig, ib, iq] = [
-                        self.dye[0][k],
-                        self.dye[1][k],
-                        self.dye[2][k],
-                        self.dye[3][k],
+                        self.ink.dye[0][k],
+                        self.ink.dye[1][k],
+                        self.ink.dye[2][k],
+                        self.ink.dye[3][k],
                     ];
                     far += (iq - pd[3]).abs()
                         + ((ir - pd[0]).abs() + (ig - pd[1]).abs() + (ib - pd[2]).abs())
@@ -2493,27 +2406,27 @@ impl FluidCore {
             } else {
                 0.0
             };
-            o.ink_unrest = if self.ink_far < 0.0 {
+            o.ink_unrest = if self.ink.ink_far < 0.0 {
                 0.0
             } else {
-                (far - self.ink_far).abs() / dt
+                (far - self.ink.ink_far).abs() / dt
             };
-            self.ink_far = far;
+            self.ink.ink_far = far;
             self.dye_out();
         } else {
-            self.ink_set = false;
+            self.ink.ink_set = false;
             o.ink_unrest = 0.0;
         }
         if f.ink > 0.0 {
             for k in 0..ww {
-                let q = self.dye[3][k];
+                let q = self.ink.dye[3][k];
                 o.ink[k] = if q > 1e-5 {
                     let a = coerce_i((Self::alpha_of(q) * 255.0 + 0.5) as i32, 0, 255);
                     argb(
                         a,
-                        Self::shade_of(self.dye[0][k] / q),
-                        Self::shade_of(self.dye[1][k] / q),
-                        Self::shade_of(self.dye[2][k] / q),
+                        Self::shade_of(self.ink.dye[0][k] / q),
+                        Self::shade_of(self.ink.dye[1][k] / q),
+                        Self::shade_of(self.ink.dye[2][k] / q),
                     )
                 } else {
                     0
@@ -2532,8 +2445,8 @@ impl FluidCore {
             let x = (self.random.next_float() * 2.0 - 1.0) * sx;
             let y = (self.random.next_float() * 2.0 - 1.0) * sy;
             if self.in_head(x, y, 0.03) {
-                self.gx[k] = x;
-                self.gy[k] = y;
+                self.sparkles.gx[k] = x;
+                self.sparkles.gy[k] = y;
                 return true;
             }
         }
@@ -2555,59 +2468,59 @@ impl FluidCore {
                 Self::MAXP as i32,
             ) as usize
         };
-        while self.gn < want {
-            let g = self.gn;
-            self.gph[g] = self.random.next_float() * 6.283;
-            self.grate[g] = 1.2 + self.random.next_float() * 3.0;
-            self.gaz[g] = self.random.next_float() * Self::TWO_PI;
-            self.gb[g] = 2.0;
+        while self.sparkles.gn < want {
+            let g = self.sparkles.gn;
+            self.sparkles.gph[g] = self.random.next_float() * 6.283;
+            self.sparkles.grate[g] = 1.2 + self.random.next_float() * 3.0;
+            self.sparkles.gaz[g] = self.random.next_float() * Self::TWO_PI;
+            self.sparkles.gb[g] = 2.0;
             if !self.spawn(g) {
-                self.gx[g] = 1e3;
+                self.sparkles.gx[g] = 1e3;
             }
-            self.gn += 1;
+            self.sparkles.gn += 1;
         }
-        self.gn = want;
+        self.sparkles.gn = want;
         o.glints.fill(0xFF000000u32 as i32);
         let cell = self.gcell;
         let twk = f.twinkle;
         let pm = 0.03 * f.size;
         let soft = f.compress > 0.0;
         let w = self.g.w;
-        for k in 0..self.gn {
-            if self.gx[k] > 100.0 && !self.spawn(k) {
+        for k in 0..self.sparkles.gn {
+            if self.sparkles.gx[k] > 100.0 && !self.spawn(k) {
                 continue;
             }
-            let sx = (self.gx[k] + self.g.rx) / self.g.h + 0.5;
-            let sy = (self.gy[k] + self.g.ry) / self.g.h + 0.5;
+            let sx = (self.sparkles.gx[k] + self.g.rx) / self.g.h + 0.5;
+            let sy = (self.sparkles.gy[k] + self.g.ry) / self.g.h + 0.5;
             let hx = 0.5 * dt / self.g.h;
             let (pu, pv) = if soft {
-                (&self.su, &self.sv)
+                (&self.liquid.su, &self.liquid.sv)
             } else {
-                (&self.u, &self.v)
+                (&self.liquid.u, &self.liquid.v)
             };
             let lu0 = sample(pu, w, self.g.wy, sx, sy);
             let lv0 = sample(pv, w, self.g.wy, sx, sy);
             let lu = sample(pu, w, self.g.wy, sx + lu0 * hx, sy + lv0 * hx);
             let lv = sample(pv, w, self.g.wy, sx + lu0 * hx, sy + lv0 * hx);
-            let mut nx = self.gx[k] + lu * dt;
-            let mut ny = self.gy[k] + lv * dt;
+            let mut nx = self.sparkles.gx[k] + lu * dt;
+            let mut ny = self.sparkles.gy[k] + lv * dt;
             let gs = jm::hypot(lu, lv);
-            self.gp_prev[k] = self.gph[k];
-            self.gph[k] = (self.gph[k]
-                + self.grate[k]
+            self.sparkles.gp_prev[k] = self.sparkles.gph[k];
+            self.sparkles.gph[k] = (self.sparkles.gph[k]
+                + self.sparkles.grate[k]
                     * dt
                     * 1.5
                     * (gs / (gs + Self::TUMBLE_REST) + jm::min(gs / Self::TUMBLE, 1.0)))
                 % Self::TWO_PI;
-            if self.part_move(self.gx[k], self.gy[k]) {
+            if self.part_move(self.sparkles.gx[k], self.sparkles.gy[k]) {
                 nx += self.kx;
                 ny += self.ky;
             }
-            if self.keep(self.gx[k], self.gy[k], nx, ny, pm) {
-                self.gx[k] = self.kx;
-                self.gy[k] = self.ky;
-                if self.bounced > 0.0 {
-                    self.wall_hit(k, self.bounced / dt, o);
+            if self.keep(self.sparkles.gx[k], self.sparkles.gy[k], nx, ny, pm) {
+                self.sparkles.gx[k] = self.kx;
+                self.sparkles.gy[k] = self.ky;
+                if self.sparkles.bounced > 0.0 {
+                    self.wall_hit(k, self.sparkles.bounced / dt, o);
                 }
             }
             self.bin(k, cell, twk, f, o);
@@ -2616,8 +2529,8 @@ impl FluidCore {
     }
 
     fn bin(&mut self, k: usize, cell: f32, twk: f32, f: &FluidLook, o: &mut FluidOutput) {
-        let tilt = twk * Self::HALF_PI * jm::sin(self.gph[k]);
-        let az = self.gaz[k];
+        let tilt = twk * Self::HALF_PI * jm::sin(self.sparkles.gph[k]);
+        let az = self.sparkles.gaz[k];
         let st = jm::sin(tilt);
         let nh = coerce(
             st * jm::cos(az) * f.half_x + st * jm::sin(az) * f.half_y + jm::cos(tilt) * f.half_z,
@@ -2626,8 +2539,8 @@ impl FluidCore {
         );
         let b = 1.0 - jm::acos(nh) / Self::PI_F;
         self.flash(k, b, twk, o);
-        let cx = (self.gx[k] + self.g.rx) / cell;
-        let cy = (self.gy[k] + self.g.ry) / cell;
+        let cx = (self.sparkles.gx[k] + self.g.rx) / cell;
+        let cy = (self.sparkles.gy[k] + self.g.ry) / cell;
         let ci = cx as i32;
         let cj = cy as i32;
         let (g, gr) = (self.gcols as i32, self.grows as i32);
@@ -2668,22 +2581,22 @@ impl FluidCore {
     }
 
     fn flash(&mut self, k: usize, b: f32, twk: f32, o: &mut FluidOutput) {
-        let was = self.gb[k];
-        self.gb[k] = b;
+        let was = self.sparkles.gb[k];
+        self.sparkles.gb[k] = b;
         if was > 1.0 || was >= Self::GLINT_B || b < Self::GLINT_B || twk <= 0.0 {
             return;
         }
         if o.glint_n >= Self::GLINT_EV {
             return;
         }
-        if self.domain.is_none() && (self.gx[k].abs() > 1.2 || self.gy[k].abs() > 1.2) {
+        if self.domain.is_none() && (self.sparkles.gx[k].abs() > 1.2 || self.sparkles.gy[k].abs() > 1.2) {
             return;
         }
-        let mut turned = (self.gph[k] - self.gp_prev[k]).abs();
+        let mut turned = (self.sparkles.gph[k] - self.sparkles.gp_prev[k]).abs();
         if turned > Self::PI_F {
             turned = Self::TWO_PI - turned;
         }
-        o.glint_ev[o.glint_n * 2] = self.pan(self.gx[k]);
+        o.glint_ev[o.glint_n * 2] = self.pan(self.sparkles.gx[k]);
         o.glint_ev[o.glint_n * 2 + 1] = jm::min(turned * twk / 0.3, 1.0);
         o.glint_n += 1;
     }
@@ -2692,18 +2605,18 @@ impl FluidCore {
         if speed < Self::WALL_MIN {
             return;
         }
-        let mut since = self.time - self.gwall[k];
+        let mut since = self.time - self.sparkles.gwall[k];
         if since < 0.0 {
             since += 600.0;
         }
         if since < Self::WALL_AGAIN_S {
             return;
         }
-        self.gwall[k] = self.time;
+        self.sparkles.gwall[k] = self.time;
         if o.wall_n >= Self::GLINT_EV {
             return;
         }
-        o.wall_ev[o.wall_n * 2] = self.pan(self.gx[k]);
+        o.wall_ev[o.wall_n * 2] = self.pan(self.sparkles.gx[k]);
         o.wall_ev[o.wall_n * 2 + 1] = jm::min(speed / Self::WALL_FAST, 1.0);
         o.wall_n += 1;
     }
@@ -2745,19 +2658,19 @@ impl FluidCore {
         };
         let mut fields: Vec<Vec<f32>> = Vec::new();
         for f in [
-            &mut self.u,
-            &mut self.v,
-            &mut self.su,
-            &mut self.sv,
-            &mut self.flow_u,
-            &mut self.flow_v,
-            &mut self.dep,
-            &mut self.hgt,
+            &mut self.liquid.u,
+            &mut self.liquid.v,
+            &mut self.liquid.su,
+            &mut self.liquid.sv,
+            &mut self.liquid.flow_u,
+            &mut self.liquid.flow_v,
+            &mut self.depth.dep,
+            &mut self.depth.hgt,
         ] {
             fields.push(std::mem::take(f));
         }
         if ink {
-            for f in self.dye.iter_mut() {
+            for f in self.ink.dye.iter_mut() {
                 fields.push(std::mem::take(f));
             }
         }
@@ -2766,19 +2679,19 @@ impl FluidCore {
         }
         let mut it = fields.into_iter();
         for f in [
-            &mut self.u,
-            &mut self.v,
-            &mut self.su,
-            &mut self.sv,
-            &mut self.flow_u,
-            &mut self.flow_v,
-            &mut self.dep,
-            &mut self.hgt,
+            &mut self.liquid.u,
+            &mut self.liquid.v,
+            &mut self.liquid.su,
+            &mut self.liquid.sv,
+            &mut self.liquid.flow_u,
+            &mut self.liquid.flow_v,
+            &mut self.depth.dep,
+            &mut self.depth.hgt,
         ] {
             *f = it.next().unwrap();
         }
         if ink {
-            for f in self.dye.iter_mut() {
+            for f in self.ink.dye.iter_mut() {
                 *f = it.next().unwrap();
             }
         }
@@ -2837,8 +2750,8 @@ impl FluidCore {
                 let dx = self.g.at(i) - x;
                 let dy = self.g.at_y(j) - y;
                 let wgt = jm::exp(-(dx * dx + dy * dy) / s2);
-                self.u0[k] += fx * wgt * 15.0;
-                self.v0[k] += fy * wgt * 15.0;
+                self.liquid.u0[k] += fx * wgt * 15.0;
+                self.liquid.v0[k] += fy * wgt * 15.0;
             }
         }
     }
@@ -2855,8 +2768,8 @@ impl FluidCore {
                 let dx = self.g.at(i) - x;
                 let dy = self.g.at_y(j) - y;
                 let wgt = jm::exp(-(dx * dx + dy * dy) / s2);
-                self.u0[c] += -dy / s * k * wgt * 15.0;
-                self.v0[c] += dx / s * k * wgt * 15.0;
+                self.liquid.u0[c] += -dy / s * k * wgt * 15.0;
+                self.liquid.v0[c] += dx / s * k * wgt * 15.0;
             }
         }
     }
@@ -2871,9 +2784,9 @@ impl FluidCore {
         for j in 1..=ny {
             for i in 1..=nx {
                 let k = j * w + i;
-                self.curl[k] =
-                    ((self.v[k + 1] - self.v[k - 1]) - (self.u[k + w] - self.u[k - w])) * ih;
-                e0 += self.u[k] * self.u[k] + self.v[k] * self.v[k];
+                self.liquid.curl[k] =
+                    ((self.liquid.v[k + 1] - self.liquid.v[k - 1]) - (self.liquid.u[k + w] - self.liquid.u[k - w])) * ih;
+                e0 += self.liquid.u[k] * self.liquid.u[k] + self.liquid.v[k] * self.liquid.v[k];
             }
         }
         if e0 < 1e-9 {
@@ -2886,19 +2799,19 @@ impl FluidCore {
             for i in 2..nx {
                 let k = j * w + i;
                 if self.g.solid[k] {
-                    self.u0[k] = 0.0;
-                    self.v0[k] = 0.0;
+                    self.liquid.u0[k] = 0.0;
+                    self.liquid.v0[k] = 0.0;
                     continue;
                 }
-                let curl = &self.curl;
+                let curl = &self.liquid.curl;
                 let gx = curl[k + 1].abs() - curl[k - 1].abs();
                 let gy = curl[k + w].abs() - curl[k - w].abs();
                 let c = curl[k] * f / (jm::sqrt(gx * gx + gy * gy) + 1e-5);
                 let du = gy * c;
                 let dv = -gx * c;
-                self.u0[k] = du;
-                self.v0[k] = dv;
-                cross += self.u[k] * du + self.v[k] * dv;
+                self.liquid.u0[k] = du;
+                self.liquid.v0[k] = dv;
+                cross += self.liquid.u[k] * du + self.liquid.v[k] * dv;
                 own += du * du + dv * dv;
             }
         }
@@ -2921,8 +2834,8 @@ impl FluidCore {
         for j in 2..ny {
             for i in 2..nx {
                 let k = j * w + i;
-                self.u[k] += self.u0[k] * much;
-                self.v[k] += self.v0[k] * much;
+                self.liquid.u[k] += self.liquid.u0[k] * much;
+                self.liquid.v[k] += self.liquid.v0[k] * much;
             }
         }
     }
@@ -2963,13 +2876,13 @@ impl FluidCore {
                     {
                         continue;
                     }
-                    self.u[k] -= self.u[k] * take * 0.5;
-                    self.v[k] -= self.v[k] * take * 0.5;
+                    self.liquid.u[k] -= self.liquid.u[k] * take * 0.5;
+                    self.liquid.v[k] -= self.liquid.v[k] * take * 0.5;
                     continue;
                 }
-                let along = (self.u[k] * nx + self.v[k] * ny) / n2;
-                self.u[k] -= (self.u[k] - along * nx) * take;
-                self.v[k] -= (self.v[k] - along * ny) * take;
+                let along = (self.liquid.u[k] * nx + self.liquid.v[k] * ny) / n2;
+                self.liquid.u[k] -= (self.liquid.u[k] - along * nx) * take;
+                self.liquid.v[k] -= (self.liquid.v[k] - along * ny) * take;
             }
         }
     }
@@ -2979,8 +2892,8 @@ impl FluidCore {
         for j in 0..=ny {
             for i in 0..=nx {
                 let c = j * w + i;
-                let (u, v, solid) = (&self.u, &self.v, &self.g.solid);
-                self.div[c] = if solid[c] || solid[c + 1] || solid[c + w] || solid[c + w + 1] {
+                let (u, v, solid) = (&self.liquid.u, &self.liquid.v, &self.g.solid);
+                self.liquid.div[c] = if solid[c] || solid[c + 1] || solid[c + w] || solid[c + w + 1] {
                     0.0
                 } else {
                     (u[c + 1] + u[c + w + 1]) - (u[c] + u[c + w]) + (v[c + w] + v[c + w + 1])
@@ -2995,11 +2908,11 @@ impl FluidCore {
                 if self.g.solid[c] {
                     continue;
                 }
-                let div = &self.div;
+                let div = &self.liquid.div;
                 let du = q * ((div[c - w] + div[c]) - (div[c - w - 1] + div[c - 1]));
                 let dv = q * ((div[c - 1] + div[c]) - (div[c - w - 1] + div[c - w]));
-                self.u[c] += du;
-                self.v[c] += dv;
+                self.liquid.u[c] += du;
+                self.liquid.v[c] += dv;
             }
         }
     }
@@ -3010,17 +2923,17 @@ impl FluidCore {
         for j in 1..=ny {
             for i in 1..=nx {
                 let k = j * w + i;
-                self.p[k] = 0.0;
+                self.liquid.p[k] = 0.0;
                 if self.g.solid[k] {
-                    self.div[k] = 0.0;
+                    self.liquid.div[k] = 0.0;
                     continue;
                 }
-                let (u, v, solid) = (&self.u, &self.v, &self.g.solid);
+                let (u, v, solid) = (&self.liquid.u, &self.liquid.v, &self.g.solid);
                 let ur = if solid[k + 1] { -u[k] } else { u[k + 1] };
                 let ul = if solid[k - 1] { -u[k] } else { u[k - 1] };
                 let vu = if solid[k + w] { -v[k] } else { v[k + w] };
                 let vd = if solid[k - w] { -v[k] } else { v[k - w] };
-                self.div[k] = -0.5 * h * (ur - ul + vu - vd);
+                self.liquid.div[k] = -0.5 * h * (ur - ul + vu - vd);
             }
         }
         let omega = self.omega;
@@ -3028,7 +2941,7 @@ impl FluidCore {
             for j in 1..=ny {
                 for i in 1..=nx {
                     let k = j * w + i;
-                    let (solid, p) = (&self.g.solid, &self.p);
+                    let (solid, p) = (&self.g.solid, &self.liquid.p);
                     if solid[k] {
                         continue;
                     }
@@ -3073,8 +2986,8 @@ impl FluidCore {
                     if cnt == 0 {
                         continue;
                     }
-                    let gs = (4.0 * self.div[k] + sum) / cnt as f32;
-                    self.p[k] += omega * (gs - self.p[k]);
+                    let gs = (4.0 * self.liquid.div[k] + sum) / cnt as f32;
+                    self.liquid.p[k] += omega * (gs - self.liquid.p[k]);
                 }
             }
         }
@@ -3087,7 +3000,7 @@ impl FluidCore {
         for j in 1..=ny {
             for i in 1..=nx {
                 let k = j * w + i;
-                let (solid, p) = (&self.g.solid, &self.p);
+                let (solid, p) = (&self.g.solid, &self.liquid.p);
                 if solid[k] {
                     continue;
                 }
@@ -3098,11 +3011,11 @@ impl FluidCore {
                 let gx = 0.5 * (pr - pl) / h;
                 let gy = 0.5 * (pu - pd) / h;
                 if soft > 0.0 {
-                    self.su[k] = self.u[k] - gx;
-                    self.sv[k] = self.v[k] - gy;
+                    self.liquid.su[k] = self.liquid.u[k] - gx;
+                    self.liquid.sv[k] = self.liquid.v[k] - gy;
                 }
-                self.u[k] -= (1.0 - keep) * gx;
-                self.v[k] -= (1.0 - keep) * gy;
+                self.liquid.u[k] -= (1.0 - keep) * gx;
+                self.liquid.v[k] -= (1.0 - keep) * gy;
             }
         }
     }
@@ -3117,11 +3030,11 @@ impl FluidCore {
             for i in 1..=nx {
                 let k = j * w + i;
                 if self.g.solid[k] {
-                    self.u0[k] = 0.0;
-                    self.v0[k] = 0.0;
+                    self.liquid.u0[k] = 0.0;
+                    self.liquid.v0[k] = 0.0;
                     continue;
                 }
-                let (u, v) = (&self.u, &self.v);
+                let (u, v) = (&self.liquid.u, &self.liquid.v);
                 e0 += u[k] * u[k] + v[k] * v[k];
                 let x = coerce(i as f32 - d * u[k], 0.5, nfx + 0.5);
                 let y = coerce(j as f32 - d * v[k], 0.5, nfy + 0.5);
@@ -3142,23 +3055,23 @@ impl FluidCore {
                     jm::min(jm::min(a2, b2), jm::min(c2, e2)),
                     jm::max(jm::max(a2, b2), jm::max(c2, e2)),
                 );
-                self.u0[k] = nu;
-                self.u_lo[k] = lo;
-                self.u_hi[k] = hi;
-                self.v0[k] = nv;
-                self.v_lo[k] = lo2;
-                self.v_hi[k] = hi2;
+                self.liquid.u0[k] = nu;
+                self.liquid.u_lo[k] = lo;
+                self.liquid.u_hi[k] = hi;
+                self.liquid.v0[k] = nv;
+                self.liquid.v_lo[k] = lo2;
+                self.liquid.v_hi[k] = hi2;
             }
         }
         for j in 1..=ny {
             for i in 1..=nx {
                 let k = j * w + i;
                 if self.g.solid[k] {
-                    self.u_back[k] = 0.0;
-                    self.v_back[k] = 0.0;
+                    self.liquid.u_back[k] = 0.0;
+                    self.liquid.v_back[k] = 0.0;
                     continue;
                 }
-                let (u, v, u0, v0) = (&self.u, &self.v, &self.u0, &self.v0);
+                let (u, v, u0, v0) = (&self.liquid.u, &self.liquid.v, &self.liquid.u0, &self.liquid.v0);
                 let x = coerce(i as f32 + d * u[k], 0.5, nfx + 0.5);
                 let y = coerce(j as f32 + d * v[k], 0.5, nfy + 0.5);
                 let i0 = x as usize;
@@ -3170,10 +3083,10 @@ impl FluidCore {
                     + s * ((1.0 - t) * u0[q + 1] + t * u0[q + w + 1]);
                 let vb = (1.0 - s) * ((1.0 - t) * v0[q] + t * v0[q + w])
                     + s * ((1.0 - t) * v0[q + 1] + t * v0[q + w + 1]);
-                let nu = coerce(u0[k] + 0.5 * (u[k] - ub), self.u_lo[k], self.u_hi[k]);
-                let nv = coerce(v0[k] + 0.5 * (v[k] - vb), self.v_lo[k], self.v_hi[k]);
-                self.u_back[k] = nu;
-                self.v_back[k] = nv;
+                let nu = coerce(u0[k] + 0.5 * (u[k] - ub), self.liquid.u_lo[k], self.liquid.u_hi[k]);
+                let nv = coerce(v0[k] + 0.5 * (v[k] - vb), self.liquid.v_lo[k], self.liquid.v_hi[k]);
+                self.liquid.u_back[k] = nu;
+                self.liquid.v_back[k] = nv;
                 e1 += nu * nu + nv * nv;
             }
         }
@@ -3185,8 +3098,8 @@ impl FluidCore {
         for j in 1..=ny {
             for i in 1..=nx {
                 let k = j * w + i;
-                self.u[k] = self.u_back[k] * keep;
-                self.v[k] = self.v_back[k] * keep;
+                self.liquid.u[k] = self.liquid.u_back[k] * keep;
+                self.liquid.v[k] = self.liquid.v_back[k] * keep;
             }
         }
     }

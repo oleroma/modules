@@ -3,3 +3,4 @@
 //! with swipely's reference scenes bit for bit after each move.
 
 pub mod grid;
+pub mod field;
