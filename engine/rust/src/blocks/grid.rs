@@ -64,6 +64,43 @@ impl Grid {
         (j as f32 - 0.5) * self.h - self.ry
     }
 
+    /// Fills each wall cell of `f` with the mean of its open neighbours, so anything read across the
+    /// wall (ink, heat) sees the liquid's own value there and not a hard edge.
+    pub fn fill_walls(&self, f: &mut [f32]) {
+        let (nx, ny, w, wy) = (self.nx, self.ny, self.w, self.wy);
+        let solid = &self.solid;
+        for j in 0..wy {
+            for i in 0..w {
+                let k = j * w + i;
+                let edge = i == 0 || j == 0 || i == w - 1 || j == wy - 1;
+                if !edge && !solid[k] {
+                    continue;
+                }
+                let mut sum = 0f32;
+                let mut cnt = 0i32;
+                if i > 0 && !solid[k - 1] && i >= 2 {
+                    sum += f[k - 1];
+                    cnt += 1;
+                }
+                if i < w - 1 && !solid[k + 1] && i < nx {
+                    sum += f[k + 1];
+                    cnt += 1;
+                }
+                if j > 0 && !solid[k - w] && j >= 2 {
+                    sum += f[k - w];
+                    cnt += 1;
+                }
+                if j < wy - 1 && !solid[k + w] && j < ny {
+                    sum += f[k + w];
+                    cnt += 1;
+                }
+                if cnt > 0 {
+                    f[k] = sum / cnt as f32;
+                }
+            }
+        }
+    }
+
     /// The cells along one axis within 3 `s` of `c` (radii): across, or down when `down`.
     pub fn near_range(&self, c: f32, s: f32, down: bool) -> std::ops::RangeInclusive<usize> {
         let (n, r) = if down {

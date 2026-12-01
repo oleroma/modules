@@ -14,6 +14,7 @@ pub mod drift;
 pub mod grip;
 pub mod pile;
 pub mod rim;
+pub mod sparkle;
 pub mod splat;
 pub mod squeeze;
 pub mod swirl_keeper;

@@ -18,7 +18,7 @@ pub use crate::blocks::grid::Domain;
 use crate::blocks::grid::{self, sample, Grid};
 use crate::blocks::push::drift::Drift;
 use crate::blocks::push::rim::{self, lobes_at};
-use crate::blocks::push::{calm, carry, grip, pile, splat, squeeze, swirl_keeper, tiles};
+use crate::blocks::push::{calm, carry, grip, pile, sparkle, splat, squeeze, swirl_keeper, tiles};
 use crate::jm::{self, coerce, coerce_i, JRandom};
 
 const PI_F: f32 = std::f64::consts::PI as f32;
@@ -1969,32 +1969,6 @@ impl FluidCore {
         self.g.ny
     }
 
-    fn ink_carry(&mut self, dst: &mut [f32], src: &[f32], d: f32, bound: bool) {
-        let (nx, ny, w, wy) = (self.g.nx, self.g.ny, self.g.w, self.g.wy);
-        let (nfx, nfy) = (nx as f32, ny as f32);
-        for j in 1..=ny {
-            for i in 1..=nx {
-                let k = j * w + i;
-                if self.g.solid[k] {
-                    continue;
-                }
-                let x = coerce(i as f32 - d * self.liquid.u[k], 0.5, nfx + 0.5);
-                let y = coerce(j as f32 - d * self.liquid.v[k], 0.5, nfy + 0.5);
-                dst[k] = sample(src, w, wy, x, y);
-                if bound {
-                    let i0 = coerce_i(x as i32, 0, w as i32 - 2) as usize;
-                    let j0 = coerce_i(y as i32, 0, wy as i32 - 2) as usize;
-                    let a = src[j0 * w + i0];
-                    let b = src[j0 * w + i0 + 1];
-                    let c = src[(j0 + 1) * w + i0];
-                    let e = src[(j0 + 1) * w + i0 + 1];
-                    self.ink.ink_lo[k] = jm::min(jm::min(a, b), jm::min(c, e));
-                    self.ink.ink_hi[k] = jm::max(jm::max(a, b), jm::max(c, e));
-                }
-            }
-        }
-    }
-
     fn nearer(&mut self, k: usize, from: usize, step: f32) {
         let d = self.ink.dye_far[from] + step;
         if d < self.ink.dye_far[k] {
@@ -2077,41 +2051,6 @@ impl FluidCore {
         }
     }
 
-    fn ink_wall(&self, f: &mut [f32]) {
-        let (nx, ny, w, wy) = (self.g.nx, self.g.ny, self.g.w, self.g.wy);
-        let solid = &self.g.solid;
-        for j in 0..wy {
-            for i in 0..w {
-                let k = j * w + i;
-                let edge = i == 0 || j == 0 || i == w - 1 || j == wy - 1;
-                if !edge && !solid[k] {
-                    continue;
-                }
-                let mut sum = 0f32;
-                let mut cnt = 0i32;
-                if i > 0 && !solid[k - 1] && i >= 2 {
-                    sum += f[k - 1];
-                    cnt += 1;
-                }
-                if i < w - 1 && !solid[k + 1] && i < nx {
-                    sum += f[k + 1];
-                    cnt += 1;
-                }
-                if j > 0 && !solid[k - w] && j >= 2 {
-                    sum += f[k - w];
-                    cnt += 1;
-                }
-                if j < wy - 1 && !solid[k + w] && j < ny {
-                    sum += f[k + w];
-                    cnt += 1;
-                }
-                if cnt > 0 {
-                    f[k] = sum / cnt as f32;
-                }
-            }
-        }
-    }
-
     fn paint(
         &mut self,
         dt: f32,
@@ -2164,13 +2103,20 @@ impl FluidCore {
                         before += src[k] * self.depth.dep_was[k];
                     }
                 }
-                self.ink_wall(&mut src);
+                self.g.fill_walls(&mut src);
                 old.copy_from_slice(&src);
                 fwd.copy_from_slice(&src);
-                self.ink_carry(&mut fwd, &old, d, true);
-                self.ink_wall(&mut fwd);
+                carry::carry_scalar(
+                    &self.g,
+                    &self.liquid,
+                    &mut fwd,
+                    &old,
+                    d,
+                    Some((&mut self.ink.ink_lo, &mut self.ink.ink_hi)),
+                );
+                self.g.fill_walls(&mut fwd);
                 tmp.copy_from_slice(&fwd);
-                self.ink_carry(&mut tmp, &fwd, -d, false);
+                carry::carry_scalar(&self.g, &self.liquid, &mut tmp, &fwd, -d, None);
                 for j in 1..=ny {
                     for i in 1..=nx {
                         let k = j * w + i;
@@ -2354,23 +2300,23 @@ impl FluidCore {
         let twk = f.twinkle;
         let pm = 0.03 * f.size;
         let soft = f.compress > 0.0;
-        let w = self.g.w;
         for k in 0..self.sparkles.gn {
             if self.sparkles.gx[k] > 100.0 && !self.spawn(k) {
                 continue;
             }
-            let sx = (self.sparkles.gx[k] + self.g.rx) / self.g.h + 0.5;
-            let sy = (self.sparkles.gy[k] + self.g.ry) / self.g.h + 0.5;
-            let hx = 0.5 * dt / self.g.h;
             let (pu, pv) = if soft {
                 (&self.liquid.su, &self.liquid.sv)
             } else {
                 (&self.liquid.u, &self.liquid.v)
             };
-            let lu0 = sample(pu, w, self.g.wy, sx, sy);
-            let lv0 = sample(pv, w, self.g.wy, sx, sy);
-            let lu = sample(pu, w, self.g.wy, sx + lu0 * hx, sy + lv0 * hx);
-            let lv = sample(pv, w, self.g.wy, sx + lu0 * hx, sy + lv0 * hx);
+            let (lu, lv) = sparkle::ride(
+                &self.g,
+                pu,
+                pv,
+                self.sparkles.gx[k],
+                self.sparkles.gy[k],
+                dt,
+            );
             let mut nx = self.sparkles.gx[k] + lu * dt;
             let mut ny = self.sparkles.gy[k] + lv * dt;
             let gs = jm::hypot(lu, lv);

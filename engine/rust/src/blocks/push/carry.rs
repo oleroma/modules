@@ -2,8 +2,8 @@
 //! clamped to its neighbours, MacCormack style), never gaining energy.
 
 use crate::blocks::field::Liquid;
-use crate::blocks::grid::Grid;
-use crate::jm::{self, coerce};
+use crate::blocks::grid::{sample, Grid};
+use crate::jm::{self, coerce, coerce_i};
 
 /// Carries the flow along itself for `dt` seconds.
 pub fn carry(g: &Grid, l: &mut Liquid, dt: f32) {
@@ -86,6 +86,42 @@ pub fn carry(g: &Grid, l: &mut Liquid, dt: f32) {
             let k = j * w + i;
             l.u[k] = l.u_back[k] * keep;
             l.v[k] = l.v_back[k] * keep;
+        }
+    }
+}
+
+/// Carries any amount (`src`, such as ink, heat or smoke) along the flow `l` into `dst`, `d` cells per
+/// unit of flow (back along it when `d` is below 0). With `bound`, also notes the four cells each value
+/// came from as its lowest and highest, for a back-and-forth correction to stay within.
+pub fn carry_scalar(
+    g: &Grid,
+    l: &Liquid,
+    dst: &mut [f32],
+    src: &[f32],
+    d: f32,
+    mut bound: Option<(&mut [f32], &mut [f32])>,
+) {
+    let (nx, ny, w, wy) = (g.nx, g.ny, g.w, g.wy);
+    let (nfx, nfy) = (nx as f32, ny as f32);
+    for j in 1..=ny {
+        for i in 1..=nx {
+            let k = j * w + i;
+            if g.solid[k] {
+                continue;
+            }
+            let x = coerce(i as f32 - d * l.u[k], 0.5, nfx + 0.5);
+            let y = coerce(j as f32 - d * l.v[k], 0.5, nfy + 0.5);
+            dst[k] = sample(src, w, wy, x, y);
+            if let Some((lo, hi)) = bound.as_mut() {
+                let i0 = coerce_i(x as i32, 0, w as i32 - 2) as usize;
+                let j0 = coerce_i(y as i32, 0, wy as i32 - 2) as usize;
+                let a = src[j0 * w + i0];
+                let b = src[j0 * w + i0 + 1];
+                let c = src[(j0 + 1) * w + i0];
+                let e = src[(j0 + 1) * w + i0 + 1];
+                lo[k] = jm::min(jm::min(a, b), jm::min(c, e));
+                hi[k] = jm::max(jm::max(a, b), jm::max(c, e));
+            }
         }
     }
 }
