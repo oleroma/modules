@@ -8,18 +8,16 @@
 #   .agents/agent-check pc <branch>   on the PC, in D:\dev\<repo>
 #   .agents/agent-check ci <branch>   in the cloud, in CI
 #   .agents/agent-check cloud <branch>   in the cloud session itself
-#   .agents/agent-check auto <branch> --pc-online|--pc-offline [--no-ci]   in CI, or ends "use-pc" (lib.sh pick_mode);
-#                                                           with --no-ci (CI off) "use-pc", or "pc-needed" when the PC is offline
+#   .agents/agent-check auto <branch> --pc-online|--pc-offline   ends "use-pc", or "pc-offline" (lib.sh pick_mode)
 source "$(dirname "$0")/lib.sh"
 cd "$WORKTREE"
 
-USAGE="Usage: agent-check pc|ci|cloud <branch> | agent-check auto <branch> --pc-online|--pc-offline [--no-ci]"
+USAGE="Usage: agent-check pc|ci|cloud <branch> | agent-check auto <branch> --pc-online|--pc-offline"
 MODE="${1:-}"
 BRANCH="${2:-}"
 if [ "$MODE" = auto ]; then
   [ -n "$BRANCH" ] || die "$USAGE"
-  case "${4:-}" in "" | --no-ci) ;; *) die "$USAGE" ;; esac
-  pick_mode "$BRANCH" "${3:-}" "${4:-}"
+  pick_mode "$BRANCH" "${3:-}"
 fi
 
 if [ "$MODE" = ci ] || [ "$MODE" = cloud ]; then
