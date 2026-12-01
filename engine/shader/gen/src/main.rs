@@ -28,7 +28,10 @@ fn main() -> ExitCode {
             let mut stale = Vec::new();
             for (name, text) in files {
                 let path: PathBuf = out_dir.join(name);
-                let now = std::fs::read_to_string(&path).unwrap_or_default();
+                // A Windows checkout may have \r\n line ends (core.autocrlf): they don't count.
+                let now = std::fs::read_to_string(&path)
+                    .unwrap_or_default()
+                    .replace("\r\n", "\n");
                 if now == text {
                     continue;
                 }
@@ -52,7 +55,9 @@ fn main() -> ExitCode {
 }
 
 fn make(src_path: &Path) -> Result<Vec<(&'static str, String)>, String> {
-    let src = std::fs::read_to_string(src_path).map_err(|e| e.to_string())?;
+    let src = std::fs::read_to_string(src_path)
+        .map_err(|e| e.to_string())?
+        .replace("\r\n", "\n");
     let toks = lex::lex(&src)?;
     let tree = ast::parse(&toks)?;
     let note = |c: &str| {
