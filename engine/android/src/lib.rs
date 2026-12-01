@@ -19,6 +19,7 @@
 //! Nothing here allocates per call, and no Java objects are made. A null or zero handle is ignored,
 //! never dereferenced.
 
+mod bank;
 mod body;
 mod feedback;
 mod fluid;
@@ -196,6 +197,37 @@ fast_calls! {
         fn nChurn(h: jlong, eddies: jfloat, shear: jfloat), "(JFF)V" => { sound::with(h, |m| m.churn(eddies, shear)) }
         fn nReleaseHeld(h: jlong), "(J)V" => { sound::with(h, |m| m.release_held()) }
         fn nReset(h: jlong), "(J)V" => { sound::with(h, |m| m.reset()) }
+    }
+    "oleroma/engine/GelBank" as gel_bank {
+        // A click note whose patch Java wrote into the buffer, on menu moment kind.
+        fn nClick(h: jlong, kind: jint) -> jint, "(JI)I" => { bank::bank_click(h, kind) }
+        // The engine's signals, written into the buffer, of a frame age_s seconds old.
+        fn nFollow(h: jlong, age_s: jfloat), "(JF)V" => { bank::bank_follow(h, age_s) }
+        // The gel body's ten mode numbers, written into the buffer.
+        fn nModes(h: jlong), "(J)V" => { bank::bank_modes(h) }
+        // The modes of a GelBody (its handle), read from it directly.
+        fn nBodyModes(h: jlong, body: jlong), "(JJ)V" => { bank::bank_body_modes(h, body) }
+        fn nSettings(h: jlong, max_voices: jint, room: jfloat, stereo: jfloat, volume: jfloat, viscosity: jfloat, settle_ms: jfloat), "(JIFFFFF)V" => {
+            bank::with(h, |m| {
+                m.max_voices = max_voices;
+                m.room = room;
+                m.stereo = stereo;
+                m.volume = volume;
+                m.viscosity = viscosity;
+                m.settle_ms = settle_ms;
+            })
+        }
+        fn nRender(h: jlong, filter_k: jfloat) -> jboolean, "(JF)Z" => { bank::bank_render(h, filter_k) }
+        fn nEvent(h: jlong, kind: jint, delay_ms: jfloat, size: jfloat, way: jfloat), "(JIFFF)V" => {
+            bank::with(h, |m| m.event(kind, delay_ms, size, way))
+        }
+        fn nMenu(h: jlong, kind: jint, size: jfloat, kick: jfloat, place: jfloat), "(JIFFF)V" => {
+            bank::with(h, |m| m.menu(kind, size, kick, place))
+        }
+        fn nLiquid(h: jlong, energy: jfloat, flow: jfloat, side: jfloat), "(JFFF)V" => { bank::with(h, |m| m.liquid(energy, flow, side)) }
+        fn nChurn(h: jlong, eddies: jfloat, shear: jfloat), "(JFF)V" => { bank::with(h, |m| m.churn(eddies, shear)) }
+        fn nReleaseHeld(h: jlong), "(J)V" => { bank::with(h, |m| m.release_held()) }
+        fn nReset(h: jlong), "(J)V" => { bank::with(h, |m| m.reset()) }
     }
     "oleroma/engine/GelGovernor" as gel_governor {
         fn nSet(h: jlong, mode: jint, fps_cap: jint, screen_hz: jint, cells: jint, liquid_hz: jint, sparkle_pct: jint, rim_lobes: jint), "(JIIIIIII)V" => {
@@ -378,6 +410,33 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                     f(sound::voice_render as *const ()),
                 ),
                 ("nLengthMs", "([F)F", f(sound::voice_length as *const ())),
+            ],
+        ),
+        (
+            "oleroma/engine/GelBank",
+            vec![
+                ("nNew", "(I)J", f(bank::bank_new as *const ())),
+                ("nFree", "(J)V", f(bank::bank_free as *const ())),
+                (
+                    "nBind",
+                    "(JLjava/nio/ByteBuffer;)Z",
+                    f(bank::bank_bind as *const ()),
+                ),
+                (
+                    "nBank",
+                    "(JLjava/lang/String;)Z",
+                    f(bank::bank_set as *const ()),
+                ),
+                (
+                    "nCarry",
+                    "(Ljava/lang/String;ZZZ)Ljava/lang/String;",
+                    f(bank::bank_carry as *const ()),
+                ),
+                (
+                    "nNormal",
+                    "(Ljava/lang/String;)Ljava/lang/String;",
+                    f(bank::bank_normal as *const ()),
+                ),
             ],
         ),
         (
