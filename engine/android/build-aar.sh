@@ -37,6 +37,8 @@ JAVA
 # (stubs/), and leave them out of the jar so the platform's are used.
 javac --release 17 -d "$work/stubs" $(find "$here/stubs" -name '*.java')
 javac --release 17 -cp "$work/stubs" -d "$work/classes" $(find "$here/java" "$work/gen" -name '*.java')
+# The goo's look as AGSL, for GooLook (a resource in the jar).
+cp "$here/../rust/src/look/goo.agsl" "$work/classes/oleroma/engine/goo.agsl"
 jar --create --file "$work/aar/classes.jar" -C "$work/classes" .
 
 cp "$here/AndroidManifest.xml" "$work/aar/"
