@@ -1,0 +1,439 @@
+{
+ "v": 2,
+ "sounds": [
+  {
+   "id": "click",
+   "name": "Click",
+   "on": true,
+   "source": {
+    "kind": "synth",
+    "instrument": "click",
+    "hz": 1000,
+    "sharp": 50,
+    "ring": 20,
+    "body": 0,
+    "glide": 100,
+    "glideMs": 0,
+    "vary": 50,
+    "penta": false
+   },
+   "env": {
+    "a": 2,
+    "d": 0,
+    "s": 0,
+    "r": 120
+   },
+   "level": 100,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [
+    "pick",
+    "open",
+    "run"
+   ],
+   "hold": null,
+   "slots": {
+    "sustain": [
+     {
+      "d": "swing",
+      "amt": 100
+     },
+     {
+      "d": "eddies",
+      "amt": 50
+     }
+    ],
+    "level": [
+     {
+      "d": "rim",
+      "amt": 86
+     },
+     {
+      "d": "kick",
+      "amt": 60
+     }
+    ],
+    "pitch": [
+     {
+      "d": "swing",
+      "amt": 20
+     }
+    ],
+    "brightness": [
+     {
+      "d": "kick",
+      "amt": 60
+     },
+     {
+      "d": "viscosity",
+      "amt": -30
+     },
+     {
+      "d": "stir",
+      "amt": 40
+     }
+    ],
+    "decay": [
+     {
+      "d": "viscosity",
+      "amt": -30
+     },
+     {
+      "d": "damping",
+      "amt": -30
+     }
+    ]
+   }
+  },
+  {
+   "id": "chime",
+   "name": "Sparkle chime",
+   "on": true,
+   "source": {
+    "kind": "synth",
+    "instrument": "glass",
+    "hz": 2600,
+    "sharp": 80,
+    "ring": 40,
+    "body": 0,
+    "glide": 100,
+    "glideMs": 0,
+    "vary": 50,
+    "penta": true
+   },
+   "env": {
+    "a": 0,
+    "d": 0,
+    "s": 0,
+    "r": 100
+   },
+   "level": 40,
+   "reverb": 60,
+   "chance": 70,
+   "gap": 45,
+   "strike": [
+    "flash"
+   ],
+   "hold": null,
+   "slots": {
+    "level": [
+     {
+      "d": "size",
+      "amt": 40
+     }
+    ],
+    "brightness": [
+     {
+      "d": "size",
+      "amt": 40
+     }
+    ],
+    "decay": [
+     {
+      "d": "size",
+      "amt": -40
+     }
+    ],
+    "pan": [
+     {
+      "d": "place",
+      "amt": 70
+     }
+    ]
+   }
+  },
+  {
+   "id": "wall",
+   "name": "Sparkle wall tap",
+   "on": false,
+   "source": {
+    "kind": "synth",
+    "instrument": "wood",
+    "hz": 3200,
+    "sharp": 90,
+    "ring": 5,
+    "body": 0,
+    "glide": 100,
+    "glideMs": 0,
+    "vary": 50,
+    "penta": false
+   },
+   "env": {
+    "a": 0,
+    "d": 0,
+    "s": 0,
+    "r": 60
+   },
+   "level": 30,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 25,
+   "strike": [
+    "wall"
+   ],
+   "hold": null,
+   "slots": {
+    "level": [
+     {
+      "d": "size",
+      "amt": 100
+     },
+     {
+      "d": "viscosity",
+      "amt": -60
+     }
+    ],
+    "brightness": [
+     {
+      "d": "size",
+      "amt": 50
+     }
+    ],
+    "pan": [
+     {
+      "d": "place",
+      "amt": 80
+     }
+    ]
+   }
+  },
+  {
+   "id": "splash",
+   "name": "Splash",
+   "on": true,
+   "source": {
+    "kind": "synth",
+    "instrument": "noise",
+    "hz": 1500,
+    "sharp": 35,
+    "ring": 50,
+    "body": 0,
+    "glide": 100,
+    "glideMs": 0,
+    "vary": 50,
+    "penta": false
+   },
+   "env": {
+    "a": 30,
+    "d": 0,
+    "s": 100,
+    "r": 200
+   },
+   "level": 40,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [],
+   "hold": {
+    "d": "shear",
+    "at": 3
+   },
+   "slots": {
+    "brightness": [
+     {
+      "d": "flow",
+      "amt": 60
+     }
+    ]
+   }
+  },
+  {
+   "id": "gurgle",
+   "name": "Gurgle",
+   "on": true,
+   "source": {
+    "kind": "synth",
+    "instrument": "sine",
+    "hz": 2200,
+    "sharp": 50,
+    "ring": 8,
+    "body": 0,
+    "glide": 85,
+    "glideMs": 36,
+    "vary": 50,
+    "penta": false
+   },
+   "env": {
+    "a": 1,
+    "d": 0,
+    "s": 0,
+    "r": 60
+   },
+   "level": 30,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [
+    "bubble"
+   ],
+   "hold": null,
+   "slots": {
+    "level": [
+     {
+      "d": "size",
+      "amt": 50
+     },
+     {
+      "d": "eddies",
+      "amt": 65
+     }
+    ],
+    "pitch": [
+     {
+      "d": "size",
+      "amt": -100
+     },
+     {
+      "d": "viscosity",
+      "amt": -40
+     }
+    ],
+    "pan": [
+     {
+      "d": "place",
+      "amt": 50
+     }
+    ]
+   }
+  },
+  {
+   "id": "plop",
+   "name": "Plop",
+   "on": true,
+   "source": {
+    "kind": "synth",
+    "instrument": "sine",
+    "hz": 420,
+    "sharp": 50,
+    "ring": 14,
+    "body": 0,
+    "glide": 60,
+    "glideMs": 75,
+    "vary": 50,
+    "penta": false
+   },
+   "env": {
+    "a": 2,
+    "d": 0,
+    "s": 0,
+    "r": 60
+   },
+   "level": 60,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [
+    "rim"
+   ],
+   "hold": null,
+   "slots": {
+    "level": [
+     {
+      "d": "size",
+      "amt": 100
+     }
+    ],
+    "pitch": [
+     {
+      "d": "size",
+      "amt": -25
+     },
+     {
+      "d": "tension",
+      "amt": 100
+     }
+    ]
+   }
+  },
+  {
+   "id": "landing",
+   "name": "Landing thump",
+   "on": true,
+   "source": {
+    "kind": "synth",
+    "instrument": "sine",
+    "hz": 190,
+    "sharp": 30,
+    "ring": 25,
+    "body": 0,
+    "glide": 50,
+    "glideMs": 90,
+    "vary": 50,
+    "penta": false
+   },
+   "env": {
+    "a": 4,
+    "d": 0,
+    "s": 0,
+    "r": 80
+   },
+   "level": 50,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [
+    "landing"
+   ],
+   "hold": null,
+   "slots": {
+    "level": [
+     {
+      "d": "size",
+      "amt": 100
+     }
+    ]
+   }
+  },
+  {
+   "id": "swirl",
+   "name": "Swirl starts",
+   "on": true,
+   "source": {
+    "kind": "synth",
+    "instrument": "bell",
+    "hz": 880,
+    "sharp": 50,
+    "ring": 20,
+    "body": 0,
+    "glide": 100,
+    "glideMs": 0,
+    "vary": 50,
+    "penta": false
+   },
+   "env": {
+    "a": 0,
+    "d": 0,
+    "s": 0,
+    "r": 120
+   },
+   "level": 50,
+   "reverb": 20,
+   "chance": 100,
+   "gap": 0,
+   "strike": [
+    "eddies_on"
+   ],
+   "edgeAt": 25,
+   "hold": null,
+   "slots": {
+    "level": [
+     {
+      "d": "size",
+      "amt": 80,
+      "from": 0,
+      "to": 50
+     }
+    ],
+    "brightness": [
+     {
+      "d": "stir",
+      "amt": -50,
+      "from": 30,
+      "to": 100
+     }
+    ]
+   }
+  }
+ ]
+}
