@@ -7,6 +7,8 @@
 //! Names are numbers here: quantities are [`crate::sound::signal`]'s `KICK..=WOBBLE`, events
 //! [`crate::sound::trigger`]'s one-shot triggers (`PICK..=BUBBLE` and each state's start and stop).
 
+#![allow(clippy::needless_range_loop)]
+
 pub mod carry;
 pub mod json;
 pub mod mixer;
