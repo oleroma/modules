@@ -29,7 +29,7 @@ fn int(x: f32) -> i32 {
     x.to_bits() as i32
 }
 
-fn patch_of(i: &[f32]) -> Patch {
+pub(crate) fn patch_of(i: &[f32]) -> Patch {
     Patch {
         instrument: int(i[0]),
         hz: i[1],

@@ -1,0 +1,27 @@
+{"click":[
+ {"signal":"swing","param":"pitch","amount":20},
+ {"signal":"rim","param":"level","amount":86},
+ {"signal":"swing","param":"hold","amount":100},
+ {"signal":"kick","param":"level","amount":60},
+ {"signal":"kick","param":"brightness","amount":60},
+ {"signal":"viscosity","param":"decay","amount":-30},
+ {"signal":"viscosity","param":"brightness","amount":-30},
+ {"signal":"damping","param":"decay","amount":-30},
+ {"signal":"eddies","param":"hold","amount":50},
+ {"signal":"stir","param":"brightness","amount":40}],
+"sounds":[
+ {"id":"chime","name":"Sparkle chime","on":true,"trigger":"flash","instrument":"glass","hz":2600,"sharp":80,"ring":40,"body":0,"attack":0,"release":100,"glide":100,"glideMs":0,"level":40,"reverb":60,"vary":50,"penta":true,"chance":70,"gap":45,
+  "effects":[{"signal":"size","param":"brightness","amount":40},{"signal":"size","param":"decay","amount":-40},{"signal":"size","param":"level","amount":40},{"signal":"place","param":"pan","amount":70}]},
+ {"id":"wall","name":"Sparkle wall tap","on":false,"trigger":"wall","instrument":"wood","hz":3200,"sharp":90,"ring":5,"body":0,"attack":0,"release":60,"glide":100,"glideMs":0,"level":30,"reverb":0,"vary":50,"penta":false,"chance":100,"gap":25,
+  "effects":[{"signal":"size","param":"level","amount":100},{"signal":"size","param":"brightness","amount":50},{"signal":"place","param":"pan","amount":80},{"signal":"viscosity","param":"level","amount":-60}]},
+ {"id":"splash","name":"Splash","on":true,"trigger":"shear","instrument":"noise","hz":1500,"sharp":35,"ring":50,"body":0,"attack":30,"release":200,"glide":100,"glideMs":0,"level":40,"reverb":0,"vary":50,"penta":false,"chance":100,"gap":0,
+  "effects":[{"signal":"flow","param":"brightness","amount":60}]},
+ {"id":"gurgle","name":"Gurgle","on":true,"trigger":"bubble","instrument":"sine","hz":2200,"sharp":50,"ring":8,"body":0,"attack":1,"release":60,"glide":85,"glideMs":36,"level":30,"reverb":0,"vary":50,"penta":false,"chance":100,"gap":0,
+  "effects":[{"signal":"size","param":"pitch","amount":-100},{"signal":"size","param":"level","amount":50},{"signal":"eddies","param":"level","amount":65},{"signal":"place","param":"pan","amount":50},{"signal":"viscosity","param":"pitch","amount":-40}]},
+ {"id":"plop","name":"Plop","on":true,"trigger":"rim","instrument":"sine","hz":420,"sharp":50,"ring":14,"body":0,"attack":2,"release":60,"glide":60,"glideMs":75,"level":60,"reverb":0,"vary":50,"penta":false,"chance":100,"gap":0,
+  "effects":[{"signal":"size","param":"level","amount":100},{"signal":"size","param":"pitch","amount":-25},{"signal":"tension","param":"pitch","amount":100}]},
+ {"id":"landing","name":"Landing thump","on":true,"trigger":"landing","instrument":"sine","hz":190,"sharp":30,"ring":25,"body":0,"attack":4,"release":80,"glide":50,"glideMs":90,"level":50,"reverb":0,"vary":50,"penta":false,"chance":100,"gap":0,
+  "effects":[{"signal":"size","param":"level","amount":100}]},
+ {"id":"swirl","name":"Swirl starts","on":true,"trigger":"eddies_on","instrument":"bell","hz":880,"sharp":50,"ring":20,"body":0,"attack":0,"release":120,"glide":100,"glideMs":0,"level":50,"reverb":20,"vary":50,"penta":false,"chance":100,"gap":0,"gate":25,
+  "effects":[{"signal":"size","param":"level","amount":80,"curve":"early","smooth":1},{"signal":"env_snap","param":"pitch","amount":30,"fade":120},{"signal":"stir","param":"brightness","amount":-50,"curve":"late"}]}
+]}
