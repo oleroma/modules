@@ -9,6 +9,8 @@ The engine as building blocks (`engine/BLOCKS.md`): shapes, stuff, pushers and o
 - `blocks::push`: Pushers, one per file: `splat` (`poke`, `twirl`, `dab`), `drift`, `tiles`, `rim`, `swirl_keeper`, `grip`, `squeeze`, `carry` (the flow, and any amount with `carry_scalar`), `pile` (`weigh`, `settle`, `heap`), `calm`, `sparkle` (`ride`).
 - `blocks::look`: Outputs. `readings` (swirl, squeeze, total, top) and `picture` (the flow picture).
 - `blocks::sim`: recipes as JSON (`Sim::from_json`, spec `spec/blocks/RECIPES.md`): an SDF shape (box, circle), named fields, and blocks in any order, plus three new ones (`spread`, `fade`, `buoyancy`). Recipes carry `dims` (2 for now).
+- `blocks::sim::BLOCKS`: every block's settings (name, unit, range, default), written as `spec/blocks/blocks.json` (`blocks_json`) for editors; recipes are clamped to it.
+- `blocks::shape`: the dot's own shape (`DotShape`: head, lobes, icon mask, round-cone parts) and the recipes' `Shape`; `push::walls` (Carried by walls).
 
 ## 0.5.0
 

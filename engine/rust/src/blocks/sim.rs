@@ -12,6 +12,200 @@ use crate::blocks::push::{calm, carry, grip, splat, squeeze, swirl_keeper};
 pub use crate::blocks::shape::Shape;
 use crate::jm;
 
+/// One setting of a block: what an editor shows and what a wire may drive.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Setting {
+    pub name: &'static str,
+    pub unit: &'static str,
+    pub min: f32,
+    pub max: f32,
+    pub default: f32,
+    pub about: &'static str,
+}
+
+/// A kind of block: its name in a recipe, what it does, whether it works on a field, and its settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockInfo {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub takes_field: bool,
+    pub settings: &'static [Setting],
+}
+
+const fn set(
+    name: &'static str,
+    unit: &'static str,
+    min: f32,
+    max: f32,
+    default: f32,
+    about: &'static str,
+) -> Setting {
+    Setting {
+        name,
+        unit,
+        min,
+        max,
+        default,
+        about,
+    }
+}
+
+/// Every block a recipe can use, with its settings (name, unit, range, default). The one table an
+/// editor builds from and recipes are read against (`spec/blocks/RECIPES.md`).
+pub const BLOCKS: &[BlockInfo] = &[
+    BlockInfo {
+        name: "swirl",
+        about: "Swirl keeper: spins the flow up along its swirls, within a share of what Calm took",
+        takes_field: false,
+        settings: &[
+            set("strength", "", 0.0, 20.0, 3.0, "how hard it spins up"),
+            set(
+                "share",
+                "",
+                0.0,
+                1.0,
+                0.5,
+                "most of Calm's loss it may put back",
+            ),
+        ],
+    },
+    BlockInfo {
+        name: "grip",
+        about: "Wall grip: the flow along a wall slows",
+        takes_field: false,
+        settings: &[set("rate", "1/s", 0.0, 100.0, 6.0, "how fast it slows")],
+    },
+    BlockInfo {
+        name: "squeeze",
+        about: "Squeeze: the flow can't be crushed, so it moves aside",
+        takes_field: false,
+        settings: &[
+            set(
+                "sweeps",
+                "",
+                1.0,
+                200.0,
+                20.0,
+                "rounds per step; more for big grids",
+            ),
+            set(
+                "give",
+                "",
+                0.0,
+                1.0,
+                0.0,
+                "how much it may squeeze and push back",
+            ),
+        ],
+    },
+    BlockInfo {
+        name: "carry",
+        about: "Carry: the flow carries itself along",
+        takes_field: false,
+        settings: &[],
+    },
+    BlockInfo {
+        name: "calm",
+        about: "Calm: the flow slowly comes to rest",
+        takes_field: false,
+        settings: &[set("rate", "1/s", 0.0, 50.0, 0.5, "how fast it calms")],
+    },
+    BlockInfo {
+        name: "carry_field",
+        about: "Carry a field along the flow",
+        takes_field: true,
+        settings: &[],
+    },
+    BlockInfo {
+        name: "spread",
+        about: "Spread: a field blurs into its neighbours (diffusion)",
+        takes_field: true,
+        settings: &[set(
+            "rate",
+            "radii²/s",
+            0.0,
+            1.0,
+            0.01,
+            "how fast it spreads",
+        )],
+    },
+    BlockInfo {
+        name: "fade",
+        about: "Fade: a field drifts toward a level (cooling, evaporating)",
+        takes_field: true,
+        settings: &[
+            set("rate", "1/s", 0.0, 50.0, 0.5, "how fast"),
+            set("to", "", -10.0, 10.0, 0.0, "the level it fades to"),
+        ],
+    },
+    BlockInfo {
+        name: "buoyancy",
+        about: "Buoyancy: where a field is above ambient the flow is pushed up (heat rises)",
+        takes_field: true,
+        settings: &[
+            set(
+                "lift",
+                "radii/s² per unit",
+                -100.0,
+                100.0,
+                4.0,
+                "push per unit above ambient; below 0 sinks",
+            ),
+            set(
+                "ambient",
+                "",
+                -10.0,
+                10.0,
+                0.0,
+                "the level that neither rises nor sinks",
+            ),
+        ],
+    },
+];
+
+/// A block kind by its recipe name.
+pub fn info(name: &str) -> Option<&'static BlockInfo> {
+    BLOCKS.iter().find(|b| b.name == name)
+}
+
+/// The whole table as JSON, for an editor on any platform.
+pub fn blocks_json() -> String {
+    // f32 settings written as their shortest decimal (0.01, not 0.009999999776…).
+    let n = |x: f32| Json::Num(x.to_string().parse().unwrap_or(0.0));
+    let s = |x: &str| Json::Str(x.to_string());
+    Json::Arr(
+        BLOCKS
+            .iter()
+            .map(|b| {
+                Json::Obj(vec![
+                    ("block".into(), s(b.name)),
+                    ("about".into(), s(b.about)),
+                    ("field".into(), Json::Bool(b.takes_field)),
+                    (
+                        "settings".into(),
+                        Json::Arr(
+                            b.settings
+                                .iter()
+                                .map(|st| {
+                                    Json::Obj(vec![
+                                        ("name".into(), s(st.name)),
+                                        ("unit".into(), s(st.unit)),
+                                        ("min".into(), n(st.min)),
+                                        ("max".into(), n(st.max)),
+                                        ("default".into(), n(st.default)),
+                                        ("about".into(), s(st.about)),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ])
+            })
+            .collect(),
+    )
+    .write()
+}
+
 /// One block in a recipe, with its settings. Fields are named by their place in [`Sim::fields`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
@@ -156,38 +350,41 @@ impl Sim {
                 .ok_or(format!("no field named \"{n}\""))
         };
         for b in j.get("blocks").and_then(Json::arr).unwrap_or(&[]) {
-            let block = match b.str_or("block", "") {
+            let name = b.str_or("block", "");
+            let info = info(name).ok_or(format!("block \"{name}\""))?;
+            // Each setting as written, kept inside its range; missing ones take their default.
+            let v = |k: &str| {
+                let st = info.settings.iter().find(|st| st.name == k).unwrap();
+                num(b, k, st.default).clamp(st.min, st.max)
+            };
+            let block = match name {
                 "swirl" => Block::Swirl {
-                    strength: num(b, "strength", 3.0),
-                    share: num(b, "share", 0.5),
+                    strength: v("strength"),
+                    share: v("share"),
                 },
-                "grip" => Block::Grip {
-                    rate: num(b, "rate", 6.0),
-                },
+                "grip" => Block::Grip { rate: v("rate") },
                 "squeeze" => Block::Squeeze {
-                    sweeps: b.int_or("sweeps", 20, 1, 200) as usize,
-                    give: num(b, "give", 0.0),
+                    sweeps: v("sweeps") as usize,
+                    give: v("give"),
                 },
                 "carry" => Block::Carry,
-                "calm" => Block::Calm {
-                    rate: num(b, "rate", 0.5),
-                },
+                "calm" => Block::Calm { rate: v("rate") },
                 "carry_field" => Block::CarryField { field: field(b)? },
                 "spread" => Block::Spread {
                     field: field(b)?,
-                    rate: num(b, "rate", 0.01),
+                    rate: v("rate"),
                 },
                 "fade" => Block::Fade {
                     field: field(b)?,
-                    rate: num(b, "rate", 0.5),
-                    to: num(b, "to", 0.0),
+                    rate: v("rate"),
+                    to: v("to"),
                 },
                 "buoyancy" => Block::Buoyancy {
                     field: field(b)?,
-                    lift: num(b, "lift", 4.0),
-                    ambient: num(b, "ambient", 0.0),
+                    lift: v("lift"),
+                    ambient: v("ambient"),
                 },
-                k => return Err(format!("block \"{k}\"")),
+                _ => unreachable!("every block in BLOCKS is read here"),
             };
             sim.blocks.push(block);
         }

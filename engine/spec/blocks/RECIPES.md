@@ -34,6 +34,11 @@ Checked by `engine/rust/tests/blocks_sim.rs`.
 
 ## The blocks
 
+Every block and its settings (name, unit, range, default) are in one table, `BLOCKS` in `sim.rs`,
+written out as [`blocks.json`](blocks.json) for any editor; a test keeps the two the same
+(`WRITE_SPEC=1 cargo test --test blocks_sim` rewrites the file). A setting outside its range is
+clamped into it as the recipe is read, so a recipe can't ask a block for something that blows up.
+
 | Block | Settings (default) | Does |
 |---|---|---|
 | `swirl` | `strength` (3), `share` (0.5) | Swirl keeper: spins the flow up along its swirls, never by more than `share` of what the last `calm` took |
@@ -61,4 +66,7 @@ Up is toward the top row (y below 0).
 - Heat dabbed low in a box rises at least 0.2 radii in 1.5 s, and mostly straight up; no flow is ever
   NaN, and wall cells hold none.
 - Stirring a field keeps its amount within 10 %; `fade` at 0.2 /s takes 1 − e^(−0.2) of it in 1 s.
+- Every block in the table reads with its defaults, and each default lies in its range.
+- A setting past its range is clamped (`calm` rate −5 → 0, `squeeze` sweeps 9999 → 200).
+- `blocks.json` is exactly the table.
 - A poke moves the liquid; `calm` at 1 /s brings its fastest flow under a fifth in 10 s.

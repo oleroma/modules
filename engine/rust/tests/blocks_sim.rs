@@ -153,3 +153,61 @@ fn a_poke_moves_the_liquid_and_calm_stills_it() {
         sim.top_speed()
     );
 }
+
+#[test]
+fn every_block_in_the_table_reads_with_its_defaults() {
+    use engine::blocks::sim::BLOCKS;
+    for b in BLOCKS {
+        let field = if b.takes_field {
+            r#", "field": "heat""#
+        } else {
+            ""
+        };
+        let text = format!(
+            r#"{{"fields": ["heat"], "blocks": [{{"block": "{}"{field}}}]}}"#,
+            b.name
+        );
+        let sim = Sim::from_json(&text).unwrap_or_else(|e| panic!("{}: {e}", b.name));
+        assert_eq!(sim.blocks.len(), 1);
+        for st in b.settings {
+            assert!(
+                st.min <= st.default && st.default <= st.max,
+                "{}.{}",
+                b.name,
+                st.name
+            );
+        }
+    }
+}
+
+#[test]
+fn settings_stay_in_their_range() {
+    let sim = Sim::from_json(
+        r#"{"blocks": [{"block": "calm", "rate": -5}, {"block": "squeeze", "sweeps": 9999}]}"#,
+    )
+    .unwrap();
+    assert_eq!(sim.blocks[0], Block::Calm { rate: 0.0 });
+    assert_eq!(
+        sim.blocks[1],
+        Block::Squeeze {
+            sweeps: 200,
+            give: 0.0
+        }
+    );
+}
+
+#[test]
+fn the_table_is_the_spec() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec/blocks/blocks.json");
+    let want = engine::blocks::sim::blocks_json();
+    if std::env::var("WRITE_SPEC").is_ok() {
+        std::fs::write(&path, &want).unwrap();
+    }
+    let have =
+        std::fs::read_to_string(&path).expect("spec/blocks/blocks.json (WRITE_SPEC=1 writes it)");
+    assert_eq!(
+        have.trim_end(),
+        want.trim_end(),
+        "the blocks table changed: update spec/blocks/blocks.json"
+    );
+}

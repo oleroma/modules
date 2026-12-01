@@ -167,7 +167,9 @@ too tied to swipely's numbers to run from a generic list without risking the bit
 7. **Recipe:** a recipe (JSON) runs any blocks in any order on an SDF shape (`blocks/sim.rs`).
 7b. **Dot shape as a block:** the dot's head, lobes, icon mask and round-cone parts move into
    `blocks/shape.rs` (`DotShape`), and Carried by walls into `push/walls.rs`. Done.
-8. **Settings tables** for every pusher (name, unit, range, default), written into `spec/blocks/`.
+8. **Settings table** for every recipe block (name, unit, range, default): `BLOCKS` in `sim.rs`, written
+   to `spec/blocks/blocks.json`; recipes are clamped to it. Done. (The dot's own numbers stay swipely's
+   fixed constants in `fluid.rs`.)
 9. **Wires:** readings into pusher slots, using the sound v2 driver model; the default wiring is what swipely
    does today, so nothing moves.
 10. **Proof:** one small new effect (the ripple) made only from existing blocks, with its own spec test.
