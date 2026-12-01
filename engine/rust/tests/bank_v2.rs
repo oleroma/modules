@@ -428,9 +428,9 @@ fn random_sound(r: &mut Rng, held: bool, k: i32) -> Sound {
             })
             .collect();
     }
-    for slot in 0..slot::N {
+    for drives in s.slots.iter_mut() {
         for _ in 0..r.i(0, 2) {
-            s.slots[slot].push(random_drive(r));
+            drives.push(random_drive(r));
         }
     }
     s
