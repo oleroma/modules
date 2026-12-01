@@ -66,5 +66,6 @@ This is a library repo: shared code for Olex's apps, no app of its own. These ru
 ## Versions and releases
 - A PR that changes what a module ships bumps its `VERSION` (semver) and adds its entry to the module's `CHANGELOG.md`, and updates its row in `MODULES.md`.
 - Prefer additive changes. A breaking change bumps the major version, and its `CHANGELOG.md` entry says what each app must change.
-- On each merge, `module-tags.yml` tags every bumped module `<module>-v<version>` and starts its `sync-<module>.yml`, which opens or updates the release's PR in each app that uses it. Apps update only by merging that PR.
+- Releases run on the PC. After a merge that bumps the engine's `VERSION`, hand a PC session in `D:\dev\modules`, with `main` checked out at `origin/main`, `bash engine/send.sh --tag <app>` for each app in `engine/apps.json`. It tags `engine-v<version>` and opens or updates the "Engine <version>" PR in that app. Apps update only by merging that PR.
+- Only when Olex says "CI", run `module-tags.yml` by hand instead: it tags and starts `sync-engine.yml`.
 - After each merge, run `bash tools/module-status.sh` and post its lines: each module's release and the apps still behind it.
