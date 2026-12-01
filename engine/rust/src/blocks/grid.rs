@@ -6,6 +6,9 @@
 
 use crate::jm::{self, coerce, coerce_i};
 
+/// The dot's cells across at Liquid detail 40: the reference the other sizes are measured against.
+pub const CELLS: usize = 40;
+
 /// Cells over a shape. Columns `1..=nx` and rows `1..=ny` are the shape's; column 0 and `nx + 1`, row 0
 /// and `ny + 1` are walls. Row `j` starts at `j * w`.
 #[derive(Clone, Debug)]

@@ -14,7 +14,8 @@
 )]
 
 use crate::blocks::field::{Depth, Ink, Liquid, Sparkles};
-use crate::blocks::grid::{sample, Grid};
+use crate::blocks::grid::{self, sample, Grid};
+use crate::blocks::push::{calm, carry, grip, pile, squeeze, swirl_keeper};
 pub use crate::blocks::grid::Domain;
 use crate::jm::{self, coerce, coerce_i, JRandom};
 
@@ -429,7 +430,7 @@ impl Default for FluidCore {
 }
 
 impl FluidCore {
-    pub const CELLS: usize = 40;
+    pub const CELLS: usize = grid::CELLS;
     pub const MIN_N: usize = 16;
     pub const MAX_N: usize = 80;
     pub const MAX_W: usize = Self::MAX_N + 2;
@@ -445,10 +446,9 @@ impl FluidCore {
     const MAX_DT: f32 = 0.07;
     pub const MASK_N: usize = 256;
     pub const MASK_E: f32 = 2.0;
-    pub const SQUEEZE_S: f32 = 0.1;
+    pub const SQUEEZE_S: f32 = squeeze::SQUEEZE_S;
     pub const SQUEEZE_DAMP: f32 = 0.25;
     pub const FLOW_S: f32 = 1.0 / 60.0;
-    const GRAVITY: f32 = 10.0;
     pub const SLOPE: f32 = 2.0;
     pub const JIGGLE: f32 = 0.0068;
     pub const INK_SWEEPS: usize = 3;
@@ -1574,19 +1574,7 @@ impl FluidCore {
         let e = jm::min(top / 4.0, 1.0);
         let calm = jm::exp(-dt * m.calm_rate(e));
         self.calm_loss = 1.0 - calm * calm;
-        for k in 0..ww {
-            if self.g.solid[k] {
-                self.liquid.u[k] = 0.0;
-                self.liquid.v[k] = 0.0;
-                self.liquid.su[k] = 0.0;
-                self.liquid.sv[k] = 0.0;
-            } else {
-                self.liquid.u[k] *= calm;
-                self.liquid.v[k] *= calm;
-                self.liquid.su[k] *= calm;
-                self.liquid.sv[k] *= calm;
-            }
-        }
+        calm::calm(&self.g, &mut self.liquid, calm);
         if f.compress > 0.0 {
             self.pile(dt);
         }
@@ -1637,72 +1625,11 @@ impl FluidCore {
     }
 
     fn weigh(&mut self, dt: f32, c0: f32) {
-        let c = 1.5 - coerce(c0, 0.0, 1.0);
-        let k = dt / (2.0 * self.g.h);
-        let most = 0.25 * self.g.h * self.g.h / (dt * dt);
-        let w = self.g.w;
-        for j in 1..=self.g.ny {
-            for i in 1..=self.g.nx {
-                let q = j * w + i;
-                if self.g.solid[q] {
-                    continue;
-                }
-                let dep = &self.depth.dep;
-                let solid = &self.g.solid;
-                let h0 = dep[q];
-                let xp = if solid[q + 1] { h0 } else { dep[q + 1] };
-                let xm = if solid[q - 1] { h0 } else { dep[q - 1] };
-                let yp = if solid[q + w] { h0 } else { dep[q + w] };
-                let ym = if solid[q - w] { h0 } else { dep[q - w] };
-                let stiff = jm::min(
-                    Self::GRAVITY * c * (1.0 + 3.0 * (h0 - 1.0) * (h0 - 1.0)),
-                    most,
-                ) * k;
-                self.liquid.u[q] -= (xp - xm) * stiff;
-                self.liquid.v[q] -= (yp - ym) * stiff;
-            }
-        }
+        pile::weigh(&self.g, &mut self.liquid, &self.depth, dt, c0);
     }
 
     fn pile(&mut self, dt: f32) {
-        self.depth.deep = true;
-        let d = dt / self.g.h;
-        let (nx, ny, w, wy) = (self.g.nx, self.g.ny, self.g.w, self.g.wy);
-        let (nfx, nfy) = (nx as f32, ny as f32);
-        for j in 0..wy {
-            for i in 0..w {
-                let q = j * w + i;
-                if self.g.solid[q] || i == 0 || j == 0 || i == w - 1 || j == wy - 1 {
-                    self.tmp[q] = 1.0;
-                    continue;
-                }
-                let (u, v, solid) = (&self.liquid.u, &self.liquid.v, &self.g.solid);
-                let x = coerce(i as f32 - d * u[q], 0.5, nfx + 0.5);
-                let y = coerce(j as f32 - d * v[q], 0.5, nfy + 0.5);
-                let ur = if solid[q + 1] { -u[q] } else { u[q + 1] };
-                let ul = if solid[q - 1] { -u[q] } else { u[q - 1] };
-                let vu = if solid[q + w] { -v[q] } else { v[q + w] };
-                let vd = if solid[q - w] { -v[q] } else { v[q - w] };
-                let dv = (ur - ul + vu - vd) / (2.0 * self.g.h);
-                self.tmp[q] = coerce(sample(&self.depth.dep, w, wy, x, y) * (1.0 - dv * dt), 0.15, 3.0);
-            }
-        }
-        let mut sum = 0f32;
-        let mut cnt = 0i32;
-        for q in 0..w * wy {
-            if !self.g.solid[q] {
-                sum += self.tmp[q];
-                cnt += 1;
-            }
-        }
-        let back = if sum > 0.0 { cnt as f32 / sum } else { 1.0 };
-        for q in 0..w * wy {
-            self.depth.dep[q] = if self.g.solid[q] {
-                1.0
-            } else {
-                coerce(self.tmp[q] * back, 0.15, 3.0)
-            };
-        }
+        pile::heap(&self.g, &self.liquid, &mut self.depth, &mut self.tmp, dt);
     }
 
     fn open_cell(&self, i: i32, j: i32) -> bool {
@@ -2775,332 +2702,22 @@ impl FluidCore {
     }
 
     fn confine(&mut self, eps: f32, share: f32, dt: f32) {
-        if eps <= 0.0 || self.calm_loss <= 0.0 {
-            return;
-        }
-        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
-        let ih = 1.0 / (2.0 * self.g.h);
-        let mut e0 = 0f32;
-        for j in 1..=ny {
-            for i in 1..=nx {
-                let k = j * w + i;
-                self.liquid.curl[k] =
-                    ((self.liquid.v[k + 1] - self.liquid.v[k - 1]) - (self.liquid.u[k + w] - self.liquid.u[k - w])) * ih;
-                e0 += self.liquid.u[k] * self.liquid.u[k] + self.liquid.v[k] * self.liquid.v[k];
-            }
-        }
-        if e0 < 1e-9 {
-            return;
-        }
-        let f = eps * (2.0 * self.g.r / Self::CELLS as f32) * dt;
-        let mut cross = 0f32;
-        let mut own = 0f32;
-        for j in 2..ny {
-            for i in 2..nx {
-                let k = j * w + i;
-                if self.g.solid[k] {
-                    self.liquid.u0[k] = 0.0;
-                    self.liquid.v0[k] = 0.0;
-                    continue;
-                }
-                let curl = &self.liquid.curl;
-                let gx = curl[k + 1].abs() - curl[k - 1].abs();
-                let gy = curl[k + w].abs() - curl[k - w].abs();
-                let c = curl[k] * f / (jm::sqrt(gx * gx + gy * gy) + 1e-5);
-                let du = gy * c;
-                let dv = -gx * c;
-                self.liquid.u0[k] = du;
-                self.liquid.v0[k] = dv;
-                cross += self.liquid.u[k] * du + self.liquid.v[k] * dv;
-                own += du * du + dv * dv;
-            }
-        }
-        if own < 1e-12 {
-            return;
-        }
-        let allowed = share * self.calm_loss * e0;
-        let much = if 2.0 * cross + own <= allowed {
-            1.0
-        } else {
-            coerce(
-                (jm::sqrt(jm::max(cross * cross + own * allowed, 0.0)) - cross) / own,
-                0.0,
-                1.0,
-            )
-        };
-        if much <= 0.0 {
-            return;
-        }
-        for j in 2..ny {
-            for i in 2..nx {
-                let k = j * w + i;
-                self.liquid.u[k] += self.liquid.u0[k] * much;
-                self.liquid.v[k] += self.liquid.v0[k] * much;
-            }
-        }
+        swirl_keeper::swirl_keeper(&self.g, &mut self.liquid, eps, share, self.calm_loss, dt);
     }
 
     fn grip(&mut self, dt: f32, rate: f32) {
-        if rate <= 0.0 {
-            return;
-        }
-        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
-        let take = 1.0 - jm::exp(-rate * dt * self.g.n as f32 / Self::CELLS as f32);
-        for j in 1..=ny {
-            for i in 1..=nx {
-                let k = j * w + i;
-                let solid = &self.g.solid;
-                if solid[k] {
-                    continue;
-                }
-                let mut nx = 0f32;
-                let mut ny = 0f32;
-                if solid[k - 1] {
-                    nx -= 1.0;
-                }
-                if solid[k + 1] {
-                    nx += 1.0;
-                }
-                if solid[k - w] {
-                    ny -= 1.0;
-                }
-                if solid[k + w] {
-                    ny += 1.0;
-                }
-                let n2 = nx * nx + ny * ny;
-                if n2 == 0.0 {
-                    if !(solid[k - w - 1]
-                        || solid[k - w + 1]
-                        || solid[k + w - 1]
-                        || solid[k + w + 1])
-                    {
-                        continue;
-                    }
-                    self.liquid.u[k] -= self.liquid.u[k] * take * 0.5;
-                    self.liquid.v[k] -= self.liquid.v[k] * take * 0.5;
-                    continue;
-                }
-                let along = (self.liquid.u[k] * nx + self.liquid.v[k] * ny) / n2;
-                self.liquid.u[k] -= (self.liquid.u[k] - along * nx) * take;
-                self.liquid.v[k] -= (self.liquid.v[k] - along * ny) * take;
-            }
-        }
+        grip::wall_grip(&self.g, &mut self.liquid, dt, rate);
     }
 
     fn damp(&mut self, k: f32) {
-        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
-        for j in 0..=ny {
-            for i in 0..=nx {
-                let c = j * w + i;
-                let (u, v, solid) = (&self.liquid.u, &self.liquid.v, &self.g.solid);
-                self.liquid.div[c] = if solid[c] || solid[c + 1] || solid[c + w] || solid[c + w + 1] {
-                    0.0
-                } else {
-                    (u[c + 1] + u[c + w + 1]) - (u[c] + u[c + w]) + (v[c + w] + v[c + w + 1])
-                        - (v[c] + v[c + 1])
-                };
-            }
-        }
-        let q = 0.25 * k;
-        for j in 1..=ny {
-            for i in 1..=nx {
-                let c = j * w + i;
-                if self.g.solid[c] {
-                    continue;
-                }
-                let div = &self.liquid.div;
-                let du = q * ((div[c - w] + div[c]) - (div[c - w - 1] + div[c - 1]));
-                let dv = q * ((div[c - 1] + div[c]) - (div[c - w - 1] + div[c - w]));
-                self.liquid.u[c] += du;
-                self.liquid.v[c] += dv;
-            }
-        }
+        pile::settle(&self.g, &mut self.liquid, k);
     }
 
     fn project(&mut self, f: &FluidLook, dt: f32) {
-        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
-        let h = self.g.h;
-        for j in 1..=ny {
-            for i in 1..=nx {
-                let k = j * w + i;
-                self.liquid.p[k] = 0.0;
-                if self.g.solid[k] {
-                    self.liquid.div[k] = 0.0;
-                    continue;
-                }
-                let (u, v, solid) = (&self.liquid.u, &self.liquid.v, &self.g.solid);
-                let ur = if solid[k + 1] { -u[k] } else { u[k + 1] };
-                let ul = if solid[k - 1] { -u[k] } else { u[k - 1] };
-                let vu = if solid[k + w] { -v[k] } else { v[k + w] };
-                let vd = if solid[k - w] { -v[k] } else { v[k - w] };
-                self.liquid.div[k] = -0.5 * h * (ur - ul + vu - vd);
-            }
-        }
-        let omega = self.omega;
-        for _ in 0..self.sweeps {
-            for j in 1..=ny {
-                for i in 1..=nx {
-                    let k = j * w + i;
-                    let (solid, p) = (&self.g.solid, &self.liquid.p);
-                    if solid[k] {
-                        continue;
-                    }
-                    let mut cnt = 0i32;
-                    let mut sum = 0f32;
-                    let l = !solid[k - 1];
-                    let r = !solid[k + 1];
-                    let d = !solid[k - w];
-                    let t = !solid[k + w];
-                    if l {
-                        sum += if solid[k - 2] { p[k - 1] } else { p[k - 2] };
-                    }
-                    if r {
-                        sum += if solid[k + 2] { p[k + 1] } else { p[k + 2] };
-                    }
-                    if l != r {
-                        sum += if l { p[k - 1] } else { p[k + 1] };
-                    }
-                    if l || r {
-                        cnt += 2;
-                    }
-                    if d {
-                        sum += if solid[k - 2 * w] {
-                            p[k - w]
-                        } else {
-                            p[k - 2 * w]
-                        };
-                    }
-                    if t {
-                        sum += if solid[k + 2 * w] {
-                            p[k + w]
-                        } else {
-                            p[k + 2 * w]
-                        };
-                    }
-                    if d != t {
-                        sum += if d { p[k - w] } else { p[k + w] };
-                    }
-                    if d || t {
-                        cnt += 2;
-                    }
-                    if cnt == 0 {
-                        continue;
-                    }
-                    let gs = (4.0 * self.liquid.div[k] + sum) / cnt as f32;
-                    self.liquid.p[k] += omega * (gs - self.liquid.p[k]);
-                }
-            }
-        }
-        let soft = coerce(f.compress, 0.0, 1.0);
-        let keep = if soft > 0.0 {
-            jm::exp(-0.5 * dt / (soft * Self::SQUEEZE_S))
-        } else {
-            0.0
-        };
-        for j in 1..=ny {
-            for i in 1..=nx {
-                let k = j * w + i;
-                let (solid, p) = (&self.g.solid, &self.liquid.p);
-                if solid[k] {
-                    continue;
-                }
-                let pl = if solid[k - 1] { p[k] } else { p[k - 1] };
-                let pr = if solid[k + 1] { p[k] } else { p[k + 1] };
-                let pd = if solid[k - w] { p[k] } else { p[k - w] };
-                let pu = if solid[k + w] { p[k] } else { p[k + w] };
-                let gx = 0.5 * (pr - pl) / h;
-                let gy = 0.5 * (pu - pd) / h;
-                if soft > 0.0 {
-                    self.liquid.su[k] = self.liquid.u[k] - gx;
-                    self.liquid.sv[k] = self.liquid.v[k] - gy;
-                }
-                self.liquid.u[k] -= (1.0 - keep) * gx;
-                self.liquid.v[k] -= (1.0 - keep) * gy;
-            }
-        }
+        squeeze::squeeze(&self.g, &mut self.liquid, self.sweeps, self.omega, f.compress, dt);
     }
 
     fn advect(&mut self, dt: f32) {
-        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
-        let (nfx, nfy) = (nx as f32, ny as f32);
-        let d = dt / self.g.h;
-        let mut e0 = 0f32;
-        let mut e1 = 0f32;
-        for j in 1..=ny {
-            for i in 1..=nx {
-                let k = j * w + i;
-                if self.g.solid[k] {
-                    self.liquid.u0[k] = 0.0;
-                    self.liquid.v0[k] = 0.0;
-                    continue;
-                }
-                let (u, v) = (&self.liquid.u, &self.liquid.v);
-                e0 += u[k] * u[k] + v[k] * v[k];
-                let x = coerce(i as f32 - d * u[k], 0.5, nfx + 0.5);
-                let y = coerce(j as f32 - d * v[k], 0.5, nfy + 0.5);
-                let i0 = x as usize;
-                let j0 = y as usize;
-                let s = x - i0 as f32;
-                let t = y - j0 as f32;
-                let q = j0 * w + i0;
-                let (a, b, c, e) = (u[q], u[q + 1], u[q + w], u[q + w + 1]);
-                let nu = (1.0 - s) * ((1.0 - t) * a + t * c) + s * ((1.0 - t) * b + t * e);
-                let (lo, hi) = (
-                    jm::min(jm::min(a, b), jm::min(c, e)),
-                    jm::max(jm::max(a, b), jm::max(c, e)),
-                );
-                let (a2, b2, c2, e2) = (v[q], v[q + 1], v[q + w], v[q + w + 1]);
-                let nv = (1.0 - s) * ((1.0 - t) * a2 + t * c2) + s * ((1.0 - t) * b2 + t * e2);
-                let (lo2, hi2) = (
-                    jm::min(jm::min(a2, b2), jm::min(c2, e2)),
-                    jm::max(jm::max(a2, b2), jm::max(c2, e2)),
-                );
-                self.liquid.u0[k] = nu;
-                self.liquid.u_lo[k] = lo;
-                self.liquid.u_hi[k] = hi;
-                self.liquid.v0[k] = nv;
-                self.liquid.v_lo[k] = lo2;
-                self.liquid.v_hi[k] = hi2;
-            }
-        }
-        for j in 1..=ny {
-            for i in 1..=nx {
-                let k = j * w + i;
-                if self.g.solid[k] {
-                    self.liquid.u_back[k] = 0.0;
-                    self.liquid.v_back[k] = 0.0;
-                    continue;
-                }
-                let (u, v, u0, v0) = (&self.liquid.u, &self.liquid.v, &self.liquid.u0, &self.liquid.v0);
-                let x = coerce(i as f32 + d * u[k], 0.5, nfx + 0.5);
-                let y = coerce(j as f32 + d * v[k], 0.5, nfy + 0.5);
-                let i0 = x as usize;
-                let j0 = y as usize;
-                let s = x - i0 as f32;
-                let t = y - j0 as f32;
-                let q = j0 * w + i0;
-                let ub = (1.0 - s) * ((1.0 - t) * u0[q] + t * u0[q + w])
-                    + s * ((1.0 - t) * u0[q + 1] + t * u0[q + w + 1]);
-                let vb = (1.0 - s) * ((1.0 - t) * v0[q] + t * v0[q + w])
-                    + s * ((1.0 - t) * v0[q + 1] + t * v0[q + w + 1]);
-                let nu = coerce(u0[k] + 0.5 * (u[k] - ub), self.liquid.u_lo[k], self.liquid.u_hi[k]);
-                let nv = coerce(v0[k] + 0.5 * (v[k] - vb), self.liquid.v_lo[k], self.liquid.v_hi[k]);
-                self.liquid.u_back[k] = nu;
-                self.liquid.v_back[k] = nv;
-                e1 += nu * nu + nv * nv;
-            }
-        }
-        let keep = if e1 > e0 && e1 > 0.0 {
-            jm::sqrt(e0 / e1)
-        } else {
-            1.0
-        };
-        for j in 1..=ny {
-            for i in 1..=nx {
-                let k = j * w + i;
-                self.liquid.u[k] = self.liquid.u_back[k] * keep;
-                self.liquid.v[k] = self.liquid.v_back[k] * keep;
-            }
-        }
+        carry::carry(&self.g, &mut self.liquid, dt);
     }
 }
