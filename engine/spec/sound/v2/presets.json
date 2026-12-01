@@ -1,0 +1,471 @@
+{
+ "v": 2,
+ "sounds": [
+  {
+   "id": "click",
+   "name": "Click",
+   "on": true,
+   "source": {
+    "kind": "synth",
+    "instrument": "click",
+    "hz": 1000,
+    "sharp": 50,
+    "ring": 20,
+    "body": 0,
+    "glide": 100,
+    "glideMs": 0,
+    "vary": 50,
+    "penta": false
+   },
+   "env": {
+    "a": 2,
+    "d": 0,
+    "s": 0,
+    "r": 120
+   },
+   "level": 100,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [
+    "pick",
+    "open",
+    "run"
+   ],
+   "hold": null,
+   "slots": {
+    "sustain": [
+     {
+      "d": "swing",
+      "amt": 100
+     },
+     {
+      "d": "eddies",
+      "amt": 50
+     }
+    ],
+    "level": [
+     {
+      "d": "rim",
+      "amt": 86
+     },
+     {
+      "d": "kick",
+      "amt": 60
+     }
+    ],
+    "pitch": [
+     {
+      "d": "swing",
+      "amt": 20
+     }
+    ],
+    "brightness": [
+     {
+      "d": "kick",
+      "amt": 60
+     },
+     {
+      "d": "viscosity",
+      "amt": -30
+     },
+     {
+      "d": "stir",
+      "amt": 40
+     }
+    ],
+    "decay": [
+     {
+      "d": "viscosity",
+      "amt": -30
+     },
+     {
+      "d": "damping",
+      "amt": -30
+     }
+    ]
+   }
+  },
+  {
+   "id": "ring",
+   "name": "Gel ring",
+   "on": true,
+   "source": {
+    "kind": "modes",
+    "transpose": 6,
+    "modes": [
+     "core",
+     "rim",
+     "rim3",
+     "rim4",
+     "breath"
+    ],
+    "balance": 50
+   },
+   "env": {
+    "a": 3,
+    "d": 600,
+    "s": 0,
+    "r": 200
+   },
+   "level": 30,
+   "reverb": 25,
+   "chance": 100,
+   "gap": 0,
+   "strike": [
+    "snap"
+   ],
+   "hold": null,
+   "slots": {
+    "sustain": [
+     {
+      "d": "wobble",
+      "amt": 30
+     }
+    ],
+    "level": [
+     {
+      "d": "kick",
+      "amt": 60
+     }
+    ],
+    "brightness": [
+     {
+      "d": "kick",
+      "amt": 40
+     }
+    ],
+    "decay": [
+     {
+      "d": "viscosity",
+      "amt": -50
+     }
+    ]
+   }
+  },
+  {
+   "id": "hum",
+   "name": "Wobble hum",
+   "on": true,
+   "source": {
+    "kind": "modes",
+    "transpose": 6,
+    "modes": [
+     "core",
+     "rim"
+    ],
+    "balance": 30
+   },
+   "env": {
+    "a": 20,
+    "d": 0,
+    "s": 60,
+    "r": 250
+   },
+   "level": 25,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [],
+   "hold": {
+    "d": "wobble",
+    "at": 8
+   },
+   "slots": {
+    "pitch": [
+     {
+      "d": "swing",
+      "amt": 15
+     }
+    ]
+   }
+  },
+  {
+   "id": "landing",
+   "name": "Landing",
+   "on": true,
+   "source": {
+    "kind": "modes",
+    "transpose": 6,
+    "modes": [
+     "core"
+    ],
+    "balance": 0
+   },
+   "env": {
+    "a": 2,
+    "d": 250,
+    "s": 0,
+    "r": 120
+   },
+   "level": 80,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [
+    "landing"
+   ],
+   "hold": null,
+   "slots": {
+    "level": [
+     {
+      "d": "size",
+      "amt": 100
+     }
+    ]
+   }
+  },
+  {
+   "id": "plop",
+   "name": "Plop",
+   "on": true,
+   "source": {
+    "kind": "modes",
+    "transpose": 6,
+    "modes": [
+     "rim",
+     "rim3",
+     "rim4"
+    ],
+    "balance": 100
+   },
+   "env": {
+    "a": 2,
+    "d": 180,
+    "s": 0,
+    "r": 100
+   },
+   "level": 50,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [
+    "rim"
+   ],
+   "hold": null,
+   "slots": {
+    "level": [
+     {
+      "d": "size",
+      "amt": 100
+     }
+    ],
+    "pitch": [
+     {
+      "d": "tension",
+      "amt": 50
+     }
+    ]
+   }
+  },
+  {
+   "id": "swirl",
+   "name": "Swirl",
+   "on": true,
+   "source": {
+    "kind": "liquid",
+    "grain": 45,
+    "bubbles": 0
+   },
+   "env": {
+    "a": 40,
+    "d": 0,
+    "s": 80,
+    "r": 300
+   },
+   "level": 35,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [],
+   "hold": {
+    "d": "eddies",
+    "at": 10
+   },
+   "slots": {
+    "level": [
+     {
+      "d": "flow",
+      "amt": 50
+     }
+    ],
+    "brightness": [
+     {
+      "d": "shear",
+      "amt": 60
+     }
+    ]
+   }
+  },
+  {
+   "id": "bubbles",
+   "name": "Bubbles",
+   "on": true,
+   "source": {
+    "kind": "liquid",
+    "grain": 20,
+    "bubbles": 70
+   },
+   "env": {
+    "a": 30,
+    "d": 0,
+    "s": 70,
+    "r": 200
+   },
+   "level": 25,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [],
+   "hold": {
+    "d": "eddies",
+    "at": 25
+   },
+   "slots": {
+    "level": [
+     {
+      "d": "eddies",
+      "amt": 60,
+      "from": 25,
+      "to": 100
+     }
+    ],
+    "brightness": [
+     {
+      "d": "stir",
+      "amt": 30
+     }
+    ]
+   }
+  },
+  {
+   "id": "splash",
+   "name": "Splash",
+   "on": true,
+   "source": {
+    "kind": "liquid",
+    "grain": 80,
+    "bubbles": 40
+   },
+   "env": {
+    "a": 2,
+    "d": 250,
+    "s": 0,
+    "r": 150
+   },
+   "level": 40,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 120,
+   "strike": [
+    "shear_on"
+   ],
+   "edgeAt": 30,
+   "hold": null,
+   "slots": {
+    "level": [
+     {
+      "d": "size",
+      "amt": 80
+     }
+    ],
+    "brightness": [
+     {
+      "d": "flow",
+      "amt": 50
+     }
+    ]
+   }
+  },
+  {
+   "id": "sparkle",
+   "name": "Sparkle",
+   "on": true,
+   "source": {
+    "kind": "particles",
+    "grainMs": 40,
+    "hz": 2600,
+    "density": 30,
+    "wave": "sine"
+   },
+   "env": {
+    "a": 2,
+    "d": 0,
+    "s": 0,
+    "r": 120
+   },
+   "level": 35,
+   "reverb": 60,
+   "chance": 100,
+   "gap": 0,
+   "strike": [
+    "flash"
+   ],
+   "hold": null,
+   "slots": {
+    "level": [
+     {
+      "d": "size",
+      "amt": 50
+     }
+    ],
+    "pitch": [
+     {
+      "d": "size",
+      "amt": 30
+     }
+    ],
+    "pan": [
+     {
+      "d": "place",
+      "amt": 70
+     }
+    ]
+   }
+  },
+  {
+   "id": "wall",
+   "name": "Wall tap",
+   "on": false,
+   "source": {
+    "kind": "particles",
+    "grainMs": 12,
+    "hz": 3200,
+    "density": 40,
+    "wave": "noise"
+   },
+   "env": {
+    "a": 2,
+    "d": 0,
+    "s": 0,
+    "r": 120
+   },
+   "level": 25,
+   "reverb": 0,
+   "chance": 100,
+   "gap": 0,
+   "strike": [
+    "wall"
+   ],
+   "hold": null,
+   "slots": {
+    "level": [
+     {
+      "d": "size",
+      "amt": 100
+     },
+     {
+      "d": "viscosity",
+      "amt": -60
+     }
+    ],
+    "pan": [
+     {
+      "d": "place",
+      "amt": 80
+     }
+    ]
+   }
+  }
+ ]
+}
