@@ -1,7 +1,11 @@
 # engine: building blocks (design)
 
-Status: **design**, 2026-12-01. No code has moved yet. The plain-language part is first; the part for
-whoever builds it is under "How it's built".
+Status: **steps 1 to 7 built** (2026-12-01), swipely's reference scenes still bit for bit. The
+plain-language part is first; the part for whoever builds it is under "How it's built".
+
+**Scope (Olex):** this work is the blocks themselves, so the engine is flexible enough for future
+experiments: more effects, other sims (not only liquids), and later 3D. The experiments are listed in
+`/mnt/project-files/engine/FUTURE-SIMS.md` and are not part of this work.
 
 ## The idea in one paragraph
 
@@ -15,8 +19,10 @@ writing a new engine.
 
 ### 🟦 Shapes: the baseplate
 
-Where things happen. A shape is an outline plus a grid of little squares (cells) laid over it, and it knows
-which cells are inside. Every other block sits on a shape.
+Where things happen. A shape is a **signed distance field (SDF)**: for any point, how far it is from the
+edge, negative inside. A grid of little squares (cells) is laid over it, and a cell is open when its centre
+is inside. Every other block sits on a shape. The same SDF should feed the shader too, so what you see
+and where the liquid stops can't drift apart.
 
 - **Circle**, **rounded square**, **squircle**, **icon mask**: swipely's dot shapes.
 - **Any outline**: oryx-win's rounded frame round a tab and the input box (today's `Domain`).
@@ -38,8 +44,7 @@ Each pusher does exactly one thing to the stuff, once per step.
 
 | Pusher | What it does | Today in `fluid.rs` |
 |---|---|---|
-| **Poke** | a push at one spot (finger, a tap) | `splat` |
-| **Twirl** | a spin at one spot | `vortex` |
+| **Splat** | drops anything at one spot with a soft round edge: a push (**Poke**: finger, tap), a spin (**Twirl**), or an amount of ink, heat or glow (**Dab**) | `splat`, `vortex` |
 | **Drift** | a slow, never-still wander | the jiggle in `flow` |
 | **Tiles** | spreads a poke all through a long shape | `carry_tiles` |
 | **Carried by walls** | moving walls drag the liquid with them | the `part_move` loop in `flow` |
@@ -108,18 +113,24 @@ and typing tap as Pokes.
 
 ## How it's built
 
-### Code layout
+### Code layout (as built)
 
 ```
-engine/rust/src/
-  grid/      Shape blocks: Grid (nx, ny, w, h, solid mask, cell centres), Domain, sample(), resize, fit, rescale
-  field/     Stuff: Vector (u, v), Scalar (depth, pressure, curl), Ink (4 channels), Sparkles
-  push/      Pushers, one file each: poke, twirl, drift, tiles, walls, rim, swirl_keeper, grip,
-             squeeze, carry, pile, calm, ink_spread, sparkle_move
-  look/      Outputs: flow picture, height, ink picture, glints, readings
-  recipe.rs  Recipe: shape + stuff + an ordered list of pushers + outputs; swipely_dot(), oryx_frame()
-  fluid.rs   FluidCore/FluidInput/FluidOutput, now a thin wrapper that runs swipely_dot()
+engine/rust/src/blocks/
+  grid.rs        Shape: Grid (cells, wall mask, cell centres, near cells, fill_walls), sample(), Domain
+  field.rs       Stuff: Liquid (flow, pressure, curl, scratch), Depth, Ink, Sparkles
+  push/          Pushers, one file each: splat (poke, twirl, dab), drift, tiles, rim, swirl_keeper,
+                 grip, squeeze, carry (flow, and any amount: carry_scalar), pile (weigh, settle, heap),
+                 calm, sparkle (ride)
+  look/          Outputs: readings (swirl, squeeze, total, top), picture (flow picture)
+  sim.rs         Recipes: Shape (SDF), Block, Sim (from JSON, poke/twirl/dab, step), plus Spread, Fade,
+                 Buoyancy. Spec: spec/blocks/RECIPES.md
+engine/rust/src/fluid.rs   swipely's dot: the same blocks in swipely's fixed order, bit for bit
 ```
+
+Still inside `fluid.rs`, because they read the dot's own moving parts and head shape: **Carried by
+walls**, keeping sparkles inside (flash, wall hit), the ink and height pictures, and the glints. They move
+out when the dot's shape becomes an SDF Shape block (step 7b below).
 
 - A pusher is a small struct with its settings and `fn run(&mut self, g: &Grid, s: &mut Stuff, dt: f32)`.
   The recipe holds them as an `enum Push { Poke(..), Twirl(..), ... }` in a fixed-size list, so a step is a
@@ -140,13 +151,19 @@ Floating-point sums give different last digits if their order changes, so the mo
 
 ### Steps (one commit each, on one branch)
 
+Steps 1 to 7 are done. Step 7 became an open recipe sim (`blocks/sim.rs`) next to swipely's dot,
+rather than rewriting the dot's `step()` as a recipe: the dot's glue (its parts, head and lobes) is
+too tied to swipely's numbers to run from a generic list without risking the bit-for-bit match.
+
 1. **Shape:** `Grid` and `Domain` out of `FluidCore` into `grid/`, with `sample`, `resize`, `fit`, `rescale`.
 2. **Stuff:** the buffers (`u`, `v`, `su`, `sv`, `p`, `div`, `curl`, depth, ink, sparkles) into `field/`.
 3. **Pushers, the solver core:** Squeeze, Carry, Swirl keeper, Wall grip, Pile, Calm.
 4. **Pushers, the sources:** Poke, Twirl, Drift, Tiles, Carried by walls, Rim follow.
 5. **Pushers, ink and sparkles:** Ink spread, Sparkle move.
 6. **Outputs:** pictures and readings into `look/`.
-7. **Recipe:** `flow()` and `step()` become `swipely_dot()`; oryx-win's frame becomes `oryx_frame()`.
+7. **Recipe:** a recipe (JSON) runs any blocks in any order on an SDF shape (`blocks/sim.rs`).
+7b. **Dot shape as an SDF block:** the dot's parts (round cones, lobes, icon mask) as one SDF Shape, so
+   Carried by walls, sparkle keeping and the remaining pictures move out of `fluid.rs`.
 8. **Settings tables** for every pusher (name, unit, range, default), written into `spec/blocks/`.
 9. **Wires:** readings into pusher slots, using the sound v2 driver model; the default wiring is what swipely
    does today, so nothing moves.
@@ -156,11 +173,15 @@ Steps 1 to 7 change no behaviour and no public API, so the apps need nothing new
 to 10 add recipes and wires to the API (engine minor bump, with a changelog entry). The springs, slosh and
 trail are already small blocks; they only get settings tables (step 8).
 
+### Ready for 3D later
+
+Recipes carry `dims` (2 for now; 3 is refused until there are 3D blocks). SDF shapes and Gaussian splats
+work the same in 3D, and each pusher has a known 3D form, so a 3D grid is another kind of Shape and
+each 3D block is written when an experiment needs it. The 2D blocks stay as they are for swipely.
+
 ### Order with sound bank v2
 
-Sound v2 (modules PR #8) changes `body.rs`, `sound.rs` and `lib.rs`, not `fluid.rs`. Steps 1 to 7 only touch
-`fluid.rs` and new files (plus one `mod` line in `lib.rs`), so they can be done alongside it with no real
-overlap. Step 9 reuses sound v2's driver model, so it waits for #8 to merge.
+Sound v2 (modules PR #8) merged before step 1, so step 9 can reuse its driver model directly.
 
 ### Checks
 

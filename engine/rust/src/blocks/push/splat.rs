@@ -42,3 +42,20 @@ pub fn twirl(g: &Grid, fu: &mut [f32], fv: &mut [f32], x: f32, y: f32, s: f32, k
         }
     }
 }
+
+/// Adds `amount` of anything (ink, heat …) to `f` at (`x`, `y`), `s` radii wide, in open cells.
+pub fn dab(g: &Grid, f: &mut [f32], x: f32, y: f32, s: f32, amount: f32) {
+    let s2 = s * s;
+    let w = g.w;
+    for j in g.near_range(y, s, true) {
+        for i in g.near_range(x, s, false) {
+            let k = j * w + i;
+            if g.solid[k] {
+                continue;
+            }
+            let dx = g.at(i) - x;
+            let dy = g.at_y(j) - y;
+            f[k] += amount * jm::exp(-(dx * dx + dy * dy) / s2);
+        }
+    }
+}

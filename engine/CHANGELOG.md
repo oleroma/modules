@@ -1,5 +1,15 @@
 # engine changelog
 
+## 0.6.0
+
+The engine as building blocks (`engine/BLOCKS.md`): shapes, stuff, pushers and outputs that snap together, so new effects pick blocks instead of needing a new engine. Additive: everything an app calls is unchanged, and every swipely reference scene still matches bit for bit (the liquid now runs on the blocks).
+
+- `blocks::grid`: Shape. `Grid` (cells, wall mask, cell centres, `near_range`, `fill_walls`), `sample`, and `Domain` (still re-exported as `fluid::Domain`).
+- `blocks::field`: Stuff. `Liquid` (flow, pressure, curl), `Depth`, `Ink`, `Sparkles`.
+- `blocks::push`: Pushers, one per file: `splat` (`poke`, `twirl`, `dab`), `drift`, `tiles`, `rim`, `swirl_keeper`, `grip`, `squeeze`, `carry` (the flow, and any amount with `carry_scalar`), `pile` (`weigh`, `settle`, `heap`), `calm`, `sparkle` (`ride`).
+- `blocks::look`: Outputs. `readings` (swirl, squeeze, total, top) and `picture` (the flow picture).
+- `blocks::sim`: recipes as JSON (`Sim::from_json`, spec `spec/blocks/RECIPES.md`): an SDF shape (box, circle), named fields, and blocks in any order, plus three new ones (`spread`, `fade`, `buoyancy`). Recipes carry `dims` (2 for now).
+
 ## 0.5.0
 
 Sound bank v2 (`engine/spec/sound/SLOTS.md`): each sound is a source, an envelope and fixed slots the sim's drivers plug into. Additive: v1's `SynthMixer` and everything an app calls are unchanged, and every swipely reference scene still matches bit for bit.
