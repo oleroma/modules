@@ -1,0 +1,10 @@
+[package]
+name = "lookgen"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Makes the goo's shader for each app from engine/shader/goo.look (see its header). Std only.
+[dependencies]
+
+[workspace]

@@ -1,5 +1,15 @@
 # engine changelog
 
+## 0.7.0
+
+The goo's look as one shader source for both apps (`engine/shader/goo.look`, spec `spec/look/SPEC.md`), so swipely and oryx-win draw the same picture. Additive: nothing an app calls changes; an app takes the look when it changes its shader to splice it in.
+
+- `engine/shader/gen`: makes the look into AGSL, HLSL and Rust (`engine/rust/src/look/`), checking every name.
+- `look`: `AGSL`, `HLSL`, `splice` (puts the look in at an app shader's `// @look` line), `goo::Goo` (the look in Rust, over what the app gives it) and `rt` (the shader languages' vectors and built-ins).
+- Android: `oleroma.engine.GooLook` (`agsl`, `splice`); the AGSL ships in engine.aar's jar. Checked by `LookReference` in the host tests.
+- Golden pictures (`spec/look/*.png`): eleven scenes on a round dot, which the phone's and the PC's shaders must match to within 2 of 255.
+- One look change from swipely's shader, as oryx-win already has it: Flow glow and Flow clearness read the flow a fixed distance apart (swipely's own cell, 0.13 radii) on any grid, so they look alike at every Liquid detail; at swipely's 40 cells nothing changes.
+
 ## 0.6.0
 
 The engine as building blocks (`engine/BLOCKS.md`): shapes, stuff, pushers and outputs that snap together, so new effects pick blocks instead of needing a new engine. Additive: everything an app calls is unchanged, and every swipely reference scene still matches bit for bit (the liquid now runs on the blocks).
