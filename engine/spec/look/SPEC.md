@@ -1,0 +1,46 @@
+# The goo's look
+
+How the goo is lit and coloured, written once (`engine/shader/goo.look`) and drawn the same by every
+app: swipely's phone (AGSL), oryx-win's graphics card (HLSL) and processor (Rust).
+
+## What is shared and what isn't
+
+- **Shared, the look:** coverage (`cover`, `over`), the surface patterns (`surfaceAt`), the sparkles
+  (`particleGlints`), the dye (`dyeAt`), the gel (`gelLit`), the skin's glow (`shellGlow`), the liquid's
+  own light (`liquidLight`), Flow glow and clearness (`flowStirAt`, `flowClearAt`), and `look`, which
+  puts them together over one pixel.
+- **Each app's own, the shapes:** swipely works out its dot, panels, icons, rings and holes from its list
+  of shapes; oryx-win reads its frame's distance field. Each hands `look` the shape at the pixel
+  (distance, colour, skin glow, middle, radius, coverage) and gives it, by the `@host` lines at the top
+  of goo.look, its uniforms and how to read the liquid's maps and grids.
+
+## How it is made
+
+`engine/shader/gen` reads goo.look and writes `engine/rust/src/look/`: `goo.agsl` (the source itself),
+`goo.hlsl` (`const` becomes `static const`, `mix` `lerp`, `fract` `frac`, two-value `atan` `atan2`, a
+vector from one number a cast) and `goo.rs` (a trait, `Goo`: the app's uniforms and functions are its
+required methods, the shader's functions its provided ones). Each app's shader has a line `// @look`
+where the look goes in when the shader is compiled (`engine::look::splice`, `oleroma.engine.GooLook`).
+The generator checks every name is known, no local takes a uniform's or function's name, and no name is
+one a shader language reserves.
+
+## The golden pictures
+
+`scenes.txt` lists scenes: a round dot, radius `shape.r` px, in the middle of a 96 by 96 picture, the
+shape handed to `look` as swipely's main does for a lone accent (its middle the centre, `ow` 1, `hk` 1,
+`r` 10, coverage `cover(distance, 0)`), the uniforms as given, and maps made from `maps.seed`:
+
+- the liquid's grid is `cells` across and down, each map `cells + 2` texels a side, over `flowS.z` radii
+  each way; the sparkles' map is 128 by 128 over the same reach;
+- `hash(k, i, seed)`: `x = (k * 7919 + i + seed * 104729) * 0x9E3779B9 ^ 0x85EBCA6B; x ^= x >> 15;
+  x *= 0x2C1B3C6D; x ^= x >> 12` (32-bit wrapping), `i` the texel's index (row by row);
+- flow map: rgb the bytes of `hash(1)` (bits 16, 8, 0), alpha 255; dye map (premultiplied): alpha
+  `hash(2) >> 24`, rgb the bytes of `hash(3)` times alpha / 255; height map: rg the bytes of `hash(4)`
+  (16, 8), blue `64 + (hash(5) & 127)`, alpha 255; sparkles: where `hash(6) % 5 == 0`, rgb the bytes of
+  `hash(7)` (blue at least 2), alpha 255, else nothing;
+- maps are read between texels, clamped at the edge, texel centres at .5 (as AGSL's `eval`); the
+  sparkles' at whole cells.
+
+`<scene>.png` is each picture, straight (not premultiplied) 8-bit RGBA, drawn by the Rust look
+(`tests/look_golden.rs`). Any app's shader drawing the same scene matches it to within 2 of 255 a
+channel. A change meant to change the look redraws them (`LOOK_BLESS=1`), in the same commit.
