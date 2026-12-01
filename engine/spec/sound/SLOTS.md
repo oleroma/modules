@@ -1,6 +1,7 @@
 # Sound, sound first: sources, envelope and slots (bank v2)
 
-Status: design agreed with Olex on 2026-12-01, not built yet. Rust first: this is built in `engine/rust`,
+Status: design agreed with Olex on 2026-12-01; built in engine 0.5.0 (`engine/rust/src/bank/`, Android
+`oleroma.engine.GelBank`). Rust first: this is built in `engine/rust`,
 and swipely's Kotlin mixer stays frozen on bank v1 as a fallback (Diag › Engine › Kotlin). Design doc with
 the reasoning: [Sound editor redesign](https://claude.ai/artifact/4i6Dd3GwyyZmVXRu2NpKVL).
 
@@ -68,6 +69,38 @@ The click becomes an ordinary sound: source Synth with instrument ratchet whose 
 settings (`RatchetSynth.fill`), Strike = pick / open / run as `sound_on_pick|open|run` had it, slots =
 v1 click effects.
 
+### As built (engine 0.5.0)
+
+Where the design above left a choice open, the engine does this:
+
+- **Envelope on a Synth source.** `a` is the note's attack, `r` its release. `d` 0 keeps the instrument's own
+  decay (its Ring, `source.ring`); `d` > 0 sets the main tone's decay to `d` ms. `s` is the level a held
+  (Hold) note rings on, % of its strike. The carry-over sets `d` 0, `s` 100 on a v1 state's sound, else 0, so
+  carried sounds are v1's to the sample (`tests/bank_v2.rs`).
+- **Envelope on the other sources.** Attack (struck at least 1 ms, a gate at least 5 ms), decay `d` ms (0:
+  120 ms) to the sustain level (`s` while held, else the Sustain slot's level, else 0), release `r` ms
+  (at least 5 ms).
+- **The click** is a Synth sound with `"instrument":"click"`: its notes come from the app's click settings
+  (`click.rs`), through `BankMixer::click`, played only on the moments in its Strike, at `level` % (100 is
+  the click as set), shaped by its slots. Its envelope is the click's own.
+- **A sound's room** is its own `"reverb"` (%, as v1's), which the Reverb slot moves.
+- **A state's start or stop** in Strike counts the state as on at `"edgeAt"` % (default 3), as v1's gate.
+- **Event size** is the `size` driver; nothing scales a hit unless a slot says so.
+- **Drivers per slot**: the editor shows two; the engine takes up to 8 (a v1 bank may carry more).
+- **Pan** and **Decay**, **Reverb** are read at the strike. Level, Pitch, Brightness and Sustain follow a live
+  quantity every block.
+- **Hold** follows stir, flow, eddies, shear (the stir while the shear is 0, as v1), finger or wobble. Its
+  drone is as loud as `x·√x` of its quantity (as v1's), and lets go 25 blocks after the gate closes.
+- **Body modes** reads `GelBody::modes()` (amplitude and Hz of core, rim, three lobes, four lobes,
+  breathing; Android `GelBank.modes(GelBody)`), each a sine at Hz × 2^transpose, faded out where it would
+  pass 11 kHz; Brightness adds its second harmonic. `balance` 50 plays core and rim modes at full.
+- **Liquid noise**: white noise through a band-pass centred at 220 Hz × 2^(grain·4) × 2^(2·eddies)
+  (at most 6 kHz), Q from 6 (still) down to 1 (full shear), then a 7 kHz low-pass; bubbles up to 30 a
+  second at full eddies, chirps rising 30 % over 6–28 ms.
+- **Particles**: one grain per event while the sound's bucket (filling at `density` a second, holding a
+  tenth of a second's worth) has one; 32 grains at most at once.
+- **Nothing above the top**: a Synth wave (sine .. saw) is never struck or bent above 11 kHz.
+
 ## Bank v2 JSON
 
 ```json
@@ -82,6 +115,13 @@ v1 click effects.
 
 `hold` is `{"d":"eddies","at":20}`. `source.kind` is `synth` | `modes` | `liquid` | `particles`.
 `slots` keys: sustain, level, pitch, brightness, decay, pan, reverb. Missing = default.
+
+Each source's own fields and their defaults: synth `instrument` (as v1, or `click`), `hz` 1000 (60..8000),
+`sharp` 50, `ring` 20, `body` 0, `glide` 100 (25..400), `glideMs` 0, `vary` 50, `penta` false; modes
+`transpose` 6 (0..8), `modes` all of `["core","rim","rim3","rim4","breath"]`, `balance` 50; liquid `grain` 50,
+`bubbles` 30; particles `grainMs` 30 (2..200), `hz` 2400, `density` 40 (1..200), `wave` `sine` | `noise`. A
+sound's `reverb` 0, `edgeAt` 3; `env` a 2, d 0, s 0, r 120. Out-of-range numbers are kept in range, unknown
+names dropped. Reference: `v2/presets-v1.json` carries over to `v2/presets-v2.json`.
 
 ## Carry-over from bank v1 (one-time, at load)
 
@@ -115,5 +155,5 @@ v1 click effects.
 4. swipely: new editor (sound list → sound screen: source, envelope, slots; driver library strip that lights up
    the slots using a driver), writing bank v2. Done in swipely after an engine release with v2.
 
-Open with Olex: a build after step 1 or one at the end; keep v1 presets or rebuild presets around
-Body modes + Liquid noise.
+Olex chose one build at the end. Still open with Olex: keep the v1 presets or rebuild presets around Body
+modes + Liquid noise.
