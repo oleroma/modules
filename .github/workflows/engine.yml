@@ -2,12 +2,8 @@ name: Engine
 
 # Every change to the engine: the Rust reference tests, the Java bridge against the same references,
 # and engine.aar built for Android (its contents and size are in the job's log).
+# Runs only by hand (Actions -> Engine -> Run): the full checks run the same tests on the PC.
 on:
-  pull_request:
-    paths: ["engine/**", ".github/workflows/engine.yml", ".github/workflows/sync-engine.yml"]
-  push:
-    branches: [main]
-    paths: ["engine/**"]
   workflow_dispatch:
 
 permissions:

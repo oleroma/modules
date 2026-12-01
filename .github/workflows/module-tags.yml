@@ -1,13 +1,13 @@
 name: Module releases
 
-# After each merge to main: every module whose <module>/VERSION has no tag yet gets one,
+# Runs only by hand (Actions -> Module releases -> Run), the CI fallback when the PC is off: the PC
+# releases with engine/send.sh --tag (AGENTS.md "Versions and releases"). Every module whose <module>/VERSION has no tag yet gets one,
 # <module>-v<version> (such as engine-v0.2.0), so only modules whose version was bumped are
 # released. Then, when the module has a .github/workflows/sync-<module>.yml, it starts it on that
 # tag, which opens or updates the release's PR in each app that uses the module. (A tag pushed with
 # this workflow's token can't start workflows itself; a workflow_dispatch can.)
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write # pushes the tags
