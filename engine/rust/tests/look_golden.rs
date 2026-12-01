@@ -171,6 +171,17 @@ fn compare(got: &[u8], want: &[u8]) -> (i32, usize) {
     (worst, off)
 }
 
+/// Colour times alpha, rounded, alpha kept.
+fn premul(v: &[u8]) -> Vec<u8> {
+    v.chunks(4)
+        .flat_map(|p| {
+            let a = p[3] as u32;
+            let m = |c: u8| ((c as u32 * a + 127) / 255) as u8;
+            [m(p[0]), m(p[1]), m(p[2]), p[3]]
+        })
+        .collect()
+}
+
 /// Where an app's picture is off, for finding why: a map of 8×8 blocks ('.' within 2/255, 'o' within
 /// 8, 'O' within 24, '#' more), how many off pixels differ in their alpha, and the worst pixel.
 fn where_off(got: &[u8], want: &[u8]) -> String {
@@ -257,13 +268,28 @@ fn an_apps_pictures_match_the_golden_ones() {
             ok = false;
             continue;
         };
-        let got = png::decode(&file);
+        // As seen: colour times alpha. An app's bitmap keeps that, so a faint pixel's own colour
+        // can't come back exactly (at alpha 7/255 it moves in steps of 36).
+        let got = premul(&png::decode(&file));
+        let want = premul(&want);
         let (worst, off) = compare(&got, &want);
         ok &= worst <= 2;
+        let over = |t: i32| {
+            got.chunks(4)
+                .zip(want.chunks(4))
+                .filter(|(a, b)| {
+                    a.iter()
+                        .zip(*b)
+                        .any(|(x, y)| (*x as i32 - *y as i32).abs() > t)
+                })
+                .count()
+        };
         lines.push(format!(
-            "{}: worst {worst}/255, {off} of {} pixels off by more than 2",
+            "{}: worst {worst}/255, {off} of {} pixels off by more than 2 (by more than 8: {}, 24: {})",
             v.name,
-            SIZE * SIZE
+            SIZE * SIZE,
+            over(8),
+            over(24)
         ));
         if worst > 2 {
             lines.push(where_off(&got, &want));
