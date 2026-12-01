@@ -26,8 +26,6 @@
    🔨🖥️🤖 Build 334 · 📦 published
    ```
 
-**CI off.** When Olex says "PC only", or GitHub Actions won't start jobs, CI is off in every repo until Olex says "CI on". Write "CI off since <date> (Olex)" as the second line of the project memory index, and pass `--no-ci` to `agent-build auto`, `agent-check auto` and `agent-publish` (`agent-publish --no-ci --pc-online|--pc-offline`). With it they never start a workflow. They end `use-pc` when the PC is online, and `pc-needed` when it's offline: then ask Olex to turn the PC on, and run it again. Cloud builds need CI (`cloud-publish.yml`), so they're off too. `prune.yml` and `cache.yml` wait for CI on.
-
 ## Status lines
 The scripts print status lines for Olex: lines that start with `status: `. Post each one as it shows, without `status: `. Write your own line only for what no script says, starting with its emoji: ❓ for a choice Olex makes, 🤔 for a clarifying question. Post a task list before your first status line and tick it off as you go.
 
