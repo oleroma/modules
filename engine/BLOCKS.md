@@ -170,9 +170,11 @@ too tied to swipely's numbers to run from a generic list without risking the bit
 8. **Settings table** for every recipe block (name, unit, range, default): `BLOCKS` in `sim.rs`, written
    to `spec/blocks/blocks.json`; recipes are clamped to it. Done. (The dot's own numbers stay swipely's
    fixed constants in `fluid.rs`.)
-9. **Wires:** readings into pusher slots, using the sound v2 driver model; the default wiring is what swipely
-   does today, so nothing moves.
-10. **Proof:** one small new effect (the ripple) made only from existing blocks, with its own spec test.
+9. **Wires:** readings drive any recipe block's setting, using the sound v2 driver model (`bank::Drive`),
+   from last step's numbers and kept in the setting's range. Done for recipes; the dot keeps swipely's
+   fixed wiring.
+10. **Proof:** a new effect made only from blocks: rising heat in a rounded box (`SMOKE` in
+    `tests/blocks_sim.rs`). Done. Further effects are experiments, listed in FUTURE-SIMS.md.
 
 Steps 1 to 7 change no behaviour and no public API, so the apps need nothing new (engine `0.x.1`). Steps 8
 to 10 add recipes and wires to the API (engine minor bump, with a changelog entry). The springs, slosh and

@@ -211,3 +211,57 @@ fn the_table_is_the_spec() {
         "the blocks table changed: update spec/blocks/blocks.json"
     );
 }
+
+#[test]
+fn a_wire_moves_a_setting_by_a_reading() {
+    use engine::blocks::sim::Reading;
+    // Fast flow calms harder: speed (full at 2 radii/s) adds up to 50 % of calm's range (0..50 /s).
+    let text = r#"{
+      "blocks": [{"block": "carry"}, {"block": "calm", "rate": 0.5}],
+      "wires": [{"reading": "speed", "block": 1, "setting": "rate", "amount": 50, "full": 2}]
+    }"#;
+    let mut sim = Sim::from_json(text).unwrap();
+    assert_eq!(sim.wires.len(), 1);
+    assert_eq!(sim.wires[0].reading, Reading::Speed);
+    // Still: the wire reads 0 and calm stays as the recipe set it.
+    sim.step(1.0 / 60.0);
+    assert_eq!(sim.blocks[1], Block::Calm { rate: 0.5 });
+    // Moving: calm rises with the speed, never past its range, and the recipe's own value stays.
+    sim.poke(0.0, 0.0, 0.3, 20.0, 0.0);
+    sim.step(1.0 / 60.0);
+    sim.step(1.0 / 60.0);
+    let speed = sim.read(Reading::Speed);
+    let Block::Calm { rate } = sim.blocks[1] else {
+        panic!()
+    };
+    assert!(speed > 0.0 && rate > 0.5, "speed {speed}, rate {rate}");
+    assert!(rate <= 50.0, "kept in calm's range: {rate}");
+    assert_eq!(sim.base[1], Block::Calm { rate: 0.5 });
+}
+
+#[test]
+fn a_wire_reads_its_range() {
+    use engine::bank::Drive;
+    let d = Drive {
+        d: 0,
+        amt: 100,
+        from: 20,
+        to: 60,
+    };
+    assert_eq!(d.range(0.1), 0.0);
+    assert!((d.range(0.4) - 0.5).abs() < 1e-6);
+    assert_eq!(d.range(0.9), 1.0);
+}
+
+#[test]
+fn a_wire_must_point_at_something_real() {
+    let bad = [
+        r#"{"blocks": [{"block": "calm"}], "wires": [{"reading": "speed", "block": 3, "setting": "rate"}]}"#,
+        r#"{"blocks": [{"block": "calm"}], "wires": [{"reading": "speed", "block": 0, "setting": "lift"}]}"#,
+        r#"{"blocks": [{"block": "calm"}], "wires": [{"reading": "loudness", "block": 0, "setting": "rate"}]}"#,
+        r#"{"blocks": [{"block": "calm"}], "wires": [{"reading": "top:heat", "block": 0, "setting": "rate"}]}"#,
+    ];
+    for b in bad {
+        assert!(Sim::from_json(b).is_err(), "{b}");
+    }
+}

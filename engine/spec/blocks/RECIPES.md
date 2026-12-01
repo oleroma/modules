@@ -53,6 +53,26 @@ clamped into it as the recipe is read, so a recipe can't ask a block for somethi
 
 Up is toward the top row (y below 0).
 
+## Wires
+
+A wire lets a reading drive one block's setting, as sound v2's drivers drive a slot (same `amount`,
+`from`, `to`, and the same range rule: `bank::Drive::range`).
+
+```json
+"wires": [{"reading": "speed", "block": 1, "setting": "rate", "amount": 50, "from": 0, "to": 100, "full": 2}]
+```
+
+- `reading`: `speed` (fastest flow, radii/s), `swirl` (mean |curl|), `squeeze` (mean |divergence|),
+  `total:<field>`, `top:<field>`.
+- `block`: the block's place in `blocks` (from 0); `setting`: one of its settings in the table.
+- `full`: the reading that counts as 100 % (default 1). `from`, `to` (0..100 %, default 0 and 100): below
+  `from` nothing, at `to` all of it; with the whole range a reading past `full` keeps going.
+- `amount` (−100..100 %, default 100): how far the setting moves, as a share of its whole range.
+- Each step the blocks start from the recipe's values and each wire adds its move; the result is kept in
+  the setting's range. Wires read last step's numbers, so a loop (a block's effect feeding its own wire)
+  is a one-step delay, never a runaway within a step.
+- A wire to a block or setting that doesn't exist, or from an unknown reading or field, is refused.
+
 ## Input between steps
 
 - `poke(x, y, s, fx, fy)`: a push `s` radii wide, felt on the next step (as the dot's finger).
@@ -69,4 +89,8 @@ Up is toward the top row (y below 0).
 - Every block in the table reads with its defaults, and each default lies in its range.
 - A setting past its range is clamped (`calm` rate −5 → 0, `squeeze` sweeps 9999 → 200).
 - `blocks.json` is exactly the table.
+- A wire from speed to calm's rate leaves calm as written while the liquid is still, raises it once
+  the liquid moves, keeps it in calm's range, and never changes the recipe's own value.
+- A wire's range: from 20 to 60 %, a reading of 10 % gives nothing, 40 % half, 90 % all.
+- Wires to a missing block or setting, or from an unknown reading or field, are refused.
 - A poke moves the liquid; `calm` at 1 /s brings its fastest flow under a fifth in 10 s.

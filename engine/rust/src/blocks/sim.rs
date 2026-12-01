@@ -6,8 +6,10 @@
 //! swipely does it; this is the open one, for the playground and new effects.
 
 use crate::bank::json::Json;
+use crate::bank::Drive;
 use crate::blocks::field::Liquid;
 use crate::blocks::grid::Grid;
+use crate::blocks::look::readings;
 use crate::blocks::push::{calm, carry, grip, splat, squeeze, swirl_keeper};
 pub use crate::blocks::shape::Shape;
 use crate::jm;
@@ -235,6 +237,59 @@ pub enum Block {
     },
 }
 
+impl Block {
+    /// Its name in a recipe (and in [`BLOCKS`]).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Block::Swirl { .. } => "swirl",
+            Block::Grip { .. } => "grip",
+            Block::Squeeze { .. } => "squeeze",
+            Block::Carry => "carry",
+            Block::Calm { .. } => "calm",
+            Block::CarryField { .. } => "carry_field",
+            Block::Spread { .. } => "spread",
+            Block::Fade { .. } => "fade",
+            Block::Buoyancy { .. } => "buoyancy",
+        }
+    }
+
+    /// A setting's value by name (0 when it has none by that name).
+    pub fn get(&self, setting: &str) -> f32 {
+        match (self, setting) {
+            (Block::Swirl { strength, .. }, "strength") => *strength,
+            (Block::Swirl { share, .. }, "share") => *share,
+            (Block::Grip { rate }, "rate") => *rate,
+            (Block::Squeeze { sweeps, .. }, "sweeps") => *sweeps as f32,
+            (Block::Squeeze { give, .. }, "give") => *give,
+            (Block::Calm { rate }, "rate") => *rate,
+            (Block::Spread { rate, .. }, "rate") => *rate,
+            (Block::Fade { rate, .. }, "rate") => *rate,
+            (Block::Fade { to, .. }, "to") => *to,
+            (Block::Buoyancy { lift, .. }, "lift") => *lift,
+            (Block::Buoyancy { ambient, .. }, "ambient") => *ambient,
+            _ => 0.0,
+        }
+    }
+
+    /// Sets a setting by name (nothing when it has none by that name).
+    pub fn set(&mut self, setting: &str, v: f32) {
+        match (self, setting) {
+            (Block::Swirl { strength, .. }, "strength") => *strength = v,
+            (Block::Swirl { share, .. }, "share") => *share = v,
+            (Block::Grip { rate }, "rate") => *rate = v,
+            (Block::Squeeze { sweeps, .. }, "sweeps") => *sweeps = v.round().max(1.0) as usize,
+            (Block::Squeeze { give, .. }, "give") => *give = v,
+            (Block::Calm { rate }, "rate") => *rate = v,
+            (Block::Spread { rate, .. }, "rate") => *rate = v,
+            (Block::Fade { rate, .. }, "rate") => *rate = v,
+            (Block::Fade { to, .. }, "to") => *to = v,
+            (Block::Buoyancy { lift, .. }, "lift") => *lift = v,
+            (Block::Buoyancy { ambient, .. }, "ambient") => *ambient = v,
+            _ => {}
+        }
+    }
+}
+
 /// A named amount at every cell (ink, heat, smoke …).
 #[derive(Clone, Debug)]
 pub struct Field {
@@ -252,9 +307,42 @@ pub struct Sim {
     pub grid: Grid,
     pub liquid: Liquid,
     pub fields: Vec<Field>,
+    /// The blocks as they run this step: [`base`](Self::base) with the wires applied.
     pub blocks: Vec<Block>,
+    /// The blocks as the recipe set them.
+    pub base: Vec<Block>,
+    pub wires: Vec<Wire>,
     calm_loss: f32,
     scratch: Vec<f32>,
+}
+
+/// 🔌 What a wire reads: a number the sim measures each step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reading {
+    /// The fastest flow in any cell (|u| + |v|), radii per second.
+    Speed,
+    /// The flow's mean swirl (|curl|), per second.
+    Swirl,
+    /// How hard the flow squeezes and parts on average (|divergence|), per second.
+    Squeeze,
+    /// How much of a field there is in all (radii², times its level).
+    Total(usize),
+    /// A field's highest level.
+    Top(usize),
+}
+
+/// 🔌 A wire: a reading drives one block's setting, as sound v2's drivers drive a slot. The reading
+/// over `full` (so `full` reads as 100 %) goes through the range `from`..`to` % (below `from` nothing,
+/// at `to` all of it; with the whole range, a reading past `full` keeps going), then moves the setting by
+/// `amount` % of the setting's whole range, kept inside it. It reads last step's value, so wires can loop without running away within a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wire {
+    pub reading: Reading,
+    /// Which block (its place in the recipe) and which of its settings.
+    pub block: usize,
+    pub setting: &'static str,
+    pub full: f32,
+    pub drive: Drive,
 }
 
 impl Sim {
@@ -300,6 +388,8 @@ impl Sim {
                 })
                 .collect(),
             blocks: Vec::new(),
+            base: Vec::new(),
+            wires: Vec::new(),
             calm_loss: 0.0,
             scratch: vec![0.0; len],
         }
@@ -388,6 +478,50 @@ impl Sim {
             };
             sim.blocks.push(block);
         }
+        sim.base = sim.blocks.clone();
+        for w in j.get("wires").and_then(Json::arr).unwrap_or(&[]) {
+            let r = w.str_or("reading", "");
+            let field_of = |n: &str| {
+                names
+                    .iter()
+                    .position(|f| f == n)
+                    .ok_or(format!("no field named \"{n}\""))
+            };
+            let reading = match r.split_once(':') {
+                None if r == "speed" => Reading::Speed,
+                None if r == "swirl" => Reading::Swirl,
+                None if r == "squeeze" => Reading::Squeeze,
+                Some(("total", f)) => Reading::Total(field_of(f)?),
+                Some(("top", f)) => Reading::Top(field_of(f)?),
+                _ => return Err(format!("reading \"{r}\"")),
+            };
+            let block = w.int_or("block", -1, -1, i32::MAX);
+            let b = sim
+                .base
+                .get(block.max(0) as usize)
+                .filter(|_| block >= 0)
+                .ok_or(format!(
+                    "wire to block {block}: the recipe has {}",
+                    sim.base.len()
+                ))?;
+            let name = w.str_or("setting", "");
+            let setting = info(b.name())
+                .and_then(|i| i.settings.iter().find(|st| st.name == name))
+                .ok_or(format!("block \"{}\" has no setting \"{name}\"", b.name()))?
+                .name;
+            sim.wires.push(Wire {
+                reading,
+                block: block as usize,
+                setting,
+                full: num(w, "full", 1.0).max(1e-6),
+                drive: Drive {
+                    d: 0,
+                    amt: w.int_or("amount", 100, -100, 100),
+                    from: w.int_or("from", 0, 0, 100),
+                    to: w.int_or("to", 100, 0, 100),
+                },
+            });
+        }
         Ok(sim)
     }
 
@@ -421,6 +555,8 @@ impl Sim {
         if dt <= 0.0 {
             return;
         }
+        // Wires read last step's numbers, before this step's pokes.
+        self.wire();
         let g = &self.grid;
         let l = &mut self.liquid;
         for k in 0..g.w * g.wy {
@@ -493,6 +629,50 @@ impl Sim {
                     }
                 }
             }
+        }
+    }
+
+    /// A reading now.
+    pub fn read(&self, r: Reading) -> f32 {
+        let (g, l) = (&self.grid, &self.liquid);
+        let area = g.h * g.h;
+        match r {
+            Reading::Speed => self.top_speed(),
+            Reading::Swirl => readings::swirl_mean(g, l),
+            Reading::Squeeze => readings::squeeze_mean(g, l),
+            Reading::Total(f) => self.fields.get(f).map_or(0.0, |f| {
+                (0..g.w * g.wy)
+                    .filter(|&k| !g.solid[k])
+                    .map(|k| f.data[k])
+                    .sum::<f32>()
+                    * area
+            }),
+            Reading::Top(f) => self
+                .fields
+                .get(f)
+                .map_or(0.0, |f| readings::top(g, &f.data)),
+        }
+    }
+
+    /// Sets this step's blocks: the recipe's, moved by each wire.
+    fn wire(&mut self) {
+        if self.wires.is_empty() {
+            return;
+        }
+        self.blocks.clone_from(&self.base);
+        for w in self.wires.clone() {
+            let x = self.read(w.reading) / w.full;
+            let Some(b) = self.blocks.get_mut(w.block) else {
+                continue;
+            };
+            let Some(st) =
+                info(b.name()).and_then(|i| i.settings.iter().find(|s| s.name == w.setting))
+            else {
+                continue;
+            };
+            let now = b.get(w.setting);
+            let moved = now + w.drive.amt as f32 / 100.0 * w.drive.range(x) * (st.max - st.min);
+            b.set(w.setting, moved.clamp(st.min, st.max));
         }
     }
 
