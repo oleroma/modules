@@ -171,6 +171,45 @@ fn compare(got: &[u8], want: &[u8]) -> (i32, usize) {
     (worst, off)
 }
 
+/// Where an app's picture is off, for finding why: a map of 8×8 blocks ('.' within 2/255, 'o' within
+/// 8, 'O' within 24, '#' more), how many off pixels differ in their alpha, and the worst pixel.
+fn where_off(got: &[u8], want: &[u8]) -> String {
+    let d = |i: usize| -> i32 {
+        (0..4)
+            .map(|c| (got[i * 4 + c] as i32 - want[i * 4 + c] as i32).abs())
+            .max()
+            .unwrap()
+    };
+    let mut map = String::new();
+    for by in 0..SIZE / 8 {
+        map.push_str("    ");
+        for bx in 0..SIZE / 8 {
+            let m = (0..64)
+                .map(|k| d((by * 8 + k / 8) * SIZE + bx * 8 + k % 8))
+                .max()
+                .unwrap();
+            map.push(match m {
+                0..=2 => '.',
+                3..=8 => 'o',
+                9..=24 => 'O',
+                _ => '#',
+            });
+        }
+        map.push('\n');
+    }
+    let alpha = (0..SIZE * SIZE)
+        .filter(|&i| d(i) > 2 && (got[i * 4 + 3] as i32 - want[i * 4 + 3] as i32).abs() > 2)
+        .count();
+    let w = (0..SIZE * SIZE).max_by_key(|&i| d(i)).unwrap();
+    format!(
+        "{map}    {alpha} off pixels differ in alpha; worst at ({}, {}): app {:?}, golden {:?}",
+        w % SIZE,
+        w / SIZE,
+        &got[w * 4..w * 4 + 4],
+        &want[w * 4..w * 4 + 4]
+    )
+}
+
 #[test]
 fn the_look_draws_its_golden_pictures() {
     let bless = std::env::var("LOOK_BLESS").is_ok_and(|v| v == "1");
@@ -226,6 +265,9 @@ fn an_apps_pictures_match_the_golden_ones() {
             v.name,
             SIZE * SIZE
         ));
+        if worst > 2 {
+            lines.push(where_off(&got, &want));
+        }
     }
     println!("look check of {dir}:\n{}", lines.join("\n"));
     assert!(ok, "{}", lines.join("\n"));
