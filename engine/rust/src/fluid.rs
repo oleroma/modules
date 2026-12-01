@@ -14,9 +14,11 @@
 )]
 
 use crate::blocks::field::{Depth, Ink, Liquid, Sparkles};
-use crate::blocks::grid::{self, sample, Grid};
-use crate::blocks::push::{calm, carry, grip, pile, squeeze, swirl_keeper};
 pub use crate::blocks::grid::Domain;
+use crate::blocks::grid::{self, sample, Grid};
+use crate::blocks::push::drift::Drift;
+use crate::blocks::push::rim::{self, lobes_at};
+use crate::blocks::push::{calm, carry, grip, pile, splat, squeeze, swirl_keeper, tiles};
 use crate::jm::{self, coerce, coerce_i, JRandom};
 
 const PI_F: f32 = std::f64::consts::PI as f32;
@@ -355,17 +357,6 @@ fn round_cone(px: f32, py: f32, ax: f32, ay: f32, r1: f32, bx: f32, by: f32, r2:
     (jm::sqrt(x2 * a2 * il2) + yy * rr) * il2 - r1
 }
 
-/// The lobes' height the way of the unit vector (`ex`, `ey`).
-#[inline]
-fn lobes_at(ex: f32, ey: f32, a: &[f32; 4]) -> f32 {
-    let c2 = ex * ex - ey * ey;
-    let s2 = 2.0 * ex * ey;
-    a[0] * (c2 * ex - s2 * ey)
-        + a[1] * (s2 * ex + c2 * ey)
-        + a[2] * (c2 * c2 - s2 * s2)
-        + a[3] * (2.0 * s2 * c2)
-}
-
 /// The liquid itself ([swipely `FluidCore`]): one [`step`](Self::step) at a time.
 #[derive(Clone, Debug)]
 pub struct FluidCore {
@@ -410,7 +401,7 @@ pub struct FluidCore {
     last_vy: f32,
     time: f32,
     calm_loss: f32,
-    jiggles: i32,
+    drift: Drift,
     flow_acc: f32,
     top_now: f32,
     crowd_mean: f32,
@@ -583,7 +574,12 @@ impl FluidCore {
             last_vy: 0.0,
             time: 0.0,
             calm_loss: 0.0,
-            jiggles: 0,
+            drift: Drift {
+                size: Self::WALL,
+                strength: Self::JIGGLE / Self::SLOSH_DRIFT,
+                ref_step: Self::FLOW_S,
+                jiggles: 0,
+            },
             flow_acc: 0.0,
             top_now: 0.0,
             crowd_mean: 0.0,
@@ -696,8 +692,8 @@ impl FluidCore {
         let g = Self::G as f32;
         self.gcell = 2.0 * jm::sqrt(self.g.rx * self.g.ry) / g;
         self.grows = ((2.0 * self.g.ry / self.gcell).ceil() as usize).clamp(1, Self::G * Self::G);
-        self.gcols =
-            ((2.0 * self.g.rx / self.gcell).ceil() as usize).clamp(1, Self::G * Self::G / self.grows);
+        self.gcols = ((2.0 * self.g.rx / self.gcell).ceil() as usize)
+            .clamp(1, Self::G * Self::G / self.grows);
         self.ink.near_known = false;
         self.grow((nx + 2) * (ny + 2));
         if carry {
@@ -1081,7 +1077,8 @@ impl FluidCore {
         }
         want = jm::min(want, Self::MAX_R);
         let old_r = self.g.r;
-        self.g.r += (want - self.g.r) * jm::min(1.0, dt * (if want > self.g.r { 14.0 } else { 3.0 }));
+        self.g.r +=
+            (want - self.g.r) * jm::min(1.0, dt * (if want > self.g.r { 14.0 } else { 3.0 }));
         self.g.h = 2.0 * self.g.r / self.g.n as f32;
         self.g.rx = self.g.r;
         self.g.ry = self.g.r;
@@ -1425,54 +1422,15 @@ impl FluidCore {
             self.liquid.flow_v[k] = 0.0;
         }
         if i.drift_x != 0.0 || i.drift_y != 0.0 {
-            self.jiggles += 1;
-            let a = i.drift_way + self.jiggles as f32 * 2.3999631;
-            let d = jm::sqrt(self.jiggles as f32 * 0.618034 % 1.0) * 0.8 * Self::WALL;
-            let jig = Self::JIGGLE / Self::SLOSH_DRIFT / jm::sqrt(jm::max(dt / Self::FLOW_S, 1.0));
-            self.liquid.u0.fill(0.0);
-            self.liquid.v0.fill(0.0);
-            match self.domain.clone() {
-                // A shape wider than the dot: the dot's drift in each dot-sized tile of it, so
-                // the whole of it wanders as the dot's liquid does, never still.
-                Some(dm) => {
-                    let tile = 2.0 * Self::WALL;
-                    let nx = (jm::ceil(2.0 * dm.half_x / tile) as i32).clamp(1, 64);
-                    let ny = (jm::ceil(2.0 * dm.half_y / tile) as i32).clamp(1, 64);
-                    let (tx, ty) = (2.0 * dm.half_x / nx as f32, 2.0 * dm.half_y / ny as f32);
-                    for n in 0..nx * ny {
-                        let cx = -dm.half_x + ((n % nx) as f32 + 0.5) * tx;
-                        let cy = -dm.half_y + ((n / nx) as f32 + 0.5) * ty;
-                        // Each tile wanders its own way (golden-angle apart).
-                        let b = a + n as f32 * 2.3999631;
-                        let (x, y) = (
-                            cx + jm::cos(b) * d * 0.5 * tx,
-                            cy + jm::sin(b) * d * 0.5 * ty,
-                        );
-                        if dm.at(x, y) > 0.0 {
-                            continue;
-                        }
-                        let turn = if n % 2 == 0 { 1.0 } else { -1.0 };
-                        self.splat(
-                            x,
-                            y,
-                            0.4 * Self::WALL,
-                            -i.drift_y * jig * turn,
-                            i.drift_x * jig * turn,
-                        );
-                    }
-                }
-                None => self.splat(
-                    jm::cos(a) * d,
-                    jm::sin(a) * d,
-                    0.4 * Self::WALL,
-                    -i.drift_y * jig,
-                    i.drift_x * jig,
-                ),
-            }
-            for k in 0..ww {
-                self.liquid.u[k] += self.liquid.u0[k] * dt;
-                self.liquid.v[k] += self.liquid.v0[k] * dt;
-            }
+            self.drift.run(
+                &self.g,
+                &mut self.liquid,
+                self.domain.as_deref(),
+                i.drift_x,
+                i.drift_y,
+                i.drift_way,
+                dt,
+            );
         }
         let turb = jm::max(m.turbulence, 0.0);
         self.confine(
@@ -1501,28 +1459,7 @@ impl FluidCore {
         }
         if rim_moves && m.slosh > 0.0 {
             let take = m.slosh * jm::min(1.0, dt * 12.0);
-            for j in 1..=ny {
-                for c0 in 1..=nx {
-                    let c = j * w + c0;
-                    if self.g.solid[c] {
-                        continue;
-                    }
-                    let x = self.g.at(c0);
-                    let y = self.g.at_y(j);
-                    let l2 = x * x + y * y;
-                    if l2 < 0.25 || l2 > 2.25 {
-                        continue;
-                    }
-                    let l = jm::sqrt(l2);
-                    let ex = x / l;
-                    let ey = y / l;
-                    let wgt = jm::min((l - 0.5) * 2.0, 1.0) * take;
-                    let wall = lobes_at(ex, ey, &self.rim_rate) * l;
-                    let has = self.liquid.u[c] * ex + self.liquid.v[c] * ey;
-                    self.liquid.u[c] += (wall - has) * wgt * ex;
-                    self.liquid.v[c] += (wall - has) * wgt * ey;
-                }
-            }
+            rim::rim_follow(&self.g, &mut self.liquid, &self.rim_rate, take);
         }
         self.grip(
             dt,
@@ -2187,7 +2124,11 @@ impl FluidCore {
         let (nx, ny, w, wy) = (self.g.nx, self.g.ny, self.g.w, self.g.wy);
         let ww = w * wy;
         if f.ink > 0.0 {
-            Self::dye_of(base, (base as u32 >> 24) as f32 / 255.0, &mut self.ink.base_dye);
+            Self::dye_of(
+                base,
+                (base as u32 >> 24) as f32 / 255.0,
+                &mut self.ink.base_dye,
+            );
             if ink != 0 {
                 Self::dye_of(
                     ink,
@@ -2210,7 +2151,8 @@ impl FluidCore {
                 self.ink.ink_far = -1.0;
             }
             let d = dt / self.g.h;
-            let blur = Self::DIFFUSION * f.ink_diffusion * f.ink_diffusion * dt / (self.g.h * self.g.h);
+            let blur =
+                Self::DIFFUSION * f.ink_diffusion * f.ink_diffusion * dt / (self.g.h * self.g.h);
             for c in 0..4 {
                 let mut src = std::mem::take(&mut self.ink.dye[c]);
                 let mut old = std::mem::take(&mut self.ink.ink_old);
@@ -2516,7 +2458,9 @@ impl FluidCore {
         if o.glint_n >= Self::GLINT_EV {
             return;
         }
-        if self.domain.is_none() && (self.sparkles.gx[k].abs() > 1.2 || self.sparkles.gy[k].abs() > 1.2) {
+        if self.domain.is_none()
+            && (self.sparkles.gx[k].abs() > 1.2 || self.sparkles.gy[k].abs() > 1.2)
+        {
             return;
         }
         let mut turned = (self.sparkles.gph[k] - self.sparkles.gp_prev[k]).abs();
@@ -2630,75 +2574,43 @@ impl FluidCore {
     /// the shape that liquid fills, so a wide frame feels the move everywhere at the strength
     /// a dot does.
     fn carry_tiles(&mut self, d: &Domain, dx: f32, dy: f32, k: f32, al: f32, churn: f32) {
-        let tile = 2.0 * Self::WALL;
-        let nx = (jm::ceil(2.0 * d.half_x / tile) as i32).clamp(1, 64);
-        let ny = (jm::ceil(2.0 * d.half_y / tile) as i32).clamp(1, 64);
-        let (sx, sy) = (2.0 * d.half_x / nx as f32, 2.0 * d.half_y / ny as f32);
-        let eddies = 1 + (jm::min(al, 600.0) / 300.0) as i32;
-        for ty in 0..ny {
-            for tx in 0..nx {
-                let cx = -d.half_x + (tx as f32 + 0.5) * sx;
-                let cy = -d.half_y + (ty as f32 + 0.5) * sy;
-                if d.at(cx, cy) > 0.0 {
-                    continue;
-                }
-                self.splat(
-                    cx + dx * 0.45 * Self::WALL,
-                    cy + dy * 0.45 * Self::WALL,
-                    0.5 * Self::WALL,
-                    dx * k,
-                    dy * k,
-                );
-                for _ in 0..eddies {
-                    let ex = cx + (self.random.next_float() - 0.5) * sx;
-                    let ey = cy + (self.random.next_float() - 0.5) * sy;
-                    let turn = if self.random.next_boolean() {
-                        1.0
-                    } else {
-                        -1.0
-                    };
-                    let es = (0.2 + self.random.next_float() * 0.2) * Self::WALL;
-                    let ek = k * 0.8 * churn * turn * (0.5 + self.random.next_float());
-                    self.vortex(ex, ey, es, ek);
-                }
-            }
-        }
+        tiles::tiles(
+            &self.g,
+            &mut self.liquid,
+            &mut self.random,
+            d,
+            Self::WALL,
+            dx,
+            dy,
+            k,
+            al,
+            churn,
+        );
     }
 
     fn splat(&mut self, x: f32, y: f32, s: f32, fx: f32, fy: f32) {
-        let s2 = s * s;
-        let w = self.g.w;
-        for j in self.g.near_range(y, s, true) {
-            for i in self.g.near_range(x, s, false) {
-                let k = j * w + i;
-                if self.g.solid[k] {
-                    continue;
-                }
-                let dx = self.g.at(i) - x;
-                let dy = self.g.at_y(j) - y;
-                let wgt = jm::exp(-(dx * dx + dy * dy) / s2);
-                self.liquid.u0[k] += fx * wgt * 15.0;
-                self.liquid.v0[k] += fy * wgt * 15.0;
-            }
-        }
+        splat::poke(
+            &self.g,
+            &mut self.liquid.u0,
+            &mut self.liquid.v0,
+            x,
+            y,
+            s,
+            fx,
+            fy,
+        );
     }
 
     fn vortex(&mut self, x: f32, y: f32, s: f32, k: f32) {
-        let s2 = s * s;
-        let w = self.g.w;
-        for j in self.g.near_range(y, s, true) {
-            for i in self.g.near_range(x, s, false) {
-                let c = j * w + i;
-                if self.g.solid[c] {
-                    continue;
-                }
-                let dx = self.g.at(i) - x;
-                let dy = self.g.at_y(j) - y;
-                let wgt = jm::exp(-(dx * dx + dy * dy) / s2);
-                self.liquid.u0[c] += -dy / s * k * wgt * 15.0;
-                self.liquid.v0[c] += dx / s * k * wgt * 15.0;
-            }
-        }
+        splat::twirl(
+            &self.g,
+            &mut self.liquid.u0,
+            &mut self.liquid.v0,
+            x,
+            y,
+            s,
+            k,
+        );
     }
 
     fn confine(&mut self, eps: f32, share: f32, dt: f32) {
@@ -2714,7 +2626,14 @@ impl FluidCore {
     }
 
     fn project(&mut self, f: &FluidLook, dt: f32) {
-        squeeze::squeeze(&self.g, &mut self.liquid, self.sweeps, self.omega, f.compress, dt);
+        squeeze::squeeze(
+            &self.g,
+            &mut self.liquid,
+            self.sweeps,
+            self.omega,
+            f.compress,
+            dt,
+        );
     }
 
     fn advect(&mut self, dt: f32) {

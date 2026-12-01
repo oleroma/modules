@@ -2,11 +2,19 @@
 //! Moved as is from `fluid.rs`: same loops, same order of maths.
 
 // Kept as the loops were in fluid.rs, so the maths stays bit for bit.
-#![allow(clippy::needless_range_loop)]
+#![allow(
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    clippy::manual_range_contains
+)]
 
 pub mod calm;
 pub mod carry;
+pub mod drift;
 pub mod grip;
 pub mod pile;
+pub mod rim;
+pub mod splat;
 pub mod squeeze;
 pub mod swirl_keeper;
+pub mod tiles;

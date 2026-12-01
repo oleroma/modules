@@ -8,17 +8,17 @@ use crate::blocks::grid::Grid;
 /// Keeps `calm` of the flow (and its squeeze-free part) in open cells, none in wall cells.
 pub fn calm(g: &Grid, l: &mut Liquid, calm: f32) {
     let ww = g.w * g.wy;
-        for k in 0..ww {
-            if g.solid[k] {
-                l.u[k] = 0.0;
-                l.v[k] = 0.0;
-                l.su[k] = 0.0;
-                l.sv[k] = 0.0;
-            } else {
-                l.u[k] *= calm;
-                l.v[k] *= calm;
-                l.su[k] *= calm;
-                l.sv[k] *= calm;
-            }
+    for k in 0..ww {
+        if g.solid[k] {
+            l.u[k] = 0.0;
+            l.v[k] = 0.0;
+            l.su[k] = 0.0;
+            l.sv[k] = 0.0;
+        } else {
+            l.u[k] *= calm;
+            l.v[k] *= calm;
+            l.su[k] *= calm;
+            l.sv[k] *= calm;
         }
+    }
 }

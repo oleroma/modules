@@ -88,7 +88,6 @@ pub fn sample(f: &[f32], w: usize, wy: usize, x: f32, y: f32) -> f32 {
         + s * ((1.0 - t) * f[j0 * w + i0 + 1] + t * f[(j0 + 1) * w + i0 + 1])
 }
 
-
 /// A shape for the liquid to fill in place of the dot (oryx-win's frame): its signed distance,
 /// radii (negative inside), sampled on `cols` × `rows` points spread evenly over `half_x` and
 /// `half_y` radii each way from the shape's middle, which is the input's (`cx`, `cy`). Not in
