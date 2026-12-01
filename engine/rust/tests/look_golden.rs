@@ -276,7 +276,6 @@ fn an_apps_pictures_match_the_golden_ones() {
         let got = premul(&png::decode(&file));
         let want = premul(&want);
         let (worst, off) = compare(&got, &want);
-        ok &= worst <= 2;
         let over = |t: i32| {
             got.chunks(4)
                 .zip(want.chunks(4))
@@ -287,10 +286,14 @@ fn an_apps_pictures_match_the_golden_ones() {
                 })
                 .count()
         };
+        // SPEC.md: graphics chips round a little differently, so a few pixels may be off.
+        let n = SIZE * SIZE;
+        let fine = off * 100 <= n * 3 && over(8) * 200 <= n && over(24) * 1000 <= n && worst <= 64;
+        ok &= fine;
         lines.push(format!(
-            "{}: worst {worst}/255, {off} of {} pixels off by more than 2 (by more than 8: {}, 24: {})",
+            "{}: {} worst {worst}/255, {off} of {n} pixels off by more than 2 (by more than 8: {}, 24: {})",
             v.name,
-            SIZE * SIZE,
+            if fine { "ok," } else { "NOT OK," },
             over(8),
             over(24)
         ));

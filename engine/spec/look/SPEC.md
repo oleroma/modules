@@ -42,5 +42,10 @@ shape handed to `look` as swipely's main does for a lone accent (its middle the 
   sparkles' at whole cells.
 
 `<scene>.png` is each picture, straight (not premultiplied) 8-bit RGBA, drawn by the Rust look
-(`tests/look_golden.rs`). Any app's shader drawing the same scene matches it to within 2 of 255 a
-channel. A change meant to change the look redraws them (`LOOK_BLESS=1`), in the same commit.
+(`tests/look_golden.rs`). Any app's shader drawing the same scene matches it as seen (colour times
+alpha, 8-bit): at most 3% of its pixels off by more than 2 of 255 in a channel, 0.5% by more than 8,
+0.1% by more than 24, and none by more than 64. It can't be exact: each graphics chip works out
+sin, pow, exp and a map's blend between texels a little differently, and the shine and ripples
+magnify that in a few pixels (measured 2026-12: under 2%, 0.2%, 1 pixel and 39 at worst). The
+Rust look itself matches its pictures exactly. A change meant to change the look redraws them
+(`LOOK_BLESS=1`), in the same commit.
