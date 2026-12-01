@@ -15,6 +15,9 @@ rm -rf "$dest"
 mkdir -p "$dest"
 cp "$src/Cargo.toml" "$dest/"
 cp -r "$src/src" "$dest/src"
+# The look's golden scenes, for the app's own check of its shader (engine::look::golden).
+mkdir -p "$dest/spec/look"
+cp "$here/spec/look/scenes.txt" "$dest/spec/look/"
 {
   echo "$commit${dirty:+ (with uncommitted changes)}"
 } > "$dest/ENGINE_VERSION"

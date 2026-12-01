@@ -5,157 +5,35 @@
 //! `LOOK_BLESS=1 cargo test --test look_golden` draws the pictures anew (after a change to the look
 //! that is meant to change them).
 
+use engine::look::golden::{self, png, Map, Scene, SIZE};
 use engine::look::goo::Goo;
 use engine::look::rt::{V2, V3, V4};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-
-const SIZE: usize = 96;
 
 fn spec() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec/look")
 }
 
-/// The scenes: each its name and its values (base's, then its own).
-fn scenes() -> Vec<(String, HashMap<String, Vec<f32>>)> {
-    let text = std::fs::read_to_string(spec().join("scenes.txt")).unwrap();
-    let mut base = HashMap::new();
-    let mut out = Vec::new();
-    for line in text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
-        let mut words = line.split_whitespace();
-        let name = words.next().unwrap().to_string();
-        let mut vals: HashMap<String, Vec<f32>> = if name == "base" {
-            HashMap::new()
-        } else {
-            base.clone()
-        };
-        for w in words {
-            let (k, v) = w
-                .split_once('=')
-                .unwrap_or_else(|| panic!("{name}: {w} isn't key=value"));
-            vals.insert(
-                k.to_string(),
-                v.split(',').map(|n| n.parse().unwrap()).collect(),
-            );
-        }
-        if name == "base" {
-            base = vals;
-        } else {
-            out.push((name, vals));
-        }
-    }
-    out
-}
-
-/// The maps' contents, from the seed (SPEC.md): a 32-bit mix of (stream, index, seed).
-fn hash(k: u32, i: u32, seed: u32) -> u32 {
-    let mut x = (k
-        .wrapping_mul(7919)
-        .wrapping_add(i)
-        .wrapping_add(seed.wrapping_mul(104_729)))
-    .wrapping_mul(0x9E37_79B9)
-        ^ 0x85EB_CA6B;
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x2C1B_3C6D);
-    x ^= x >> 12;
-    x
-}
-
-/// A map: w by h texels, rgba bytes.
-struct Map {
-    w: usize,
-    h: usize,
-    px: Vec<[u8; 4]>,
-}
-
-impl Map {
-    fn texel(&self, x: i64, y: i64) -> V4 {
-        let (x, y) = (
-            x.clamp(0, self.w as i64 - 1) as usize,
-            y.clamp(0, self.h as i64 - 1) as usize,
-        );
-        let p = self.px[y * self.w + x];
-        V4::new(
-            p[0] as f32 / 255.0,
-            p[1] as f32 / 255.0,
-            p[2] as f32 / 255.0,
-            p[3] as f32 / 255.0,
-        )
-    }
-    /// Linear between texels, clamped to its edge, texel centres at .5 (as AGSL's eval).
-    fn eval(&self, g: V2) -> V4 {
-        let (x, y) = (g.x - 0.5, g.y - 0.5);
-        let (x0, y0) = (x.floor(), y.floor());
-        let (tx, ty) = (x - x0, y - y0);
-        let (i, j) = (x0 as i64, y0 as i64);
-        let lerp = |a: V4, b: V4, t: f32| a * (1.0 - t) + b * t;
-        let a = lerp(self.texel(i, j), self.texel(i + 1, j), tx);
-        let b = lerp(self.texel(i, j + 1), self.texel(i + 1, j + 1), tx);
-        lerp(a, b, ty)
-    }
-}
-
-fn maps(cells: usize, seed: u32) -> [Map; 4] {
-    let n = cells + 2;
-    let make = |w: usize, f: &dyn Fn(u32) -> [u8; 4]| Map {
-        w,
-        h: w,
-        px: (0..(w * w) as u32).map(f).collect(),
-    };
-    let byte = |v: u32, s: u32| ((v >> s) & 0xFF) as u8;
-    let liq = make(n, &|i| {
-        let v = hash(1, i, seed);
-        [byte(v, 16), byte(v, 8), byte(v, 0), 255]
-    });
-    let ink = make(n, &|i| {
-        let a = hash(2, i, seed) >> 24;
-        let c = hash(3, i, seed);
-        let pm = |s: u32| (((c >> s) & 0xFF) * a / 255) as u8;
-        [pm(16), pm(8), pm(0), a as u8]
-    });
-    let hgt = make(n, &|i| {
-        let v = hash(4, i, seed);
-        [
-            byte(v, 16),
-            byte(v, 8),
-            (64 + (hash(5, i, seed) & 0x7F)) as u8,
-            255,
-        ]
-    });
-    let glint = make(128, &|i| {
-        if hash(6, i, seed) % 5 != 0 {
-            return [0; 4];
-        }
-        let v = hash(7, i, seed);
-        [byte(v, 16), byte(v, 8), byte(v, 0).max(2), 255]
-    });
-    [liq, ink, hgt, glint]
-}
-
 /// A round dot: the scene's values, its maps, and its shape (a circle, shape.r px, in the middle).
 struct Dot {
-    v: HashMap<String, Vec<f32>>,
+    v: Scene,
     maps: [Map; 4],
 }
 
 impl Dot {
     fn f(&self, k: &str) -> f32 {
-        self.v[k][0]
+        self.v.f(k)
     }
     fn f2(&self, k: &str) -> V2 {
-        let v = &self.v[k];
+        let v = self.v.n(k, 2);
         V2::new(v[0], v[1])
     }
     fn f3(&self, k: &str) -> V3 {
-        let v = &self.v[k];
+        let v = self.v.n(k, 3);
         V3::new(v[0], v[1], v[2])
     }
     fn f4(&self, k: &str) -> V4 {
-        let v = &self.v[k];
+        let v = self.v.n(k, 4);
         V4::new(v[0], v[1], v[2], v[3])
     }
     fn middle(&self) -> V2 {
@@ -253,8 +131,8 @@ impl Goo for Dot {
     }
 }
 
-fn draw(v: HashMap<String, Vec<f32>>) -> Vec<u8> {
-    let maps = maps(v["cells"][0] as usize, v["maps.seed"][0] as u32);
+fn draw(v: Scene) -> Vec<u8> {
+    let maps = golden::maps(v.f("cells") as usize, v.f("maps.seed") as u32);
     let dot = Dot { v, maps };
     let mut out = Vec::with_capacity(SIZE * SIZE * 4);
     for y in 0..SIZE {
@@ -268,11 +146,37 @@ fn draw(v: HashMap<String, Vec<f32>>) -> Vec<u8> {
     out
 }
 
+fn scenes() -> Vec<Scene> {
+    golden::scenes(&std::fs::read_to_string(spec().join("scenes.txt")).unwrap())
+}
+
+/// The worst channel's difference, and how many pixels differ by more than 2.
+fn compare(got: &[u8], want: &[u8]) -> (i32, usize) {
+    assert_eq!(got.len(), want.len(), "the pictures' sizes differ");
+    let worst = got
+        .iter()
+        .zip(want)
+        .map(|(a, b)| (*a as i32 - *b as i32).abs())
+        .max()
+        .unwrap_or(0);
+    let off = got
+        .chunks(4)
+        .zip(want.chunks(4))
+        .filter(|(a, b)| {
+            a.iter()
+                .zip(*b)
+                .any(|(x, y)| (*x as i32 - *y as i32).abs() > 2)
+        })
+        .count();
+    (worst, off)
+}
+
 #[test]
 fn the_look_draws_its_golden_pictures() {
     let bless = std::env::var("LOOK_BLESS").is_ok_and(|v| v == "1");
     let mut bad = Vec::new();
-    for (name, v) in scenes() {
+    for v in scenes() {
+        let name = v.name.clone();
         let got = draw(v);
         let path = spec().join(format!("{name}.png"));
         if bless {
@@ -283,110 +187,46 @@ fn the_look_draws_its_golden_pictures() {
             &std::fs::read(&path)
                 .unwrap_or_else(|_| panic!("no {name}.png: LOOK_BLESS=1 draws it")),
         );
-        let worst = got
-            .iter()
-            .zip(&want)
-            .map(|(a, b)| (*a as i32 - *b as i32).abs())
-            .max()
-            .unwrap_or(0);
         let lit = got.chunks(4).filter(|p| p[3] > 0).count();
         assert!(
             lit > SIZE * SIZE / 3,
             "{name}: the dot is hardly drawn ({lit} pixels)"
         );
+        let (worst, off) = compare(&got, &want);
         if worst > 2 {
-            bad.push(format!("{name}: a channel off by {worst} of 255"));
+            bad.push(format!(
+                "{name}: {off} pixels off, a channel by {worst} of 255"
+            ));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// PNG, just enough for these pictures: 8-bit RGBA, no filter, stored (uncompressed) deflate.
-mod png {
-    fn crc(data: &[u8]) -> u32 {
-        let mut c = 0xFFFF_FFFFu32;
-        for &b in data {
-            c ^= b as u32;
-            for _ in 0..8 {
-                c = if c & 1 != 0 {
-                    0xEDB8_8320 ^ (c >> 1)
-                } else {
-                    c >> 1
-                };
-            }
-        }
-        !c
+/// An app's pictures (`LOOK_CHECK=<folder>` of `<scene>.png`, drawn by its shader) against the
+/// golden ones. Skipped without LOOK_CHECK.
+#[test]
+fn an_apps_pictures_match_the_golden_ones() {
+    let Ok(dir) = std::env::var("LOOK_CHECK") else {
+        return;
+    };
+    let mut lines = Vec::new();
+    let mut ok = true;
+    for v in scenes() {
+        let want = png::decode(&std::fs::read(spec().join(format!("{}.png", v.name))).unwrap());
+        let Ok(file) = std::fs::read(Path::new(&dir).join(format!("{}.png", v.name))) else {
+            lines.push(format!("{}: missing", v.name));
+            ok = false;
+            continue;
+        };
+        let got = png::decode(&file);
+        let (worst, off) = compare(&got, &want);
+        ok &= worst <= 2;
+        lines.push(format!(
+            "{}: worst {worst}/255, {off} of {} pixels off by more than 2",
+            v.name,
+            SIZE * SIZE
+        ));
     }
-
-    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-        out.extend((data.len() as u32).to_be_bytes());
-        let mut body = kind.to_vec();
-        body.extend(data);
-        out.extend(&body);
-        out.extend(crc(&body).to_be_bytes());
-    }
-
-    pub fn encode(w: usize, h: usize, rgba: &[u8]) -> Vec<u8> {
-        let mut raw = Vec::new();
-        for row in rgba.chunks(w * 4) {
-            raw.push(0);
-            raw.extend(row);
-        }
-        let mut z = vec![0x78, 0x01];
-        let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
-        for (i, b) in blocks.iter().enumerate() {
-            z.push((i + 1 == blocks.len()) as u8);
-            z.extend((b.len() as u16).to_le_bytes());
-            z.extend((!(b.len() as u16)).to_le_bytes());
-            z.extend(*b);
-        }
-        let (mut a, mut b) = (1u32, 0u32);
-        for &x in &raw {
-            a = (a + x as u32) % 65521;
-            b = (b + a) % 65521;
-        }
-        z.extend(((b << 16) | a).to_be_bytes());
-        let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-        let mut ihdr = Vec::new();
-        ihdr.extend((w as u32).to_be_bytes());
-        ihdr.extend((h as u32).to_be_bytes());
-        ihdr.extend([8, 6, 0, 0, 0]);
-        chunk(&mut out, b"IHDR", &ihdr);
-        chunk(&mut out, b"IDAT", &z);
-        chunk(&mut out, b"IEND", &[]);
-        out
-    }
-
-    /// Reads back what encode writes.
-    pub fn decode(png: &[u8]) -> Vec<u8> {
-        let mut z = Vec::new();
-        let mut i = 8;
-        let mut w = 0;
-        while i + 8 <= png.len() {
-            let len = u32::from_be_bytes(png[i..i + 4].try_into().unwrap()) as usize;
-            let kind = &png[i + 4..i + 8];
-            let data = &png[i + 8..i + 8 + len];
-            if kind == b"IHDR" {
-                w = u32::from_be_bytes(data[0..4].try_into().unwrap()) as usize;
-            } else if kind == b"IDAT" {
-                z.extend(data);
-            }
-            i += 12 + len;
-        }
-        let mut raw = Vec::new();
-        let mut j = 2;
-        loop {
-            let last = z[j] & 1;
-            assert_eq!(z[j] & 6, 0, "only stored blocks");
-            let len = u16::from_le_bytes([z[j + 1], z[j + 2]]) as usize;
-            raw.extend(&z[j + 5..j + 5 + len]);
-            j += 5 + len;
-            if last == 1 {
-                break;
-            }
-        }
-        raw.chunks(w * 4 + 1)
-            .flat_map(|r| r[1..].to_vec())
-            .collect()
-    }
+    println!("look check of {dir}:\n{}", lines.join("\n"));
+    assert!(ok, "{}", lines.join("\n"));
 }
