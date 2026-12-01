@@ -43,6 +43,7 @@ public final class BankReference {
         check(want.equals(GelBank.normal(v1)), "a v1 bank read as v2 differs from presets-v2.json");
         check(want.equals(GelBank.normal(want)), "v2 does not write back as it was read");
         check(GelBank.normal("{nope") == null, "junk read as a bank");
+        check(compact(Files.readString(dir.resolve("presets.json"))).equals(GelBank.presets()), "presets differ from presets.json");
 
         String bank = "{\"v\":2,\"sounds\":["
             + "{\"id\":\"click\",\"source\":{\"kind\":\"synth\",\"instrument\":\"click\"},\"level\":100,\"strike\":[\"pick\",\"run\"]},"

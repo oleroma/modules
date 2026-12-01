@@ -149,3 +149,11 @@ pub extern "system" fn bank_normal<'a>(mut env: JNIEnv<'a>, _c: JClass, json: JS
         None => std::ptr::null_mut(),
     }
 }
+
+/// The default bank as v2 JSON.
+pub extern "system" fn bank_presets<'a>(env: JNIEnv<'a>, _c: JClass) -> jstring {
+    match env.new_string(Bank::presets().to_json()) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}

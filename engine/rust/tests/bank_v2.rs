@@ -592,6 +592,28 @@ fn struck_banks_stay_clean() {
 }
 
 #[test]
+fn the_presets_play_cleanly() {
+    let mut r = Rng(0x0517_2026_1201_0001);
+    let mut m = BankMixer::new(192);
+    let mut all = Bank::presets();
+    for s in all.sounds.iter_mut() {
+        s.on = true;
+    }
+    m.set_bank(all);
+    m.volume = 1.0;
+    let x = fuzz_run(&mut m, &mut r, 2_000, true, None);
+    assert!(energy(&x) > 1e-2, "silent");
+    check_clean("presets", &x, None);
+    // Held only (nothing struck): no clicks either.
+    let mut m = BankMixer::new(192);
+    let mut held = Bank::presets();
+    held.sounds.retain(|s| s.hold.is_some());
+    m.set_bank(held);
+    let x = fuzz_run(&mut m, &mut r, 1_000, false, None);
+    check_clean("held presets", &x, Some(25.0));
+}
+
+#[test]
 fn the_detector_finds_a_click() {
     let n = SR as usize;
     let s = |i: usize| 0.03 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / SR as f32).sin();

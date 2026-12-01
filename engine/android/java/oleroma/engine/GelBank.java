@@ -134,6 +134,12 @@ public final class GelBank implements AutoCloseable {
         return J.nNormal(json);
     }
 
+    /** The default bank (Body modes, Liquid noise, Particles and the click) as v2 JSON. */
+    public static String presets() {
+        Engine.require();
+        return J.nPresets();
+    }
+
     @Override
     public void close() { handle.run(); }
 
@@ -161,6 +167,7 @@ public final class GelBank implements AutoCloseable {
         static native boolean nBank(long h, String json);
         static native String nCarry(String v1, boolean pick, boolean open, boolean run);
         static native String nNormal(String json);
+        static native String nPresets();
         static native int nClick(long h, int kind);
         static native void nFollow(long h, float ageS);
         static native void nModes(long h);

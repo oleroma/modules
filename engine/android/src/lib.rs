@@ -437,6 +437,11 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                     "(Ljava/lang/String;)Ljava/lang/String;",
                     f(bank::bank_normal as *const ()),
                 ),
+                (
+                    "nPresets",
+                    "()Ljava/lang/String;",
+                    f(bank::bank_presets as *const ()),
+                ),
             ],
         ),
         (

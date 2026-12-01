@@ -12,6 +12,7 @@
 pub mod carry;
 pub mod json;
 pub mod mixer;
+pub mod presets;
 pub mod sources;
 
 use crate::sound::{signal, trigger};
@@ -401,6 +402,11 @@ impl Bank {
             .take(MAX_SOUNDS)
             .collect();
         Bank { sounds }
+    }
+
+    /// The default bank ([`presets::presets`]).
+    pub fn presets() -> Bank {
+        presets::presets()
     }
 
     pub fn to_json(&self) -> String {

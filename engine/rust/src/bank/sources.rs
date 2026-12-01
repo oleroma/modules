@@ -475,7 +475,7 @@ impl Tone {
                     let gg = *gf + (to_g - *gf) * f;
                     let kk = *kf + (to_k - *kf) * f;
                     let n = self.noise.sample();
-                    let mut y = lp.low(svf.band(n, gg, kk), NOISE_LP_G, 1.414) * kk * make_up;
+                    let mut y = lp.low(svf.band(n, gg, kk), NOISE_LP_G, 1.414) * kk * make_up * 3.0;
                     for c in chirps.iter_mut() {
                         if c.left <= 0 {
                             continue;

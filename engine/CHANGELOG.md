@@ -8,7 +8,8 @@ Sound bank v2 (`engine/spec/sound/SLOTS.md`): each sound is a source, an envelop
 - `bank::mixer::BankMixer`: plays a bank. Fed as `SynthMixer` is, plus `modes` (the gel body's, `GelBody::modes`), `menu` (pick, open, run) and `click` (the click's notes, played as the bank's click sound).
 - Four sources: Synth (v1's instruments, and the click), Body modes, Liquid noise (with bubbles), Particles (Hann grains, capped per second).
 - Never crackles: every level, pitch and filter moves sample by sample, gates open and close over at least 5 ms, nothing above 11 kHz. Fuzzed over random banks of every source and slot (`tests/bank_v2.rs`: no clicks, clipping, DC or content above 12.5 kHz).
-- Android: `oleroma.engine.GelBank` (bank JSON in, `carry` and `normal` for the editor, `modes(GelBody)`), checked by `BankReference` in the host tests.
+- Presets rebuilt around the new sources (`Bank::presets`, spec `v2/presets.json`): the gel's modes ring on the snap, hum while it wobbles, thump on landing and plop on the rim; the liquid hisses, bubbles and splashes with its eddies and shear; flakes sparkle as grains; the click keeps Olex's v1 effects.
+- Android: `oleroma.engine.GelBank` (bank JSON in, `carry`, `normal` and `presets` for the editor, `modes(GelBody)`), checked by `BankReference` in the host tests.
 - `sound::fx::reading`, `strike_by`, `live_by`, `sound::main_decay_ms` and `Voice::top_hz` are public for it; `fx::strike` and `fx::live` give the same numbers as before.
 
 ## 0.4.0

@@ -155,5 +155,22 @@ names dropped. Reference: `v2/presets-v1.json` carries over to `v2/presets-v2.js
 4. swipely: new editor (sound list → sound screen: source, envelope, slots; driver library strip that lights up
    the slots using a driver), writing bank v2. Done in swipely after an engine release with v2.
 
-Olex chose one build at the end. Still open with Olex: keep the v1 presets or rebuild presets around Body
-modes + Liquid noise.
+Olex chose one build at the end, and new presets rebuilt around Body modes + Liquid noise (2026-12-01).
+
+## Presets (`bank::presets`, `v2/presets.json`)
+
+The default bank, rebuilt around the new sources rather than carried over (a user's own saved v1 bank is
+still carried over as it is read):
+
+| Sound | Source | Plays | Drivers |
+| --- | --- | --- | --- |
+| Click | the click's notes | pick, open, run | as Olex's v1 click: swing, rim, kick, viscosity, damping, eddies, stir |
+| Gel ring | Body modes, all, +6 oct | snap | kick → level, brightness; viscosity → shorter; wobble → sustain |
+| Wobble hum | Body modes, core + rim, +6 oct | holds while wobble ≥ 8 % | swing → pitch |
+| Landing | Body modes, core, +6 oct | landing | size → level |
+| Plop | Body modes, rim lobes, +6 oct | rim | size → level; tension → pitch |
+| Swirl | Liquid noise, grain 45 | holds while eddies ≥ 10 % | flow → level; shear → brightness |
+| Bubbles | Liquid noise, grain 20, bubbles 70 | holds while eddies ≥ 25 % | eddies (25–100) → level; stir → brightness |
+| Splash | Liquid noise, grain 80 | shear starts (30 %) | size → level; flow → brightness |
+| Sparkle | Particles, sine 2.6 kHz, 40 ms | flash | size → level, pitch; place → pan |
+| Wall tap (off) | Particles, noise 3.2 kHz, 12 ms | wall | size → level; viscosity → quieter; place → pan |
