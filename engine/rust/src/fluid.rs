@@ -16,6 +16,7 @@
 use crate::blocks::field::{Depth, Ink, Liquid, Sparkles};
 pub use crate::blocks::grid::Domain;
 use crate::blocks::grid::{self, sample, Grid};
+use crate::blocks::look::{picture, readings};
 use crate::blocks::push::drift::Drift;
 use crate::blocks::push::rim::{self, lobes_at};
 use crate::blocks::push::{calm, carry, grip, pile, sparkle, splat, squeeze, swirl_keeper, tiles};
@@ -1724,23 +1725,15 @@ impl FluidCore {
         if glow {
             self.shed_light(2 + jm::round(4.0 * (1.0 - coerce(cloud, 0.0, 1.0))));
         }
-        let ev = 127.0 / Self::VEL;
         self.near();
-        for k in 0..self.g.w * self.g.wy {
-            let s = if self.ink.dye_near[k] < 0 {
-                k
-            } else {
-                self.ink.dye_near[k] as usize
-            };
-            let r = coerce_i((128.0 + self.liquid.u[s] * ev) as i32, 1, 255);
-            let g = coerce_i((128.0 + self.liquid.v[s] * ev) as i32, 1, 255);
-            let b = if glow {
-                coerce_i((self.shed[s] * 255.0 + 0.5) as i32, 0, 255)
-            } else {
-                0
-            };
-            o.liquid[k] = argb(0xFF, r, g, b);
-        }
+        picture::flow_picture(
+            &self.g,
+            &self.liquid,
+            &self.ink.dye_near,
+            if glow { Some(&self.shed) } else { None },
+            Self::VEL,
+            &mut o.liquid,
+        );
         o.liquid_drawn = true;
     }
 
@@ -1872,64 +1865,17 @@ impl FluidCore {
 
     /// How much dye the liquid holds: `c` 3 its amount, 0..2 that times its absorbance.
     pub fn ink_total(&self, c: usize) -> f32 {
-        let src = &self.ink.dye[c.min(3)];
-        let mut sum = 0f32;
-        for k in 0..self.g.w * self.g.wy {
-            if !self.g.solid[k] {
-                sum += src[k] * self.depth.dep[k];
-            }
-        }
-        sum
+        readings::total(&self.g, &self.ink.dye[c.min(3)], &self.depth.dep)
     }
 
     /// The liquid's mean swirl (|curl|).
     pub fn swirl_mean(&self) -> f32 {
-        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
-        let (u, v) = (&self.liquid.u, &self.liquid.v);
-        let mut sum = 0f32;
-        let mut cnt = 0i32;
-        for j in 1..=ny {
-            for i in 1..=nx {
-                let c = j * w + i;
-                if self.g.solid[c] {
-                    continue;
-                }
-                sum += ((v[c + 1] - v[c - 1]) - (u[c + w] - u[c - w])).abs() / (2.0 * self.g.h);
-                cnt += 1;
-            }
-        }
-        if cnt > 0 {
-            sum / cnt as f32
-        } else {
-            0.0
-        }
+        readings::swirl_mean(&self.g, &self.liquid)
     }
 
     /// How hard the flow squeezes and parts on average (|divergence|).
     pub fn squeeze_mean(&self) -> f32 {
-        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
-        let (u, v, solid) = (&self.liquid.u, &self.liquid.v, &self.g.solid);
-        let mut sum = 0f32;
-        let mut cnt = 0i32;
-        for j in 1..=ny {
-            for i in 1..=nx {
-                let c = j * w + i;
-                if solid[c] {
-                    continue;
-                }
-                let ur = if solid[c + 1] { -u[c] } else { u[c + 1] };
-                let ul = if solid[c - 1] { -u[c] } else { u[c - 1] };
-                let vu = if solid[c + w] { -v[c] } else { v[c + w] };
-                let vd = if solid[c - w] { -v[c] } else { v[c - w] };
-                sum += (ur - ul + vu - vd).abs() / (2.0 * self.g.h);
-                cnt += 1;
-            }
-        }
-        if cnt > 0 {
-            sum / cnt as f32
-        } else {
-            0.0
-        }
+        readings::squeeze_mean(&self.g, &self.liquid)
     }
 
     pub fn sparkle_count(&self) -> usize {
@@ -1950,13 +1896,7 @@ impl FluidCore {
     }
 
     pub fn depth_top(&self) -> f32 {
-        let mut top = 0f32;
-        for c in 0..self.g.w * self.g.wy {
-            if !self.g.solid[c] {
-                top = jm::max(top, self.depth.dep[c]);
-            }
-        }
-        top
+        readings::top(&self.g, &self.depth.dep)
     }
 
     /// The grid's cells across.
