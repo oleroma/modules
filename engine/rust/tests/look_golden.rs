@@ -259,10 +259,13 @@ fn an_apps_pictures_match_the_golden_ones() {
     let Ok(dir) = std::env::var("LOOK_CHECK") else {
         return;
     };
+    // LOOK_AGAINST=<another app's dir>: compare the two apps with each other instead.
+    let against = std::env::var("LOOK_AGAINST").ok();
     let mut lines = Vec::new();
     let mut ok = true;
     for v in scenes() {
-        let want = png::decode(&std::fs::read(spec().join(format!("{}.png", v.name))).unwrap());
+        let want_dir = against.as_ref().map_or(spec(), PathBuf::from);
+        let want = png::decode(&std::fs::read(want_dir.join(format!("{}.png", v.name))).unwrap());
         let Ok(file) = std::fs::read(Path::new(&dir).join(format!("{}.png", v.name))) else {
             lines.push(format!("{}: missing", v.name));
             ok = false;
