@@ -609,8 +609,8 @@ impl Sim {
                 Block::Fade { field, rate, to } => {
                     if let Some(f) = self.fields.get_mut(field) {
                         let keep = jm::exp(-dt * rate.max(0.0));
-                        for k in 0..g.w * g.wy {
-                            f.data[k] = to + (f.data[k] - to) * keep;
+                        for x in f.data.iter_mut() {
+                            *x = to + (*x - to) * keep;
                         }
                     }
                 }
