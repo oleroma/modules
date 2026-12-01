@@ -117,9 +117,11 @@ and typing tap as Pokes.
 
 ```
 engine/rust/src/blocks/
-  grid.rs        Shape: Grid (cells, wall mask, cell centres, near cells, fill_walls), sample(), Domain
+  grid.rs        Grid (cells, wall mask, cell centres, near cells, fill_walls), sample(), Domain
+  shape.rs       Shape: Shape (box, circle SDFs for recipes), round_cone, DotShape (swipely's dot: head,
+                 lobes, icon mask, round-cone parts; inside, keep, part_move)
   field.rs       Stuff: Liquid (flow, pressure, curl, scratch), Depth, Ink, Sparkles
-  push/          Pushers, one file each: splat (poke, twirl, dab), drift, tiles, rim, swirl_keeper,
+  push/          Pushers, one file each: splat (poke, twirl, dab), drift, tiles, rim, walls, swirl_keeper,
                  grip, squeeze, carry (flow, and any amount: carry_scalar), pile (weigh, settle, heap),
                  calm, sparkle (ride)
   look/          Outputs: readings (swirl, squeeze, total, top), picture (flow picture)
@@ -128,9 +130,10 @@ engine/rust/src/blocks/
 engine/rust/src/fluid.rs   swipely's dot: the same blocks in swipely's fixed order, bit for bit
 ```
 
-Still inside `fluid.rs`, because they read the dot's own moving parts and head shape: **Carried by
-walls**, keeping sparkles inside (flash, wall hit), the ink and height pictures, and the glints. They move
-out when the dot's shape becomes an SDF Shape block (step 7b below).
+Still inside `fluid.rs`: the ink and height pictures, the glints and sparkle flashes, and the order the
+dot runs its blocks in. The dot's head is not a true distance yet (its inside test scales with the
+margin, as swipely's does), so it stays `DotShape` beside the recipe `Shape`; making it one SDF would move
+swipely's numbers, so that waits until Olex wants the dot's look to change.
 
 - A pusher is a small struct with its settings and `fn run(&mut self, g: &Grid, s: &mut Stuff, dt: f32)`.
   The recipe holds them as an `enum Push { Poke(..), Twirl(..), ... }` in a fixed-size list, so a step is a
@@ -162,8 +165,8 @@ too tied to swipely's numbers to run from a generic list without risking the bit
 5. **Pushers, ink and sparkles:** Ink spread, Sparkle move.
 6. **Outputs:** pictures and readings into `look/`.
 7. **Recipe:** a recipe (JSON) runs any blocks in any order on an SDF shape (`blocks/sim.rs`).
-7b. **Dot shape as an SDF block:** the dot's parts (round cones, lobes, icon mask) as one SDF Shape, so
-   Carried by walls, sparkle keeping and the remaining pictures move out of `fluid.rs`.
+7b. **Dot shape as a block:** the dot's head, lobes, icon mask and round-cone parts move into
+   `blocks/shape.rs` (`DotShape`), and Carried by walls into `push/walls.rs`. Done.
 8. **Settings tables** for every pusher (name, unit, range, default), written into `spec/blocks/`.
 9. **Wires:** readings into pusher slots, using the sound v2 driver model; the default wiring is what swipely
    does today, so nothing moves.

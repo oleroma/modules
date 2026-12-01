@@ -9,40 +9,8 @@ use crate::bank::json::Json;
 use crate::blocks::field::Liquid;
 use crate::blocks::grid::Grid;
 use crate::blocks::push::{calm, carry, grip, splat, squeeze, swirl_keeper};
+pub use crate::blocks::shape::Shape;
 use crate::jm;
-
-/// 🟦 A shape as a signed distance (radii, below 0 inside), from simple parts.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Shape {
-    /// A circle `r` radii across from the middle.
-    Circle { r: f32 },
-    /// A box `hx` by `hy` radii each way from the middle, its corners rounded by `round` radii.
-    Box { hx: f32, hy: f32, round: f32 },
-}
-
-impl Shape {
-    /// The signed distance at (`x`, `y`), radii from the middle.
-    pub fn sd(&self, x: f32, y: f32) -> f32 {
-        match *self {
-            Shape::Circle { r } => (x * x + y * y).sqrt() - r,
-            Shape::Box { hx, hy, round } => {
-                let round = round.clamp(0.0, hx.min(hy));
-                let qx = x.abs() - hx + round;
-                let qy = y.abs() - hy + round;
-                let out = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-                out + qx.max(qy).min(0.0) - round
-            }
-        }
-    }
-
-    /// How far it reaches each way from the middle, radii.
-    pub fn half(&self) -> (f32, f32) {
-        match *self {
-            Shape::Circle { r } => (r, r),
-            Shape::Box { hx, hy, .. } => (hx, hy),
-        }
-    }
-}
 
 /// One block in a recipe, with its settings. Fields are named by their place in [`Sim::fields`].
 #[derive(Clone, Debug, PartialEq)]

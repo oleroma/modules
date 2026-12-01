@@ -18,8 +18,11 @@ pub use crate::blocks::grid::Domain;
 use crate::blocks::grid::{self, sample, Grid};
 use crate::blocks::look::{picture, readings};
 use crate::blocks::push::drift::Drift;
-use crate::blocks::push::rim::{self, lobes_at};
-use crate::blocks::push::{calm, carry, grip, pile, sparkle, splat, squeeze, swirl_keeper, tiles};
+use crate::blocks::push::rim;
+use crate::blocks::push::{
+    calm, carry, grip, pile, sparkle, splat, squeeze, swirl_keeper, tiles, walls,
+};
+use crate::blocks::shape::{self as dot_shape, DotShape};
 use crate::jm::{self, coerce, coerce_i, JRandom};
 
 const PI_F: f32 = std::f64::consts::PI as f32;
@@ -324,40 +327,6 @@ fn argb(a: i32, r: i32, g: i32, b: i32) -> i32 {
     (((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32) as i32
 }
 
-/// A round cone's distance: from (`ax`, `ay`) `r1` wide to (`bx`, `by`) `r2` wide.
-fn round_cone(px: f32, py: f32, ax: f32, ay: f32, r1: f32, bx: f32, by: f32, r2: f32) -> f32 {
-    let bax = bx - ax;
-    let bay = by - ay;
-    let l2 = bax * bax + bay * bay;
-    let rr = r1 - r2;
-    if l2 < 1e-6 || l2 <= rr * rr {
-        return if r1 >= r2 {
-            jm::hypot(px - ax, py - ay) - r1
-        } else {
-            jm::hypot(px - bx, py - by) - r2
-        };
-    }
-    let a2 = l2 - rr * rr;
-    let il2 = 1.0 / l2;
-    let pax = px - ax;
-    let pay = py - ay;
-    let yy = pax * bax + pay * bay;
-    let z = yy - l2;
-    let xvx = pax * l2 - bax * yy;
-    let xvy = pay * l2 - bay * yy;
-    let x2 = xvx * xvx + xvy * xvy;
-    let y2 = yy * yy * l2;
-    let z2 = z * z * l2;
-    let k = jm::sign(rr) * rr * rr * x2;
-    if jm::sign(z) * a2 * z2 > k {
-        return jm::sqrt(x2 + z2) * il2 - r2;
-    }
-    if jm::sign(yy) * a2 * y2 < k {
-        return jm::sqrt(x2 + y2) * il2 - r1;
-    }
-    (jm::sqrt(x2 * a2 * il2) + yy * rr) * il2 - r1
-}
-
 /// The liquid itself ([swipely `FluidCore`]): one [`step`](Self::step) at a time.
 #[derive(Clone, Debug)]
 pub struct FluidCore {
@@ -378,23 +347,9 @@ pub struct FluidCore {
     omega: f32,
     resized: bool,
     region: Option<std::sync::Arc<Vec<bool>>>,
-    head_rim: [f32; 4],
     prev_rim: [f32; 4],
     rim_rate: [f32; 4],
-    head_rimmed: bool,
     rim_known: bool,
-    head_shape: i32,
-    head_region: Option<std::sync::Arc<Vec<bool>>>,
-    head_squash: f32,
-    head_k: f32,
-    head_cos: f32,
-    head_sin: f32,
-    pn: [f32; Self::PARTS * 6],
-    pp: [f32; Self::PARTS * 6],
-    part_count: usize,
-    prev_count: usize,
-    kx: f32,
-    ky: f32,
     random: JRandom,
     tmp: Vec<f32>,
     sparkle_share: f32,
@@ -413,6 +368,7 @@ pub struct FluidCore {
     depth: Depth,
     ink: Ink,
     sparkles: Sparkles,
+    dot: DotShape,
 }
 
 impl Default for FluidCore {
@@ -426,7 +382,7 @@ impl FluidCore {
     pub const MIN_N: usize = 16;
     pub const MAX_N: usize = 80;
     pub const MAX_W: usize = Self::MAX_N + 2;
-    pub const PARTS: usize = 8;
+    pub const PARTS: usize = dot_shape::PARTS;
     pub const WALL: f32 = 1.0;
     /// How hard a shape's wall moving in (or out) pushes the liquid by it: radii a second for
     /// each radius it moved (oryx-win's own liquid's `WALL_PUSH`).
@@ -436,8 +392,8 @@ impl FluidCore {
     pub const H_REF: f32 = 2.0 * Self::MIN_R / Self::CELLS as f32;
     const MAX_R: f32 = 7.0;
     const MAX_DT: f32 = 0.07;
-    pub const MASK_N: usize = 256;
-    pub const MASK_E: f32 = 2.0;
+    pub const MASK_N: usize = dot_shape::MASK_N;
+    pub const MASK_E: f32 = dot_shape::MASK_E;
     pub const SQUEEZE_S: f32 = squeeze::SQUEEZE_S;
     pub const SQUEEZE_DAMP: f32 = 0.25;
     pub const FLOW_S: f32 = 1.0 / 60.0;
@@ -551,23 +507,9 @@ impl FluidCore {
             omega: 1.45,
             resized: false,
             region: None,
-            head_rim: [0.0; 4],
             prev_rim: [0.0; 4],
             rim_rate: [0.0; 4],
-            head_rimmed: false,
             rim_known: false,
-            head_shape: 0,
-            head_region: None,
-            head_squash: 0.0,
-            head_k: 1.0,
-            head_cos: 1.0,
-            head_sin: 0.0,
-            pn: [0.0; Self::PARTS * 6],
-            pp: [0.0; Self::PARTS * 6],
-            part_count: 0,
-            prev_count: 0,
-            kx: 0.0,
-            ky: 0.0,
             random: JRandom::new(7),
             tmp: z(),
             sparkle_share: 1.0,
@@ -596,6 +538,7 @@ impl FluidCore {
             depth: Depth::new(mw),
             ink: Ink::new(mw),
             sparkles: Sparkles::new(Self::DOMAIN_MAXP),
+            dot: DotShape::new(),
         }
     }
 
@@ -798,33 +741,17 @@ impl FluidCore {
         parts: &[f32],
         n: usize,
     ) {
-        self.head_shape = shape;
-        self.head_region = if shape == 3 {
-            self.region.clone()
-        } else {
-            None
-        };
-        self.head_squash = squash;
-        self.head_k = if squash > 0.0 {
-            1.0 + squash
-        } else {
-            1.0 / (1.0 - squash)
-        };
-        self.head_cos = jm::cos(angle);
-        self.head_sin = jm::sin(angle);
-        let inv = 1.0 / jm::max(r, 1.0);
-        self.prev_count = if n == self.part_count { n } else { 0 };
-        self.pp = self.pn;
-        self.part_count = n;
-        for k in 0..n {
-            let o = k * 6;
-            self.pn[o] = (parts[o] - cx) * inv;
-            self.pn[o + 1] = (parts[o + 1] - cy) * inv;
-            self.pn[o + 2] = parts[o + 2] * inv;
-            self.pn[o + 3] = (parts[o + 3] - cx) * inv;
-            self.pn[o + 4] = (parts[o + 4] - cy) * inv;
-            self.pn[o + 5] = parts[o + 5] * inv;
-        }
+        self.dot.set(
+            shape,
+            self.region.clone(),
+            squash,
+            angle,
+            cx,
+            cy,
+            r,
+            parts,
+            n,
+        );
         let (w, wy) = (self.g.w, self.g.wy);
         let mut open = 0i32;
         for j in 0..wy {
@@ -835,7 +762,8 @@ impl FluidCore {
                     && j > 0
                     && i < w - 1
                     && j < wy - 1
-                    && (self.in_head(x, y, 0.0) || self.parts_sd(x, y) < 0.5 * self.g.h);
+                    && (self.dot.in_head(self.domain.as_deref(), x, y, 0.0)
+                        || self.dot.parts_sd(x, y) < 0.5 * self.g.h);
                 self.g.solid[j * w + i] = !inside;
                 if inside {
                     open += 1;
@@ -847,217 +775,6 @@ impl FluidCore {
             }
         }
         self.area = open as f32 * self.g.h * self.g.h;
-    }
-
-    fn part_move(&mut self, x: f32, y: f32) -> bool {
-        if self.prev_count == 0 || self.in_head(x, y, 0.0) {
-            return false;
-        }
-        let pn = &self.pn;
-        let mut best = 0f32;
-        let mut found: i32 = -1;
-        let mut bt = 0f32;
-        for k in 0..self.part_count {
-            let o = k * 6;
-            let dx = pn[o + 3] - pn[o];
-            let dy = pn[o + 4] - pn[o + 1];
-            let l2 = dx * dx + dy * dy;
-            let t = if l2 < 1e-6 {
-                0.0
-            } else {
-                coerce(((x - pn[o]) * dx + (y - pn[o + 1]) * dy) / l2, 0.0, 1.0)
-            };
-            let d = round_cone(
-                x,
-                y,
-                pn[o],
-                pn[o + 1],
-                pn[o + 2],
-                pn[o + 3],
-                pn[o + 4],
-                pn[o + 5],
-            );
-            if d < best {
-                best = d;
-                found = k as i32;
-                bt = t;
-            }
-        }
-        if found < 0 {
-            return false;
-        }
-        let o = found as usize * 6;
-        let pp = &self.pp;
-        let mx = (pn[o] - pp[o]) * (1.0 - bt) + (pn[o + 3] - pp[o + 3]) * bt;
-        let my = (pn[o + 1] - pp[o + 1]) * (1.0 - bt) + (pn[o + 4] - pp[o + 4]) * bt;
-        if jm::hypot(mx, my) > 1.5 {
-            return false;
-        }
-        self.kx = mx;
-        self.ky = my;
-        true
-    }
-
-    fn inside(&self, x: f32, y: f32, m: f32) -> bool {
-        if self.in_head(x, y, m) {
-            return true;
-        }
-        self.parts_sd(x, y) < -m
-    }
-
-    fn in_head(&self, x: f32, y: f32, m: f32) -> bool {
-        if let Some(d) = &self.domain {
-            return d.at(x, y) < -m;
-        }
-        let mut dx0 = x;
-        let mut dy0 = y;
-        if self.head_squash != 0.0 {
-            let rx = (self.head_cos * x + self.head_sin * y) / self.head_k;
-            let ry = (-self.head_sin * x + self.head_cos * y) * self.head_k;
-            dx0 = self.head_cos * rx - self.head_sin * ry;
-            dy0 = self.head_sin * rx + self.head_cos * ry;
-        }
-        let mut g = 1.0 / jm::max(1.0 - m, 0.05);
-        if self.head_rimmed {
-            let l2 = dx0 * dx0 + dy0 * dy0;
-            if l2 > 1e-8 {
-                let il = 1.0 / jm::sqrt(l2);
-                g /= jm::max(1.0 + lobes_at(dx0 * il, dy0 * il, &self.head_rim), 0.2);
-            }
-        }
-        dx0 *= g;
-        dy0 *= g;
-        if let Some(rg) = &self.head_region {
-            let mn = Self::MASK_N as f32;
-            let k = mn / (2.0 * Self::MASK_E);
-            let mi = (dx0 * k + mn / 2.0) as i32;
-            let mj = (dy0 * k + mn / 2.0) as i32;
-            let n = Self::MASK_N as i32;
-            return (0..n).contains(&mi) && (0..n).contains(&mj) && rg[(mj * n + mi) as usize];
-        }
-        match self.head_shape {
-            1 => {
-                let qx = dx0.abs() - 0.4;
-                let qy = dy0.abs() - 0.4;
-                jm::hypot(jm::max(qx, 0.0), jm::max(qy, 0.0)) + jm::min(jm::max(qx, qy), 0.0) < 0.6
-            }
-            2 => dx0 * dx0 * dx0 * dx0 + dy0 * dy0 * dy0 * dy0 < 1.0,
-            _ => jm::hypot(dx0, dy0) < 1.0,
-        }
-    }
-
-    fn parts_sd(&self, x: f32, y: f32) -> f32 {
-        let mut d = 1e5f32;
-        let pn = &self.pn;
-        for k in 0..self.part_count {
-            let o = k * 6;
-            d = jm::min(
-                d,
-                round_cone(
-                    x,
-                    y,
-                    pn[o],
-                    pn[o + 1],
-                    pn[o + 2],
-                    pn[o + 3],
-                    pn[o + 4],
-                    pn[o + 5],
-                ),
-            );
-        }
-        d
-    }
-
-    fn keep(&mut self, ox: f32, oy: f32, nx: f32, ny: f32, m: f32) -> bool {
-        self.sparkles.bounced = 0.0;
-        if self.inside(nx, ny, m) {
-            self.kx = nx;
-            self.ky = ny;
-            return true;
-        }
-        if self.inside(ox, oy, m) {
-            if self.inside(nx, oy, m) {
-                self.kx = nx;
-                self.ky = oy;
-                self.sparkles.bounced = (ny - oy).abs();
-            } else if self.inside(ox, ny, m) {
-                self.kx = ox;
-                self.ky = ny;
-                self.sparkles.bounced = (nx - ox).abs();
-            } else {
-                self.kx = ox;
-                self.ky = oy;
-                self.sparkles.bounced = jm::hypot(nx - ox, ny - oy);
-            }
-            return true;
-        }
-        let mut x = nx;
-        let mut y = ny;
-        if let Some(dm) = self.domain.clone() {
-            // Back in along the shape's own slope.
-            for _ in 0..8 {
-                let d = dm.at(x, y);
-                let e = 0.02;
-                let gx = dm.at(x + e, y) - dm.at(x - e, y);
-                let gy = dm.at(x, y + e) - dm.at(x, y - e);
-                let gl = jm::hypot(gx, gy);
-                if gl < 1e-6 {
-                    break;
-                }
-                let step = d + m + 0.01;
-                x -= gx / gl * step;
-                y -= gy / gl * step;
-                if self.inside(x, y, m) {
-                    self.kx = x;
-                    self.ky = y;
-                    return true;
-                }
-            }
-            return false;
-        }
-        for _ in 0..4 {
-            let d = self.parts_sd(x, y);
-            let hd = jm::hypot(x, y);
-            if d < hd - 0.9 {
-                let e = 0.02;
-                let gx = self.parts_sd(x + e, y) - self.parts_sd(x - e, y);
-                let gy = self.parts_sd(x, y + e) - self.parts_sd(x, y - e);
-                let gl = jm::hypot(gx, gy);
-                if gl < 1e-6 {
-                    break;
-                }
-                let step = d + m + 0.01;
-                x -= gx / gl * step;
-                y -= gy / gl * step;
-            } else {
-                if hd < 1e-4 {
-                    break;
-                }
-                let step = jm::min(0.2, hd);
-                x -= x / hd * step;
-                y -= y / hd * step;
-            }
-            if self.inside(x, y, m) {
-                self.kx = x;
-                self.ky = y;
-                return true;
-            }
-        }
-        for _ in 0..48 {
-            let hd = jm::hypot(x, y);
-            if hd < 1e-4 {
-                break;
-            }
-            let step = jm::min(0.15, hd);
-            x -= x / hd * step;
-            y -= y / hd * step;
-            if self.inside(x, y, m) {
-                self.kx = x;
-                self.ky = y;
-                return true;
-            }
-        }
-        false
     }
 
     /// The dot's grid reaches as far as its parts do (swipely's, unchanged).
@@ -1153,7 +870,7 @@ impl FluidCore {
             self.reach(i, dt, f.reads());
         }
         let mut rim_moves = false;
-        self.head_rimmed = false;
+        self.dot.head_rimmed = false;
         for k in 0..4 {
             let a = i.rim[k];
             self.rim_rate[k] = if self.rim_known && !fresh && !i.forget {
@@ -1162,9 +879,9 @@ impl FluidCore {
                 0.0
             };
             self.prev_rim[k] = a;
-            self.head_rim[k] = a;
+            self.dot.head_rim[k] = a;
             if a != 0.0 {
-                self.head_rimmed = true;
+                self.dot.head_rimmed = true;
             }
             if self.rim_rate[k].abs() > 1e-3 {
                 rim_moves = true;
@@ -1442,21 +1159,15 @@ impl FluidCore {
             ),
             dt,
         );
-        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
-        if self.prev_count > 0 {
+        if self.dot.prev_count > 0 {
             let idt = 1.0 / jm::max(frame_s, 0.004);
-            for j in 1..=ny {
-                for c0 in 1..=nx {
-                    let c = j * w + c0;
-                    if self.g.solid[c] {
-                        continue;
-                    }
-                    if self.part_move(self.g.at(c0), self.g.at_y(j)) {
-                        self.liquid.u[c] += (self.kx * idt - self.liquid.u[c]) * 0.35;
-                        self.liquid.v[c] += (self.ky * idt - self.liquid.v[c]) * 0.35;
-                    }
-                }
-            }
+            walls::carried(
+                &self.g,
+                &mut self.liquid,
+                &mut self.dot,
+                self.domain.as_deref(),
+                idt,
+            );
         }
         if rim_moves && m.slosh > 0.0 {
             let take = m.slosh * jm::min(1.0, dt * 12.0);
@@ -1533,7 +1244,15 @@ impl FluidCore {
                 let x = self.g.at(c0) - self.pour_x;
                 let y = self.g.at_y(j) - self.pour_y;
                 let l2 = x * x + y * y;
-                if l2 < 0.36 || l2 > 1.44 || !self.in_head(x + self.pour_x, y + self.pour_y, 0.0) {
+                if l2 < 0.36
+                    || l2 > 1.44
+                    || !self.dot.in_head(
+                        self.domain.as_deref(),
+                        x + self.pour_x,
+                        y + self.pour_y,
+                        0.0,
+                    )
+                {
                     continue;
                 }
                 let il = 1.0 / jm::sqrt(l2);
@@ -2199,7 +1918,7 @@ impl FluidCore {
         for _ in 0..24 {
             let x = (self.random.next_float() * 2.0 - 1.0) * sx;
             let y = (self.random.next_float() * 2.0 - 1.0) * sy;
-            if self.in_head(x, y, 0.03) {
+            if self.dot.in_head(self.domain.as_deref(), x, y, 0.03) {
                 self.sparkles.gx[k] = x;
                 self.sparkles.gy[k] = y;
                 return true;
@@ -2267,13 +1986,25 @@ impl FluidCore {
                     * 1.5
                     * (gs / (gs + Self::TUMBLE_REST) + jm::min(gs / Self::TUMBLE, 1.0)))
                 % Self::TWO_PI;
-            if self.part_move(self.sparkles.gx[k], self.sparkles.gy[k]) {
-                nx += self.kx;
-                ny += self.ky;
+            if self.dot.part_move(
+                self.domain.as_deref(),
+                self.sparkles.gx[k],
+                self.sparkles.gy[k],
+            ) {
+                nx += self.dot.kx;
+                ny += self.dot.ky;
             }
-            if self.keep(self.sparkles.gx[k], self.sparkles.gy[k], nx, ny, pm) {
-                self.sparkles.gx[k] = self.kx;
-                self.sparkles.gy[k] = self.ky;
+            if self.dot.keep(
+                self.domain.as_deref(),
+                &mut self.sparkles.bounced,
+                self.sparkles.gx[k],
+                self.sparkles.gy[k],
+                nx,
+                ny,
+                pm,
+            ) {
+                self.sparkles.gx[k] = self.dot.kx;
+                self.sparkles.gy[k] = self.dot.ky;
                 if self.sparkles.bounced > 0.0 {
                     self.wall_hit(k, self.sparkles.bounced / dt, o);
                 }

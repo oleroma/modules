@@ -6,4 +6,5 @@ pub mod field;
 pub mod grid;
 pub mod look;
 pub mod push;
+pub mod shape;
 pub mod sim;

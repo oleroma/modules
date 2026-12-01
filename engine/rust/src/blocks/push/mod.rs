@@ -19,3 +19,4 @@ pub mod splat;
 pub mod squeeze;
 pub mod swirl_keeper;
 pub mod tiles;
+pub mod walls;
