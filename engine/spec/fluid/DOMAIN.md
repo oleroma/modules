@@ -48,6 +48,24 @@ the behaviour below.
 - **A finger** pushes as on the dot, at 0.4 strength outside the shape, and is not pulled in.
 - **Sound pan** for glints and wall hits: `x / half_x`, from -1 to 1.
 
+## The box moving
+
+How the liquid feels its box speed up and slow down (`tick_ax`, `tick_ay`, radii a second squared
+once divided by `r`), each 0 none and 1 all:
+
+- `move_swirls` (default 1, as before): every dot-sized tile of the shape gets the dot's own push
+  and random eddies (`tiles`): swirls everywhere that all rush the same way.
+- `move_slosh` (default 0): real sloshing. Every open cell is pushed back against the box's
+  acceleration alike, `−a · move_slosh` added to the flow over the step. The walls stop it, so with
+  Compressibility it piles up against the back wall and rolls back as a wave; swirls start where it
+  shears past the walls. When the shape changes, each wall that moved pushes the liquid by it
+  at its own speed (how far it went over the time since the shape last changed, at least 1/240 s
+  and at most 0.1 s), fading inward over a radius, instead of the set `WALL_PUSH` for each move
+  (`WALL_PUSH · (1 − move_slosh)` of it is kept): a wall moving in is a piston and the liquid piles
+  up ahead of it, one moving out draws it after it.
+- `swirl_burst` (default 0): one burst of `move_swirls`' eddies all through the shape this step,
+  toward a random way, as strong as a box speeding up at 600 radii a second squared times it.
+
 ## Edge softness
 
 `look.soft_edges` (0..1, default 0) eases what the maps hold into their limits instead of cutting
