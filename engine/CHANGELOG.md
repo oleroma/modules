@@ -1,5 +1,13 @@
 # engine changelog
 
+## 0.11.0
+
+Shallows from shapes: the app can give what lies on the liquid as rounded boxes (a fast SDF) instead of drawing a cover image, so its edges are exact at any grid size. Additive: `marks` defaults to none, and everything else is as before.
+
+- `shallows::Marks` (`shapes`, `sd`, `cover`) and `Placed` (a `Shape` at a point), re-exported in `fluid`; `Shallows::rise_with` (floor and marks).
+- `FluidInput::marks`.
+- Spec: `spec/fluid/DOMAIN.md` ("Shallows", Marks); tests `shallows`.
+
 ## 0.9.0
 
 Shallows: what lies on a shape's liquid (oryx-win's letters, tab icon and label) makes the water under it thin, and putting something on the liquid stirs it. Additive: off by default (`shallow` 1), and with it off every output is as before; every swipely reference scene still matches bit for bit.

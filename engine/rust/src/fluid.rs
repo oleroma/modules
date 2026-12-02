@@ -19,7 +19,7 @@ use crate::blocks::grid::{self, sample, Grid};
 use crate::blocks::look::{picture, readings};
 use crate::blocks::push::drift::Drift;
 use crate::blocks::push::rim;
-pub use crate::blocks::push::shallows::{self, Floor, Shallows};
+pub use crate::blocks::push::shallows::{self, Floor, Marks, Placed, Shallows};
 use crate::blocks::push::{
     calm, carry, grip, pile, sparkle, splat, squeeze, swirl_keeper, tiles, walls,
 };
@@ -209,6 +209,9 @@ pub struct FluidInput {
     /// water rubs on the floor; `shallow_soft` 0..1: how blurred the shallows' edges are;
     /// `shallow_rise`: seconds the floor takes to rise. Needs `look.compress` above 0.
     pub floor: Option<std::sync::Arc<Floor>>,
+    /// What lies on the liquid as shapes (a fast SDF: exact edges at any grid size), with or in
+    /// place of `floor`.
+    pub marks: Option<std::sync::Arc<Marks>>,
     pub shallow: f32,
     pub shallow_drag: f32,
     pub shallow_soft: f32,
@@ -260,6 +263,7 @@ impl Default for FluidInput {
             move_slosh: 0.0,
             swirl_burst: 0.0,
             floor: None,
+            marks: None,
             shallow: 1.0,
             shallow_drag: 0.5,
             shallow_soft: 0.3,
@@ -1265,10 +1269,11 @@ impl FluidCore {
         let f = i.look;
         let m = f.motion;
         let ww = self.g.w * self.g.wy;
-        if i.shallow < 1.0 && (i.floor.is_some() || self.shallows.on) {
-            self.shallows.rise(
+        if i.shallow < 1.0 && (i.floor.is_some() || i.marks.is_some() || self.shallows.on) {
+            self.shallows.rise_with(
                 &self.g,
                 i.floor.as_ref(),
+                i.marks.as_ref(),
                 i.shallow_soft,
                 i.shallow_rise,
                 dt,

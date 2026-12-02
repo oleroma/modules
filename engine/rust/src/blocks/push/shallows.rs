@@ -10,6 +10,7 @@
 
 use crate::blocks::field::{Depth, Liquid};
 use crate::blocks::grid::Grid;
+use crate::blocks::shape::Shape;
 use crate::jm::{self, coerce};
 
 /// The thinnest the liquid gets ([`pile::heap`](super::pile::heap) keeps depth above it).
@@ -94,6 +95,46 @@ impl Floor {
     }
 }
 
+/// What lies on the liquid as shapes (a fast SDF), in place of a drawn [`Floor`]: each [`Shape`]
+/// centred at (`x`, `y`) radii from the shape's middle. Each cell reads its cover straight from
+/// the distance to the nearest shape, so the edges are exact at any grid size and there's no
+/// image to draw.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Marks {
+    pub shapes: Vec<Placed>,
+}
+
+/// A [`Shape`] centred at (`x`, `y`), radii.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub x: f32,
+    pub y: f32,
+    pub shape: Shape,
+}
+
+impl Marks {
+    /// The signed distance to the nearest shape at (`x`, `y`), radii (below 0 inside), looking
+    /// only `reach` radii out (further is `reach`).
+    pub fn sd(&self, x: f32, y: f32, reach: f32) -> f32 {
+        let mut d = reach;
+        for p in &self.shapes {
+            let (hx, hy) = p.shape.half();
+            if (x - p.x).abs() > hx + d || (y - p.y).abs() > hy + d {
+                continue;
+            }
+            d = d.min(p.shape.sd(x - p.x, y - p.y));
+        }
+        d
+    }
+
+    /// How much of a cell `size` radii across at (`x`, `y`) is covered, 0 to 1, its edge smoothed
+    /// over `soft` radii more: the shapes' area over the cell, near enough.
+    pub fn cover(&self, x: f32, y: f32, size: f32, soft: f32) -> f32 {
+        let w = jm::max(size + 2.0 * soft, 1e-4);
+        coerce(0.5 - self.sd(x, y, w) / w, 0.0, 1.0)
+    }
+}
+
 /// The Shallows block's own state: the cover each cell is heading for and has now.
 #[derive(Clone, Debug, Default)]
 pub struct Shallows {
@@ -102,6 +143,7 @@ pub struct Shallows {
     pub now: Vec<f32>,
     /// The floor and grid the target was made for, and the softness.
     floor: Option<std::sync::Arc<Floor>>,
+    marks: Option<std::sync::Arc<Marks>>,
     made: (usize, usize, u32, u32, u32, u32),
     /// Whether anything is covered now or heading to be.
     pub on: bool,
@@ -120,6 +162,20 @@ impl Shallows {
         rise: f32,
         dt: f32,
     ) {
+        self.rise_with(g, floor, None, soft, rise, dt);
+    }
+
+    /// As [`rise`](Self::rise), with `marks` (shapes) on the liquid too: a cell's cover is the
+    /// more of the floor's and the marks'.
+    pub fn rise_with(
+        &mut self,
+        g: &Grid,
+        floor: Option<&std::sync::Arc<Floor>>,
+        marks: Option<&std::sync::Arc<Marks>>,
+        soft: f32,
+        rise: f32,
+        dt: f32,
+    ) {
         let len = g.w * g.wy;
         let key = (
             g.w,
@@ -133,10 +189,15 @@ impl Shallows {
             (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
+        } && match (&self.marks, marks) {
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
         };
         let regrid = self.now.len() != len || self.made.0 != g.w || self.made.1 != g.wy;
         if !same_floor || key != self.made || self.target.len() != len {
             self.floor = floor.cloned();
+            self.marks = marks.cloned();
             self.made = key;
             self.target.clear();
             self.target.resize(len, 0.0);
@@ -148,6 +209,18 @@ impl Shallows {
                         let q = j * g.w + i;
                         if !g.solid[q] {
                             self.target[q] = fl.mean(&sat, g.at(i), g.at_y(j), half);
+                        }
+                    }
+                }
+            }
+            if let Some(m) = marks.filter(|m| !m.shapes.is_empty()) {
+                let soft = coerce(soft, 0.0, 1.0) * SOFT_R;
+                for j in 1..=g.ny {
+                    for i in 1..=g.nx {
+                        let q = j * g.w + i;
+                        if !g.solid[q] {
+                            let c = m.cover(g.at(i), g.at_y(j), g.h, soft);
+                            self.target[q] = jm::max(self.target[q], c);
                         }
                     }
                 }
