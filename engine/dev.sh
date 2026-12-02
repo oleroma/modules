@@ -84,14 +84,17 @@ case "$app" in
     api="$(grep -v '^#' "$here/android/API" | awk 'NF {print $1; exit}')"
     stage="$repo/build/engine-dev/push"
     mkdir -p "$stage"
+    # adb.exe reads Windows paths; MSYS_NO_PATHCONV (kept for the phone's paths) stops Git Bash
+    # from turning /d/... into one, so the local files are named the Windows way here.
+    local_stage="$(cygpath -w "$stage" 2>/dev/null || echo "$stage")"
     echo "$api" >"$stage/ENGINE_API"
     cp -f "$so" "$stage/libengine_jni.so"
     # Its time is the push, so the app sees it as newer than its own install.
     touch "$stage/libengine_jni.so"
     dir=/sdcard/Android/data/app.swipely/files/engine
     MSYS_NO_PATHCONV=1 adb shell mkdir -p "$dir"
-    MSYS_NO_PATHCONV=1 adb push -q "$stage/ENGINE_API" "$dir/ENGINE_API" >/dev/null
-    MSYS_NO_PATHCONV=1 adb push -q "$stage/libengine_jni.so" "$dir/libengine_jni.so.part" >/dev/null
+    MSYS_NO_PATHCONV=1 adb push -q "$local_stage/ENGINE_API" "$dir/ENGINE_API" >/dev/null
+    MSYS_NO_PATHCONV=1 adb push -q "$local_stage/libengine_jni.so" "$dir/libengine_jni.so.part" >/dev/null
     MSYS_NO_PATHCONV=1 adb shell mv -f "$dir/libengine_jni.so.part" "$dir/libengine_jni.so"
     MSYS_NO_PATHCONV=1 adb shell touch "$dir/libengine_jni.so"
     # Swipely ends its process for the swap, then the second call starts it again with the new engine.
