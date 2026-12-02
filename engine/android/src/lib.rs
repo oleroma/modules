@@ -29,6 +29,7 @@ mod io;
 mod slosh;
 mod sound;
 mod trail;
+mod tune;
 
 use engine::body::GelBody;
 use engine::physics::GooPhysics;
@@ -302,6 +303,22 @@ fast_calls! {
 fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
     let f = |p: *const ()| p as *mut c_void;
     vec![
+        (
+            "oleroma/engine/Tune",
+            vec![
+                (
+                    "nWatch",
+                    "(Ljava/lang/String;)V",
+                    f(tune::tune_watch as *const ()),
+                ),
+                ("nGeneration", "()I", f(tune::tune_generation as *const ())),
+                (
+                    "nStatus",
+                    "()Ljava/lang/String;",
+                    f(tune::tune_status as *const ()),
+                ),
+            ],
+        ),
         (
             "oleroma/engine/GelBody",
             vec![

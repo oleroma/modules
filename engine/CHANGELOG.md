@@ -1,5 +1,14 @@
 # engine changelog
 
+## 0.9.0
+
+Live tuning: the hidden numbers behind the goo's physics, liquid, look and sound change while an app runs, from a JSON file, with no build. Additive: until a tune file sets a knob it keeps its built-in value, so nothing changes for an app that doesn't tune, and every reference scene still matches.
+
+- `tune`: `KNOBS` (31 knobs, each with its part, name, built-in value, range and plain description), `get`, `watch(path)` (a thread looks at the file about twice a second; a broken file keeps the last good values), `generation` (apps poll it once a frame and apply their settings again when it moves), `status` (one line for a debug box), `knobs_json` (written next to the file as `tune-knobs.json`).
+- Tune file: `{ "physics": { "ring_hz": 6 }, "liquid": { "wall_grip": 8 }, "look": {...}, "sound": {...} }`, only the knobs it changes. Values outside a knob's range are held inside it and reported.
+- Android: `oleroma.engine.Tune` (`watch`, `generation`, `status`).
+- The shader's own look numbers aren't knobs yet: they come with shader reloading.
+
 ## 0.7.0
 
 The goo's look as one shader source for both apps (`engine/shader/goo.look`, spec `spec/look/SPEC.md`), so swipely and oryx-win draw the same picture. Additive: nothing an app calls changes; an app takes the look when it changes its shader to splice it in.
