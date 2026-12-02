@@ -1,5 +1,19 @@
 # engine changelog
 
+## 0.13.0
+
+The look in WGSL, for WebGPU, and the playground: the engine in a web page. Additive: the apps' AGSL,
+HLSL and Rust look are unchanged.
+
+- The shader generator writes `look/goo.wgsl` too (`engine/shader/gen/src/wgsl.rs`): WGSL's stricter
+  rules handled in the generator (a number given for a vector is made one, `?:` is `select`,
+  parameters copied into locals), the uniforms in one block `U`, each a `vec4f`. `look::WGSL`, and
+  `look::wgsl_uniforms()` (their order). Checked on a graphics card against the look's Rust: worst
+  channel 1 of 255.
+- `playground/`: the liquid in a round pool, stirred by a finger, every setting and the liquid and
+  look knobs on sliders, copy as tune.json (see `playground/README.md`). Its own crate, not sent to the
+  apps.
+
 ## 0.11.0
 
 Shallows from shapes: the app can give what lies on the liquid as rounded boxes (a fast SDF) instead of drawing a cover image, so its edges are exact at any grid size, joined by a smooth min, and the look can draw their edge to the pixel. Additive: `marks` defaults to none, and everything else is as before.

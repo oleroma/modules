@@ -2,12 +2,14 @@
 //!   engine/rust/src/look/goo.agsl  for swipely (Android)
 //!   engine/rust/src/look/goo.hlsl  for oryx-win (Windows)
 //!   engine/rust/src/look/goo.rs    the same in Rust, for drawing on the processor and the tests
+//!   engine/rust/src/look/goo.wgsl  for WebGPU (the playground in the browser)
 //! `cargo run` writes them; `cargo run -- --check` only says whether they are up to date.
 
 mod ast;
 mod lex;
 mod rust;
 mod shade;
+mod wgsl;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -76,5 +78,6 @@ fn make(src_path: &Path) -> Result<Vec<(&'static str, String)>, String> {
         ),
         ("goo.hlsl", note("//") + &shade::hlsl(&toks)?),
         ("goo.rs", rust::rust(&tree, "Goo", "engine/shader/goo.look")),
+        ("goo.wgsl", note("//") + &wgsl::wgsl(&tree)),
     ])
 }

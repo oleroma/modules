@@ -33,4 +33,8 @@ fn the_look_goes_in_at_the_apps_marker() {
     assert_eq!(s, "uniform float k;\nfloat4 look() { return float4(1.0); }\nhalf4 main(float2 p) { return half4(look()); }\n");
     assert!(engine::look::AGSL.contains("float4 look(float2 p, float4 o,"));
     assert!(engine::look::HLSL.contains("static const float AC_MIN"));
+    assert!(engine::look::WGSL.contains("const AC_MIN: f32"));
+    let u = engine::look::wgsl_uniforms();
+    assert_eq!(u.first(), Some(&"lightCol"));
+    assert!(u.contains(&"glowOver") && u.contains(&"mapSmooth"));
 }
