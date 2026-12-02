@@ -69,16 +69,16 @@ fn sloshing_piles_the_liquid_against_the_back_wall_then_throws_it_forward() {
     }
     let (l0, r0) = ends(&o);
     assert!((l0 - r0).abs() < 3.0, "{l0} {r0}");
-    // The box speeds up to the right (20 radii a second squared, a fifth of a second): the liquid
+    // The box speeds up to the right (80 radii a second squared, a fifth of a second): the liquid
     // lags, so it piles up on the left.
     for _ in 0..12 {
-        step(&mut core, &mut i, &mut o, 20.0 * 20.0);
+        step(&mut core, &mut i, &mut o, 80.0 * 20.0);
     }
     let (l1, r1) = ends(&o);
     assert!(l1 > r1 + 8.0, "{l1} {r1}");
     // It stops in a twentieth of a second: the liquid runs on, and piles up on the right.
     for _ in 0..3 {
-        step(&mut core, &mut i, &mut o, -80.0 * 20.0);
+        step(&mut core, &mut i, &mut o, -320.0 * 20.0);
     }
     let mut most = f32::MIN;
     for _ in 0..60 {
@@ -153,4 +153,55 @@ fn with_sloshing_a_wall_moving_in_piles_the_liquid_up_ahead_of_it() {
     }
     let (l, r) = ends(&o);
     assert!(r > l + 5.0, "{l} {r}");
+}
+
+/// The flow's mean speed squared after the right wall moves in at 2 radii a second for a quarter
+/// of a second, the shape changing `hz` times a second.
+fn pushed(hz: f32) -> f32 {
+    let mut core = FluidCore::new();
+    let d = frame(8.0);
+    let mut i = input(&d, 0.0, 1.0);
+    i.dt = 1.0 / hz;
+    let mut o = FluidOutput::default();
+    for _ in 0..(hz as usize / 2) {
+        step(&mut core, &mut i, &mut o, 0.0);
+    }
+    let n = (hz / 4.0) as usize;
+    for k in 1..=n {
+        i.domain = Some(frame(8.0 - 2.0 * k as f32 / hz));
+        i.shift_x = -1.0 / hz;
+        step(&mut core, &mut i, &mut o, 0.0);
+        i.shift_x = 0.0;
+    }
+    o.kinetic
+}
+
+#[test]
+fn a_walls_push_doesnt_grow_with_how_often_the_shape_changes() {
+    let (slow, fast) = (pushed(60.0), pushed(240.0));
+    assert!(slow > 0.0 && fast < 1.5 * slow && fast > slow / 1.5, "{slow} {fast}");
+}
+
+#[test]
+fn a_violent_throw_rocks_the_liquid_without_flooding_the_flow_map() {
+    let d = frame(8.0);
+    let mut core = FluidCore::new();
+    let mut i = input(&d, 0.0, 1.0);
+    let mut o = FluidOutput::default();
+    for _ in 0..10 {
+        step(&mut core, &mut i, &mut o, 0.0);
+    }
+    for _ in 0..12 {
+        step(&mut core, &mut i, &mut o, 20000.0 * 20.0);
+    }
+    let n = ((o.cells_x + 2) * (o.cells_y + 2)) as usize;
+    let pinned = o.liquid[..n]
+        .iter()
+        .filter(|&&c| {
+            let (r, g) = ((c as u32 >> 16) & 0xFF, (c as u32 >> 8) & 0xFF);
+            r <= 1 || r >= 255 || g <= 1 || g >= 255
+        })
+        .count();
+    assert!(pinned * 4 < n, "{pinned} of {n}");
+    assert!(o.kinetic.is_finite() && o.kinetic > 0.0);
 }

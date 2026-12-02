@@ -55,12 +55,18 @@ once divided by `r`), each 0 none and 1 all:
 
 - `move_swirls` (default 1, as before): every dot-sized tile of the shape gets the dot's own push
   and random eddies (`tiles`): swirls everywhere that all rush the same way.
-- `move_slosh` (default 0): real sloshing. Every open cell is pushed back against the box's
-  acceleration alike, `−a · move_slosh` added to the flow over the step. The walls stop it, so with
+- `move_slosh` (default 0, clamped 0..1): real sloshing. Every open cell is pushed back against
+  the box's acceleration alike. Each tick is the box speeding up by `a` for `TICK` (1/60 s, as the
+  dot's ticks are), so it adds `−â · f · move_slosh · TICK` to the flow, where `â` is its way and
+  `f = soft_limit(|a| · SLOSH_GAIN, SLOSH_MOST, 1)` (0.5, 300 radii a second squared): a thin
+  liquid only takes so much. The push fades as the liquid's mean flow that way nears `SLOSH_RUN`
+  (5 radii a second, under the flow map's `VEL`): `f · max(1 − run / SLOSH_RUN, 0)`, so a violent
+  throw rocks it hard but never floods the maps. The walls stop it, so with
   Compressibility it piles up against the back wall and rolls back as a wave; swirls start where it
   shears past the walls. When the shape changes, each wall that moved pushes the liquid by it
-  at its own speed (how far it went over the time since the shape last changed, at least 1/240 s
-  and at most 0.1 s), fading inward over a radius, instead of the set `WALL_PUSH` for each move
+  at its own speed (how far it went over the time since the shape last changed, at least one flow
+  step, `FLOW_S`, so shapes changing faster than the flow steps don't stack their pushes, and at
+  most 0.1 s), fading inward over a radius, instead of the set `WALL_PUSH` for each move
   (`WALL_PUSH · (1 − move_slosh)` of it is kept): a wall moving in is a piston and the liquid piles
   up ahead of it, one moving out draws it after it.
 - `swirl_burst` (default 0): one burst of `move_swirls`' eddies all through the shape this step,
