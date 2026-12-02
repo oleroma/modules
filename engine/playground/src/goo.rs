@@ -463,6 +463,11 @@ impl Goo {
     }
 
     /// The dot thrown sideways and landing, as a tab switch throws oryx's liquid.
+    /// The slosh as it is now (for checks).
+    pub fn slosh(&self) -> &Slosh {
+        &self.slosh
+    }
+
     pub fn shake(&mut self) {
         self.switches += 1;
         let way = if self.switches % 2 == 0 { 1.0 } else { -1.0 };
@@ -576,8 +581,9 @@ impl Goo {
             kicked = kx != 0.0 || ky != 0.0;
             tick(kx * r, ky * r);
         }
-        // The slosh: the shape's motion, a surface `2 r` big, and what the grid measured.
-        let size = 2.0 * r;
+        // The slosh: the shape's motion in surface sizes a second (a surface is one ripple big, as
+        // swipely's is its dot's radius at Surface size 100 %), and what the grid measured.
+        let size = r;
         self.slosh.step(
             &motion,
             vel.0 / size,
@@ -697,10 +703,11 @@ impl Goo {
         let o = &self.out;
         self.grid = Grid {
             on: true,
-            flow_x: o.core_x / size,
-            flow_y: o.core_y / size,
+            // The grid's flow is in ripples a second already: one ripple is one surface size.
+            flow_x: o.core_x,
+            flow_y: o.core_y,
             spin: o.swirl,
-            kinetic: o.kinetic / (size * size),
+            kinetic: o.kinetic,
         };
         self.steps += 1;
     }
