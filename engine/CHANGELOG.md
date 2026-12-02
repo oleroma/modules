@@ -4,7 +4,7 @@
 
 Shallows: what lies on a shape's liquid (oryx-win's letters, tab icon and label) makes the water under it thin, and putting something on the liquid stirs it. Additive: off by default (`shallow` 1), and with it off every output is as before; every swipely reference scene still matches bit for bit.
 
-- `blocks::push::shallows` (re-exported in `fluid`): `Floor` (the cover the app draws) and the Shallows pusher (`rise`, `lift`, `drag`, `hold`).
+- `blocks::push::shallows` (re-exported in `fluid`): `Floor` (the cover the app draws) and the Shallows pusher (`rise`, `lift`, `block`, `drag`, `hold`). The flow goes round a shallow, or partly over it the deeper it is.
 - `FluidInput::floor`, `shallow` (1 off .. 0 thinnest), `shallow_drag`, `shallow_soft`, `shallow_rise`.
 - `FluidCore::depth_at(x, y)`: the liquid's depth at a point.
 - Spec: `spec/fluid/DOMAIN.md` ("Shallows"); tests `shallows`.

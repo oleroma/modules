@@ -106,6 +106,10 @@ needs `look.compress` above 0, since the depth only moves then.
 - **The floor** under a cell is `bed = cover · (1 − level)`, `level` = `shallow` kept to
   0.15..1. Lift pushes the flow down the bed's slope as hard as Weigh pushes it down the depth's
   own slope, so the water's top (depth + bed) seeks level: off the letters, round them.
+- **Block**: the shallows stand in the flow's way. Before each Squeeze the flow over a cell is
+  divided by `1 + 400 · (1 − level)² · cover² · dt`, so Squeeze sends what can't pass round them:
+  at `shallow` 0 a covered cell is all but a wall, at 0.5 a quarter as hard, part of the flow
+  going over it and the rest round it.
 - **Drag**: the flow over a cell slows by `e^(−4 · shallow_drag · cover / depth · dt)`.
 - **Hold**: after Heap, water above `1 − bed` over a covered cell moves to its open neighbours,
   shared by how much lower their cover is (evenly when none is lower), `1 − e^(−dt / rise)` of
