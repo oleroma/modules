@@ -128,6 +128,8 @@ settings! {
         "How fast the shape springs back when you let go, swings a second.";
     SNAP_BOUNCE = "Moving" "snap_bounce" "Snap-back bounce" 0.35, 0.0, 0.9, 0.01,
         "How much it overshoots and wobbles on the way back (0 none).";
+    STIRRED = "Moving" "stirred" "Kept stirred" 0.0, 0.0, 1.0, 0.01,
+        "Something keeps the liquid stirred, as Oryx does while an answer is written: it drifts more.";
     STREAM = "Moving" "stream" "Stream strength" 1.0, 0.0, 3.0, 0.01,
         "How hard the right-button stream pushes out of the middle.";
     SURFACE = "Surface" "surface" "Surface pattern" 0.0, 0.0, 7.0, 1.0,
@@ -140,6 +142,8 @@ settings! {
         "The pattern rings out where the right button presses, as under swipely's finger (1 on).";
     TEXT_SIZE = "Text" "text_size" "Text size" 20.0, 10.0, 90.0, 1.0,
         "How big the letters in the shape are, px (smaller when they wouldn't fit).";
+    TYPING = "Text" "typing" "Typing push" 1.0, 0.0, 3.0, 0.01,
+        "How hard each typed character pushes the liquid at the caret and swirls it (Oryx's, 1 as made).";
     SHALLOW = "Text" "shallow" "Shallows" 0.4, 0.0, 1.0, 0.01,
         "How deep the water stays over the letters: 1 off (full depth), 0 as thin as it gets (Oryx's default 40 %).";
     SHALLOW_DRAG = "Text" "shallow_drag" "Drag" 0.5, 0.0, 1.0, 0.01,

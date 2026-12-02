@@ -21,6 +21,10 @@ HLSL and Rust look are unchanged.
   changing size) carried the water's depth over to the new grid but not the depth the ink was
   last measured against, so with text's shallows each refit scaled the ink by the wrong amount;
   it now carries both (`playground/tests/colour_loss.rs`). Apps change nothing.
+- Sparkles turn off the shallows as off a wall: where the water over a letter is thinner than
+  `shallows::FLAKE_DEPTH` (0.7 of full depth) a sparkle can't pass, and one the floor rises under
+  slides off (`Shallows::keep_out`). Only with shallows on (Oryx's text, Goo lab's text): swipely,
+  which has none, is unchanged. At Shallows 0.7 and above sparkles still pass over.
 - `lab/` (Goo lab): the same liquid in a native desktop window (Rune UI) with sliders, installable
   on Windows. Not sent to the apps either.
 

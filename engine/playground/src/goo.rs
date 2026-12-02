@@ -31,6 +31,15 @@ const LAND: f32 = 0.6;
 const FEEL: f32 = 30.0;
 /// The stream's own push out of its nozzle, ripples a second at Stream strength 1, and how fast its
 /// way wanders, radians a second.
+/// A typed character pushes the liquid at the caret this fast, ripples a second, for this long
+/// (seconds, whatever the Rate): a short jet that rolls up into a pair of swirls. At most two
+/// characters' pushes wait, so it never runs on after the typing stops (Oryx's).
+const TYPE_PUSH: f32 = 60.0;
+const TYPE_TIME: f32 = 1.0 / 30.0;
+/// How hard a burst (Oryx opening) stirs the liquid: random swirls all through it (a hard jolt is 1).
+const OPEN_BURST: f32 = 0.6;
+/// How much drift Kept stirred adds at 1 (Oryx while an answer is written).
+const STIR_DRIFT: f32 = 2.0;
 const JET: f32 = 25.0;
 const WANDER: f32 = 6.0;
 /// The golden angle round the colour wheel, turns: each new colour unlike the last.
@@ -148,6 +157,10 @@ pub struct Goo {
     pub offset: (f32, f32),
     off_v: (f32, f32),
     pub held: bool,
+    /// Typed characters' pushes still to give: where (CSS px on the page), and whether added.
+    pushes: Vec<((f32, f32), bool)>,
+    /// A burst of swirls still to give.
+    burst: bool,
     /// The liquid's felt motion (oryx-win's): how far the shape moved that the liquid hasn't felt
     /// yet, and its felt velocity, px and px a second.
     moved: (f32, f32),
@@ -190,6 +203,8 @@ impl Default for Goo {
             offset: (0.0, 0.0),
             off_v: (0.0, 0.0),
             held: false,
+            pushes: Vec::new(),
+            burst: false,
             moved: (0.0, 0.0),
             vel: (0.0, 0.0),
             jet: 0.0,
@@ -213,6 +228,22 @@ impl Default for Goo {
 impl Goo {
     pub fn get(&self, s: S) -> f32 {
         self.vals[s as usize]
+    }
+
+    /// A character typed (`added`) or taken away at `at` (the caret, CSS px on the page): it
+    /// pushes the liquid there, out and up as the text goes, back in as it's taken away (Oryx's).
+    pub fn typed(&mut self, at: (f32, f32), added: bool) {
+        let steps = ((TYPE_TIME * self.get(S::RATE).clamp(15.0, 480.0)).round() as usize).max(1);
+        let most = 2 * steps;
+        if self.pushes.len() + steps > most {
+            self.pushes.drain(..(self.pushes.len() + steps - most).min(self.pushes.len()));
+        }
+        self.pushes.extend(std::iter::repeat_n((at, added), steps));
+    }
+
+    /// One burst of random swirls all through the liquid (Oryx's launcher opening).
+    pub fn burst(&mut self) {
+        self.burst = true;
     }
 
     /// The liquid anew, settings and text kept.
@@ -542,7 +573,9 @@ impl Goo {
         let domain = self.domain();
         let floor = self.floor();
         let lp = self.liquid();
-        let motion = lp.motion(0.4, SQUASH);
+        let mut motion = lp.motion(0.4, SQUASH);
+        // Kept stirred (Oryx while an answer is written): it drifts more.
+        motion.drift += STIR_DRIFT * self.get(S::STIRRED).clamp(0.0, 1.0);
         let carry = self.get(S::CARRY);
         // The shape's own motion as felt (oryx-win's): its felt place follows where it's shown,
         // critically damped, and the liquid feels that place's velocity and acceleration; in
@@ -617,6 +650,18 @@ impl Goo {
         }
         let jet = JET * self.get(S::STREAM) * r;
         let (jx, jy) = (jet * self.jet.cos(), jet * self.jet.sin());
+        // A typed character's push waiting (the caret's place, in the shape, and its speed).
+        let push = if self.pushes.is_empty() {
+            None
+        } else {
+            let ((x, y), added) = self.pushes.remove(0);
+            let (x, y) = self.local(x, y);
+            let way = if added { 1.0 } else { -1.0 };
+            let typing = self.vals[S::TYPING as usize].max(0.0);
+            let k = TYPE_PUSH * typing * r;
+            stream.is_none().then_some((x, y, way * k * 0.6 + vel.0, -way * k * 0.8 + vel.1))
+        };
+        let burst = std::mem::take(&mut self.burst);
         let i = &mut self.input;
         i.drift_x = self.slosh.drift_x;
         i.drift_y = self.slosh.drift_y;
@@ -660,6 +705,14 @@ impl Goo {
                 i.finger_vy = 0.0;
             }
         }
+        // A typed character: a push at the caret, as a finger's (when the stream isn't one).
+        if let Some((x, y, vx, vy)) = push {
+            i.finger_x = x;
+            i.finger_y = y;
+            i.finger_vx = vx;
+            i.finger_vy = vy;
+        }
+        i.swirl_burst = if burst { OPEN_BURST } else { 0.0 };
         let v = |s: S| self.vals[s as usize];
         let lamp = {
             let pct = v(S::LAMP).round() as i32;
