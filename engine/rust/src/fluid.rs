@@ -2356,6 +2356,7 @@ impl FluidCore {
             &mut self.liquid.flow_u,
             &mut self.liquid.flow_v,
             &mut self.depth.dep,
+            &mut self.depth.dep_was,
             &mut self.depth.hgt,
         ] {
             fields.push(std::mem::take(f));
@@ -2377,6 +2378,7 @@ impl FluidCore {
             &mut self.liquid.flow_u,
             &mut self.liquid.flow_v,
             &mut self.depth.dep,
+            &mut self.depth.dep_was,
             &mut self.depth.hgt,
         ] {
             *f = it.next().unwrap();

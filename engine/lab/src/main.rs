@@ -17,7 +17,10 @@ use playground::goo::{Goo, Stream};
 use playground::settings::{S, SETTINGS};
 use rune::tok::{self, type_};
 use rune::{App, AppSpec, Cx, Drag, El, Phase, PointerButton, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Collapsible, Kit, SegmentedControl, Slider, TextInput};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use rune_kit::{Button, ButtonVariant, Collapsible, Kit, NumberField, NumberFieldState, SegmentedControl, Slider, TextInput};
 
 /// What the window and the compositor share.
 pub struct Lab {
@@ -50,6 +53,8 @@ pub struct State {
     /// Engine knobs set away from their built-in values (by index in `KNOBS`).
     knobs: Vec<Option<f32>>,
     words: TextEdit,
+    /// Each slider's value box, by the slider's key.
+    fields: HashMap<String, NumberFieldState>,
     open: Vec<String>,
     /// The left button: pointer travel already handed to the shape, and when and where it went down.
     dragged: (f32, f32),
@@ -80,11 +85,19 @@ impl State {
         engine::tune::set(&knobs);
         let words = saved.text.unwrap_or_else(|| "oryx".into());
         *lab.words.lock().unwrap() = words.clone();
+        let mut fields = HashMap::new();
+        for (d, v) in SETTINGS.iter().zip(&vals) {
+            fields.insert(format!("s-{}", d.name), boxed(*v, d.step, d.max - d.min));
+        }
+        for (k, v) in KNOBS.iter().zip(&knobs) {
+            fields.insert(format!("k-{}-{}", k.part, k.name), boxed(v.unwrap_or(k.default), knob_step(k.max - k.min), k.max - k.min));
+        }
         State {
             lab,
             vals,
             knobs,
             words: TextEdit::new(words),
+            fields,
             open: OPEN.iter().map(|s| s.to_string()).collect(),
             dragged: (0.0, 0.0),
             pressed: None,
@@ -100,12 +113,25 @@ impl State {
         self.vals[i] = v;
         self.lab.goo.lock().unwrap().vals[i] = v;
         self.dirty = true;
+        let d = &SETTINGS[i];
+        self.show(format!("s-{}", d.name), v, if d.step > 0.0 { d.step } else { (d.max - d.min) / 1000.0 });
     }
 
     fn set_knob(&mut self, i: usize, v: Option<f32>) {
         self.knobs[i] = v.filter(|v| (v - KNOBS[i].default).abs() > 1e-6);
         engine::tune::set(&self.knobs);
         self.dirty = true;
+        let k = &KNOBS[i];
+        self.show(format!("k-{}-{}", k.part, k.name), v.unwrap_or(k.default), knob_step(k.max - k.min));
+    }
+
+    /// The value box shows `v`, unless it's being typed in.
+    fn show(&mut self, key: String, v: f32, fine: f32) {
+        if let Some(f) = self.fields.get_mut(&key) {
+            if !f.is_focused() {
+                f.set_value_formatted(Some(v as f64), shown(v, fine));
+            }
+        }
     }
 
     fn zoom(&self) -> f32 {
@@ -153,28 +179,68 @@ impl State {
     }
 }
 
+/// A value box holding `v`, written with as many decimals as the slider's step needs.
+fn boxed(v: f32, step: f32, range: f32) -> NumberFieldState {
+    let fine = if step > 0.0 { step } else { range / 1000.0 };
+    let mut f = NumberFieldState::new(None);
+    f.set_value_formatted(Some(v as f64), shown(v, fine));
+    f
+}
+
+/// The step an engine knob's slider takes over `range`.
+fn knob_step(range: f32) -> f32 {
+    if range <= 1.0 { 0.001 } else if range <= 10.0 { 0.01 } else if range <= 100.0 { 0.1 } else { 1.0 }
+}
+
 /// A value as the slider shows it: as many decimals as its step needs.
 fn shown(v: f32, step: f32) -> String {
     let places = if step <= 0.0 || step < 0.01 { 3 } else if step < 0.1 { 2 } else if step < 1.0 { 1 } else { 0 };
     format!("{v:.places$}")
 }
 
-fn slider(kit: &Kit, key: String, label: &str, v: f32, (lo, hi, step): (f32, f32, f32), changed: bool, set: impl Fn(&mut State, f32) + 'static) -> El {
+fn slider(kit: &Kit, s: &State, key: String, label: &str, v: f32, (lo, hi, step): (f32, f32, f32), changed: bool, set: impl Fn(&mut State, f32) + 'static) -> El {
     let fine = if step > 0.0 { step } else { (hi - lo) / 1000.0 };
-    Slider::new(key, v)
-        .range(lo..=hi)
-        .step(fine)
-        .label(if changed { format!("{label} •") } else { label.to_string() })
-        .value_text(shown(v, fine))
-        .width(268.0)
-        .on_change(move |s: &mut State, v, _| set(s, v))
-        .build(kit)
+    let places = shown(fine, fine).split('.').nth(1).map_or(0, |d| d.len()) as u8;
+    let set = Rc::new(set);
+    let typed = set.clone();
+    let lens = key.clone();
+    let field = s.fields.get(&key).cloned().unwrap_or_else(|| NumberFieldState::new(Some(v as f64)));
+    row()
+        .gap(8.0)
+        .items_center()
+        .child(
+            Slider::new(key.clone(), v)
+                .range(lo..=hi)
+                .step(fine)
+                .label(if changed { format!("{label} •") } else { label.to_string() })
+                .value_text(shown(v, fine))
+                .width(180.0)
+                .on_change(move |s: &mut State, v, _| set(s, v))
+                .build(kit),
+        )
+        .child(
+            NumberField::new(&field)
+                .range(lo as f64..=hi as f64)
+                .step(fine as f64)
+                .decimals(places)
+                .allow_empty(false)
+                .scrub(true)
+                .label(label)
+                .width(Some(78.0))
+                .on_edit(move |s: &mut State| s.fields.get_mut(&lens).expect("every slider has a value box"))
+                .on_commit(move |s: &mut State, v| {
+                    if let Some(v) = v {
+                        typed(s, (v as f32).clamp(lo, hi));
+                    }
+                })
+                .build(kit),
+        )
 }
 
 fn group(kit: &Kit, s: &State, title: &str, rows: Vec<El>) -> El {
     let open = s.open.iter().any(|g| g == title);
     let name = title.to_string();
-    let mut c = Collapsible::new(title, open).on_toggle(move |s: &mut State| {
+    let mut c = Collapsible::new(title, open).arrow_always().on_toggle(move |s: &mut State| {
         if let Some(i) = s.open.iter().position(|g| *g == name) {
             s.open.remove(i);
         } else {
@@ -240,7 +306,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             .filter(|(i, d)| d.group == g && *i != S::SHAPE as usize)
             .map(|(i, d)| {
                 let v = s.vals[i];
-                slider(&kit, format!("s-{}", d.name), d.label, v, (d.min, d.max, d.step), (v - d.default).abs() > 1e-6, move |s, v| s.set(i, v))
+                slider(&kit, s, format!("s-{}", d.name), d.label, v, (d.min, d.max, d.step), (v - d.default).abs() > 1e-6, move |s, v| s.set(i, v))
             })
             .collect();
         panel = panel.child(group(&kit, s, g, rows));
@@ -250,9 +316,9 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         knob_rows.push(text(part).font(type_::SECTION).color(t.text_secondary));
         for (i, k) in KNOBS.iter().enumerate().filter(|(_, k)| k.part == part) {
             let range = k.max - k.min;
-            let step = if range <= 1.0 { 0.001 } else if range <= 10.0 { 0.01 } else if range <= 100.0 { 0.1 } else { 1.0 };
+            let step = knob_step(range);
             let v = s.knobs[i].unwrap_or(k.default);
-            knob_rows.push(slider(&kit, format!("k-{}-{}", k.part, k.name), &k.name.replace('_', " "), v, (k.min, k.max, step), s.knobs[i].is_some(), move |s, v| s.set_knob(i, Some(v))));
+            knob_rows.push(slider(&kit, s, format!("k-{}-{}", k.part, k.name), &k.name.replace('_', " "), v, (k.min, k.max, step), s.knobs[i].is_some(), move |s, v| s.set_knob(i, Some(v))));
         }
     }
     panel = panel
@@ -273,8 +339,9 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             for (i, d) in SETTINGS.iter().enumerate() {
                 s.set(i, d.default);
             }
-            s.knobs.iter_mut().for_each(|k| *k = None);
-            engine::tune::set(&s.knobs);
+            for i in 0..KNOBS.len() {
+                s.set_knob(i, None);
+            }
             s.status = "Every setting and knob back to its default.".into();
         }))
         .child(text(s.status.clone()).font(type_::BODY).color(t.text_secondary).wrap().w(278.0));

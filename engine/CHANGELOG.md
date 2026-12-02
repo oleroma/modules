@@ -16,6 +16,11 @@ HLSL and Rust look are unchanged.
   text typed in the shape held shallow (Shallows, and `shoalAt` to the pixel),
   every setting and the liquid and look knobs on sliders, copy as tune.json (see `playground/README.md`). Its own crate, not sent to the
   apps.
+- Fix: the liquid's colour no longer drains away (Oryx's colour loss, also seen in Goo lab: the
+  liquid kept moving and only Reset brought the colour back). A refit (the shape or window
+  changing size) carried the water's depth over to the new grid but not the depth the ink was
+  last measured against, so with text's shallows each refit scaled the ink by the wrong amount;
+  it now carries both (`playground/tests/colour_loss.rs`). Apps change nothing.
 - `lab/` (Goo lab): the same liquid in a native desktop window (Rune UI) with sliders, installable
   on Windows. Not sent to the apps either.
 
