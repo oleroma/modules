@@ -1,6 +1,6 @@
 # engine changelog
 
-## 0.9.0
+## 0.10.0
 
 Live tuning: the hidden numbers behind the goo's physics, liquid, look and sound change while an app runs, from a JSON file, with no build. Additive: until a tune file sets a knob it keeps its built-in value, so nothing changes for an app that doesn't tune, and every reference scene still matches.
 
@@ -8,6 +8,27 @@ Live tuning: the hidden numbers behind the goo's physics, liquid, look and sound
 - Tune file: `{ "physics": { "ring_hz": 6 }, "liquid": { "wall_grip": 8 }, "look": {...}, "sound": {...} }`, only the knobs it changes. Values outside a knob's range are held inside it and reported.
 - Android: `oleroma.engine.Tune` (`watch`, `generation`, `status`).
 - The shader's own look numbers aren't knobs yet: they come with shader reloading.
+
+## 0.9.0
+
+Shallows: what lies on a shape's liquid (oryx-win's letters, tab icon and label) makes the water under it thin, and putting something on the liquid stirs it. Additive: off by default (`shallow` 1), and with it off every output is as before; every swipely reference scene still matches bit for bit.
+
+- `blocks::push::shallows` (re-exported in `fluid`): `Floor` (the cover the app draws) and the Shallows pusher (`rise`, `lift`, `block`, `drag`, `hold`). The flow goes round a shallow, or partly over it the deeper it is.
+- `FluidInput::floor`, `shallow` (1 off .. 0 thinnest), `shallow_drag`, `shallow_soft`, `shallow_rise`.
+- `FluidCore::depth_at(x, y)`: the liquid's depth at a point.
+- Spec: `spec/fluid/DOMAIN.md` ("Shallows"); tests `shallows`.
+
+## 0.8.0
+
+The liquid in a shape (oryx-win's frame) moves as real liquid when its box moves, and fast swirls stay smooth. Additive: every new setting defaults to the old behaviour, and every swipely reference scene still matches bit for bit.
+
+- `FluidLook::soft_edges` (0..1) and `jm::soft_limit`: the flow map, the surface's dimples and tilt, and the depth ease into their limits instead of pinning there in flat, hard-edged patches. 0 is today's look.
+- `FluidInput::move_slosh` (0..3; 1 is the box's own motion as felt, more slops harder): real sloshing. The liquid lags its box's speeding up (each tick a 60th of a second of it, eased into a most and slowing as the liquid runs fast), piles up against the back wall and rolls back as a wave; with it a wall moving in on a resize pushes the liquid at its own speed, like a piston.
+- `FluidInput::move_swirls` (0..1, default 1): the random swirls everywhere that rush one way, now an amount.
+- A shape's random swirls start at points that wander all over it (and turn now and then) instead of at fixed places, so they never repeat a pattern. A dot's are as before.
+- The look's `mapSmooth` (an optional uniform: an app may leave it out, 0): the flow and height maps read through a cubic B-spline instead of straight between cells, so the grid's cells never show in the light on the liquid. oryx-win turns it on; swipely, leaving it out, draws as before. The shader generator takes `@host optional uniform float` lines for it.
+- `FluidInput::swirl_burst`: one burst of those swirls in a step (oryx-win: when its panel opens).
+- Spec: `spec/fluid/DOMAIN.md` ("The box moving", "Edge softness"); tests `fluid_slosh`, `soft_edges`.
 
 ## 0.7.0
 

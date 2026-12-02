@@ -79,6 +79,8 @@ pub enum Item {
 #[derive(Clone, Debug, Default)]
 pub struct Host {
     pub uniforms: Vec<(Ty, String)>,
+    /// The uniforms an app may leave out ("@host optional uniform float <name>"): 0 there.
+    pub optional: Vec<String>,
     pub funcs: Vec<Func>, // with empty bodies
 }
 
@@ -510,6 +512,8 @@ fn host_line(text: &str, line: usize, host: &mut Host) -> R<()> {
     };
     // The declaration, without the words after it.
     let rest = rest.trim_start();
+    let optional = rest.starts_with("optional ");
+    let rest = rest.strip_prefix("optional ").unwrap_or(rest).trim_start();
     let decl = if rest.starts_with("uniform") {
         rest.split_whitespace()
             .take(3)
@@ -531,6 +535,12 @@ fn host_line(text: &str, line: usize, host: &mut Host) -> R<()> {
     if p.eat("uniform") {
         let ty = p.ty().map_err(|_| bad())?;
         let n = p.ident().map_err(|_| bad())?;
+        if optional {
+            if ty != Ty::F {
+                return Err(format!("line {line}: an optional uniform is a float"));
+            }
+            host.optional.push(n.clone());
+        }
         host.uniforms.push((ty, n));
         return Ok(());
     }

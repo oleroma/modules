@@ -21,6 +21,12 @@ app: swipely's phone (AGSL), oryx-win's graphics card (HLSL) and processor (Rust
 vector from one number a cast) and `goo.rs` (a trait, `Goo`: the app's uniforms and functions are its
 required methods, the shader's functions its provided ones). Each app's shader has a line `// @look`
 where the look goes in when the shader is compiled (`engine::look::splice`, `oleroma.engine.GooLook`).
+An `@host optional uniform float <name>` line is a uniform an app may leave out: `goo.agsl` declares it
+itself (so swipely's shader needn't, and it reads 0 there), an HLSL app defines it as its other
+uniforms, and in `goo.rs` its method gives 0 unless the app gives it. Today: `mapSmooth`, which reads
+the flow and height maps through a cubic B-spline (`liqSmooth`, `hgtSmooth`: four linear reads each)
+instead of straight between cells, so the light on the liquid's slopes has no crease at a cell's edge
+and the grid never shows; 0 reads them straight, as the golden pictures do.
 The generator checks every name is known, no local takes a uniform's or function's name, and no name is
 one a shader language reserves.
 
