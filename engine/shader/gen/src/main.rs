@@ -67,7 +67,7 @@ fn make(src_path: &Path) -> Result<Vec<(&'static str, String)>, String> {
         )
     };
     Ok(vec![
-        ("goo.agsl", note("//") + &shade::agsl(&toks)),
+        ("goo.agsl", note("//") + &shade::declare(&tree.host.optional) + &shade::agsl(&toks)),
         ("goo.hlsl", note("//") + &shade::hlsl(&toks)?),
         ("goo.rs", rust::rust(&tree, "Goo", "engine/shader/goo.look")),
     ])
