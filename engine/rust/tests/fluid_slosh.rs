@@ -131,7 +131,11 @@ fn a_burst_stirs_still_liquid_once() {
     for _ in 0..3 {
         step(&mut core, &mut i, &mut o, 0.0);
     }
-    assert!(o.kinetic > 20.0 * still.max(1e-4) && o.kinetic.is_finite(), "{still} {}", o.kinetic);
+    assert!(
+        o.kinetic > 20.0 * still.max(1e-4) && o.kinetic.is_finite(),
+        "{still} {}",
+        o.kinetic
+    );
 }
 
 #[test]
@@ -179,7 +183,10 @@ fn pushed(hz: f32) -> f32 {
 #[test]
 fn a_walls_push_doesnt_grow_with_how_often_the_shape_changes() {
     let (slow, fast) = (pushed(60.0), pushed(240.0));
-    assert!(slow > 0.0 && fast < 1.5 * slow && fast > slow / 1.5, "{slow} {fast}");
+    assert!(
+        slow > 0.0 && fast < 1.5 * slow && fast > slow / 1.5,
+        "{slow} {fast}"
+    );
 }
 
 #[test]

@@ -40,7 +40,13 @@ fn frame() -> Arc<Domain> {
 /// either end of its depth.
 fn pinned(soft: f32) -> (usize, usize, usize) {
     let d = frame();
-    let mut i = FluidInput { domain: Some(d), r: 20.0, dt: 1.0 / 60.0, fresh: true, ..FluidInput::default() };
+    let mut i = FluidInput {
+        domain: Some(d),
+        r: 20.0,
+        dt: 1.0 / 60.0,
+        fresh: true,
+        ..FluidInput::default()
+    };
     i.look.ink = 0.9;
     i.look.compress = 1.0;
     i.look.see_through = 1.0;
@@ -84,5 +90,8 @@ fn soft_edges_keep_a_hard_shake_off_the_maps_limits() {
     assert!(hard.0 + hard.1 + hard.2 > 1000, "{hard:?}");
     // Only the few fastest cells come near the top any more, and the depth never pins.
     assert!(soft.0 * 20 < hard.0, "{soft:?} {hard:?}");
-    assert!(soft.1 * 20 <= hard.1 && soft.2 * 20 <= hard.2, "{soft:?} {hard:?}");
+    assert!(
+        soft.1 * 20 <= hard.1 && soft.2 * 20 <= hard.2,
+        "{soft:?} {hard:?}"
+    );
 }
