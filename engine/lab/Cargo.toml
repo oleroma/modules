@@ -17,6 +17,9 @@ bytemuck = { version = "1.25", features = ["derive"] }
 engine = { path = "../rust" }
 engine-playground = { path = "../playground" }
 
+[build-dependencies]
+embed-resource = "3"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 wgpu = { version = "~30.0.1", default-features = false, features = ["dx12"] }
 

@@ -76,7 +76,8 @@ fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 
 impl Card {
     fn new(device: &wgpu::Device, key: DeviceKey, look_floats: usize, dot_floats: usize) -> Card {
-        let code = HOST.replace("\n// @look\n", &format!("\n{}\n", engine::look::WGSL));
+        // The look goes in at the host's "// @look" line, whatever its line endings (Windows checkouts use CRLF).
+        let code = engine::look::splice(HOST, engine::look::WGSL);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("goo"), source: wgpu::ShaderSource::Wgsl(code.into()) });
         let goo_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("goo"), entries: &[
             uniform_entry(0), uniform_entry(1), tex_entry(2), tex_entry(3), tex_entry(4), tex_entry(5),

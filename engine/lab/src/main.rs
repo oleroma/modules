@@ -77,6 +77,9 @@ fn main() {
     // One liquid, shared by the panel (the state) and the picture (the compositor).
     let goo = Arc::new(Mutex::new(Goo::default()));
     let shared = goo.clone();
+    // The window and taskbar show the exe's own icon (resource 1, embedded by build.rs).
+    #[cfg(target_os = "windows")]
+    rune::set_app_icon_resource(1);
     App::new(AppSpec::new("Goo lab", (1100.0, 420.0), State::default, view))
         .init(move || {
             let vals = shared.lock().unwrap().vals.clone();
