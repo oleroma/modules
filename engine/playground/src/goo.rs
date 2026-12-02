@@ -792,6 +792,8 @@ impl Goo {
         let skin = v(S::SKIN_TIGHT).clamp(0.0, 1.0);
         let skin_reach = 0.25 * skin / (1.0 - skin).max(0.02);
         let fin = self.stream.map_or((0.0, 0.0), |st| (st.x, st.y));
+        let step = 1.0 / self.get(S::RATE).clamp(15.0, 480.0);
+        let age = self.left.clamp(0.0, step.min(0.05));
         out.clear();
         for n in names {
             let u: [f32; 4] = match *n {
@@ -828,7 +830,9 @@ impl Goo {
                 "surfW" => [st.w1x, st.w1y, st.w2x, st.w2y],
                 "flowK" => [cx * s, cy * s, r * s, 0.0],
                 "flowS" => [look.brightness, look.size, 0.0, 0.0],
-                "flowAge" => [0.0; 4],
+                // The maps shown are this old (s): each sparkle is drawn carried on along the flow
+                // since, as in swipely, so they glide between the liquid's steps.
+                "flowAge" => [age, 0.0, 0.0, 0.0],
                 "flake" => [look.flake_gloss, look.flake_reflect, look.flake_glow, 0.0],
                 "liqK" => [look.ink, look.pearl, 0.0, 0.0],
                 "hgtK" => [look.surface_from_liquid, look.see_through, 0.0, 0.0],
