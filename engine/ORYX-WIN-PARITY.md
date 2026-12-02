@@ -43,8 +43,7 @@ swipely won't converge, and it wouldn't give a core the phone can share. Instead
    `engine/`, same method as PR #1) and oryx-win pins them:
    `engine = { git = "https://github.com/oleroma/modules", rev = "<commit>" }`, moved to each new engine
    commit as the tasks go, and switched to a tag (`engine-v1.0.0`) when the modules branch merges at the end.
-3. Read: `D:\dev\modules\engine\PLAN.md`, `engine\README.md`, `D:\dev\modules\HANDOFF.md`
-   (section "Liquid parity"), `D:\dev\parity\ANSWERS.md`.
+3. Read: `D:\dev\modules\engine\PLAN.md`, `engine\README.md`, `D:\dev\parity\ANSWERS.md`.
 
 ### Where swipely is
 
