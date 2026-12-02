@@ -5,6 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export CARGO_TARGET_DIR="$PWD/build/target"
+# VERSION, CHANGELOG.md and MODULES.md agree for every module.
+bash tools/check-versions.sh
 ran=0
 for m in */; do
   m="${m%/}"
