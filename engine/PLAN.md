@@ -1,6 +1,6 @@
 # engine: the simulation engine (plan)
 
-Status: **plan only**. Nothing extracted yet, and no app code changes until Olex says go.
+Status: the first parts are built and the apps are moving onto them (see [README.md](README.md) and [CHANGELOG.md](CHANGELOG.md)); the steps below that aren't there yet are still to come.
 
 ## Goal
 
@@ -34,8 +34,7 @@ About 8 500 lines move; about 3 100 (GooPass, goo.agsl, the audio stream and the
 ## What oryx-win has
 
 `goo.rs` (2834), `spring.rs` (353), `glow.rs` (488), plus `win/gpu_goo.rs` + `goo.hlsl`. It has its own
-liquid and spring, but **no sound and no haptics**. Its numbers don't match swipely's yet (see HANDOFF.md,
-Liquid parity).
+liquid and spring, but **no sound and no haptics**. Its numbers didn't match swipely's then.
 
 ## Shape
 

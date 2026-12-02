@@ -9,6 +9,18 @@ here="$(cd "$(dirname "$0")" && pwd)"
 out="$(realpath -m "${1:-$here/target/engine.aar}")"
 work="$here/target/aar"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+# Else the newest NDK in the Android SDK (ANDROID_HOME, or where Android Studio puts it on Windows).
+if [ -z "$ANDROID_NDK_HOME" ]; then
+  sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-${LOCALAPPDATA:+$LOCALAPPDATA/Android/Sdk}}}"
+  if [ -n "$sdk" ]; then
+    if command -v cygpath >/dev/null; then sdk="$(cygpath -u "$sdk")"; fi
+    ndk="$(ls -d "$sdk"/ndk/*/ 2>/dev/null | sort -V | tail -1)"
+    if [ -n "$ndk" ]; then
+      if command -v cygpath >/dev/null; then ndk="$(cygpath -w "$ndk")"; fi
+      export ANDROID_NDK_HOME="${ndk%[/\\]}"
+    fi
+  fi
+fi
 [ -n "$ANDROID_NDK_HOME" ] || { echo "Set ANDROID_NDK_HOME to an Android NDK." >&2; exit 1; }
 command -v cargo-ndk >/dev/null || { echo "Install cargo-ndk: cargo install cargo-ndk" >&2; exit 1; }
 

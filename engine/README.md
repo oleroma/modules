@@ -28,8 +28,8 @@ Everything else in PLAN.md is still to come.
 
 ## How apps get the engine
 
-Apps never fetch this private repo. On every merge to `main` that changes the engine,
-`.github/workflows/sync-engine.yml` tests it and sends it to each app as a PR named "Engine `<commit>`"
+Apps never fetch this private repo. Each engine release (`engine/send.sh --tag <app>` on the PC, or
+`sync-engine.yml` when Olex says "CI") tests it and sends it to each app as a PR named "Engine `<version>`"
 on branch `engine-sync` (opened, or updated while one is open, on top of any commits the app's thread
 added to it):
 
@@ -74,8 +74,8 @@ and the app's repo in the token's repository list.
   The bridge matches swipely bit for bit, the same as the Rust tests, and `step()` matches its three calls.
 - `build-aar.sh`: the `.aar` (needs cargo-ndk and an NDK; CI has both).
 
-`.github/workflows/engine.yml` runs all of it on every PR (the `.aar` is about 160 KB, its library 300 KB
-unpacked). To try a branch on the phone before it merges, build the `.aar` locally and copy it into the app.
+The full checks (`.agents/hooks/full-check`) run all of it; `.github/workflows/engine.yml` does the same in CI,
+by hand only (the `.aar` is about 160 KB, its library 300 KB unpacked). To try a branch on the phone before it merges, build the `.aar` locally and copy it into the app.
 
 ## How the reference works
 

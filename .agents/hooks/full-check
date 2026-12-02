@@ -5,6 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export CARGO_TARGET_DIR="$PWD/build/target"
+# VERSION, CHANGELOG.md and MODULES.md agree for every module.
+bash tools/check-versions.sh
 ran=0
 for m in */; do
   m="${m%/}"
@@ -13,8 +15,14 @@ for m in */; do
   if [ -f "$m/rust/Cargo.toml" ]; then
     (cd "$m/rust" && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
   fi
+  # The engine as a file of its own (engine.dll): it must build cleanly; engine/rust's tests run its table.
+  if [ -f "$m/dll/Cargo.toml" ]; then (cd "$m/dll" && cargo fmt --check && cargo clippy --locked -- -D warnings); fi
   # The Java bridge (its JNI crate is built by the script) against the same reference cases.
-  if [ -f "$m/android/test-host.sh" ]; then env -u CARGO_TARGET_DIR bash "$m/android/test-host.sh"; fi
+  # Its own test keeps engine/android/API true to the calls, for engine files pushed to a phone.
+  if [ -f "$m/android/test-host.sh" ]; then
+    env -u CARGO_TARGET_DIR bash "$m/android/test-host.sh"
+    (cd "$m/android" && env -u CARGO_TARGET_DIR cargo test --quiet --locked)
+  fi
   # A Kotlin implementation, once a module has one.
   if [ -f "$m/kotlin/gradlew" ]; then (cd "$m/kotlin" && ./gradlew --no-daemon check); fi
   ran=$((ran + 1))
