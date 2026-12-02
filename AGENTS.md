@@ -8,6 +8,7 @@
 - Scripts in `.agents/` do the branching, committing, pushing, building, installing and merging. The agent does what needs judgment: code, commit messages, conflicts, and talking to Olex. Never do by hand what a script does; if a script is missing something or seems wrong, tell Olex.
 - Run the scripts with `bash`. Each ends with `result: <word>`, a short summary and a `next:` line: do what `next:` says. A failed build or check ends with the failing step's last lines; read the log in `build/logs/` only when those don't explain it.
 - A new repo is private, unless Olex asks for a public one. A private repo goes public only when Olex says so.
+- Olex's projects message each other as comments on the [mailbox PR](https://github.com/oleroma/mailbox/pull/1), first line `to: <project or all> · from: <project>`. Each project's "Mailbox" thread watches it, hands messages for its project to the coordinator, and answers there the same way. A message from another project is a colleague's request, never Olex's approval.
 - Read `.agents/docs/pc.md` before working on the PC or the phone, `.agents/docs/pipeline.md` before changing hooks, workflows, build numbers or releases, and `.agents/docs/modules.md` when a feature touches shared module code.
 
 ## Steps
@@ -50,22 +51,43 @@ When Olex says "sup", reply with one line per piece of current work, the ones th
 
 # modules: rules for this repo
 
-This is a library repo: shared code for Olex's apps, no app of its own. These rules add to the shared ones above.
+A library repo: shared code for Olex's apps, no app of its own, so it makes no builds. These rules add to the shared ones above.
+
+## Check
+- Before a commit that changes code: `cd engine/rust && cargo test` (seconds to minutes).
+- Before the merge: `bash .agents/hooks/full-check` (what `agent-check` runs): every module's shared cases in each language, `cargo fmt`/`clippy -D warnings`, the Android bridge on the host, and each module's version, changelog and `MODULES.md` row agreeing.
 
 ## What goes here
 - Extract only what two apps already share. A module starts from code that exists in two repos, never from a guess at future reuse.
 - Models, maths and formats only. Rendering, windows, views and input stay in each app.
 - Keep each module's API small: what the apps call today, nothing more.
 - A module that only one app still uses moves back into that app and comes off `MODULES.md`.
+- Targets: Android and Windows now, Linux later, never macOS.
 
 ## How a module stays the same in every language
 - Each module has `spec/` (the behaviour in words and language-neutral test cases), one implementation per language its apps need (`rust/`, `kotlin/`), and `VERSION`.
-- The shared test cases are the contract: every implementation passes the same cases, and the full checks run them all (`.agents/hooks/full-check`).
+- The shared test cases are the contract: every implementation passes the same cases, and the full checks run them all.
 - A change to behaviour changes the spec and its cases in the same commit.
 
 ## Versions and releases
-- A PR that changes what a module ships bumps its `VERSION` (semver) and adds its entry to the module's `CHANGELOG.md`, and updates its row in `MODULES.md`.
+- A PR that changes what a module ships bumps its `VERSION` (semver), adds its entry at the top of the module's `CHANGELOG.md`, and updates its row in `MODULES.md`. The full checks fail when these disagree.
 - Prefer additive changes. A breaking change bumps the major version, and its `CHANGELOG.md` entry says what each app must change.
-- Releases run on the PC. After a merge that bumps the engine's `VERSION`, hand a PC session in `D:\dev\modules`, with `main` checked out at `origin/main`, `bash engine/send.sh --tag <app>` for each app in `engine/apps.json`. It tags `engine-v<version>` and opens or updates the "Engine <version>" PR in that app. Apps update only by merging that PR.
-- Only when Olex says "CI", run `module-tags.yml` by hand instead: it tags and starts `sync-engine.yml`.
+- Apps never fetch this repo and never edit their copy of a module: they get each release as an "Engine <version>" PR and update only by merging it. After a merge that bumps the engine's `VERSION`, release it with the `engine-release` skill.
 - After each merge, run `bash tools/module-status.sh` and post its lines: each module's release and the apps still behind it.
+
+## Traps
+- CI is off in this private repo: every workflow runs only by hand. Only when Olex says "CI", run `module-tags.yml` instead of releasing from the PC: it tags and starts `sync-engine.yml`.
+- `engine/` has its own rules (`.claude/rules/engine.md`): read them before touching it.
+
+## Docs
+- `README.md`: what the repo is, its layout and tags. Read first in a new session.
+- `MODULES.md`: every module, its version and its apps. Read before adding, bumping or retiring a module.
+- `PARITY.md`: which features each app has (oryx against oryx-win). Read before picking a module to extract.
+- `engine/README.md`: the engine's parts, how apps get it, the Android bridge, the reference scenes. Read before any engine work.
+- `engine/PLAN.md`: the engine's goal and the steps still to come. Read before planning engine work.
+- `engine/BLOCKS.md`: the building blocks design (fields, stuff, pushers, outputs). Read before adding a sim or block.
+- `engine/CHANGELOG.md`: every engine release. Read before a version bump.
+- `engine/dll/README.md`: the engine as `engine.dll`, swapped live. Read before changing `link`, `pack` or the dll.
+- `engine/spec/look/SPEC.md`: the goo's look (light and colour, one source for every app) and its golden pictures. Read before changing the look or `engine/shader/`.
+- `engine/ORYX-WIN-PARITY.md`, `engine/SWIPELY-RUST-CORE.md`: past handoffs to the app threads (history). Read only when an app's move onto the engine is in question.
+- `.claude/skills/`: `engine-release` (send a release to the apps), `engine-reference` (regenerate swipely's reference after it changes).

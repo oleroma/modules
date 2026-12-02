@@ -8,7 +8,8 @@ import java.nio.charset.StandardCharsets;
 /**
  * The goo's look as AGSL (oleroma/modules engine/shader/goo.look, made into AGSL there): how the goo
  * is lit and coloured, the same code oryx-win draws with. It ships in this library's jar as
- * oleroma/engine/goo.agsl. Plain Java, no natives: it works whichever engine the app runs.
+ * oleroma/engine/goo.agsl, and in the library as well: a pushed engine file ({@link Engine#useEngineFile})
+ * brings its own look. With no library loaded, the jar's copy is used.
  */
 public final class GooLook {
     private GooLook() {}
@@ -17,6 +18,7 @@ public final class GooLook {
 
     /** The look's AGSL. */
     public static synchronized String agsl() {
+        if (agsl == null && Engine.fromFile()) agsl = Engine.lookAgsl();
         if (agsl == null) {
             try (InputStream in = GooLook.class.getResourceAsStream("/oleroma/engine/goo.agsl")) {
                 if (in == null) throw new IllegalStateException("engine.aar has no oleroma/engine/goo.agsl");

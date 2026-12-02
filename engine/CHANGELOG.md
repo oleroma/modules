@@ -1,5 +1,25 @@
 # engine changelog
 
+## 0.12.0
+
+Engine reload: the engine can run as a file of its own next to an app, swapped with no app build. Additive: an app that loads no file runs its built-in engine exactly as before.
+
+- `pack`: values by name packed into bytes (`Pack`, `read`, `Val`, `Fields` for the liquid's input, output, look, motion, physics, slosh and grid). The app and an engine file may come from different engine versions: new names get their defaults, unknown ones are ignored. `pack::API` (1) changes only if the format itself does.
+- `link`: the table an engine file exports (`Api`, `api()`), `Link`, `install`, `current`, `status`; `Fluid` and `LinkedSlosh` (the liquid and surface liquid, built in or in the file, starting again from calm on a swap and falling back to the built-in engine if the file fails a call); `look_hlsl` (the look of the engine in use). `tune::watched`.
+- `engine/dll`: `engine.dll`, exporting `engine_api`. `engine/dev.sh oryx-win|swipely`: builds only the engine on the PC and hands it to the running app.
+- Android: `Engine.useEngineFile(pushed, privateDir, appUpdatedAt)`, `Engine.source()`, `Engine.fromFile()`, `Engine.API`; the look comes from the library that runs. `engine/android/API` holds the bridge's number and fingerprint, kept true by a test.
+- Apps must change nothing for this release; to use it, oryx-win switches its liquid to `link::Fluid`/`LinkedSlosh` and loads the file, and swipely calls `Engine.useEngineFile` and restarts on `EngineSwap`.
+
+## 0.11.0
+
+Shallows from shapes: the app can give what lies on the liquid as rounded boxes (a fast SDF) instead of drawing a cover image, so its edges are exact at any grid size, joined by a smooth min, and the look can draw their edge to the pixel. Additive: `marks` defaults to none, and everything else is as before.
+
+- `shallows::Marks` (`shapes`, `blend`: a smooth min joining them, `sd`, `cover`), `smooth_min` and `Placed` (a `Shape` at a point), re-exported in `fluid`; `Shallows::rise_with` (floor and marks).
+- `FluidInput::marks`.
+- The height map's alpha is 255 less each cell's shallows cover while there are any (255 otherwise, as before).
+- The look: `shoal` (optional uniform) and `shoalAt(p)` (optional host function, new to the generator: `@host optional float ...`, which `goo.agsl` defines as 0): the shallows' edge drawn to the pixel from the app's shapes. Left out, the look is as before.
+- Spec: `spec/fluid/DOMAIN.md` ("Shallows", Marks); tests `shallows`.
+
 ## 0.10.0
 
 Live tuning: the hidden numbers behind the goo's physics, liquid, look and sound change while an app runs, from a JSON file, with no build. Additive: until a tune file sets a knob it keeps its built-in value, so nothing changes for an app that doesn't tune, and every reference scene still matches.

@@ -5,18 +5,12 @@ README (purpose and API), tests and version.
 
 Targets: **Android** and **Windows** now, **Linux** later. No macOS.
 
-## Rules of thumb
+## Rules
 
-- **Extract only what two apps already share.** A module starts from code that
-  already exists in two repos (often as a copy or a port), never from a guess at
-  future reuse.
-- **Keep platform rendering and input in each app.** Modules hold the models,
-  the maths and the formats: physics, colour, parsing, ranking, file formats.
-  Shaders, windows, views, hooks and touch or key handling stay in the app.
-- **One spec, one set of test vectors, one implementation per language.** The
-  Android apps are Kotlin and the Windows app is Rust, so a module can have a
-  `kotlin/` and a `rust/` implementation. Both are tested against the same
-  language-neutral cases in `spec/`, which is how they stay the same.
+What goes in a module, and how its languages stay the same, is in [AGENTS.md](AGENTS.md)
+(below the shared rules). In short: extract only what two apps already share; models, maths and
+formats here, rendering and input in each app; one spec and one set of test cases per module, passed
+by its Kotlin and Rust implementations.
 
 ## Layout
 
@@ -31,12 +25,10 @@ Targets: **Android** and **Windows** now, **Linux** later. No macOS.
 
 ## Versions
 
-Each module is versioned on its own with tags named `<module>-v<semver>`, such
-as `goo-v1.2.0`. Apps pin a tag:
-
-- Rust: `goo = { git = "https://github.com/oleroma/modules", tag = "goo-v1.2.0" }`
-- Kotlin: the repo as a Git submodule (or a source checkout) pinned to the tag,
-  pulled in as a Gradle included build.
+Each module is versioned on its own with tags named `<module>-v<semver>`, such as
+`engine-v0.12.0`. Apps never fetch this repo: each release reaches an app as an
+"Engine <version>" PR (the engine's Rust source for oryx-win, `engine.aar` for swipely),
+and the app updates by merging it. See [engine/README.md](engine/README.md).
 
 ## Tracking
 
@@ -46,5 +38,5 @@ as `goo-v1.2.0`. Apps pin a tag:
 
 ## Pipeline
 
-The agent pipeline (`AGENTS.md`, `.agents/`, workflows) for this repo is set up
+The agent pipeline (the shared part of `AGENTS.md`, `.agents/`, workflows) is set up
 by the Rulesetter, not here.
