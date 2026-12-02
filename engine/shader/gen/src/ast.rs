@@ -28,6 +28,19 @@ impl Ty {
             _ => return None,
         })
     }
+
+    /// Its name in the shader (AGSL and the look's source).
+    pub fn glsl(self) -> &'static str {
+        match self {
+            Ty::F => "float",
+            Ty::F2 => "float2",
+            Ty::F3 => "float3",
+            Ty::F4 => "float4",
+            Ty::I => "int",
+            Ty::B => "bool",
+            Ty::Void => "void",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +95,8 @@ pub struct Host {
     /// The uniforms an app may leave out ("@host optional uniform float <name>"): 0 there.
     pub optional: Vec<String>,
     pub funcs: Vec<Func>, // with empty bodies
+    /// The functions an app may leave out ("@host optional float <name>(<params>)"): 0 there.
+    pub optional_funcs: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -554,6 +569,12 @@ fn host_line(text: &str, line: usize, host: &mut Host) -> R<()> {
         }
         let ty = p.ty().map_err(|_| bad())?;
         params.push((ty, p.ident().map_err(|_| bad())?));
+    }
+    if optional {
+        if ret != Ty::F {
+            return Err(format!("line {line}: an optional function returns a float"));
+        }
+        host.optional_funcs.push(name.clone());
     }
     host.funcs.push(Func {
         ret,

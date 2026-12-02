@@ -91,13 +91,23 @@ pub fn rust(s: &Shader, trait_name: &str, source: &str) -> String {
             .iter()
             .map(|(t, n)| format!("{}: {}", name(n), ty(*t)))
             .collect();
-        let _ = writeln!(
-            o,
-            "    fn {}(&self, {}) -> {};",
-            name(&f.name),
-            ps.join(", "),
-            ty(f.ret)
-        );
+        if s.host.optional_funcs.contains(&f.name) {
+            let _ = writeln!(
+                o,
+                "    fn {}(&self, {}) -> {} {{ 0.0 }}",
+                name(&f.name),
+                ps.join(", "),
+                ty(f.ret)
+            );
+        } else {
+            let _ = writeln!(
+                o,
+                "    fn {}(&self, {}) -> {};",
+                name(&f.name),
+                ps.join(", "),
+                ty(f.ret)
+            );
+        }
     }
     o.push_str(&body);
     o.push_str("}\n");

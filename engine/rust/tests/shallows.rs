@@ -2,7 +2,8 @@
 //! water there is thin, the water it lifts piles round it, and putting something on the liquid
 //! stirs it. Off (Shallows 1), nothing changes.
 
-use engine::fluid::{Domain, Floor, FluidCore, FluidInput, FluidOutput};
+use engine::blocks::shape::Shape;
+use engine::fluid::{Domain, Floor, FluidCore, FluidInput, FluidOutput, Marks, Placed};
 use std::sync::Arc;
 
 fn frame() -> Arc<Domain> {
@@ -118,4 +119,88 @@ fn off_changes_nothing() {
     }
     assert_eq!(oa.liquid[..], ob.liquid[..]);
     assert_eq!(oa.height[..], ob.height[..]);
+}
+
+/// The same letter as a shape (a fast SDF) in place of a drawn floor.
+fn letter_shape(cx: f32, hw: f32, hh: f32) -> Arc<Marks> {
+    Arc::new(Marks {
+        shapes: vec![Placed {
+            x: cx,
+            y: 0.0,
+            shape: Shape::Box {
+                hx: hw,
+                hy: hh,
+                round: 0.0,
+            },
+        }],
+        blend: 0.0,
+    })
+}
+
+#[test]
+fn a_letter_as_a_shape_holds_the_water_as_a_drawn_one_does() {
+    let d = frame();
+    let (mut core, mut o) = (FluidCore::new(), FluidOutput::default());
+    let mut i = input(&d);
+    run(&mut core, &i, &mut o, 10);
+    i.marks = Some(letter_shape(0.0, 0.4, 0.5));
+    i.shallow = 0.3;
+    run(&mut core, &i, &mut o, 240);
+    let over = core.depth_at(0.0, 0.0);
+    assert!(over < 0.4, "over the letter {over}");
+    let beside = core.depth_at(0.7, 0.0);
+    assert!(beside > 1.0, "beside the letter {beside}");
+}
+
+#[test]
+fn a_shapes_cover_is_the_same_at_any_grid_size() {
+    let m = letter_shape(0.0, 0.4, 0.5);
+    // Its area summed over cells of each size, radii².
+    let area = |size: f32| {
+        let n = (4.0 / size) as i32;
+        let mut a = 0.0;
+        for r in -n..n {
+            for c in -n..n {
+                let (x, y) = ((c as f32 + 0.5) * size, (r as f32 + 0.5) * size);
+                a += m.cover(x, y, size, 0.0) * size * size;
+            }
+        }
+        a
+    };
+    let exact = 0.8 * 1.0;
+    for size in [0.05, 0.1, 0.17, 0.25] {
+        let a = area(size);
+        assert!((a - exact).abs() < 0.05, "cells {size}: area {a}");
+    }
+    // Inside and far off are whole and open at every size.
+    for size in [0.05, 0.25] {
+        assert_eq!(m.cover(0.0, 0.0, size, 0.0), 1.0);
+        assert_eq!(m.cover(1.5, 0.0, size, 0.0), 0.0);
+    }
+}
+
+#[test]
+fn close_shapes_melt_together_with_a_smooth_min() {
+    let bx = |x: f32| Placed {
+        x,
+        y: 0.0,
+        shape: Shape::Box {
+            hx: 0.1,
+            hy: 0.3,
+            round: 0.05,
+        },
+    };
+    let hard = Marks {
+        shapes: vec![bx(-0.15), bx(0.15)],
+        blend: 0.0,
+    };
+    let soft = Marks {
+        blend: 0.3,
+        ..hard.clone()
+    };
+    // Between the two (0.05 off each): open when hard, covered when they melt.
+    assert!(hard.sd(0.0, 0.0, 1.0) > 0.0);
+    assert!(soft.sd(0.0, 0.0, 1.0) < 0.0);
+    // Well nearer one than the other, the blend changes nothing.
+    assert!((soft.sd(1.6, 0.0, 3.0) - hard.sd(1.6, 0.0, 3.0)).abs() < 1e-5);
 }

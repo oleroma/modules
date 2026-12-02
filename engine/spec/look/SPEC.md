@@ -26,7 +26,14 @@ itself (so swipely's shader needn't, and it reads 0 there), an HLSL app defines 
 uniforms, and in `goo.rs` its method gives 0 unless the app gives it. Today: `mapSmooth`, which reads
 the flow and height maps through a cubic B-spline (`liqSmooth`, `hgtSmooth`: four linear reads each)
 instead of straight between cells, so the light on the liquid's slopes has no crease at a cell's edge
-and the grid never shows; 0 reads them straight, as the golden pictures do.
+and the grid never shows; 0 reads them straight, as the golden pictures do. And `shoal`, Shallows to
+the pixel: the liquid's depth (the height map's blue, as `bd`, 1 even) takes away
+`shoal · (shoalAt(p) − (1 − hgt.a))` where the liquid is, the cell's own share of the shallows (the
+height map's alpha, 1 less it) swapped for the app's shapes' cover at the pixel, so the water's edge
+over a letter is as sharp as the letter. 0 leaves the depth as it was.
+An `@host optional <float> <name>(<params>)` line is a function an app may leave out: `goo.agsl`
+defines it giving 0 (swipely's shader needn't), an HLSL app defines it as its other functions, and in
+`goo.rs` its method gives 0 unless the app gives it. Today: `shoalAt`.
 The generator checks every name is known, no local takes a uniform's or function's name, and no name is
 one a shader language reserves.
 

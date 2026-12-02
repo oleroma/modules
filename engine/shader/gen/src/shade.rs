@@ -9,6 +9,19 @@ pub fn declare(optional: &[String]) -> String {
     optional.iter().map(|n| format!("uniform float {n};\n")).collect()
 }
 
+/// AGSL's stand-ins for the optional functions, each giving 0 (an AGSL app takes the look as it
+/// is); an HLSL app defines them itself, as its other functions. `funcs` as the host gives them.
+pub fn stubs(funcs: &[crate::ast::Func], optional: &[String]) -> String {
+    funcs
+        .iter()
+        .filter(|f| optional.contains(&f.name))
+        .map(|f| {
+            let ps: Vec<String> = f.params.iter().map(|(t, n)| format!("{} {n}", t.glsl())).collect();
+            format!("float {}({}) {{ return 0.0; }}\n", f.name, ps.join(", "))
+        })
+        .collect()
+}
+
 pub fn agsl(toks: &[Tok]) -> String {
     toks.iter().map(|t| t.text.as_str()).collect()
 }
