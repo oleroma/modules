@@ -54,6 +54,7 @@ Each pusher does exactly one thing to the stuff, once per step.
 | **Squeeze** | liquid can't be crushed: it moves aside instead | `project` |
 | **Carry** | everything rides along the flow | `advect` |
 | **Pile** | lets the liquid heap up and fall back | `weigh`, `pile`, `damp` |
+| **Shallows** | raises the floor under what lies on the liquid (letters, icons), so the water there is thin and piles round it | `shallows::{rise, lift, block, drag, hold}` |
 | **Calm** | slowly brings everything to rest | the calm loop in `flow` |
 | **Ink spread** | ink rides the flow and blurs a little, stays off walls | `ink_carry`, `ink_wall`, the sweeps |
 | **Sparkle move** | flakes ride the flow, flash, hit walls | `particles`, `bin`, `flash`, `wall_hit` |

@@ -1,0 +1,121 @@
+//! Shallows: what lies on a shape's liquid (letters, icons) raises the floor under it, so the
+//! water there is thin, the water it lifts piles round it, and putting something on the liquid
+//! stirs it. Off (Shallows 1), nothing changes.
+
+use engine::fluid::{Domain, Floor, FluidCore, FluidInput, FluidOutput};
+use std::sync::Arc;
+
+fn frame() -> Arc<Domain> {
+    let (hx, hy) = (3.0f32, 1.0f32);
+    Arc::new(Domain::polygon(
+        &[(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)],
+        0.05,
+    ))
+}
+
+/// A "letter": a box `hw` by `hh` radii each way round (`cx`, 0), on a floor over the frame.
+fn letter(cx: f32, hw: f32, hh: f32) -> Arc<Floor> {
+    let step = 0.02;
+    let (cols, rows) = ((6.0 / step) as usize, (2.0 / step) as usize);
+    let mut cover = vec![0f32; cols * rows];
+    for r in 0..rows {
+        for c in 0..cols {
+            let (x, y) = (
+                -3.0 + (c as f32 + 0.5) * step,
+                -1.0 + (r as f32 + 0.5) * step,
+            );
+            if (x - cx).abs() < hw && y.abs() < hh {
+                cover[r * cols + c] = 1.0;
+            }
+        }
+    }
+    Arc::new(Floor {
+        x0: -3.0,
+        y0: -1.0,
+        step,
+        cols,
+        rows,
+        cover,
+    })
+}
+
+fn input(d: &Arc<Domain>) -> FluidInput {
+    let mut i = FluidInput {
+        domain: Some(d.clone()),
+        r: 20.0,
+        dt: 1.0 / 60.0,
+        ..FluidInput::default()
+    };
+    i.look.compress = 1.0;
+    i.look.see_through = 1.0;
+    i.look.surface_from_liquid = 1.0;
+    i
+}
+
+fn run(core: &mut FluidCore, i: &FluidInput, o: &mut FluidOutput, steps: usize) {
+    for _ in 0..steps {
+        core.step(i, o);
+    }
+}
+
+#[test]
+fn the_water_over_a_letter_is_held_at_its_depth_and_piles_round_it() {
+    let d = frame();
+    let (mut core, mut o) = (FluidCore::new(), FluidOutput::default());
+    let mut i = input(&d);
+    run(&mut core, &i, &mut o, 10);
+    i.floor = Some(letter(0.0, 0.4, 0.5));
+    i.shallow = 0.3;
+    run(&mut core, &i, &mut o, 240);
+    let over = core.depth_at(0.0, 0.0);
+    assert!(over < 0.4, "over the letter {over}");
+    let beside = core.depth_at(0.7, 0.0);
+    assert!(beside > 1.0, "beside the letter {beside}");
+    let far = core.depth_at(2.5, 0.0);
+    assert!(far > 0.9 && far.is_finite(), "far off {far}");
+}
+
+#[test]
+fn a_letter_put_on_the_liquid_stirs_it() {
+    let d = frame();
+    let mut i = input(&d);
+    let (mut core, mut o) = (FluidCore::new(), FluidOutput::default());
+    // Settle with nothing on it, so what moves after is the letter's doing.
+    i.look.motion.turbulence = 0.0;
+    run(&mut core, &i, &mut o, 120);
+    let calm = core.swirl_mean();
+    i.floor = Some(letter(-1.0, 0.15, 0.3));
+    i.shallow = 0.0;
+    i.shallow_rise = 0.05;
+    let mut most = 0f32;
+    for _ in 0..30 {
+        core.step(&i, &mut o);
+        most = most.max(core.swirl_mean());
+    }
+    assert!(
+        most > calm * 2.0 + 1e-3,
+        "calm {calm}, after the letter {most}"
+    );
+}
+
+#[test]
+fn off_changes_nothing() {
+    let d = frame();
+    let (mut a, mut b) = (FluidCore::new(), FluidCore::new());
+    let (mut oa, mut ob) = (FluidOutput::default(), FluidOutput::default());
+    let mut ia = input(&d);
+    ia.swirl_burst = 1.0;
+    let mut ib = ia.clone();
+    ib.floor = Some(letter(0.0, 0.4, 0.5));
+    ib.shallow = 1.0;
+    for s in 0..60 {
+        if s == 1 {
+            ia.swirl_burst = 0.0;
+            ib.swirl_burst = 0.0;
+        }
+        a.step(&ia, &mut oa);
+        b.step(&ib, &mut ob);
+    }
+    assert_eq!(oa.liquid[..], ob.liquid[..]);
+    assert_eq!(oa.height[..], ob.height[..]);
+}
