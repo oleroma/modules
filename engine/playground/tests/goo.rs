@@ -178,3 +178,30 @@ fn text_makes_the_water_over_it_shallow() {
         std::fs::write(path, engine::look::golden::png::encode(800, 600, &rgba)).unwrap();
     }
 }
+
+#[test]
+fn each_press_of_the_stream_pours_its_own_colour() {
+    let mut g = Goo::default();
+    let at = |x| {
+        Some(Stream {
+            x,
+            y: 200.0,
+            vx: 0.0,
+            vy: 0.0,
+        })
+    };
+    let mut colours = Vec::new();
+    for press in 0..2 {
+        for k in 0..30 {
+            g.stream_at(at(150.0 + k as f32 + press as f32 * 60.0));
+            g.advance(1.0 / 60.0);
+            if k == 1 || k == 29 {
+                colours.push(g.ink());
+            }
+        }
+        g.stream_at(None);
+    }
+    assert_eq!(colours[0], colours[1], "one colour all through a press");
+    assert_eq!(colours[2], colours[3]);
+    assert_ne!(colours[0], colours[2], "a new colour each press");
+}

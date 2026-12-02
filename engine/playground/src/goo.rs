@@ -33,8 +33,8 @@ const FEEL: f32 = 30.0;
 /// way wanders, radians a second.
 const JET: f32 = 25.0;
 const WANDER: f32 = 6.0;
-/// How fast the stream's colour goes round the colour wheel, turns a second.
-const HUE_TURN: f32 = 0.2;
+/// The golden angle round the colour wheel, turns: each new colour unlike the last.
+const GOLDEN: f32 = 0.381_966;
 /// The page's background (sRGB).
 pub const BACK: [f32; 3] = [0.035, 0.035, 0.045];
 
@@ -388,9 +388,16 @@ impl Goo {
     }
 
     /// The right button: the stream on (at (x, y), moving (vx, vy), CSS px) or off.
+    /// The colour the next pour or stream would take now (argb), for the tests.
+    pub fn ink(&self) -> i32 {
+        self.input.ink_color
+    }
+
     pub fn stream_at(&mut self, s: Option<Stream>) {
+        // Each press pours a new colour, kept for that whole stream.
         if s.is_some() && self.stream.is_none() {
             self.jet = self.roll() * std::f32::consts::TAU;
+            self.hue = (self.hue + GOLDEN) % 1.0;
         }
         self.stream = s;
     }
@@ -448,8 +455,7 @@ impl Goo {
         let r = self.ripple();
         self.input.pour_x = (x - cx) / r;
         self.input.pour_y = (y - cy) / r;
-        // The golden angle round the colour wheel: each pour unlike the last.
-        self.hue = (self.hue + 0.381_966) % 1.0;
+        self.hue = (self.hue + GOLDEN) % 1.0;
         self.input.ink_color = ink_of(self.hue, self.get(S::INK_SATURATION));
     }
 
@@ -582,15 +588,14 @@ impl Goo {
             0.0,
             0.0,
         );
-        // The stream: ink pouring out where the right button is, its colour going round the
-        // wheel, pushed out along a wandering way and by the mouse's own moving.
+        // The stream: ink of its own colour pouring out where the right button is, pushed out
+        // along a wandering way and by the mouse's own moving.
         let stream = self.stream.map(|st| {
             let (x, y) = self.local(st.x, st.y);
             (x, y, st.vx, st.vy)
         });
         if let Some((x, y, _, _)) = stream {
             self.jet += (self.roll() - 0.5) * 2.0 * WANDER * dt.sqrt();
-            self.hue = (self.hue + HUE_TURN * dt) % 1.0;
             self.input.pour_x = (x - cx) / r;
             self.input.pour_y = (y - cy) / r;
             self.input.ink_color = ink_of(self.hue, self.get(S::INK_SATURATION));

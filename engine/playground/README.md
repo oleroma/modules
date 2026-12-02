@@ -11,7 +11,7 @@ computer or an Android phone (it needs WebGPU).
   the liquid sloshes as Oryx's liquid does when its window is dragged (the same felt motion, Slosh
   when moved, Swirls when moved). **Let go** and it springs back to its place, wobbling, and the liquid
   is thrown as a tab switch throws Oryx's (Snap kick). Hold the **right button** (or a second finger)
-  for a stream of ink that follows the pointer, its colour going round the wheel. **Tap** to pour a
+  for a stream of ink that follows the pointer, a new colour each press. **Tap** to pour a
   new colour. **Type** in the shape: the text rides on it, and the water under the letters goes
   shallow (the engine's Shallows: the floor rises under them, the water flows round them), thinned
   to the pixel in the picture as in Oryx's input. **Shake** throws it sideways; **Pause** and
