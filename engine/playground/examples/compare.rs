@@ -1,6 +1,6 @@
 //! Compares a browser's picture with the processor's, from the same uniforms and maps: run the
 //! page's test (build/playground/check), then `cargo run --release --example compare -- <dir>`.
-//! The dir holds u.f32 (the uniforms), map0..3.rgba (width, height as u32, then RGBA bytes),
+//! The dir holds u.f32 (the uniforms), map0..4.rgba (width, height as u32, then RGBA bytes),
 //! gpu.raw (the card's picture, RGBA) and gpu.dim ("w h"). Judged as the look's golden pictures
 //! are between GPUs (engine/spec/look/SPEC.md): at most 3 % of pixels off by more than 2, 0.5 % by
 //! more than 8, 0.1 % by more than 24, none by more than 64.

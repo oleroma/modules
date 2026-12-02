@@ -32,6 +32,7 @@ button.primary { border-color: var(--accent-soft); }
 .seg button { padding: 7px 6px; }
 .seg button[aria-checked="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
 #view { cursor: grab; touch-action: none; }
+.words { position: absolute; left: 0; top: 0; margin: 0; padding: 0; border: 0; outline: none; background: transparent; color: rgba(255, 255, 255, 0.92); caret-color: #fff; font-family: var(--sans); font-weight: 500; text-align: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
 #view:active { cursor: grabbing; }
 .hint { font-size: 12px; color: var(--muted); padding-inline: 4px; }
 .stats { margin-left: auto; font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -67,18 +68,19 @@ textarea#copied { width: 100%; height: 120px; font: 11.5px var(--mono); color: v
 <div class="app">
   <div class="stage" id="stage">
     <canvas id="view" aria-label="The liquid shape: drag to throw it, right button for a stream of ink, tap to pour a colour"></canvas>
+    <input id="words" class="words" type="text" value="" maxlength="60" spellcheck="false" autocomplete="off" aria-label="Text in the shape">
     <div class="nogpu" id="nogpu" hidden></div>
     <div class="bar">
       <button id="play" class="primary" type="button">Pause</button>
       <button id="reset" type="button">Reset liquid</button>
       <button id="shake" type="button">Shake</button>
-      <span class="hint">Drag to throw · right button: stream of ink · tap to pour</span>
+      <span class="hint">Drag to throw · right button: stream of ink · tap to pour · type in the shape</span>
       <span class="stats" id="stats"></span>
     </div>
   </div>
   <aside class="side">
     <h1>Goo Playground</h1>
-    <p class="lede">The shared engine's liquid, running here as it runs in swipely and Oryx, drawn with the same look. Drag the shape and let go to throw the liquid, as an Oryx window does; hold the right button (or a second finger) for a stream of ink; tap to pour a colour. A dot next to a name means it differs from the apps' value; double-click a name to put it back.</p>
+    <p class="lede">The shared engine's liquid, running here as it runs in swipely and Oryx, drawn with the same look. Drag the shape and let go to throw the liquid, as an Oryx window does; hold the right button (or a second finger) for a stream of ink; tap to pour a colour. Type in the shape: the water over the letters goes shallow, and the liquid flows round them. A dot next to a name means it differs from the apps' value; double-click a name to put it back.</p>
     <div id="groups"></div>
     <div class="actions">
       <button id="copyTune" type="button">Copy tune.json</button>
@@ -119,6 +121,7 @@ async function main() {
   const settings = JSON.parse(text(X.pg_settings()));
   const knobs = JSON.parse(text(X.pg_knobs()));
   const saved = store.get("goo-playground") || {};
+  $("words").value = typeof saved.text === "string" ? saved.text : "oryx";
   const vals = settings.map((s) => (saved.settings && s.name in saved.settings ? saved.settings[s.name] : s.default));
   const tune = { liquid: {}, look: {} };
   for (const part of Object.keys(tune)) Object.assign(tune[part], (saved.tune || {})[part] || {});
@@ -174,6 +177,7 @@ async function main() {
   const save = () => store.set("goo-playground", {
     settings: Object.fromEntries(settings.map((s, i) => [s.name, vals[i]]).filter(([, v], i) => v !== settings[i].default)),
     tune,
+    text: $("words").value,
   });
   const settingRows = [];
   const byGroup = {};
@@ -242,6 +246,7 @@ async function main() {
   // tab to sleep): the liquid itself lives in the engine and carries on.
   let card = null;
   let restarts = 0;
+  let textDirty = true;
   const startCard = async () => {
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) return fail("WebGPU is switched off or this graphics card isn't supported. Try Chrome or Edge, with hardware acceleration on.");
@@ -259,6 +264,7 @@ async function main() {
       { binding: 1, visibility: F, buffer: {} },
       ...[2, 3, 4, 5].map((b) => ({ binding: b, visibility: F, texture: {} })),
       { binding: 6, visibility: F, sampler: {} },
+      { binding: 7, visibility: F, texture: {} },
     ] });
     const pipeline = device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
@@ -269,27 +275,32 @@ async function main() {
     const lookBuf = device.createBuffer({ size: lookFloats * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const dotBuf = device.createBuffer({ size: (allFloats - lookFloats) * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-    const tex = [null, null, null, null];
+    const tex = [null, null, null, null, null];
     let group = null;
     const c = {
       // The engine's maps, onto the card.
       upload() {
         let fresh = false;
-        for (let k = 0; k < 4; k++) {
+        for (let k = 0; k < 5; k++) {
           const w = X.pg_map_w(k), h = X.pg_map_h(k);
-          if (!tex[k] || tex[k].width !== w || tex[k].height !== h) {
+          const remake = !tex[k] || tex[k].width !== w || tex[k].height !== h;
+          // The text's picture changes only as the text does.
+          if (k === 4 && !remake && !textDirty) continue;
+          if (remake) {
             if (tex[k]) tex[k].destroy();
             tex[k] = device.createTexture({ size: [w, h], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
             fresh = true;
           }
           device.queue.writeTexture({ texture: tex[k] }, new Uint8Array(mem(), X.pg_map(k), w * h * 4), { bytesPerRow: w * 4 }, [w, h]);
         }
+        textDirty = false;
         if (fresh || !group) {
           group = device.createBindGroup({ layout, entries: [
             { binding: 0, resource: { buffer: lookBuf } },
             { binding: 1, resource: { buffer: dotBuf } },
-            ...tex.map((t, i) => ({ binding: 2 + i, resource: t.createView() })),
+            ...tex.slice(0, 4).map((t, i) => ({ binding: 2 + i, resource: t.createView() })),
             { binding: 6, resource: sampler },
+            { binding: 7, resource: tex[4].createView() },
           ] });
         }
       },
@@ -350,6 +361,54 @@ async function main() {
   };
   new ResizeObserver(fit).observe(stage);
   fit();
+
+  // ---- The text in the shape --------------------------------------------------------------
+  // A text box rides on the shape; the page draws its letters into a picture (device px,
+  // centred on the shape) that the engine raises the liquid's floor under (Shallows) and the
+  // look thins the water over, to the pixel.
+  const words = $("words");
+  const maskCanvas = document.createElement("canvas");
+  const mctx = maskCanvas.getContext("2d", { willReadFrequently: true });
+  const textSize = settings.findIndex((s) => s.name === "text_size");
+  let textKey = "";
+  const placeText = () => {
+    const [cx, cy, hx, hy] = new Float32Array(mem(), X.pg_box(), 5);
+    const dpr = canvas.width / Math.max(stage.clientWidth, 1);
+    const family = getComputedStyle(words).fontFamily;
+    const font = (px) => `500 ${px}px ${family}`;
+    // As big as Text size, smaller when it wouldn't fit across the shape.
+    let size = vals[textSize];
+    mctx.font = font(size);
+    const room = 2 * hx * 0.86, wide = mctx.measureText(words.value).width;
+    if (wide > room) size = Math.max(6, size * room / wide);
+    const line = Math.ceil(size * 1.4);
+    const st = words.style;
+    st.left = `${cx - hx}px`; st.top = `${cy - line / 2}px`; st.width = `${2 * hx}px`;
+    st.height = st.lineHeight = `${line}px`; st.fontSize = `${size}px`;
+    const key = [words.value, size, hx, hy, dpr, family].join("|");
+    if (key === textKey) return;
+    textKey = key;
+    const W = Math.max(1, Math.ceil(2 * hx * dpr)), H = Math.max(1, Math.ceil(2 * hy * dpr));
+    maskCanvas.width = W; maskCanvas.height = H;
+    mctx.clearRect(0, 0, W, H);
+    mctx.font = font(size * dpr);
+    mctx.textAlign = "center";
+    mctx.textBaseline = "alphabetic";
+    mctx.fillStyle = "#fff";
+    // On the box's baseline: its line's middle, moved by half the font's ascent less its descent.
+    const m = mctx.measureText(words.value);
+    mctx.fillText(words.value, W / 2, H / 2 + (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2);
+    const px = mctx.getImageData(0, 0, W, H).data;
+    const p = X.pg_alloc(W * H);
+    const a = new Uint8Array(mem(), p, W * H);
+    for (let i = 0; i < W * H; i++) a[i] = px[i * 4 + 3];
+    X.pg_set_text(p, W, H);
+    X.pg_free(p, W * H);
+    textDirty = true;
+  };
+  words.addEventListener("input", () => { placeText(); save(); });
+  words.addEventListener("pointerdown", (e) => e.stopPropagation());
+  document.fonts.ready.then(() => { textKey = ""; });
 
   // Left button (or a finger): drags the shape; a quick tap pours a colour. Right button (or a
   // second finger): a stream of ink that follows the pointer.
@@ -430,6 +489,7 @@ async function main() {
       if (now - ink.t > 40) { ink.vx *= 0.7; ink.vy *= 0.7; }
       X.pg_stream(ink.x, ink.y, ink.vx, ink.vy, 1);
     }
+    placeText();
     const stepped = running && X.pg_advance(dt);
     if (card) {
       if (stepped) card.upload();

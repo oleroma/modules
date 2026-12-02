@@ -7,11 +7,11 @@ use crate::goo::Map;
 use engine::look::goo::Goo as Look;
 use engine::look::rt::{V2, V3, V4};
 
-/// The uniforms (the look's block, then the dot's) and the four maps.
+/// The uniforms (the look's block, then the shape's) and the five maps (the fifth the text).
 pub struct Cpu {
     pub u: Vec<f32>,
     pub names: Vec<&'static str>,
-    pub maps: [Map; 4],
+    pub maps: [Map; 5],
 }
 
 impl Cpu {
@@ -134,7 +134,7 @@ impl Look for Cpu {
     u!(lightCol: V4, lamp: V4, emitCol: V3, cloud: f32, clr: f32, thk: V2, lqG: V4, edgeN: V2, gelM: V2,
         skinK: V2, surf: V4, surfF: V2, surfM: V3, surfK: V2, surfD: V4, surfW: V4, flowK: V3, flowS: V3,
         flowAge: f32, flake: V3, liqK: V2, hgtK: V2, fullness: f32, fxA: V2, fxB: f32, fxF: V2, glowOver: f32,
-        mapSmooth: f32);
+        mapSmooth: f32, shoal: f32);
     fn flowN2(&self) -> V2 {
         let d = self.dot(1);
         V2::new(d[2], d[3])
@@ -179,5 +179,17 @@ impl Look for Cpu {
     }
     fn mapsOn(&self) -> bool {
         self.dot(2)[3] > 0.5
+    }
+    fn shoalAt(&self, p: V2) -> f32 {
+        let (d, b) = (self.dot(0), self.dot(7));
+        if b[3] < 0.5 {
+            return 0.0;
+        }
+        let m = &self.maps[4];
+        let q = V2::new(
+            p.x - (d[0] - 0.5 * m.w as f32),
+            p.y - (d[1] - 0.5 * m.h as f32),
+        );
+        self.eval(4, q).w
     }
 }

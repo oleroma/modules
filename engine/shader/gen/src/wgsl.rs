@@ -274,25 +274,8 @@ pub fn wgsl(s: &Shader) -> String {
         }
     }
     let mut o = uniform_block(s);
-    // Stand-ins for the optional functions, each giving 0 (the playground leaves them out).
-    for f in s
-        .host
-        .funcs
-        .iter()
-        .filter(|f| s.host.optional_funcs.contains(&f.name))
-    {
-        let ps: Vec<String> = f
-            .params
-            .iter()
-            .map(|(t, n)| format!("{}: {}", name(n), ty(*t)))
-            .collect();
-        let _ = writeln!(
-            o,
-            "fn {}({}) -> f32 {{ return 0.0; }}",
-            name(&f.name),
-            ps.join(", ")
-        );
-    }
+    // The host functions, optional ones too, are the host's own (as HLSL's): the playground's
+    // host.wgsl gives them all.
     o.push('\n');
     for it in &s.items {
         match it {

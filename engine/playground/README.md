@@ -12,12 +12,15 @@ computer or an Android phone (it needs WebGPU).
   when moved, Swirls when moved). **Let go** and it springs back to its place, wobbling, and the liquid
   is thrown as a tab switch throws Oryx's (Snap kick). Hold the **right button** (or a second finger)
   for a stream of ink that follows the pointer, its colour going round the wheel. **Tap** to pour a
-  new colour. **Shake** throws it sideways; **Pause** and **Reset liquid** do what they say.
+  new colour. **Type** in the shape: the text rides on it, and the water under the letters goes
+  shallow (the engine's Shallows: the floor rises under them, the water flows round them), thinned
+  to the pixel in the picture as in Oryx's input. **Shake** throws it sideways; **Pause** and
+  **Reset liquid** do what they say.
 - **Settings**: the apps' own settings (Liquid, Sparkles, Ink, Look, Lamp) with their default values,
   so a value found here means the same in the apps. **Shape**: which shape, its size, the ripple size
   (as big as the circle, it's swipely's dot) and Oryx's "Full detail up to". **Moving**: Oryx's Slosh
   when moved and Swirls when moved, the snap kick, the snap-back's speed and bounce, the stream's
-  strength.
+  strength. **Text**: its size, and Oryx's Shallows, Drag, Softness and Rise time.
 - **Engine knobs (tune.json)**: the engine's hidden numbers for the liquid and the look, the same knobs
   as the apps' `tune.json`. **Copy tune.json** gives the changed ones, ready to drop into an app.
 - A dot beside a name marks a value that differs from the apps'; double-click the name to put it back.
@@ -33,7 +36,8 @@ computer or an Android phone (it needs WebGPU).
 - `web/host.wgsl`: the shape's own part of the shader (its distance, a rounded rectangle; the maps, `main`). The look itself
   is the engine's `goo.wgsl`, made from `engine/shader/goo.look` like the apps' AGSL and HLSL, and
   spliced in at the `// @look` line by the page.
-- `web/index.html`: the page.
+- `web/index.html`: the page. It draws the text into a picture (device px, centred on the shape)
+  that the engine takes as its Shallows floor and the shader as `shoalAt`.
 - `src/cpu.rs`: the same picture drawn on the processor with the look's Rust, for the tests and to
   check a browser's picture.
 

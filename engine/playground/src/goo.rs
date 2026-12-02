@@ -6,7 +6,7 @@
 //! (swipely's `GooPass`).
 
 use crate::settings::{S, SETTINGS};
-use engine::fluid::{Domain, FluidCore, FluidInput, FluidLook, FluidOutput};
+use engine::fluid::{Domain, Floor, FluidCore, FluidInput, FluidLook, FluidOutput};
 use engine::frame::{glow, lamp::Lamp};
 use engine::material::LiquidPhysics;
 use engine::slosh::{Grid, Slosh};
@@ -163,8 +163,13 @@ pub struct Goo {
     /// it was made for.
     domain: Option<([f32; 3], Arc<Domain>)>,
     pub steps: u64,
-    /// The maps: flow, dye, surface, sparkles.
-    pub maps: [Map; 4],
+    /// The maps: flow, dye, surface, sparkles, and the text (its cover, 0..255 in every channel,
+    /// device px, centred on the shape; 1 by 1 and empty with no text).
+    pub maps: [Map; 5],
+    /// Whether there's any text, and the floor the engine raises under it, with the ripple and
+    /// device px it was made for.
+    text: bool,
+    floor: Option<((f32, f32), Arc<Floor>)>,
 }
 
 impl Default for Goo {
@@ -196,7 +201,10 @@ impl Default for Goo {
             domain: None,
             steps: 0,
             maps: Default::default(),
+            text: false,
+            floor: None,
         };
+        g.maps[4].fill(1, 1, None, 0, false);
         g.make_maps();
         g
     }
@@ -207,16 +215,70 @@ impl Goo {
         self.vals[s as usize]
     }
 
-    /// The liquid anew, settings kept.
+    /// The liquid anew, settings and text kept.
     pub fn reset(&mut self) {
         let vals = std::mem::take(&mut self.vals);
-        let (size, dpr) = (self.size, self.dpr);
+        let (size, dpr, text) = (self.size, self.dpr, self.text);
+        let mask = std::mem::take(&mut self.maps[4]);
         *self = Goo {
             vals,
             size,
             dpr,
+            text,
             ..Goo::default()
         };
+        self.maps[4] = mask;
+    }
+
+    /// The text in the shape, as the page draws it: `w` × `h` device px of cover (0..255), centred
+    /// on the shape. The water over it is held shallow (Shallows), and the look thins it there to
+    /// the pixel.
+    pub fn set_text(&mut self, w: u32, h: u32, cover: &[u8]) {
+        let n = (w * h) as usize;
+        self.text = cover.len() >= n && cover[..n].iter().any(|&c| c > 0);
+        let m = &mut self.maps[4];
+        if self.text {
+            m.w = w;
+            m.h = h;
+            m.rgba.clear();
+            m.rgba.extend(cover[..n].iter().flat_map(|&c| [c, c, c, c]));
+        } else {
+            m.fill(1, 1, None, 0, false);
+        }
+        self.floor = None;
+    }
+
+    /// The floor under the text, in ripples from the shape's middle: one spot a device px.
+    fn floor(&mut self) -> Option<Arc<Floor>> {
+        if !self.text {
+            return None;
+        }
+        let key = (self.ripple(), self.dpr);
+        if let Some((k, f)) = &self.floor {
+            if *k == key {
+                return Some(f.clone());
+            }
+        }
+        let m = &self.maps[4];
+        let step = 1.0 / (key.0 * key.1);
+        let f = Arc::new(Floor {
+            x0: -(m.w as f32) / 2.0 * step,
+            y0: -(m.h as f32) / 2.0 * step,
+            step,
+            cols: m.w as usize,
+            rows: m.h as usize,
+            cover: m.rgba.chunks(4).map(|p| p[3] as f32 / 255.0).collect(),
+        });
+        self.floor = Some((key, f.clone()));
+        Some(f)
+    }
+
+    /// The shape on the page for the page's own use (its text box): its middle as shown, half its
+    /// width and height, its corners' radius, CSS px.
+    pub fn shown_box(&self) -> [f32; 5] {
+        let b = self.shape();
+        let (x, y) = self.shown();
+        [x, y, b.hx, b.hy, b.rc]
     }
 
     /// The shape at the Shape and Size settings: circle, rounded square or pill.
@@ -464,6 +526,7 @@ impl Goo {
         let (cx, cy) = (b.cx, b.cy);
         let r = self.ripple();
         let domain = self.domain();
+        let floor = self.floor();
         let lp = self.liquid();
         let motion = lp.motion(0.4, SQUASH);
         let carry = self.get(S::CARRY);
@@ -555,6 +618,12 @@ impl Goo {
         let swirls = self.vals[S::MOVE_SWIRLS as usize].max(0.0);
         i.move_swirls = if kicked { swirls.max(1.0) } else { swirls };
         i.want_push = true;
+        // The text: the floor rises under it so the water there is Shallows deep.
+        i.floor = floor;
+        i.shallow = self.vals[S::SHALLOW as usize].clamp(0.0, 1.0);
+        i.shallow_drag = self.vals[S::SHALLOW_DRAG as usize].clamp(0.0, 1.0);
+        i.shallow_soft = self.vals[S::SHALLOW_SOFT as usize].clamp(0.0, 1.0);
+        i.shallow_rise = self.vals[S::SHALLOW_RISE as usize].max(0.0);
         i.base_color = argb(BODY_DYE, BODY_ALPHA);
         i.sparkles = 1.0;
         match stream {
@@ -637,7 +706,7 @@ impl Goo {
             (d && m.len() >= n as usize).then_some(m)
         }
         let n = cols * rows;
-        let [liq, ink, hgt, glints] = &mut self.maps;
+        let [liq, ink, hgt, glints, _] = &mut self.maps;
         liq.fill(
             cols,
             rows,
@@ -697,6 +766,12 @@ impl Goo {
         } else {
             0.0
         };
+        let shallow = v(S::SHALLOW);
+        let shoal = if self.text && shallow < 1.0 {
+            1.6 * (1.0 - shallow.clamp(0.15, 1.0))
+        } else {
+            0.0
+        };
         let skin = v(S::SKIN_TIGHT).clamp(0.0, 1.0);
         let skin_reach = 0.25 * skin / (1.0 - skin).max(0.02);
         let fin = self.stream.map_or((0.0, 0.0), |st| (st.x, st.y));
@@ -747,6 +822,10 @@ impl Goo {
                 "glowOver" => [0.0; 4],
                 // The maps read smooth: no crease at a cell's edge.
                 "mapSmooth" => [1.0, 0.0, 0.0, 0.0],
+                // Shallows to the pixel: how much thinner the water over the text is, in the
+                // height map's depth (2 · its thickness, which moves 0.8 for each 1 of depth), as
+                // Oryx has it.
+                "shoal" => [shoal, 0.0, 0.0, 0.0],
                 _ => [0.0; 4],
             };
             out.extend_from_slice(&u);
@@ -776,7 +855,7 @@ impl Goo {
             [sa, ia, 1.0, 10.0 * s],
             [EMISSION, EMISSION, EMISSION, 1.0],
             [BACK[0], BACK[1], BACK[2], 0.0],
-            [b.hx * s, b.hy * s, half, 0.0],
+            [b.hx * s, b.hy * s, half, if self.text { 1.0 } else { 0.0 }],
         ];
         for u in dot {
             out.extend_from_slice(&u);

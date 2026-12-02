@@ -84,7 +84,7 @@ fn every_shape_fills_with_liquid() {
 fn the_stream_stirs_the_liquid_and_the_maps_follow() {
     let g = stirred();
     assert!(g.steps >= 100, "{} steps", g.steps);
-    let [liq, ink, hgt, glints] = &g.maps;
+    let [liq, ink, hgt, glints, _] = &g.maps;
     for m in [liq, ink, hgt, glints] {
         assert_eq!(m.rgba.len(), (m.w * m.h * 4) as usize);
     }
@@ -136,4 +136,45 @@ fn the_stirred_shape_draws_inked_and_lit() {
         })
         .count();
     assert!(lit > 10_000, "only {lit} lit pixels inside the shape");
+}
+
+#[test]
+fn text_makes_the_water_over_it_shallow() {
+    let mut g = Goo::default();
+    g.size = (400.0, 300.0);
+    g.dpr = 2.0;
+    // A bar of "text" across the middle, 120 x 24 CSS px.
+    let (w, h) = (300u32, 200u32);
+    let mut cover = vec![0u8; (w * h) as usize];
+    for y in 76..124 {
+        for x in 30..270 {
+            cover[(y * w + x) as usize] = 255;
+        }
+    }
+    g.set_text(w, h, &cover);
+    for _ in 0..90 {
+        g.advance(1.0 / 60.0);
+    }
+    let names = engine::look::wgsl_uniforms();
+    let mut u = Vec::new();
+    g.uniforms(&names, &mut u);
+    let shoal = names.iter().position(|n| *n == "shoal").unwrap();
+    assert!(u[shoal * 4] > 0.5, "the look thins the water over it");
+    assert_eq!(u[names.len() * 4 + 31], 1.0, "text on");
+    // The surface map's alpha: lower (shallower) under the bar than away from it.
+    let m = &g.maps[2];
+    let a = |x: u32, y: u32| m.rgba[((y * m.w + x) * 4 + 3) as usize];
+    let (mx, my) = (m.w / 2, m.h / 2);
+    assert!(
+        a(mx, my) < a(mx, my + m.h / 4),
+        "under the text {} vs away {}",
+        a(mx, my),
+        a(mx, my + m.h / 4)
+    );
+    let maps = std::array::from_fn(|k| g.maps[k].clone());
+    let cpu = playground::cpu::Cpu { u, names, maps };
+    let rgba = cpu.draw(800, 600);
+    if let Ok(path) = std::env::var("PLAYGROUND_TEXT_PICTURE") {
+        std::fs::write(path, engine::look::golden::png::encode(800, 600, &rgba)).unwrap();
+    }
 }

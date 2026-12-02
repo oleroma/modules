@@ -32,7 +32,6 @@ struct Goo {
     mapSmooth: vec4f, // float
 };
 @group(0) @binding(0) var<uniform> U: Goo;
-fn shoalAt(p: vec2f) -> f32 { return 0.0; }
 
 const AC_MIN: f32 = 0.001;
 const DYE_SHARE: f32 = 0.99752125;

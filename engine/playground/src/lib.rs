@@ -18,6 +18,7 @@ struct Pg {
     names: Vec<&'static str>,
     uniforms: Vec<f32>,
     text: String,
+    boxed: [f32; 5],
 }
 
 static mut PG: Option<Pg> = None;
@@ -30,6 +31,7 @@ fn pg() -> &'static mut Pg {
         names: engine::look::wgsl_uniforms(),
         uniforms: Vec::new(),
         text: String::new(),
+        boxed: [0.0; 5],
     })
 }
 
@@ -168,6 +170,26 @@ pub unsafe extern "C" fn pg_tune(p: *const u8, len: usize) -> usize {
     give(engine::tune::apply_text(&text))
 }
 
+/// The text in the shape: `w` × `h` device px of cover (0..255) at `p` (room from
+/// [`pg_alloc`]), centred on the shape.
+///
+/// # Safety
+/// `p` holds `w * h` bytes the page wrote into room from [`pg_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn pg_set_text(p: *const u8, w: u32, h: u32) {
+    // SAFETY: the page wrote w * h bytes at p.
+    let cover = unsafe { std::slice::from_raw_parts(p, (w * h) as usize) };
+    pg().goo.set_text(w, h, cover);
+}
+
+/// The shape as shown (see `goo::Goo::shown_box`): a pointer to 5 floats.
+#[no_mangle]
+pub extern "C" fn pg_box() -> *const f32 {
+    let pg = pg();
+    pg.boxed = pg.goo.shown_box();
+    pg.boxed.as_ptr()
+}
+
 /// The look's WGSL, spliced into the page's own shader by the page; the text at [`pg_text`].
 #[no_mangle]
 pub extern "C" fn pg_look() -> usize {
@@ -194,18 +216,18 @@ pub extern "C" fn pg_look_floats() -> usize {
     pg().names.len() * 4
 }
 
-/// Map `k` (0 flow, 1 dye, 2 surface, 3 sparkles): its RGBA bytes, width and height.
+/// Map `k` (0 flow, 1 dye, 2 surface, 3 sparkles, 4 text): its RGBA bytes, width and height.
 #[no_mangle]
 pub extern "C" fn pg_map(k: usize) -> *const u8 {
-    pg().goo.maps[k.min(3)].rgba.as_ptr()
+    pg().goo.maps[k.min(4)].rgba.as_ptr()
 }
 
 #[no_mangle]
 pub extern "C" fn pg_map_w(k: usize) -> u32 {
-    pg().goo.maps[k.min(3)].w
+    pg().goo.maps[k.min(4)].w
 }
 
 #[no_mangle]
 pub extern "C" fn pg_map_h(k: usize) -> u32 {
-    pg().goo.maps[k.min(3)].h
+    pg().goo.maps[k.min(4)].h
 }

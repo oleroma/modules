@@ -6,6 +6,7 @@
 //    corners `dot.z` px round (a circle when they're as round as it is big);
 //  - the liquid's grid (reach and cells from the engine) and its maps, read as swipely's `.eval`
 //    reads them (in their own texels, texel centres at .5);
+//  - the text's cover (Shallows to the pixel: the look's `shoalAt`);
 //  - main: one pixel, the look's colour over the page's background.
 
 struct Dot {
@@ -16,7 +17,7 @@ struct Dot {
     skin: vec4f,      // sa (Skin glow), ia (its shell, px), pa, k (how far shapes melt, px)
     glowCol: vec4f,   // ga: the skin glow's colour
     back: vec4f,      // the page's background (rgb)
-    box: vec4f,       // half its width and height (px), half its smaller side (px)
+    box: vec4f,       // half its width and height (px), half its smaller side (px), text on (1)
 };
 @group(0) @binding(1) var<uniform> D: Dot;
 @group(0) @binding(2) var liqMap: texture_2d<f32>;
@@ -24,6 +25,7 @@ struct Dot {
 @group(0) @binding(4) var hgtMap: texture_2d<f32>;
 @group(0) @binding(5) var glintMap: texture_2d<f32>;
 @group(0) @binding(6) var linearClamp: sampler;
+@group(0) @binding(7) var textMap: texture_2d<f32>;
 
 fn evalMap(m: texture_2d<f32>, g: vec2f) -> vec4f {
     let s = vec2f(textureDimensions(m));
@@ -47,6 +49,12 @@ fn glintAt(c: vec2f) -> vec4f {
     return textureLoad(glintMap, clamp(vec2i(c), vec2i(0), n - 1), 0);
 }
 fn mapsOn() -> bool { return D.glint.w > 0.5; }
+// Shallows to the pixel: the text's cover at p, from its picture centred on the shape.
+fn shoalAt(p: vec2f) -> f32 {
+    if (D.box.w < 0.5) { return 0.0; }
+    let n = vec2f(textureDimensions(textMap));
+    return textureSampleLevel(textMap, linearClamp, (p - (D.dot.xy - 0.5 * n)) / n, 0.0).a;
+}
 
 fn field(p: vec2f) -> f32 {
     let q = abs(p - D.dot.xy) - (D.box.xy - D.dot.z);

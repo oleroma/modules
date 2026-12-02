@@ -92,7 +92,7 @@ fs.writeFileSync(page, '<!doctype html><html><head><meta charset="utf-8"></head>
     const X = window.goo.engine;
     const n = X.pg_uniforms_len();
     const u = Array.from(new Float32Array(X.memory.buffer, X.pg_uniforms(), n));
-    const maps = [0, 1, 2, 3].map((k) => ({ w: X.pg_map_w(k), h: X.pg_map_h(k), d: Array.from(new Uint8Array(X.memory.buffer, X.pg_map(k), X.pg_map_w(k) * X.pg_map_h(k) * 4)) }));
+    const maps = [0, 1, 2, 3, 4].map((k) => ({ w: X.pg_map_w(k), h: X.pg_map_h(k), d: Array.from(new Uint8Array(X.memory.buffer, X.pg_map(k), X.pg_map_w(k) * X.pg_map_h(k) * 4)) }));
     const s = await window.goo.snapshot();
     let ink = 0, flow = 0;
     for (let i = 3; i < maps[1].d.length; i += 4) ink = Math.max(ink, maps[1].d[i]);

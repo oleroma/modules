@@ -128,6 +128,16 @@ settings! {
         "How much it overshoots and wobbles on the way back (0 none).";
     STREAM = "Moving" "stream" "Stream strength" 1.0, 0.0, 3.0, 0.01,
         "How hard the right-button stream pushes out of the middle.";
+    TEXT_SIZE = "Text" "text_size" "Text size" 30.0, 10.0, 90.0, 1.0,
+        "How big the letters in the shape are, px (smaller when they wouldn't fit).";
+    SHALLOW = "Text" "shallow" "Shallows" 0.4, 0.0, 1.0, 0.01,
+        "How deep the water stays over the letters: 1 off (full depth), 0 as thin as it gets (Oryx's default 40 %).";
+    SHALLOW_DRAG = "Text" "shallow_drag" "Drag" 0.5, 0.0, 1.0, 0.01,
+        "How hard the thin water over the letters rubs on them, so the flow slows there and curls round them.";
+    SHALLOW_SOFT = "Text" "shallow_soft" "Softness" 0.3, 0.0, 1.0, 0.01,
+        "How blurred the shallows' edges are for the liquid.";
+    SHALLOW_RISE = "Text" "shallow_rise" "Rise time" 0.15, 0.0, 1.0, 0.01,
+        "How long a new letter takes to push the water away, seconds.";
 }
 
 impl S {
