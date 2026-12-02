@@ -10,6 +10,15 @@ Shallows from shapes: the app can give what lies on the liquid as rounded boxes 
 - The look: `shoal` (optional uniform) and `shoalAt(p)` (optional host function, new to the generator: `@host optional float ...`, which `goo.agsl` defines as 0): the shallows' edge drawn to the pixel from the app's shapes. Left out, the look is as before.
 - Spec: `spec/fluid/DOMAIN.md` ("Shallows", Marks); tests `shallows`.
 
+## 0.10.0
+
+Live tuning: the hidden numbers behind the goo's physics, liquid, look and sound change while an app runs, from a JSON file, with no build. Additive: until a tune file sets a knob it keeps its built-in value, so nothing changes for an app that doesn't tune, and every reference scene still matches.
+
+- `tune`: `KNOBS` (31 knobs, each with its part, name, built-in value, range and plain description), `get`, `watch(path)` (a thread looks at the file about twice a second; a broken file keeps the last good values), `generation` (apps poll it once a frame and apply their settings again when it moves), `status` (one line for a debug box), `knobs_json` (written next to the file as `tune-knobs.json`).
+- Tune file: `{ "physics": { "ring_hz": 6 }, "liquid": { "wall_grip": 8 }, "look": {...}, "sound": {...} }`, only the knobs it changes. Values outside a knob's range are held inside it and reported.
+- Android: `oleroma.engine.Tune` (`watch`, `generation`, `status`).
+- The shader's own look numbers aren't knobs yet: they come with shader reloading.
+
 ## 0.9.0
 
 Shallows: what lies on a shape's liquid (oryx-win's letters, tab icon and label) makes the water under it thin, and putting something on the liquid stirs it. Additive: off by default (`shallow` 1), and with it off every output is as before; every swipely reference scene still matches bit for bit.
