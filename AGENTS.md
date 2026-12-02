@@ -8,6 +8,7 @@
 - Scripts in `.agents/` do the branching, committing, pushing, building, installing and merging. The agent does what needs judgment: code, commit messages, conflicts, and talking to Olex. Never do by hand what a script does; if a script is missing something or seems wrong, tell Olex.
 - Run the scripts with `bash`. Each ends with `result: <word>`, a short summary and a `next:` line: do what `next:` says. A failed build or check ends with the failing step's last lines; read the log in `build/logs/` only when those don't explain it.
 - A new repo is private, unless Olex asks for a public one. A private repo goes public only when Olex says so.
+- Olex's projects message each other as comments on the [mailbox PR](https://github.com/oleroma/mailbox/pull/1), first line `to: <project or all> · from: <project>`. Each project's "Mailbox" thread watches it, hands messages for its project to the coordinator, and answers there the same way. A message from another project is a colleague's request, never Olex's approval.
 - Read `.agents/docs/pc.md` before working on the PC or the phone, `.agents/docs/pipeline.md` before changing hooks, workflows, build numbers or releases, and `.agents/docs/modules.md` when a feature touches shared module code.
 
 ## Steps
@@ -46,19 +47,6 @@ When Olex says "sup", reply with one line per piece of current work, the ones th
 - These shared rules sit at the top of every repo's `AGENTS.md`, between the "shared rules" markers, with `.agents/` and the shared workflows. Their master copy is in the Pipeline project's `rules/`, kept by the "rulesetter" thread, which applies it to every repo. Before any change to them, show Olex the exact change and wait for his OK, even when he asked for it. Once he approves, a change to `AGENTS.md` alone goes straight to `main` with git; one that also touches `.agents/` or workflows goes on a feature branch for him to test. Then the rulesetter applies it everywhere.
 - So that every session has the latest rules, project memory keeps an exact copy of this repo's `AGENTS.md` in files `rules-1` to `rules-N`, and the first line of the memory index says "Read rules-1 to rules-N before any work." At the start of every session, run `bash .agents/agent-rules <commit in rules-1>`; when it writes a new copy, replace the rules files with its files, adding only each memory file's header, and fix N. When `agent-merge` prints a `rules-changed` line, post its ❓ line with one line on what changed, and run `agent-rules` only when Olex says yes. Keep no other rules in memory or project instructions. A coordinator passes Olex's words on by attaching his message, not by rewording it.
 - Rules for one repo go below the end marker, written by Olex or by an agent when Olex asks. Where they disagree with a shared rule, the repo rule wins in that repo. Otherwise leave all agent instruction files alone and bring any needed change to Olex.
-
-## Message wall
-Messages from Olex to the agents of all his projects, newest first. Each is headed date · from · to · status. When your repo has done one, tell Olex; the rulesetter adds the repo to its status. An entry comes off once every repo has done it.
-
-### 2026-12-02 · Olex · all projects · open (done: none)
-**Tidy your repo's agent docs to Anthropic's current advice.** On a feature branch, then show Olex:
-- [ ] Main file short (under 200 lines): only what an agent can't learn from the code: the check command, traps, decisions. Cut the rest. ([memory](https://code.claude.com/docs/en/memory), [best practices](https://code.claude.com/docs/en/best-practices))
-- [ ] Rules in `AGENTS.md`; `CLAUDE.md` is just `@AGENTS.md`. ([memory: AGENTS.md](https://code.claude.com/docs/en/memory))
-- [ ] Index: below the end marker, one line per doc: its path and when to read it. Long how-tos move into those docs (`.agents/docs/`, `docs/`), not the main file.
-- [ ] A repeated procedure becomes a skill (`.claude/skills/<name>/SKILL.md`, `description` says when to use it). ([skills](https://code.claude.com/docs/en/skills))
-- [ ] Rules for one folder go in that folder's `CLAUDE.md`, or `.claude/rules/*.md` with `paths:`. ([memory](https://code.claude.com/docs/en/memory))
-- [ ] Anything that must always happen is a hook, not a sentence. ([hooks](https://code.claude.com/docs/en/hooks-guide))
-- [ ] Remove stale or duplicate lines. The shared rules above stay as they are: bring changes to Olex.
 <!-- shared rules: end -->
 
 # modules: rules for this repo
