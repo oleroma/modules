@@ -436,7 +436,6 @@ mod tests {
         }
         let mut s = Shallows::default();
         s.rise(&g, Some(&square(0.4)), 0.0, 0.0, 1.0);
-        let mut l = Liquid::new(g.w * g.wy);
         // One big loop: up the middle band, back down along the sides.
         let flow = |l: &mut Liquid| {
             for j in 1..=g.ny {
