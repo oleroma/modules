@@ -4,7 +4,9 @@
 //! that texture at the effect slot, each of its pixels a `zoom`-wide square (nearest, unsmoothed).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 use playground::goo::{Goo, Stream};
 use playground::settings::S;
@@ -18,8 +20,12 @@ const HOST: &str = include_str!("../../playground/web/host.wgsl");
 const PAINT: &str = r#"
 struct Place { rect: vec4<f32>, viewport: vec2<f32>, encoded: f32, pad: f32 }
 var<immediate> place: Place;
+// Where the text's cover picture sits on the picture (uv), whether there is text, one texel down.
+struct Words { rect: vec4<f32>, on: f32, down: f32, pad: vec2<f32> }
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var nearest: sampler;
+@group(0) @binding(2) var cover: texture_2d<f32>;
+@group(0) @binding(3) var<uniform> words: Words;
 
 struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }
 
@@ -32,7 +38,17 @@ fn vs(@builtin(vertex_index) i: u32) -> Out {
 
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
-    let c = textureSample(image, nearest, in.uv).rgb;
+    var c = textureSample(image, nearest, in.uv).rgb;
+    // The letters over the liquid, as the web page's text box draws them: white at 0.92, with a
+    // soft shadow a pixel down.
+    let t = (in.uv - words.rect.xy) / words.rect.zw;
+    let inside = all(t >= vec2<f32>(0.0)) && all(t <= vec2<f32>(1.0));
+    let a = textureSample(cover, nearest, t).r;
+    let s = textureSample(cover, nearest, t - vec2<f32>(0.0, words.down)).r;
+    if (words.on > 0.5 && inside) {
+        c = mix(c, vec3<f32>(0.0), 0.35 * s * (1.0 - a));
+        c = mix(c, vec3<f32>(1.0), 0.92 * a);
+    }
     // The picture is sRGB-encoded; a linear target encodes on write.
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, place.encoded > 0.5), 1.0);
 }
@@ -49,8 +65,11 @@ struct Card {
     nearest: wgpu::Sampler,
     maps: [Option<wgpu::Texture>; 5],
     goo_group: Option<wgpu::BindGroup>,
-    /// The picture at real size, and the group that paints it.
+    /// The picture at real size, and the group that paints it (with the text's cover).
     picture: Option<(wgpu::Texture, wgpu::TextureView, wgpu::BindGroup)>,
+    words_buf: wgpu::Buffer,
+    /// The paint group needs making again (a new picture or a new cover texture).
+    repaint: bool,
     paint_module: wgpu::ShaderModule,
     paint_layout: wgpu::BindGroupLayout,
     paint: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
@@ -96,13 +115,13 @@ impl Card {
         });
         let sampler = |f: wgpu::FilterMode| device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: f, min_filter: f, ..Default::default() });
         let paint_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("paint"), entries: &[
-            tex_entry(0), entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+            tex_entry(0), entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), tex_entry(2), uniform_entry(3),
         ] });
         Card {
             key, goo, goo_layout,
             look_buf: buffer(look_floats), dot_buf: buffer(dot_floats),
             linear: sampler(wgpu::FilterMode::Linear), nearest: sampler(wgpu::FilterMode::Nearest),
-            maps: Default::default(), goo_group: None, picture: None,
+            maps: Default::default(), goo_group: None, picture: None, words_buf: buffer(8), repaint: true,
             paint_module: device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("paint"), source: wgpu::ShaderSource::Wgsl(PAINT.into()) }),
             paint_layout, paint: HashMap::new(),
         }
@@ -146,6 +165,7 @@ impl Card {
             }
         }
         if fresh {
+            self.repaint = true;
             let view = |k: usize| self.maps[k].as_ref().unwrap().create_view(&Default::default());
             let views: Vec<wgpu::TextureView> = (0..5).map(view).collect();
             self.goo_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("goo"), layout: &self.goo_layout, entries: &[
@@ -161,37 +181,64 @@ impl Card {
         }
     }
 
-    /// The picture's texture, `w` × `h` px.
+    /// The picture's texture, `w` × `h` px, and the group that paints it with the text's cover.
     fn picture(&mut self, device: &wgpu::Device, w: u32, h: u32) {
-        if self.picture.as_ref().is_some_and(|(t, _, _)| t.width() == w && t.height() == h) {
+        let same = self.picture.as_ref().is_some_and(|(t, _, _)| t.width() == w && t.height() == h);
+        if same && !self.repaint {
             return;
         }
-        let t = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("picture"), size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1,
-            sample_count: 1, dimension: wgpu::TextureDimension::D2, format: PICTURE,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
-        });
-        let view = t.create_view(&Default::default());
+        let (t, view) = match self.picture.take() {
+            Some((t, view, _)) if same => (t, view),
+            _ => {
+                let t = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("picture"), size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1,
+                    sample_count: 1, dimension: wgpu::TextureDimension::D2, format: PICTURE,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
+                });
+                let view = t.create_view(&Default::default());
+                (t, view)
+            }
+        };
+        let cover = self.maps[4].as_ref().unwrap().create_view(&Default::default());
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.paint_layout, entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.nearest) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&cover) },
+            wgpu::BindGroupEntry { binding: 3, resource: self.words_buf.as_entire_binding() },
         ] });
         self.picture = Some((t, view, group));
+        self.repaint = false;
     }
 }
 
 /// Moves the liquid on, draws it, and paints it at the slot; Rune draws everything else.
 pub struct GooPaint {
-    goo: Arc<Mutex<Goo>>,
+    lab: Arc<crate::Lab>,
     names: Vec<&'static str>,
     uniforms: Vec<f32>,
     card: Option<Card>,
     time: f64,
+    /// What the text's cover picture was made for: text, size, shape and pixel density.
+    words: Option<(String, [u32; 4])>,
 }
 
 impl GooPaint {
-    pub fn new(goo: Arc<Mutex<Goo>>) -> GooPaint {
-        GooPaint { goo, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0 }
+    pub fn new(lab: Arc<crate::Lab>) -> GooPaint {
+        GooPaint { lab, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0, words: None }
+    }
+
+    /// The text's cover picture made again when the text, its size, the shape or the density changed.
+    fn words(&mut self, goo: &mut Goo) {
+        let text = self.lab.words.lock().unwrap().clone();
+        let b = goo.shape();
+        let size = goo.get(S::TEXT_SIZE);
+        let key = [size.to_bits(), b.hx.to_bits(), b.hy.to_bits(), goo.dpr.to_bits()];
+        if self.words.as_ref().is_some_and(|(t, k)| *t == text && *k == key) {
+            return;
+        }
+        let (w, h, cover) = crate::words::cover(&text, size, b.hx, b.hy, goo.dpr);
+        goo.set_text(w, h, &cover);
+        self.words = Some((text, key));
     }
 }
 
@@ -204,7 +251,8 @@ impl<St: 'static> Compositor<St> for GooPaint {
         let Some(slot) = f.effect_slot(SLOT) else { return f.draw_ui() };
         let [_, _, sw, sh] = slot.rect;
         let scale = slot.scale.max(0.5);
-        let mut goo = self.goo.lock().unwrap();
+        let lab = self.lab.clone();
+        let mut goo = lab.goo.lock().unwrap();
         let zoom = goo.get(S::ZOOM).round().max(1.0);
         // The picture at real size: the slot's device pixels over the zoom.
         let (pw, ph) = (((sw / zoom).ceil() as u32).max(1), ((sh / zoom).ceil() as u32).max(1));
@@ -219,7 +267,15 @@ impl<St: 'static> Compositor<St> for GooPaint {
         } else if self.time - f.dt < 1.5 {
             goo.stream_at(None);
         }
-        goo.advance(f.dt as f32);
+        if !lab.paused.load(Ordering::Relaxed) {
+            let (t0, n) = (Instant::now(), goo.steps);
+            goo.advance(f.dt as f32);
+            let mut st = lab.stats.lock().unwrap();
+            st.steps += goo.steps - n;
+            st.busy += t0.elapsed().as_secs_f64();
+        }
+        lab.stats.lock().unwrap().frames += 1;
+        self.words(&mut goo);
         goo.uniforms(&self.names, &mut self.uniforms);
         let look_floats = self.names.len() * 4;
         let (device, queue) = (f.device, f.queue);
@@ -228,6 +284,12 @@ impl<St: 'static> Compositor<St> for GooPaint {
         }
         let card = self.card.as_mut().unwrap();
         card.upload(device, queue, &goo);
+        // Where the text's cover sits on the picture: centred on the shape as it is shown.
+        let [x, y, hx, hy, _] = goo.shown_box();
+        let (gw, gh) = goo.size;
+        let ch = goo.maps[4].h.max(1) as f32;
+        let words = [(x - hx) / gw, (y - hy) / gh, 2.0 * hx / gw, 2.0 * hy / gh, if goo.maps[4].w * goo.maps[4].h > 1 { 1.0 } else { 0.0 }, 1.0 / ch, 0.0, 0.0];
+        queue.write_buffer(&card.words_buf, 0, bytemuck::cast_slice(&words));
         drop(goo);
         card.picture(device, pw, ph);
         queue.write_buffer(&card.look_buf, 0, bytemuck::cast_slice(&self.uniforms[..look_floats]));

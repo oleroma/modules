@@ -1,90 +1,409 @@
 //! Goo lab: the shared engine's liquid (engine-playground's `Goo`) in a native Rune window, drawn
-//! by the shared look's WGSL on the graphics card at an effect slot, with a few sliders. Drag the
-//! shape as Oryx's window is dragged; Zoom blows up its pixels.
+//! by the shared look's WGSL on the graphics card at an effect slot. Every setting and the
+//! engine's liquid and look knobs are on sliders. Left drag moves the shape as Oryx's window is
+//! dragged (a quick tap pours a colour), the right button pours a stream of ink that follows the
+//! mouse, and text typed in the panel sits in the shape, the water over it held shallow.
 
 mod gfx;
+mod saved;
+mod words;
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-use playground::goo::Goo;
+use engine::tune::KNOBS;
+use playground::goo::{Goo, Stream};
 use playground::settings::{S, SETTINGS};
 use rune::tok::{self, type_};
-use rune::{App, AppSpec, Cx, Drag, El, Phase, Tx, col, row, text};
+use rune::{App, AppSpec, Cx, Drag, El, Phase, PointerButton, TextEdit, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Collapsible, Kit, SegmentedControl, Slider, TextInput};
 
-pub struct State {
-    pub goo: Arc<Mutex<Goo>>,
-    vals: Vec<f32>,
-    /// Pointer travel already handed to the shape this drag.
-    dragged: (f32, f32),
+/// What the window and the compositor share.
+pub struct Lab {
+    pub goo: Mutex<Goo>,
+    /// The text in the shape.
+    pub words: Mutex<String>,
+    pub paused: AtomicBool,
+    pub stats: Mutex<Stats>,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        let goo = Goo::default();
+/// Counted by the compositor, read twice a second for the readout.
+#[derive(Default)]
+pub struct Stats {
+    pub frames: u32,
+    pub steps: u64,
+    /// Time spent moving the liquid on, seconds.
+    pub busy: f64,
+}
+
+/// The engine knobs on the panel: the liquid's and the look's (tune.json's other parts are sound
+/// and the phone's physics, which the lab doesn't run).
+const KNOB_PARTS: [&str; 2] = ["liquid", "look"];
+const SHAPES: [&str; 4] = ["Circle", "Square", "Pill", "Oryx"];
+/// Groups open when the lab starts.
+const OPEN: [&str; 2] = ["Shape", "Text"];
+
+pub struct State {
+    lab: Arc<Lab>,
+    vals: Vec<f32>,
+    /// Engine knobs set away from their built-in values (by index in `KNOBS`).
+    knobs: Vec<Option<f32>>,
+    words: TextEdit,
+    open: Vec<String>,
+    /// The left button: pointer travel already handed to the shape, and when and where it went down.
+    dragged: (f32, f32),
+    pressed: Option<(Instant, f32)>,
+    /// The right button's stream: where it was, its speed, when.
+    ink: Option<(f32, f32, f32, f32, Instant)>,
+    readout: String,
+    status: String,
+    last: (Instant, u32, u64, f64),
+    dirty: bool,
+}
+
+impl State {
+    fn new(lab: Arc<Lab>) -> State {
+        let saved = saved::load();
+        let mut goo = lab.goo.lock().unwrap();
+        for (i, d) in SETTINGS.iter().enumerate() {
+            if let Some(v) = saved.settings.iter().find(|(n, _)| n == d.name).map(|(_, v)| *v) {
+                goo.vals[i] = v.clamp(d.min, d.max);
+            }
+        }
         let vals = goo.vals.clone();
-        State { goo: Arc::new(Mutex::new(goo)), vals, dragged: (0.0, 0.0) }
+        drop(goo);
+        let knobs: Vec<Option<f32>> = KNOBS
+            .iter()
+            .map(|k| saved.knobs.iter().find(|(p, n, _)| p == k.part && n == k.name).map(|(_, _, v)| v.clamp(k.min, k.max)))
+            .collect();
+        engine::tune::set(&knobs);
+        let words = saved.text.unwrap_or_else(|| "oryx".into());
+        *lab.words.lock().unwrap() = words.clone();
+        State {
+            lab,
+            vals,
+            knobs,
+            words: TextEdit::new(words),
+            open: OPEN.iter().map(|s| s.to_string()).collect(),
+            dragged: (0.0, 0.0),
+            pressed: None,
+            ink: None,
+            readout: String::new(),
+            status: String::new(),
+            last: (Instant::now(), 0, 0, 0.0),
+            dirty: false,
+        }
+    }
+
+    fn set(&mut self, i: usize, v: f32) {
+        self.vals[i] = v;
+        self.lab.goo.lock().unwrap().vals[i] = v;
+        self.dirty = true;
+    }
+
+    fn set_knob(&mut self, i: usize, v: Option<f32>) {
+        self.knobs[i] = v.filter(|v| (v - KNOBS[i].default).abs() > 1e-6);
+        engine::tune::set(&self.knobs);
+        self.dirty = true;
+    }
+
+    fn zoom(&self) -> f32 {
+        self.vals[S::ZOOM as usize].round().max(1.0)
+    }
+
+    fn saved(&self) -> saved::Saved {
+        saved::Saved {
+            settings: SETTINGS.iter().zip(&self.vals).map(|(d, v)| (d.name.to_string(), *v)).collect(),
+            knobs: KNOBS
+                .iter()
+                .zip(&self.knobs)
+                .filter_map(|(k, v)| v.map(|v| (k.part.to_string(), k.name.to_string(), v)))
+                .collect(),
+            text: Some(self.words.text.clone()),
+        }
+    }
+
+    /// The knobs set away from built-in, as a tune.json.
+    fn tune_json(&self) -> String {
+        let mut parts = Vec::new();
+        for part in engine::tune::PARTS {
+            let set: Vec<String> = KNOBS
+                .iter()
+                .zip(&self.knobs)
+                .filter(|(k, v)| k.part == part && v.is_some())
+                .map(|(k, v)| format!("    \"{}\": {}", k.name, v.unwrap()))
+                .collect();
+            if !set.is_empty() {
+                parts.push(format!("  \"{part}\": {{\n{}\n  }}", set.join(",\n")));
+            }
+        }
+        format!("{{\n{}\n}}", parts.join(",\n"))
+    }
+
+    fn settings_json(&self) -> String {
+        let rows: Vec<String> = SETTINGS.iter().zip(&self.vals).map(|(d, v)| format!("  \"{}\": {}", d.name, v)).collect();
+        format!("{{\n{}\n}}", rows.join(",\n"))
+    }
+
+    fn ink_end(&mut self) {
+        if self.ink.take().is_some() {
+            self.lab.goo.lock().unwrap().stream_at(None);
+        }
     }
 }
 
-/// The settings on the panel.
-const PANEL: &[S] = &[S::ZOOM, S::SHAPE, S::RIPPLE, S::DENSITY, S::VISCOSITY, S::CARRY, S::SHALLOW];
+/// A value as the slider shows it: as many decimals as its step needs.
+fn shown(v: f32, step: f32) -> String {
+    let places = if step <= 0.0 || step < 0.01 { 3 } else if step < 0.1 { 2 } else if step < 1.0 { 1 } else { 0 };
+    format!("{v:.places$}")
+}
+
+fn slider(kit: &Kit, key: String, label: &str, v: f32, (lo, hi, step): (f32, f32, f32), changed: bool, set: impl Fn(&mut State, f32) + 'static) -> El {
+    let fine = if step > 0.0 { step } else { (hi - lo) / 1000.0 };
+    Slider::new(key, v)
+        .range(lo..=hi)
+        .step(fine)
+        .label(if changed { format!("{label} •") } else { label.to_string() })
+        .value_text(shown(v, fine))
+        .width(268.0)
+        .on_change(move |s: &mut State, v, _| set(s, v))
+        .build(kit)
+}
+
+fn group(kit: &Kit, s: &State, title: &str, rows: Vec<El>) -> El {
+    let open = s.open.iter().any(|g| g == title);
+    let name = title.to_string();
+    let mut c = Collapsible::new(title, open).on_toggle(move |s: &mut State| {
+        if let Some(i) = s.open.iter().position(|g| *g == name) {
+            s.open.remove(i);
+        } else {
+            s.open.push(name.clone());
+        }
+    });
+    if open {
+        c = c.child(col().gap(10.0).padding(4.0).children(rows));
+    }
+    c.build(kit)
+}
+
+fn button(kit: &Kit, label: &str, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    Button::new(label).variant(ButtonVariant::Outline).on_press_tx(f).build(kit)
+}
 
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let t = tok::theme(true);
-    let kit = rune_kit::Kit::neutral(true);
-    let mut panel = col().w(260.0).h_full().gap(10.0).padding(16.0).fill(t.card)
-        .child(text("Goo lab").font(type_::TITLE).color(t.text));
-    for &k in PANEL {
-        let i = k as usize;
-        let d = &SETTINGS[i];
-        panel = panel.child(
-            rune_kit::Slider::new(d.name, s.vals[i])
-                .range(d.min..=d.max)
-                .step(d.step)
-                .label(d.label)
-                .value_text(format!("{:.2}", s.vals[i]))
-                .width(228.0)
-                .on_change(move |s: &mut State, v, _| {
-                    s.vals[i] = v;
-                    s.goo.lock().unwrap().vals[i] = v;
+    let kit = Kit::neutral(true);
+    let mut panel = col()
+        .w(310.0)
+        .h_full()
+        .gap(12.0)
+        .padding(16.0)
+        .fill(t.card)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(text("Goo lab").font(type_::TITLE).color(t.text))
+        .child(
+            text("Left drag moves the shape, a tap pours a colour. Right drag pours a stream of ink.")
+                .font(type_::BODY)
+                .color(t.text_secondary)
+                .wrap()
+                .w(278.0),
+        )
+        .child(
+            TextInput::new(&s.words)
+                .placeholder("Text in the shape")
+                .label("Text in the shape")
+                .width(Some(278.0))
+                .on_edit(|s: &mut State| {
+                    s.dirty = true;
+                    &mut s.words
                 })
                 .build(&kit),
+        )
+        .child(
+            SegmentedControl::new(&SHAPES, Some(s.vals[S::SHAPE as usize].round() as usize))
+                .label("Shape")
+                .width(Some(278.0))
+                .on_pick(|s: &mut State, i, _| s.set(S::SHAPE as usize, i as f32))
+                .build(&kit),
         );
+    let mut groups: Vec<&str> = Vec::new();
+    for d in SETTINGS {
+        if !groups.contains(&d.group) {
+            groups.push(d.group);
+        }
     }
-    let stage = rune::effect(gfx::SLOT)
+    for g in groups {
+        let rows = SETTINGS
+            .iter()
+            .enumerate()
+            .filter(|(i, d)| d.group == g && *i != S::SHAPE as usize)
+            .map(|(i, d)| {
+                let v = s.vals[i];
+                slider(&kit, format!("s-{}", d.name), d.label, v, (d.min, d.max, d.step), (v - d.default).abs() > 1e-6, move |s, v| s.set(i, v))
+            })
+            .collect();
+        panel = panel.child(group(&kit, s, g, rows));
+    }
+    let mut knob_rows = Vec::new();
+    for part in KNOB_PARTS {
+        knob_rows.push(text(part).font(type_::SECTION).color(t.text_secondary));
+        for (i, k) in KNOBS.iter().enumerate().filter(|(_, k)| k.part == part) {
+            let range = k.max - k.min;
+            let step = if range <= 1.0 { 0.001 } else if range <= 10.0 { 0.01 } else if range <= 100.0 { 0.1 } else { 1.0 };
+            let v = s.knobs[i].unwrap_or(k.default);
+            knob_rows.push(slider(&kit, format!("k-{}-{}", k.part, k.name), &k.name.replace('_', " "), v, (k.min, k.max, step), s.knobs[i].is_some(), move |s, v| s.set_knob(i, Some(v))));
+        }
+    }
+    panel = panel
+        .child(group(&kit, s, "Engine knobs (tune.json)", knob_rows))
+        .child(
+            row()
+                .gap(8.0)
+                .child(button(&kit, "Copy tune.json", |s, tx| {
+                    tx.copy(s.tune_json());
+                    s.status = "tune.json copied.".into();
+                }))
+                .child(button(&kit, "Copy settings", |s, tx| {
+                    tx.copy(s.settings_json());
+                    s.status = "Settings copied.".into();
+                })),
+        )
+        .child(button(&kit, "Defaults", |s, _| {
+            for (i, d) in SETTINGS.iter().enumerate() {
+                s.set(i, d.default);
+            }
+            s.knobs.iter_mut().for_each(|k| *k = None);
+            engine::tune::set(&s.knobs);
+            s.status = "Every setting and knob back to its default.".into();
+        }))
+        .child(text(s.status.clone()).font(type_::BODY).color(t.text_secondary).wrap().w(278.0));
+
+    let paused = s.lab.paused.load(Ordering::Relaxed);
+    let bar = row()
+        .w_full()
+        .gap(8.0)
+        .padding(10.0)
+        .items_center()
+        .child(button(&kit, if paused { "Play" } else { "Pause" }, |s, _| {
+            let p = !s.lab.paused.load(Ordering::Relaxed);
+            s.lab.paused.store(p, Ordering::Relaxed);
+        }))
+        .child(button(&kit, "Reset liquid", |s, _| s.lab.goo.lock().unwrap().reset()))
+        .child(button(&kit, "Shake", |s, _| s.lab.goo.lock().unwrap().shake()))
+        .child(rune::spacer())
+        .child(text(s.readout.clone()).font(type_::MONO_CAPTION).color(t.text_secondary));
+    let stage = rune::el()
+        .effect(gfx::SLOT)
         .key("goo")
+        .w_full()
         .grow(1.0)
-        .h_full()
-        .on_drag(|s: &mut State, d: &mut Drag, _: &mut Tx| {
-            let mut g = s.goo.lock().unwrap();
-            let z = g.get(S::ZOOM).round().max(1.0);
+        .pointer_buttons([PointerButton::Secondary])
+        .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| {
+            let z = s.zoom();
+            let (x, y) = (d.x / z, d.y / z);
+            if tx.button() == PointerButton::Secondary {
+                match d.phase {
+                    Phase::Down => {
+                        s.ink = Some((x, y, 0.0, 0.0, Instant::now()));
+                        s.lab.goo.lock().unwrap().stream_at(Some(Stream { x, y, vx: 0.0, vy: 0.0 }));
+                    }
+                    Phase::Move => {
+                        if let Some((x0, y0, mut vx, mut vy, t0)) = s.ink {
+                            let now = Instant::now();
+                            let dt = now.duration_since(t0).as_secs_f32();
+                            if dt > 0.001 {
+                                // The pointer's speed, smoothed over about 30 ms.
+                                let a = (dt / 0.03).min(1.0);
+                                vx += ((x - x0) / dt - vx) * a;
+                                vy += ((y - y0) / dt - vy) * a;
+                            }
+                            s.ink = Some((x, y, vx, vy, now));
+                            s.lab.goo.lock().unwrap().stream_at(Some(Stream { x, y, vx, vy }));
+                        }
+                    }
+                    Phase::Up => s.ink_end(),
+                }
+                return;
+            }
+            let mut g = s.lab.goo.lock().unwrap();
             match d.phase {
                 Phase::Down => {
                     s.dragged = (0.0, 0.0);
+                    s.pressed = Some((Instant::now(), 0.0));
                     g.grab();
                 }
                 Phase::Move => {
                     g.drag((d.dx - s.dragged.0) / z, (d.dy - s.dragged.1) / z);
                     s.dragged = (d.dx, d.dy);
+                    if let Some((_, far)) = &mut s.pressed {
+                        *far = far.max(d.dx.hypot(d.dy));
+                    }
                 }
-                Phase::Up => g.release(),
+                Phase::Up => {
+                    g.drag((d.dx - s.dragged.0) / z, (d.dy - s.dragged.1) / z);
+                    g.release();
+                    // A quick tap that hardly moved pours a colour where it landed.
+                    if let Some((t0, far)) = s.pressed.take() {
+                        if !d.cancelled() && t0.elapsed() < Duration::from_millis(300) && far < 8.0 {
+                            g.pour(d.start_x / z, d.start_y / z);
+                        }
+                    }
+                }
             }
         });
-    row().w_full().h_full().fill(t.bg).child(stage).child(panel)
+    let left = col().grow(1.0).h_full().child(bar).child(stage);
+    row().w_full().h_full().fill(t.bg).child(left).child(panel)
+}
+
+/// Twice a second: the readout, the text for the compositor, and the settings saved.
+fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+    tx.wake_after(Duration::from_millis(500));
+    {
+        let mut w = s.lab.words.lock().unwrap();
+        if *w != s.words.text {
+            *w = s.words.text.clone();
+        }
+    }
+    let now = Instant::now();
+    let secs = now.duration_since(s.last.0).as_secs_f64();
+    if secs < 0.5 {
+        return false;
+    }
+    let st = s.lab.stats.lock().unwrap();
+    let (frames, steps, busy) = (st.frames - s.last.1, st.steps - s.last.2, st.busy - s.last.3);
+    s.last = (now, st.frames, st.steps, st.busy);
+    drop(st);
+    let per = if steps > 0 { format!(" · {:.2} ms a step", busy * 1000.0 / steps as f64) } else { String::new() };
+    s.readout = format!("{:.0} fps · {:.0} steps/s{per}", frames as f64 / secs, steps as f64 / secs);
+    if s.dirty {
+        s.dirty = false;
+        if let Err(e) = saved::store(&s.saved()) {
+            s.status = format!("Couldn't save the settings: {e}");
+        }
+    }
+    true
+}
+
+/// The one liquid, shared by the window's state and the compositor.
+fn lab() -> Arc<Lab> {
+    static LAB: OnceLock<Arc<Lab>> = OnceLock::new();
+    LAB.get_or_init(|| {
+        Arc::new(Lab {
+            goo: Mutex::new(Goo::default()),
+            words: Mutex::new(String::new()),
+            paused: AtomicBool::new(false),
+            stats: Mutex::new(Stats::default()),
+        })
+    })
+    .clone()
 }
 
 fn main() {
-    // One liquid, shared by the panel (the state) and the picture (the compositor).
-    let goo = Arc::new(Mutex::new(Goo::default()));
-    let shared = goo.clone();
     // The window and taskbar show the exe's own icon (resource 1, embedded by build.rs).
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
-    App::new(AppSpec::new("Goo lab", (1100.0, 420.0), State::default, view))
-        .init(move || {
-            let vals = shared.lock().unwrap().vals.clone();
-            State { goo: shared, vals, dragged: (0.0, 0.0) }
-        })
-        .compositor(gfx::GooPaint::new(goo))
-        .run();
+    let mut spec = AppSpec::new("Goo lab", (1200.0, 720.0), || State::new(lab()), view);
+    spec.poll = Some(poll);
+    App::new(spec).compositor(gfx::GooPaint::new(lab())).run();
 }

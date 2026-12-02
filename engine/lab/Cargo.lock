@@ -1143,12 +1143,14 @@ dependencies = [
 name = "goo-lab"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "bytemuck",
  "embed-resource",
  "engine",
  "engine-playground",
  "rune",
  "rune-kit",
+ "serde_json",
  "wgpu",
 ]
 
