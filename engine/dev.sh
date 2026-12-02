@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Builds only the engine from this checkout and hands it to an app that's running, with no app
+# build: an engine-only build. Run on the PC (D:\dev\modules, any branch), after the change is
+# committed or not.
+#   engine/dev.sh oryx-win   builds engine.dll (engine/dll) and puts it next to the installed Oryx
+#                            (%LOCALAPPDATA%\Programs\Oryx\engine.dll). Oryx swaps to it within
+#                            a second, window open; the liquid starts again from calm.
+#   engine/dev.sh swipely    builds the phone's engine library (engine/android, arm64) and pushes it
+#                            over adb to Android/data/app.swipely/files/engine/, then asks swipely to
+#                            restart; it comes back running it in about a second.
+# Each app takes the file only while it is newer than the app's own build and speaks the same API
+# (engine::pack::API for oryx-win, engine/android/API for swipely); otherwise it keeps its own
+# engine and says why in its debug box. A new app install always wins over an older pushed file.
+# Takes the PC's build lock (D:\dev\.build-lock) while it builds, as every PC build does.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/.." && pwd)"
+app="${1:?usage: engine/dev.sh <oryx-win|swipely>}"
+export CARGO_TARGET_DIR="$repo/build/target"
+mkdir -p "$repo/build"
+
+status() { echo "status: $*"; }
+finish() { # finish <result> <summary> [<next>]
+  echo "result: $1"
+  echo "$2"
+  echo "next: ${3:-tell Olex what to look at}"
+  exit 0
+}
+
+# One PC build at a time: the lock in the folder holding the repos ("<PID> <repo> <what>").
+lock="$(dirname "$repo")/.build-lock"
+took=0
+release() { if [ "$took" = 1 ]; then rm -f "$lock"; fi; }
+trap release EXIT
+shown=""
+until (set -C; echo "$$ modules engine-dev-$app" >"$lock") 2>/dev/null; do
+  owner="$(cat "$lock" 2>/dev/null || true)"
+  pid="${owner%% *}"
+  if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && [ "$(cat "$lock" 2>/dev/null || true)" = "$owner" ]; then
+    mv "$lock" "$lock.stale.$$" 2>/dev/null && rm -f "$lock.stale.$$"
+    continue
+  fi
+  if [ -n "$owner" ] && [ "$owner" != "$shown" ]; then
+    status "⏳ Waiting: ${owner#* } is building."
+    shown="$owner"
+  fi
+  sleep 5
+done
+took=1
+
+start=$SECONDS
+commit="$(git -C "$repo" rev-parse --short HEAD)"
+[ -z "$(git -C "$repo" status --porcelain -- engine)" ] || commit="$commit+changes"
+
+case "$app" in
+  oryx-win)
+    [ "${OS:-}" = Windows_NT ] && [ -n "${LOCALAPPDATA:-}" ] ||
+      finish failed "engine.dll builds only on the Windows PC." "run it in a PC session in D:\\dev\\modules"
+    status "🔧 Building engine.dll ($commit)…"
+    cargo build --release --locked --manifest-path "$here/dll/Cargo.toml"
+    dll="$CARGO_TARGET_DIR/release/engine_dll.dll"
+    [ -f "$dll" ] || finish failed "No $dll after the build."
+    dest="$(cygpath -u "$LOCALAPPDATA")/Programs/Oryx"
+    [ -d "$dest" ] || finish failed "No Oryx installed at $dest." "install an Oryx build first"
+    # Written under another name first, so Oryx never sees half a file.
+    cp -f "$dll" "$dest/engine.dll.part"
+    mv -f "$dest/engine.dll.part" "$dest/engine.dll"
+    finish done "🪟 Engine $commit sent to Oryx in $((SECONDS - start)) s: it swaps within a second (the liquid restarts from calm)."
+    ;;
+  swipely)
+    if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${LOCALAPPDATA:-}" ]; then
+      ndk="$(ls -d "$(cygpath -u "$LOCALAPPDATA")"/Android/Sdk/ndk/*/ 2>/dev/null | sort -V | tail -1)"
+      [ -n "$ndk" ] && export ANDROID_NDK_HOME="$(cygpath -w "$ndk")"
+    fi
+    [ -n "${ANDROID_NDK_HOME:-}" ] || finish failed "Set ANDROID_NDK_HOME to an Android NDK."
+    command -v adb >/dev/null || finish failed "adb not found."
+    phones="$(adb devices | awk -F'\t' 'NR > 1 && $2 == "device"' | wc -l | tr -d ' ')"
+    [ "$phones" = 1 ] || finish failed "Not sent: $phones phones connected (needs exactly one)." "ask Olex to connect the phone"
+    status "🔧 Building the phone's engine ($commit)…"
+    out="$repo/build/engine-dev/jni"
+    (cd "$here/android" && cargo ndk -t arm64-v8a -P 33 -o "$out" build --release --locked)
+    so="$out/arm64-v8a/libengine_jni.so"
+    [ -f "$so" ] || finish failed "No $so after the build."
+    api="$(grep -v '^#' "$here/android/API" | awk 'NF {print $1; exit}')"
+    stage="$repo/build/engine-dev/push"
+    mkdir -p "$stage"
+    echo "$api" >"$stage/ENGINE_API"
+    cp -f "$so" "$stage/libengine_jni.so"
+    # Its time is the push, so the app sees it as newer than its own install.
+    touch "$stage/libengine_jni.so"
+    dir=/sdcard/Android/data/app.swipely/files/engine
+    MSYS_NO_PATHCONV=1 adb shell mkdir -p "$dir"
+    MSYS_NO_PATHCONV=1 adb push -q "$stage/ENGINE_API" "$dir/ENGINE_API" >/dev/null
+    MSYS_NO_PATHCONV=1 adb push -q "$stage/libengine_jni.so" "$dir/libengine_jni.so.part" >/dev/null
+    MSYS_NO_PATHCONV=1 adb shell mv -f "$dir/libengine_jni.so.part" "$dir/libengine_jni.so"
+    MSYS_NO_PATHCONV=1 adb shell touch "$dir/libengine_jni.so"
+    MSYS_NO_PATHCONV=1 adb shell am broadcast -n app.swipely/.EngineSwap >/dev/null ||
+      finish failed "Pushed, but swipely didn't take the restart call: it runs the new engine at its next start."
+    finish done "🤖 Engine $commit sent to swipely in $((SECONDS - start)) s: it restarts with it in about a second."
+    ;;
+  *) echo "Unknown app $app: oryx-win or swipely." >&2; exit 2 ;;
+esac

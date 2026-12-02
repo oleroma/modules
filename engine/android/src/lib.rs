@@ -304,6 +304,14 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
     let f = |p: *const ()| p as *mut c_void;
     vec![
         (
+            "oleroma/engine/Engine",
+            vec![(
+                "nLookAgsl",
+                "()Ljava/lang/String;",
+                f(tune::look_agsl as *const ()),
+            )],
+        ),
+        (
             "oleroma/engine/Tune",
             vec![
                 (
@@ -529,5 +537,56 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut RawVm, _reserved: *mut c_void)
             let _ = env.exception_clear();
             JNI_ERR
         }
+    }
+}
+
+/// The bridge's calls as one number: every class, name and signature it binds. An engine file
+/// pushed to a phone works only with the app's own classes for the same calls, so when this
+/// changes, `API` (and `Engine.API` in java/) must go up: the test below says so.
+pub fn fingerprint() -> u64 {
+    let mut lines: Vec<String> = Vec::new();
+    for (class, calls) in fast_table() {
+        lines.extend(
+            calls
+                .iter()
+                .map(|(n, s, _, _)| format!("{class} C {n} {s}")),
+        );
+    }
+    for (class, calls) in slow_table() {
+        lines.extend(calls.iter().map(|(n, s, _)| format!("{class} J {n} {s}")));
+    }
+    lines.sort();
+    // FNV-1a, 64 bits.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in lines.join("\n").bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn api_goes_up_when_the_calls_change() {
+        let file = include_str!("../API");
+        let line = file.lines().find(|l| !l.starts_with('#')).unwrap_or("");
+        let mut words = line.split_whitespace();
+        let api: u32 = words
+            .next()
+            .and_then(|w| w.parse().ok())
+            .expect("API: a number first");
+        let hash = words.next().unwrap_or("");
+        let java = include_str!("../java/oleroma/engine/Engine.java");
+        assert!(
+            java.contains(&format!("public static final int API = {api};")),
+            "Engine.API in java/ must be {api}, as engine/android/API says"
+        );
+        assert_eq!(
+            hash,
+            format!("{:016x}", super::fingerprint()),
+            "the bridge's calls changed: raise the number in engine/android/API and Engine.API, \
+             and put this hash next to it"
+        );
     }
 }
