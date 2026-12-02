@@ -122,6 +122,9 @@ needs `look.compress` above 0, since the depth only moves then.
 - **Hold**: after Heap, water above `1 − bed` over a covered cell moves to its open neighbours,
   shared by how much lower their cover is (evenly when none is lower), `1 − e^(−dt / rise)` of
   it a step. The total depth is kept.
+- **Drawn**: while any cell has shallows, the height map's alpha is 255 less 255 · the cell's
+  cover (rounded), where the liquid is; 255 everywhere else and whenever none has any. The look
+  reads it to draw the shallows' edge to the pixel (`spec/look/SPEC.md`, `shoal`).
 - With `shallow` 1, or no floor and nothing still risen, Shallows does nothing: every output is
   as without it.
 

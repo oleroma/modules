@@ -2,10 +2,12 @@
 
 ## 0.11.0
 
-Shallows from shapes: the app can give what lies on the liquid as rounded boxes (a fast SDF) instead of drawing a cover image, so its edges are exact at any grid size. Additive: `marks` defaults to none, and everything else is as before.
+Shallows from shapes: the app can give what lies on the liquid as rounded boxes (a fast SDF) instead of drawing a cover image, so its edges are exact at any grid size, joined by a smooth min, and the look can draw their edge to the pixel. Additive: `marks` defaults to none, and everything else is as before.
 
 - `shallows::Marks` (`shapes`, `blend`: a smooth min joining them, `sd`, `cover`), `smooth_min` and `Placed` (a `Shape` at a point), re-exported in `fluid`; `Shallows::rise_with` (floor and marks).
 - `FluidInput::marks`.
+- The height map's alpha is 255 less each cell's shallows cover while there are any (255 otherwise, as before).
+- The look: `shoal` (optional uniform) and `shoalAt(p)` (optional host function, new to the generator: `@host optional float ...`, which `goo.agsl` defines as 0): the shallows' edge drawn to the pixel from the app's shapes. Left out, the look is as before.
 - Spec: `spec/fluid/DOMAIN.md` ("Shallows", Marks); tests `shallows`.
 
 ## 0.9.0

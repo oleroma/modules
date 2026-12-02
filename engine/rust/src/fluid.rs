@@ -1733,10 +1733,22 @@ impl FluidCore {
                 } else {
                     0
                 };
-                o.height[c] = if lift {
-                    argb(0xFF, r, g, b)
+                // Alpha: 1 less the cell's share of the shallows (255 with none), so the look can
+                // swap it for the app's shapes' at each pixel (`shoal`).
+                let a = if self.shallows.on && open {
+                    let cover = self.shallows.now.get(c).copied().unwrap_or(0.0);
+                    coerce_i(
+                        (255.0 - 255.0 * coerce(cover, 0.0, 1.0)).round() as i32,
+                        0,
+                        255,
+                    )
                 } else {
-                    argb(0xFF, 128, 128, b)
+                    0xFF
+                };
+                o.height[c] = if lift {
+                    argb(a, r, g, b)
+                } else {
+                    argb(a, 128, 128, b)
                 };
             }
         }
