@@ -3,6 +3,12 @@
 
 use crate::lex::{Kind, Tok};
 
+/// AGSL's declarations of the optional uniforms (an app that sets none of them leaves them 0); an
+/// HLSL app defines them itself, as its other uniforms.
+pub fn declare(optional: &[String]) -> String {
+    optional.iter().map(|n| format!("uniform float {n};\n")).collect()
+}
+
 pub fn agsl(toks: &[Tok]) -> String {
     toks.iter().map(|t| t.text.as_str()).collect()
 }

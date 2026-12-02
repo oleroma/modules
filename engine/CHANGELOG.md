@@ -8,6 +8,7 @@ The liquid in a shape (oryx-win's frame) moves as real liquid when its box moves
 - `FluidInput::move_slosh` (0..3; 1 is the box's own motion as felt, more slops harder): real sloshing. The liquid lags its box's speeding up (each tick a 60th of a second of it, eased into a most and slowing as the liquid runs fast), piles up against the back wall and rolls back as a wave; with it a wall moving in on a resize pushes the liquid at its own speed, like a piston.
 - `FluidInput::move_swirls` (0..1, default 1): the random swirls everywhere that rush one way, now an amount.
 - A shape's random swirls start at points that wander all over it (and turn now and then) instead of at fixed places, so they never repeat a pattern. A dot's are as before.
+- The look's `mapSmooth` (an optional uniform: an app may leave it out, 0): the flow and height maps read through a cubic B-spline instead of straight between cells, so the grid's cells never show in the light on the liquid. oryx-win turns it on; swipely, leaving it out, draws as before. The shader generator takes `@host optional uniform float` lines for it.
 - `FluidInput::swirl_burst`: one burst of those swirls in a step (oryx-win: when its panel opens).
 - Spec: `spec/fluid/DOMAIN.md` ("The box moving", "Edge softness"); tests `fluid_slosh`, `soft_edges`.
 
