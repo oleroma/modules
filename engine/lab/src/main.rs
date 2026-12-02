@@ -395,7 +395,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             s.lab.paused.store(p, Ordering::Relaxed);
         }))
         .child(button(&kit, "Reset liquid", |s, _| s.lab.goo.lock().unwrap().reset()))
-        .child(button(&kit, "Shake", |s, _| s.lab.goo.lock().unwrap().shake()))
+        .child(button(&kit, "Tab switch", |s, _| s.lab.goo.lock().unwrap().shake()))
         .child(button(&kit, "Burst", |s, _| s.lab.goo.lock().unwrap().burst()))
         .child(rune::spacer())
         .child(text(s.readout.clone()).font(type_::MONO_CAPTION).color(t.text_secondary));

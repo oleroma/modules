@@ -494,15 +494,19 @@ impl Goo {
         self.input.ink_color = ink_of(self.hue, self.get(S::INK_SATURATION));
     }
 
-    /// The dot thrown sideways and landing, as a tab switch throws oryx's liquid.
     /// The slosh as it is now (for checks).
     pub fn slosh(&self) -> &Slosh {
         &self.slosh
     }
 
+    /// A tab switch, as Oryx's: the liquid thrown sideways and landing, and the new tab's icon
+    /// colour poured in on the side it went to (each switch the other way).
     pub fn shake(&mut self) {
         self.switches += 1;
         let way = if self.switches % 2 == 0 { 1.0 } else { -1.0 };
+        let b = self.shape();
+        let (x, y) = self.shown();
+        self.pour(x + way * 0.6 * b.hx, y);
         let k = KICK * self.get(S::SHAKE);
         self.kicks.extend([
             (way * k, 0.0),
