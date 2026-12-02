@@ -236,7 +236,8 @@ impl Goo {
         let steps = ((TYPE_TIME * self.get(S::RATE).clamp(15.0, 480.0)).round() as usize).max(1);
         let most = 2 * steps;
         if self.pushes.len() + steps > most {
-            self.pushes.drain(..(self.pushes.len() + steps - most).min(self.pushes.len()));
+            self.pushes
+                .drain(..(self.pushes.len() + steps - most).min(self.pushes.len()));
         }
         self.pushes.extend(std::iter::repeat_n((at, added), steps));
     }
@@ -659,7 +660,9 @@ impl Goo {
             let way = if added { 1.0 } else { -1.0 };
             let typing = self.vals[S::TYPING as usize].max(0.0);
             let k = TYPE_PUSH * typing * r;
-            stream.is_none().then_some((x, y, way * k * 0.6 + vel.0, -way * k * 0.8 + vel.1))
+            stream
+                .is_none()
+                .then_some((x, y, way * k * 0.6 + vel.0, -way * k * 0.8 + vel.1))
         };
         let burst = std::mem::take(&mut self.burst);
         let i = &mut self.input;

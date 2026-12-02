@@ -208,3 +208,44 @@ fn each_press_of_the_stream_pours_its_own_colour() {
     assert_eq!(colours[2], colours[3]);
     assert_ne!(colours[0], colours[2], "a new colour each press");
 }
+
+/// Typing pushes the liquid at the caret, and a burst swirls it all through (Oryx's).
+#[test]
+fn typing_and_a_burst_stir_the_still_liquid() {
+    let still = || {
+        let mut g = Goo::default();
+        g.vals[S::SHAPE as usize] = 2.0;
+        g.size = (400.0, 300.0);
+        g.dpr = 2.0;
+        for _ in 0..30 {
+            g.advance(1.0 / 60.0);
+        }
+        g
+    };
+    let mut calm = still();
+    let mut typed = still();
+    let mut burst = still();
+    for k in 0..5 {
+        typed.typed((200.0 + 8.0 * k as f32, 150.0), true);
+        for _ in 0..4 {
+            typed.advance(1.0 / 60.0);
+        }
+    }
+    burst.burst();
+    for _ in 0..20 {
+        calm.advance(1.0 / 60.0);
+        burst.advance(1.0 / 60.0);
+    }
+    assert!(
+        flow(&typed) > 2 * flow(&calm) + 10,
+        "typing: {} calm: {}",
+        flow(&typed),
+        flow(&calm)
+    );
+    assert!(
+        flow(&burst) > 2 * flow(&calm) + 10,
+        "burst: {} calm: {}",
+        flow(&burst),
+        flow(&calm)
+    );
+}

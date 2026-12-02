@@ -63,3 +63,22 @@ pub fn cover(text: &str, size: f32, hx: f32, hy: f32, dpr: f32) -> (u32, u32, Ve
     }
     (w, h, out)
 }
+
+/// How far the text's end (the caret) is right of the shape's middle, points: half its width at
+/// the size [`cover`] draws it.
+pub fn caret(text: &str, size: f32, hx: f32) -> f32 {
+    let font = FontRef::try_from_slice(FONT).expect("Inter Medium reads");
+    let f = font.as_scaled(PxScale::from(size));
+    let mut x = 0.0;
+    let mut last = None;
+    for c in text.chars() {
+        let g = f.glyph_id(c);
+        if let Some(l) = last {
+            x += f.kern(l, g);
+        }
+        x += f.h_advance(g);
+        last = Some(g);
+    }
+    let room = 2.0 * hx * 0.86;
+    x.min(room) / 2.0
+}

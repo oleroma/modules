@@ -72,6 +72,19 @@ pub struct State {
 }
 
 impl State {
+    /// The text changed: the caret pushes the liquid (out as a character is added, in as one
+    /// goes), and the shape takes the new text now.
+    fn typed(&mut self) {
+        let text = self.words.text.clone();
+        let mut w = self.lab.words.lock().unwrap();
+        let added = text.chars().count() >= w.chars().count();
+        let mut g = self.lab.goo.lock().unwrap();
+        let [x, y, hx, _, _] = g.shown_box();
+        let at = (x + words::caret(&text, g.get(S::TEXT_SIZE), hx), y);
+        g.typed(at, added);
+        *w = text;
+    }
+
     fn new(lab: Arc<Lab>) -> State {
         let saved = saved::load();
         let mut goo = lab.goo.lock().unwrap();
@@ -290,6 +303,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                     s.dirty = true;
                     &mut s.words
                 })
+                .on_change(|s: &mut State, _| s.typed())
                 .build(&kit),
         )
         .child(
@@ -382,6 +396,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         }))
         .child(button(&kit, "Reset liquid", |s, _| s.lab.goo.lock().unwrap().reset()))
         .child(button(&kit, "Shake", |s, _| s.lab.goo.lock().unwrap().shake()))
+        .child(button(&kit, "Burst", |s, _| s.lab.goo.lock().unwrap().burst()))
         .child(rune::spacer())
         .child(text(s.readout.clone()).font(type_::MONO_CAPTION).color(t.text_secondary));
     let stage = rune::el()
