@@ -57,7 +57,7 @@ fs.writeFileSync(page, '<!doctype html><html><head><meta charset="utf-8"></head>
   });
   await p.goto("file://" + page);
   await p.waitForTimeout(1500);
-  // The shape sits in the middle of the 584 x 320 stage: tap to pour a colour, drag it aside
+  // The shape (Oryx's input, 680 x 56) sits in the middle of the 584 x 320 stage: tap to pour a colour, drag it aside
   // (a picture while held), let go, then a right-button stream of ink across it.
   const raw = async (name) => {
     const t0 = Date.now();
@@ -71,16 +71,17 @@ fs.writeFileSync(page, '<!doctype html><html><head><meta charset="utf-8"></head>
     fs.writeFileSync(path.join(out, name + ".dim"), `${s.w} ${s.h}`);
     console.error(name, Date.now() - t0, "ms");
   };
-  await p.mouse.click(300, 160);
+  // (Clear of the text box in the shape's middle.)
+  await p.mouse.click(200, 160);
   await p.waitForTimeout(400);
-  await p.mouse.move(292, 160);
+  await p.mouse.move(192, 160);
   await p.mouse.down();
-  for (let i = 0; i < 30; i++) { await p.mouse.move(292 + i * 4, 160 + Math.sin(i / 5) * 30); await p.waitForTimeout(16); }
+  for (let i = 0; i < 30; i++) { await p.mouse.move(192 + i * 4, 160 + Math.sin(i / 5) * 30); await p.waitForTimeout(16); }
   const held = await p.evaluate(() => window.goo.engine.pg_steps());
   await raw("drag");
   await p.mouse.up();
   await p.waitForTimeout(500);
-  await p.mouse.move(230, 160);
+  await p.mouse.move(180, 160);
   await p.mouse.down({ button: "right" });
   for (let i = 0; i < 40; i++) { await p.mouse.move(230 + i * 3, 160 + Math.sin(i / 4) * 40); await p.waitForTimeout(20); }
   await raw("stream");

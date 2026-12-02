@@ -20,15 +20,15 @@ html, body { height: 100%; }
 [hidden] { display: none !important; }
 body { background: var(--ground); color: var(--ink); font-family: var(--sans); overflow: hidden; }
 .app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
-.stage { position: relative; min-width: 0; min-height: 0; touch-action: none; }
-#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.stage { position: relative; min-width: 0; min-height: 0; touch-action: none; overflow: hidden; }
+#view { position: absolute; left: 0; top: 0; display: block; image-rendering: pixelated; }
 .bar { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); bottom: 16px; right: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; pointer-events: none; }
 .bar > * { pointer-events: auto; }
 button { font: 500 13px/1 var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; cursor: pointer; }
 button:hover { border-color: var(--muted); }
 button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.primary { border-color: var(--accent-soft); }
-.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
 .seg button { padding: 7px 6px; }
 .seg button[aria-checked="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
 #view { cursor: grab; touch-action: none; }
@@ -352,12 +352,20 @@ async function main() {
 
   // ---- Size and finger -----------------------------------------------------------------
   const stage = $("stage");
+  // Zoom: the picture is made at real size (CSS px as Oryx's DIPs, at the screen's own pixels)
+  // and each of its pixels shown as a square `zoom` screen pixels across, unsmoothed, as a photo
+  // editor zooms. The engine, its grid and the picture don't change with it.
+  const zoomAt = settings.findIndex((s) => s.name === "zoom");
+  let zoom = 1, dpr = 1;
   const fit = () => {
     const r = stage.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.max(1, Math.round(r.width * dpr));
-    canvas.height = Math.max(1, Math.round(r.height * dpr));
-    X.pg_size(r.width, r.height, canvas.width / Math.max(r.width, 1));
+    zoom = Math.max(1, Math.round(vals[zoomAt]));
+    dpr = Math.min(window.devicePixelRatio || 1, 3);
+    canvas.width = Math.max(1, Math.ceil(r.width * dpr / zoom));
+    canvas.height = Math.max(1, Math.ceil(r.height * dpr / zoom));
+    canvas.style.width = `${canvas.width * zoom / dpr}px`;
+    canvas.style.height = `${canvas.height * zoom / dpr}px`;
+    X.pg_size(canvas.width / dpr, canvas.height / dpr, dpr);
   };
   new ResizeObserver(fit).observe(stage);
   fit();
@@ -373,7 +381,6 @@ async function main() {
   let textKey = "";
   const placeText = () => {
     const [cx, cy, hx, hy] = new Float32Array(mem(), X.pg_box(), 5);
-    const dpr = canvas.width / Math.max(stage.clientWidth, 1);
     const family = getComputedStyle(words).fontFamily;
     const font = (px) => `500 ${px}px ${family}`;
     // As big as Text size, smaller when it wouldn't fit across the shape.
@@ -381,10 +388,14 @@ async function main() {
     mctx.font = font(size);
     const room = 2 * hx * 0.86, wide = mctx.measureText(words.value).width;
     if (wide > room) size = Math.max(6, size * room / wide);
+    // The box only as wide as its text and a little room to type, so the rest of the shape
+    // still drags.
+    const boxW = Math.min(2 * hx, Math.max(wide * size / vals[textSize] + 2 * size, 4 * size));
     const line = Math.ceil(size * 1.4);
+    // The box on the page, zoomed as the picture is.
     const st = words.style;
-    st.left = `${cx - hx}px`; st.top = `${cy - line / 2}px`; st.width = `${2 * hx}px`;
-    st.height = st.lineHeight = `${line}px`; st.fontSize = `${size}px`;
+    st.left = `${(cx - boxW / 2) * zoom}px`; st.top = `${(cy - line / 2) * zoom}px`; st.width = `${boxW * zoom}px`;
+    st.height = st.lineHeight = `${line * zoom}px`; st.fontSize = `${size * zoom}px`;
     const key = [words.value, size, hx, hy, dpr, family].join("|");
     if (key === textKey) return;
     textKey = key;
@@ -414,7 +425,7 @@ async function main() {
   // second finger): a stream of ink that follows the pointer.
   const drag = { on: false, id: null, x: 0, y: 0, x0: 0, y0: 0, t0: 0, moved: 0 };
   const ink = { on: false, id: null, x: 0, y: 0, vx: 0, vy: 0, t: 0 };
-  const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const at = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / zoom, (e.clientY - r.top) / zoom]; };
   const dragStart = (id, x, y, t) => { Object.assign(drag, { on: true, id, x, y, x0: x, y0: y, t0: t, moved: 0 }); X.pg_grab(); };
   const dragMove = (x, y) => {
     X.pg_drag(x - drag.x, y - drag.y);
@@ -480,7 +491,7 @@ async function main() {
 
   window.goo = { engine: X, snapshot: () => card.snapshot() };
 
-  let last = performance.now(), frames = 0, since = last, stepsThen = X.pg_steps();
+  let last = performance.now(), frames = 0, since = last, stepsThen = X.pg_steps(), engineMs = 0;
   const frame = (now) => {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
@@ -489,8 +500,12 @@ async function main() {
       if (now - ink.t > 40) { ink.vx *= 0.7; ink.vy *= 0.7; }
       X.pg_stream(ink.x, ink.y, ink.vx, ink.vy, 1);
     }
+    if (Math.round(vals[zoomAt]) !== zoom) fit();
     placeText();
+    // The engine's own time (its steps and the maps it makes), for comparing with Oryx's log.
+    const t0 = performance.now();
     const stepped = running && X.pg_advance(dt);
+    engineMs += performance.now() - t0;
     if (card) {
       if (stepped) card.upload();
       card.submit(card.draw());
@@ -498,8 +513,10 @@ async function main() {
     frames++;
     if (now - since > 1000) {
       const steps = X.pg_steps();
-      $("stats").textContent = `${Math.round(frames * 1000 / (now - since))} fps · ${Math.round((steps - stepsThen) * 1000 / (now - since))} steps/s`;
-      frames = 0; since = now; stepsThen = steps;
+      const n = steps - stepsThen;
+      const per = n > 0 ? ` · ${(engineMs / n).toFixed(2)} ms a step` : "";
+      $("stats").textContent = `${Math.round(frames * 1000 / (now - since))} fps · ${Math.round(n * 1000 / (now - since))} steps/s${per}`;
+      frames = 0; since = now; stepsThen = steps; engineMs = 0;
     }
     requestAnimationFrame(frame);
   };

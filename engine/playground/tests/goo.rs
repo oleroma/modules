@@ -7,6 +7,8 @@ use playground::settings::S;
 
 fn stirred() -> Goo {
     let mut g = Goo::default();
+    g.vals[S::SHAPE as usize] = 0.0;
+    g.vals[S::RIPPLE as usize] = 24.0;
     g.size = (400.0, 300.0);
     g.dpr = 2.0;
     g.pour(200.0, 150.0);
@@ -61,7 +63,7 @@ fn dragging_sloshes_and_letting_go_springs_back() {
 
 #[test]
 fn every_shape_fills_with_liquid() {
-    for kind in 0..3 {
+    for kind in 0..4 {
         let mut g = Goo::default();
         g.size = (400.0, 300.0);
         g.vals[S::SHAPE as usize] = kind as f32;
@@ -72,7 +74,7 @@ fn every_shape_fills_with_liquid() {
         let m = &g.maps[0];
         assert!(m.w > 4 && m.h > 4, "shape {kind}: {}x{}", m.w, m.h);
         // A pill is wider than tall, the others as wide as tall.
-        if kind == 2 {
+        if kind >= 2 {
             assert!(b.hx > 1.5 * b.hy && m.w > m.h, "pill {}x{}", m.w, m.h);
         } else {
             assert_eq!(b.hx, b.hy);
@@ -110,6 +112,7 @@ fn the_uniforms_fill_every_slot_of_the_look_and_the_dot() {
     let look = names.len() * 4;
     // The shape's middle and corners (a circle: as round as it is big), device px; its half size.
     let r = 0.55 * 0.5 * 300.0 * 2.0;
+    assert_eq!(g.get(playground::settings::S::SHAPE), 0.0, "a circle");
     assert_eq!(&u[look..look + 3], &[400.0, 300.0, r]);
     assert_eq!(&u[look + 28..look + 31], &[r, r, r]);
     // Its maps are on once it stepped.

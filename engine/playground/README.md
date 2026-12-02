@@ -6,7 +6,8 @@ computer or an Android phone (it needs WebGPU).
 
 ## What's on the page
 
-- **The shape**: a circle, rounded square or pill of the engine's liquid (`engine::fluid`, the same
+- **The shape**: Oryx's input as the launcher opens (680 × 56 px, corners 28, ripple 14: at Zoom 1
+  and the browser at 100 % it's as big on screen as in Oryx), or a circle, rounded square or pill of the engine's liquid (`engine::fluid`, the same
   code swipely and Oryx run) in the middle of the page. **Drag** it with the left button (or a finger):
   the liquid sloshes as Oryx's liquid does when its window is dragged (the same felt motion, Slosh
   when moved, Swirls when moved). **Let go** and it springs back to its place, wobbling, and the liquid
@@ -20,7 +21,9 @@ computer or an Android phone (it needs WebGPU).
   so a value found here means the same in the apps. **Shape**: which shape, its size, the ripple size
   (as big as the circle, it's swipely's dot) and Oryx's "Full detail up to". **Moving**: Oryx's Slosh
   when moved and Swirls when moved, the snap kick, the snap-back's speed and bounce, the stream's
-  strength. **Text**: its size, and Oryx's Shallows, Drag, Softness and Rise time.
+  strength. **Zoom** blows up the finished picture, each pixel a square, as a photo editor zooms:
+  the liquid, its grid and the picture stay at real size. The stats line shows the engine's time a
+  step (ms), to compare with Oryx's log. **Text**: its size, and Oryx's Shallows, Drag, Softness and Rise time.
 - **Engine knobs (tune.json)**: the engine's hidden numbers for the liquid and the look, the same knobs
   as the apps' `tune.json`. **Copy tune.json** gives the changed ones, ready to drop into an app.
 - A dot beside a name marks a value that differs from the apps'; double-click the name to put it back.

@@ -281,7 +281,7 @@ impl Goo {
         [x, y, b.hx, b.hy, b.rc]
     }
 
-    /// The shape at the Shape and Size settings: circle, rounded square or pill.
+    /// The shape at the Shape and Size settings: circle, rounded square, pill or Oryx's input.
     pub fn shape(&self) -> Shape {
         let (w, h) = self.size;
         let big = (self.get(S::POOL) * 0.5 * w.min(h)).max(8.0);
@@ -291,6 +291,9 @@ impl Goo {
                 let hy = 0.62 * big;
                 ((1.75 * big).min(0.45 * w).max(hy), hy, hy)
             }
+            // Oryx's input as the launcher opens: its window, 680 × 56 DIPs, ends as round as
+            // its side buttons allow (28).
+            3 => (340.0, 28.0, 28.0),
             _ => (big, big, big),
         };
         Shape {

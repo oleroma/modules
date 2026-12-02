@@ -49,7 +49,7 @@ settings! {
     EDGE_SOFT = "Liquid" "edge_soft" "Soft swirls" 1.0, 0.0, 1.0, 0.01,
         "How softly fast swirls ease into what the picture shows (0: hard-edged patches).";
     DETAIL = "Liquid" "detail" "Detail" 40.0, 16.0, 80.0, 1.0,
-        "Cells across the liquid's grid: finer is sharper and costs more.";
+        "The liquid's grid cells across one dot (2 ripples): finer is sharper and costs more.";
     RATE = "Liquid" "rate" "Steps a second" 120.0, 30.0, 240.0, 1.0,
         "How many times a second the liquid moves on.";
     SPARKLES = "Sparkles" "sparkles" "Brightness" 1.4, 0.0, 3.0, 0.01,
@@ -108,12 +108,14 @@ settings! {
         "How high the lamp stands, degrees.";
     AMBIENT = "Lamp" "ambient" "Room light" 0.0, 0.0, 100.0, 1.0,
         "How much light the room gives, %.";
-    SHAPE = "Shape" "shape" "Shape" 0.0, 0.0, 2.0, 1.0,
-        "Circle, rounded square or pill.";
+    SHAPE = "Shape" "shape" "Shape" 3.0, 0.0, 3.0, 1.0,
+        "Circle, rounded square, pill, or Oryx's input as it opens (680 × 56 px, corners 28 px: Size leaves it as it is).";
+    ZOOM = "Shape" "zoom" "Zoom" 1.0, 1.0, 8.0, 1.0,
+        "Blows up the finished picture, each pixel a square this many across, as a photo editor zooms: the liquid, its grid and the picture stay at real size.";
     POOL = "Shape" "pool" "Size" 0.55, 0.2, 1.0, 0.01,
         "How much of the page the shape fills.";
-    RIPPLE = "Shape" "ripple" "Ripple size" 24.0, 6.0, 200.0, 1.0,
-        "How big the ripples, eddies and sparkles are: the radius of the swipely dot they'd fit, px. As big as a circle: swipely's dot.";
+    RIPPLE = "Shape" "ripple" "Ripple size" 14.0, 6.0, 200.0, 1.0,
+        "The engine's unit of length, px: how big the ripples, eddies and sparkles are (the radius of the swipely dot they'd fit). Oryx's 14. As big as a circle: swipely's dot.";
     FULL_DETAIL = "Shape" "full_detail" "Full detail up to" 200.0, 60.0, 800.0, 10.0,
         "A shape bigger than a square this many px across gets coarser cells, so it costs no more (Oryx's setting).";
     CARRY = "Moving" "carry" "Slosh when moved" 1.5, 0.0, 3.0, 0.01,
@@ -128,7 +130,7 @@ settings! {
         "How much it overshoots and wobbles on the way back (0 none).";
     STREAM = "Moving" "stream" "Stream strength" 1.0, 0.0, 3.0, 0.01,
         "How hard the right-button stream pushes out of the middle.";
-    TEXT_SIZE = "Text" "text_size" "Text size" 30.0, 10.0, 90.0, 1.0,
+    TEXT_SIZE = "Text" "text_size" "Text size" 20.0, 10.0, 90.0, 1.0,
         "How big the letters in the shape are, px (smaller when they wouldn't fit).";
     SHALLOW = "Text" "shallow" "Shallows" 0.4, 0.0, 1.0, 0.01,
         "How deep the water stays over the letters: 1 off (full depth), 0 as thin as it gets (Oryx's default 40 %).";
@@ -165,7 +167,7 @@ pub fn json() -> String {
                 s.max,
                 s.step,
                 esc(s.about),
-                if s.name == "shape" { ",\"options\":[\"Circle\",\"Square\",\"Pill\"]" } else { "" }
+                if s.name == "shape" { ",\"options\":[\"Circle\",\"Square\",\"Pill\",\"Oryx\"]" } else { "" }
             )
         })
         .collect();
