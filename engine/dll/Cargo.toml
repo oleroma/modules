@@ -1,0 +1,19 @@
+[package]
+name = "engine-dll"
+version = "0.1.0"
+edition = "2021"
+description = "The engine as a file an app loads and swaps while it runs (engine.dll for oryx-win): engine::link's table, exported"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+name = "engine_dll"
+crate-type = ["cdylib"]
+
+[dependencies]
+engine = { path = "../rust" }
+
+# Panics stay unwinding: the table catches them and the app falls back to its built-in engine.
+[profile.release]
+opt-level = 3
+codegen-units = 16

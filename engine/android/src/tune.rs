@@ -24,3 +24,11 @@ pub extern "system" fn tune_status<'a>(env: JNIEnv<'a>, _c: JClass) -> jstring {
         Err(_) => std::ptr::null_mut(),
     }
 }
+
+/// The look as AGSL from this library, so an engine file pushed to the phone brings its own look.
+pub extern "system" fn look_agsl<'a>(env: JNIEnv<'a>, _c: JClass) -> jstring {
+    match env.new_string(engine::look::AGSL) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
