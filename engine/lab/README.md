@@ -12,6 +12,11 @@ Run (Rust 1.99.1 is picked by `rust-toolchain.toml`):
 
     cargo run --release
 
+Install on Windows (to `%LOCALAPPDATA%\Programs\Goo lab`, with a Start menu entry "Goo lab"),
+after a release build into `build/lab-target`:
+
+    bash install.sh
+
 Headless picture (no window), for checking without a screen:
 
     cargo run --release -- --snap lab.png --at 1.2
