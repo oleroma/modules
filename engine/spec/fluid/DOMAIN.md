@@ -43,8 +43,11 @@ the behaviour below.
   the middle, which is the dot's.
   The ink moves every `INK_EVERY = 2` steps, by their summed time at once (always on the first
   step, a fresh one, and after a regrid); on the steps between, the last ink picture stands.
-- **Drift** nudges spread over the shape: the dot's spiral of spots, stretched by `half_x` and
-  `half_y`.
+- **Drift** pokes from wandering seeds, one for each dot-sized tile of the shape's box. Each moves at
+  `WANDER = 1.5` radii a second (times 0.5..1.5 each step), turns at random (a random walk of
+  `WANDER_TURN = 3` radians over a second), bounces off the box's sides, and swirls the other way
+  `FLIP = 0.25` times a second; a seed outside the shape doesn't poke. The randomness is a fixed
+  integer hash of the seed and the step count, so a run is the same every time.
 - **A finger** pushes as on the dot, at 0.4 strength outside the shape, and is not pulled in.
 - **Sound pan** for glints and wall hits: `x / half_x`, from -1 to 1.
 
@@ -55,12 +58,12 @@ once divided by `r`), each 0 none and 1 all:
 
 - `move_swirls` (default 1, as before): every dot-sized tile of the shape gets the dot's own push
   and random eddies (`tiles`): swirls everywhere that all rush the same way.
-- `move_slosh` (default 0, clamped 0..1): real sloshing. Every open cell is pushed back against
+- `move_slosh` (default 0, clamped 0..3; past 1 it scales the gain, the most and the run below alike, `s` = `max(move_slosh, 1)` for the latter two): real sloshing. Every open cell is pushed back against
   the box's acceleration alike. Each tick is the box speeding up by `a` for `TICK` (1/60 s, as the
-  dot's ticks are), so it adds `−â · f · move_slosh · TICK` to the flow, where `â` is its way and
-  `f = soft_limit(|a| · SLOSH_GAIN, SLOSH_MOST, 1)` (0.5, 300 radii a second squared): a thin
+  dot's ticks are), so it adds `−â · f · TICK` to the flow, where `â` is its way and
+  `f = soft_limit(|a| · SLOSH_GAIN · move_slosh, SLOSH_MOST · s, 1)` (0.5, 300 radii a second squared): a thin
   liquid only takes so much. The push fades as the liquid's mean flow that way nears `SLOSH_RUN`
-  (5 radii a second, under the flow map's `VEL`): `f · max(1 − run / SLOSH_RUN, 0)`, so a violent
+  (5 radii a second, under the flow map's `VEL`): `f · max(1 − run / (SLOSH_RUN · s), 0)`, so a violent
   throw rocks it hard but never floods the maps. The walls stop it, so with
   Compressibility it piles up against the back wall and rolls back as a wave; swirls start where it
   shears past the walls. When the shape changes, each wall that moved pushes the liquid by it
