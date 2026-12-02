@@ -584,12 +584,14 @@ impl Goo {
         // The slosh: the shape's motion in surface sizes a second (a surface is one ripple big, as
         // swipely's is its dot's radius at Surface size 100 %), and what the grid measured.
         let size = r;
+        // The right button is swipely's finger on the liquid: its moving stirs the surface too.
+        let finger = self.stream.map_or((0.0, 0.0), |st| (st.vx / size, st.vy / size));
         self.slosh.step(
             &motion,
             vel.0 / size,
             vel.1 / size,
-            0.0,
-            0.0,
+            finger.0,
+            finger.1,
             self.switches,
             dt * 1000.0,
             true,
