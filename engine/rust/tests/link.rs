@@ -191,6 +191,15 @@ fn a_linked_engine_matches_the_built_in_one() {
         assert_eq!(ls.energy, *we);
     }
 
+    // Saying why the built-in engine stays isn't a swap.
+    let (g, _) = link::current();
+    link::install(None, "first");
+    link::install(None, "still");
+    assert_eq!(link::current().0, g + 1, "only leaving the file is a swap");
+    link::install(Some(unsafe { Link::new(link::api(), "test") }.unwrap()), "");
+    fluid.step(&i, &mut o);
+    assert!(fluid.in_file());
+
     // A swap (here back to the built-in engine): the liquid starts again from calm, as a fresh one.
     link::install(None, "test swap");
     assert!(link::status().contains("test swap"));

@@ -6,8 +6,8 @@
 #                            (%LOCALAPPDATA%\Programs\Oryx\engine.dll). Oryx swaps to it within
 #                            a second, window open; the liquid starts again from calm.
 #   engine/dev.sh swipely    builds the phone's engine library (engine/android, arm64) and pushes it
-#                            over adb to Android/data/app.swipely/files/engine/, then asks swipely to
-#                            restart; it comes back running it in about a second.
+#                            over adb to Android/data/app.swipely/files/engine/, then has swipely end
+#                            its process and starts it again: back in a second or two, running it.
 # Each app takes the file only while it is newer than the app's own build and speaks the same API
 # (engine::pack::API for oryx-win, engine/android/API for swipely); otherwise it keeps its own
 # engine and says why in its debug box. A new app install always wins over an older pushed file.
@@ -94,9 +94,12 @@ case "$app" in
     MSYS_NO_PATHCONV=1 adb push -q "$stage/libengine_jni.so" "$dir/libengine_jni.so.part" >/dev/null
     MSYS_NO_PATHCONV=1 adb shell mv -f "$dir/libengine_jni.so.part" "$dir/libengine_jni.so"
     MSYS_NO_PATHCONV=1 adb shell touch "$dir/libengine_jni.so"
+    # Swipely ends its process for the swap, then the second call starts it again with the new engine.
     MSYS_NO_PATHCONV=1 adb shell am broadcast -n app.swipely/.EngineSwap >/dev/null ||
       finish failed "Pushed, but swipely didn't take the restart call: it runs the new engine at its next start."
-    finish done "🤖 Engine $commit sent to swipely in $((SECONDS - start)) s: it restarts with it in about a second."
+    sleep 1
+    MSYS_NO_PATHCONV=1 adb shell am broadcast -n app.swipely/.EngineSwap --ez wake true >/dev/null || true
+    finish done "🤖 Engine $commit sent to swipely in $((SECONDS - start)) s: it restarted with it."
     ;;
   *) echo "Unknown app $app: oryx-win or swipely." >&2; exit 2 ;;
 esac

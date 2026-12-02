@@ -498,8 +498,9 @@ static CURRENT: Mutex<Option<Link>> = Mutex::new(None);
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 static STATUS: Mutex<String> = Mutex::new(String::new());
 
-/// Makes `link` the engine everything follows from its next step (None: the built-in one).
-/// `why` is said in [`status`].
+/// Makes `link` the engine everything follows from its next step (None: the built-in one), which
+/// starts the liquid again from calm; staying on the built-in engine changes nothing. `why` is said
+/// in [`status`].
 pub fn install(link: Option<Link>, why: &str) {
     if let Ok(mut c) = CURRENT.lock() {
         // Tell the file where the app's tune file is, so live tuning keeps working in it.
@@ -510,8 +511,12 @@ pub fn install(link: Option<Link>, why: &str) {
                 let _ = t.call("tune.watch", p.bytes());
             }
         }
+        // Staying on the built-in engine changes nothing (only the reason said).
+        let changed = c.is_some() || link.is_some();
         *c = link;
-        GENERATION.fetch_add(1, Ordering::SeqCst);
+        if changed {
+            GENERATION.fetch_add(1, Ordering::SeqCst);
+        }
     }
     if let Ok(mut s) = STATUS.lock() {
         *s = why.to_string();

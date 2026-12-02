@@ -43,7 +43,7 @@ public final class Engine {
         }
         long at = lib.lastModified();
         if (at <= appUpdatedAt) {
-            fileNote = "pushed engine is older than the app: using the app's own";
+            fileNote = "push older";
             return;
         }
         String api = "";
@@ -53,8 +53,7 @@ public final class Engine {
             // No ENGINE_API: not taken.
         }
         if (!api.equals(String.valueOf(API))) {
-            fileNote = "pushed engine speaks API " + (api.isEmpty() ? "?" : api) + ", the app " + API
-                    + ": needs an app build";
+            fileNote = "push API " + (api.isEmpty() ? "?" : api) + " not " + API + ", app build";
             return;
         }
         try {
@@ -74,21 +73,21 @@ public final class Engine {
             engineFile = copy;
             fileNote = "";
         } catch (IOException e) {
-            fileNote = "couldn't take the pushed engine: " + e.getMessage();
+            fileNote = "push not copied: " + e.getMessage();
         }
     }
 
     /**
-     * Which engine runs, in a line for a debug box: the app's own, or the pushed file (with when it
-     * was pushed), or why a pushed file isn't used.
+     * Which engine runs, in a short line for a debug box: the app's own, the pushed file (with when it
+     * was pushed), or the app's own and why a pushed file isn't used.
      */
     public static String source() {
         File f = engineFile;
         if (f != null && Boolean.TRUE.equals(loaded) && failure == null) {
-            return "pushed engine " + new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date(f.lastModified()));
+            return "engine: pushed " + new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date(f.lastModified()));
         }
         String note = fileNote;
-        return note.isEmpty() ? "app's own engine" : "app's own engine (" + note + ")";
+        return note.isEmpty() ? "engine: app's own" : "engine: own (" + note + ")";
     }
 
     /** Whether the engine running is a pushed file. */
@@ -111,7 +110,7 @@ public final class Engine {
                     } catch (Throwable t) {
                         // Its calls don't fit these classes after all: the app's own engine.
                         engineFile = null;
-                        fileNote = "pushed engine didn't load: " + t.getMessage();
+                        fileNote = "push didn't load";
                     }
                 }
                 try {

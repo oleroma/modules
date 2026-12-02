@@ -30,7 +30,7 @@ public final class EngineFileReference {
             if (!GooLook.agsl().equals(want)) throw new AssertionError("the pushed engine's look");
         } else {
             if (Engine.fromFile()) throw new AssertionError(c + ": the pushed engine was run");
-            String why = c.equals("old") ? "older than the app" : "needs an app build";
+            String why = c.equals("old") ? "push older" : "app build";
             if (!Engine.source().contains(why)) throw new AssertionError(c + ": " + Engine.source());
         }
         System.out.println("engine file (" + c + "): " + Engine.source());
