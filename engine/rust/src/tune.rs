@@ -18,7 +18,8 @@
 //! are applied, such as `physics.ring_hz`, takes effect then). A file with a mistake changes
 //! nothing: the last good values stay and [`status`] says what was wrong. No file means every
 //! knob is at its built-in value. Next to the file the watcher writes `tune-knobs.json`, the list
-//! of every knob with its value, range and description.
+//! of every knob with its value, range and description, rewritten after each change of the file
+//! with the values now and a `status` line.
 
 use crate::bank::json::Json;
 use crate::fluid::FluidCore;
@@ -240,11 +241,11 @@ pub fn reset() {
     set(&[]);
 }
 
-/// The list of every knob, as JSON: each part, each name with its value now, built-in value,
-/// range and description.
+/// The list of every knob, as JSON: what the last look at the tune file found (`status`), then each
+/// part, each name with its value now, built-in value, range and description.
 pub fn knobs_json() -> String {
     let num = |x: f32| Json::Num((x as f64 * 1e6).round() / 1e6);
-    let parts = PARTS
+    let parts: Vec<(String, Json)> = PARTS
         .iter()
         .map(|&part| {
             let members = KNOBS
@@ -269,7 +270,9 @@ pub fn knobs_json() -> String {
             (part.to_string(), Json::Obj(members))
         })
         .collect();
-    Json::Obj(parts).write()
+    let mut all = vec![("status".to_string(), Json::Str(status()))];
+    all.extend(parts);
+    Json::Obj(all).write()
 }
 
 /// The file `watch` is looking at, so a second call only moves it.
@@ -311,7 +314,8 @@ pub fn watch(path: &Path) {
     }
 }
 
-/// Writes `tune-knobs.json` next to the tune file at `path`.
+/// Writes `tune-knobs.json` next to the tune file at `path` (when watching starts, and after each
+/// change of the file).
 pub fn write_knobs(path: &Path) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::write(dir.join("tune-knobs.json"), knobs_json());
@@ -343,6 +347,8 @@ fn look(path: &Path, seen: &mut Option<(Option<SystemTime>, u64)>) {
         Ok(text) => apply_text(&text),
     };
     say(line);
+    // The knob list again, with the values now and this status, so a check needs no screen.
+    write_knobs(path);
 }
 
 /// Reads and applies a tune file's text; the one-line report for the debug box.
