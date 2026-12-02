@@ -1,4 +1,4 @@
-//! The engine in a web page (WebAssembly): the liquid dot, stirred by a finger, every setting on a
+//! The engine in a web page (WebAssembly): the liquid shape, dragged by the mouse, every setting on a
 //! slider, the engine's hidden numbers (tune.json) too. The page (web/) calls these functions; the
 //! picture is drawn by the shared look on the graphics card (WebGPU, engine::look::WGSL).
 //!
@@ -81,16 +81,30 @@ pub extern "C" fn pg_size(w: f32, h: f32, dpr: f32) {
     g.dpr = dpr.max(0.5);
 }
 
-/// The finger: where (CSS px), how fast (px a second), down (1) or up (0).
+/// The left button takes the shape.
 #[no_mangle]
-pub extern "C" fn pg_finger(x: f32, y: f32, vx: f32, vy: f32, down: i32) {
-    pg().goo.finger = goo::Finger {
-        x,
-        y,
-        vx,
-        vy,
-        down: down != 0,
-    };
+pub extern "C" fn pg_grab() {
+    pg().goo.grab();
+}
+
+/// The shape dragged by (dx, dy), CSS px.
+#[no_mangle]
+pub extern "C" fn pg_drag(dx: f32, dy: f32) {
+    pg().goo.drag(dx, dy);
+}
+
+/// The left button lets go: the shape springs back and throws the liquid.
+#[no_mangle]
+pub extern "C" fn pg_release() {
+    pg().goo.release();
+}
+
+/// The right button's stream of ink: where (CSS px), how fast it moves (px a second), on (1) or
+/// off (0).
+#[no_mangle]
+pub extern "C" fn pg_stream(x: f32, y: f32, vx: f32, vy: f32, on: i32) {
+    pg().goo
+        .stream_at((on != 0).then_some(goo::Stream { x, y, vx, vy }));
 }
 
 /// A tap: a new colour pours in at (x, y), CSS px.

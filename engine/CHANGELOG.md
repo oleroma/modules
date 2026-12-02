@@ -10,8 +10,9 @@ HLSL and Rust look are unchanged.
   parameters copied into locals), the uniforms in one block `U`, each a `vec4f`. `look::WGSL`, and
   `look::wgsl_uniforms()` (their order). Checked on a graphics card against the look's Rust: worst
   channel 1 of 255.
-- `playground/`: the liquid in a round pool, stirred by a finger, every setting and the liquid and
-  look knobs on sliders, copy as tune.json (see `playground/README.md`). Its own crate, not sent to the
+- `playground/`: the liquid in a circle, rounded square or pill that the mouse drags (sloshing as
+  Oryx's window does, springing back with a switch's kick when let go), a right-button stream of ink,
+  every setting and the liquid and look knobs on sliders, copy as tune.json (see `playground/README.md`). Its own crate, not sent to the
   apps.
 
 ## 0.11.0

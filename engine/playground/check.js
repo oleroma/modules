@@ -31,6 +31,7 @@ fs.writeFileSync(page, '<!doctype html><html><head><meta charset="utf-8"></head>
         configure(c) { dev = c.device; fmt = c.format; },
         unconfigure() {},
         getCurrentTexture() {
+          window.__frame = true;
           if (!tex || tex.width !== canvas.width || tex.height !== canvas.height) {
             tex = dev.createTexture({ size: [canvas.width, canvas.height], format: fmt, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
           }
@@ -39,15 +40,51 @@ fs.writeFileSync(page, '<!doctype html><html><head><meta charset="utf-8"></head>
       };
     };
   });
+  // With no screen to present to, nothing holds the page back: frames would pile up on the
+  // (software) graphics card faster than it draws them, and a picture read back would wait behind
+  // them all. A frame is dropped while two are still being drawn, as a screen would hold it back.
+  await p.addInitScript(() => {
+    const submit = GPUQueue.prototype.submit;
+    let busy = 0;
+    GPUQueue.prototype.submit = function (list) {
+      const frame = window.__frame;
+      window.__frame = false;
+      if (frame && busy > 1) return;
+      busy++;
+      submit.call(this, list);
+      this.onSubmittedWorkDone().then(() => busy--, () => busy--);
+    };
+  });
   await p.goto("file://" + page);
   await p.waitForTimeout(1500);
-  // The pool sits in the middle of the 584 x 320 stage: stir across it, then pour a colour.
-  await p.mouse.click(300, 130);
-  await p.mouse.move(200, 130);
+  // The shape sits in the middle of the 584 x 320 stage: tap to pour a colour, drag it aside
+  // (a picture while held), let go, then a right-button stream of ink across it.
+  const raw = async (name) => {
+    const t0 = Date.now();
+    const s = await p.evaluate(async () => {
+      const s = await window.goo.snapshot();
+      let bin = "";
+      for (let i = 0; i < s.rgba.length; i += 0x8000) bin += String.fromCharCode.apply(null, s.rgba.subarray(i, i + 0x8000));
+      return { w: s.w, h: s.h, b64: btoa(bin) };
+    });
+    fs.writeFileSync(path.join(out, name + ".raw"), Buffer.from(s.b64, "base64"));
+    fs.writeFileSync(path.join(out, name + ".dim"), `${s.w} ${s.h}`);
+    console.error(name, Date.now() - t0, "ms");
+  };
+  await p.mouse.click(300, 160);
+  await p.waitForTimeout(400);
+  await p.mouse.move(292, 160);
   await p.mouse.down();
-  for (let i = 0; i < 40; i++) { await p.mouse.move(200 + i * 5, 130 + Math.sin(i / 4) * 40); await p.waitForTimeout(20); }
+  for (let i = 0; i < 30; i++) { await p.mouse.move(292 + i * 4, 160 + Math.sin(i / 5) * 30); await p.waitForTimeout(16); }
+  const held = await p.evaluate(() => window.goo.engine.pg_steps());
+  await raw("drag");
   await p.mouse.up();
-  await p.mouse.click(320, 160);
+  await p.waitForTimeout(500);
+  await p.mouse.move(230, 160);
+  await p.mouse.down({ button: "right" });
+  for (let i = 0; i < 40; i++) { await p.mouse.move(230 + i * 3, 160 + Math.sin(i / 4) * 40); await p.waitForTimeout(20); }
+  await raw("stream");
+  await p.mouse.up({ button: "right" });
   await p.waitForTimeout(1500);
   await p.click("#play");
   await p.waitForTimeout(300);
@@ -70,7 +107,8 @@ fs.writeFileSync(page, '<!doctype html><html><head><meta charset="utf-8"></head>
   const problems = [...errors];
   if (d.nogpu) problems.push(d.nogpu);
   if (d.ink < 200) problems.push(`no colour poured (dye alpha at most ${d.ink})`);
-  if (d.flow < 16) problems.push(`the drag didn't stir it (flow at most ${d.flow} off still)`);
+  if (d.flow < 16) problems.push(`the drag and stream didn't stir it (flow at most ${d.flow} off still)`);
+  if (!(held > 0)) problems.push("the liquid didn't step while dragged");
   console.log(problems.length ? "FAIL: " + problems.join("; ") : `ok: stirred (flow ${d.flow}), poured (dye ${d.ink}), ${d.w}x${d.h} drawn`);
   process.exit(problems.length ? 1 : 0);
 })();

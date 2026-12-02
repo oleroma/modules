@@ -52,8 +52,6 @@ settings! {
         "Cells across the liquid's grid: finer is sharper and costs more.";
     RATE = "Liquid" "rate" "Steps a second" 120.0, 30.0, 240.0, 1.0,
         "How many times a second the liquid moves on.";
-    FINGER = "Liquid" "finger" "Finger strength" 1.0, 0.0, 3.0, 0.01,
-        "How hard dragging stirs it.";
     SPARKLES = "Sparkles" "sparkles" "Brightness" 1.4, 0.0, 3.0, 0.01,
         "How bright the sparkles are.";
     SPARKLE_COUNT = "Sparkles" "sparkle_count" "How many" 2500.0, 0.0, 8000.0, 50.0,
@@ -110,12 +108,26 @@ settings! {
         "How high the lamp stands, degrees.";
     AMBIENT = "Lamp" "ambient" "Room light" 0.0, 0.0, 100.0, 1.0,
         "How much light the room gives, %.";
-    POOL = "Pool" "pool" "Pool size" 0.8, 0.2, 1.0, 0.01,
-        "How much of the page the round pool of liquid fills.";
-    RIPPLE = "Pool" "ripple" "Ripple size" 24.0, 6.0, 200.0, 1.0,
-        "How big the ripples, eddies and sparkles are: the radius of the swipely dot they'd fit, px. As big as the pool: swipely's dot.";
-    FULL_DETAIL = "Pool" "full_detail" "Full detail up to" 200.0, 60.0, 800.0, 10.0,
-        "A pool bigger than a square this many px across gets coarser cells, so it costs no more (Oryx's setting).";
+    SHAPE = "Shape" "shape" "Shape" 0.0, 0.0, 2.0, 1.0,
+        "Circle, rounded square or pill.";
+    POOL = "Shape" "pool" "Size" 0.55, 0.2, 1.0, 0.01,
+        "How much of the page the shape fills.";
+    RIPPLE = "Shape" "ripple" "Ripple size" 24.0, 6.0, 200.0, 1.0,
+        "How big the ripples, eddies and sparkles are: the radius of the swipely dot they'd fit, px. As big as a circle: swipely's dot.";
+    FULL_DETAIL = "Shape" "full_detail" "Full detail up to" 200.0, 60.0, 800.0, 10.0,
+        "A shape bigger than a square this many px across gets coarser cells, so it costs no more (Oryx's setting).";
+    CARRY = "Moving" "carry" "Slosh when moved" 1.5, 0.0, 3.0, 0.01,
+        "How hard moving the shape sloshes the liquid (Oryx's setting, 150%).";
+    MOVE_SWIRLS = "Moving" "move_swirls" "Swirls when moved" 0.0, 0.0, 3.0, 0.01,
+        "Random swirls all through the liquid while it moves (Oryx's first liquid's way).";
+    SHAKE = "Moving" "shake" "Snap kick" 1.0, 0.0, 3.0, 0.01,
+        "How hard letting go throws the liquid, as a tab switch does in Oryx.";
+    SNAP_HZ = "Moving" "snap_hz" "Snap-back speed" 3.0, 0.5, 10.0, 0.1,
+        "How fast the shape springs back when you let go, swings a second.";
+    SNAP_BOUNCE = "Moving" "snap_bounce" "Snap-back bounce" 0.35, 0.0, 0.9, 0.01,
+        "How much it overshoots and wobbles on the way back (0 none).";
+    STREAM = "Moving" "stream" "Stream strength" 1.0, 0.0, 3.0, 0.01,
+        "How hard the right-button stream pushes out of the middle.";
 }
 
 impl S {
@@ -134,7 +146,7 @@ pub fn json() -> String {
         .iter()
         .map(|s| {
             format!(
-                "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\"}}",
+                "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\"{}}}",
                 esc(s.group),
                 esc(s.name),
                 esc(s.label),
@@ -142,7 +154,8 @@ pub fn json() -> String {
                 s.min,
                 s.max,
                 s.step,
-                esc(s.about)
+                esc(s.about),
+                if s.name == "shape" { ",\"options\":[\"Circle\",\"Square\",\"Pill\"]" } else { "" }
             )
         })
         .collect();

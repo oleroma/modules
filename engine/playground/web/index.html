@@ -21,13 +21,18 @@ html, body { height: 100%; }
 body { background: var(--ground); color: var(--ink); font-family: var(--sans); overflow: hidden; }
 .app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
 .stage { position: relative; min-width: 0; min-height: 0; touch-action: none; }
-#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .bar { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); bottom: 16px; right: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; pointer-events: none; }
 .bar > * { pointer-events: auto; }
 button { font: 500 13px/1 var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; cursor: pointer; }
 button:hover { border-color: var(--muted); }
 button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.primary { border-color: var(--accent-soft); }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.seg button { padding: 7px 6px; }
+.seg button[aria-checked="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+#view { cursor: grab; touch-action: none; }
+#view:active { cursor: grabbing; }
 .hint { font-size: 12px; color: var(--muted); padding-inline: 4px; }
 .stats { margin-left: auto; font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
 .side { min-width: 0; min-height: 0; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding-block: 16px 24px; padding-left: 16px; padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 12px; }
@@ -61,19 +66,19 @@ textarea#copied { width: 100%; height: 120px; font: 11.5px var(--mono); color: v
 
 <div class="app">
   <div class="stage" id="stage">
-    <canvas id="view" aria-label="The liquid dot: drag to stir, tap to pour a colour"></canvas>
+    <canvas id="view" aria-label="The liquid shape: drag to throw it, right button for a stream of ink, tap to pour a colour"></canvas>
     <div class="nogpu" id="nogpu" hidden></div>
     <div class="bar">
       <button id="play" class="primary" type="button">Pause</button>
       <button id="reset" type="button">Reset liquid</button>
       <button id="shake" type="button">Shake</button>
-      <span class="hint">Drag to stir · tap to pour a colour</span>
+      <span class="hint">Drag to throw · right button: stream of ink · tap to pour</span>
       <span class="stats" id="stats"></span>
     </div>
   </div>
   <aside class="side">
     <h1>Goo Playground</h1>
-    <p class="lede">The shared engine's liquid, running here as it runs in swipely and Oryx, drawn with the same look. Drag to stir it, tap to pour a colour. A dot next to a name means it differs from the apps' value; double-click a name to put it back.</p>
+    <p class="lede">The shared engine's liquid, running here as it runs in swipely and Oryx, drawn with the same look. Drag the shape and let go to throw the liquid, as an Oryx window does; hold the right button (or a second finger) for a stream of ink; tap to pour a colour. A dot next to a name means it differs from the apps' value; double-click a name to put it back.</p>
     <div id="groups"></div>
     <div class="actions">
       <button id="copyTune" type="button">Copy tune.json</button>
@@ -144,6 +149,28 @@ async function main() {
     return { set(v) { input.value = v; show(v); } };
   };
 
+  // A setting with named options: one button each.
+  const choice = (rows, s, i) => {
+    const r = document.createElement("div");
+    r.className = "seg";
+    r.setAttribute("role", "radiogroup");
+    r.setAttribute("aria-label", s.label);
+    r.title = s.about;
+    const buttons = s.options.map((name, k) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = name;
+      b.setAttribute("role", "radio");
+      b.onclick = () => { vals[i] = k; X.pg_set(i, k); show(k); save(); };
+      r.append(b);
+      return b;
+    });
+    const show = (v) => buttons.forEach((b, k) => b.setAttribute("aria-checked", String(k === Math.round(v))));
+    show(vals[i]);
+    rows.append(r);
+    return { set(v) { show(v); } };
+  };
+
   const save = () => store.set("goo-playground", {
     settings: Object.fromEntries(settings.map((s, i) => [s.name, vals[i]]).filter(([, v], i) => v !== settings[i].default)),
     tune,
@@ -156,6 +183,7 @@ async function main() {
     for (const i of list) {
       const s = settings[i];
       X.pg_set(i, vals[i]);
+      if (s.options) { settingRows[i] = choice(rows, s, i); continue; }
       settingRows[i] = row(rows, "s-" + s.name, s.label, s.about, s.min, s.max, s.step, vals[i], s.default, (v) => {
         vals[i] = v; X.pg_set(i, v); save();
       });
@@ -323,32 +351,67 @@ async function main() {
   new ResizeObserver(fit).observe(stage);
   fit();
 
-  const finger = { x: 0, y: 0, vx: 0, vy: 0, down: false, t: 0, t0: 0, x0: 0, y0: 0, moved: 0 };
+  // Left button (or a finger): drags the shape; a quick tap pours a colour. Right button (or a
+  // second finger): a stream of ink that follows the pointer.
+  const drag = { on: false, id: null, x: 0, y: 0, x0: 0, y0: 0, t0: 0, moved: 0 };
+  const ink = { on: false, id: null, x: 0, y: 0, vx: 0, vy: 0, t: 0 };
   const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  canvas.addEventListener("pointerdown", (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    const [x, y] = at(e);
-    Object.assign(finger, { x, y, x0: x, y0: y, vx: 0, vy: 0, down: true, t: e.timeStamp, t0: e.timeStamp, moved: 0 });
-  });
-  canvas.addEventListener("pointermove", (e) => {
-    if (!finger.down) return;
-    const [x, y] = at(e);
-    const dt = (e.timeStamp - finger.t) / 1000;
+  const dragStart = (id, x, y, t) => { Object.assign(drag, { on: true, id, x, y, x0: x, y0: y, t0: t, moved: 0 }); X.pg_grab(); };
+  const dragMove = (x, y) => {
+    X.pg_drag(x - drag.x, y - drag.y);
+    drag.moved = Math.max(drag.moved, Math.hypot(x - drag.x0, y - drag.y0));
+    drag.x = x; drag.y = y;
+  };
+  const dragEnd = (t, tap) => {
+    if (!drag.on) return;
+    drag.on = false; drag.id = null;
+    X.pg_release();
+    if (tap && t - drag.t0 < 300 && drag.moved < 8) X.pg_pour(drag.x, drag.y);
+  };
+  const inkStart = (id, x, y, t) => Object.assign(ink, { on: true, id, x, y, vx: 0, vy: 0, t });
+  const inkMove = (x, y, t) => {
+    const dt = (t - ink.t) / 1000;
     if (dt > 0.001) {
       const a = Math.min(1, dt / 0.03);
-      finger.vx += ((x - finger.x) / dt - finger.vx) * a;
-      finger.vy += ((y - finger.y) / dt - finger.vy) * a;
+      ink.vx += ((x - ink.x) / dt - ink.vx) * a;
+      ink.vy += ((y - ink.y) / dt - ink.vy) * a;
     }
-    finger.moved = Math.max(finger.moved, Math.hypot(x - finger.x0, y - finger.y0));
-    Object.assign(finger, { x, y, t: e.timeStamp });
+    Object.assign(ink, { x, y, t });
+  };
+  const inkEnd = () => { if (!ink.on) return; ink.on = false; ink.id = null; X.pg_stream(0, 0, 0, 0, 0); };
+  // A mouse is one pointer whose buttons go down and up: follow both from its buttons.
+  const mouse = (e) => {
+    const [x, y] = at(e);
+    const left = (e.buttons & 1) !== 0, right = (e.buttons & 2) !== 0;
+    if (left && !drag.on) dragStart(e.pointerId, x, y, e.timeStamp);
+    else if (left) dragMove(x, y);
+    else if (drag.on) { dragMove(x, y); dragEnd(e.timeStamp, e.type === "pointerup"); }
+    if (right && !ink.on) inkStart(e.pointerId, x, y, e.timeStamp);
+    else if (right) inkMove(x, y, e.timeStamp);
+    else inkEnd();
+  };
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === "mouse") return mouse(e);
+    const [x, y] = at(e);
+    if (!drag.on) dragStart(e.pointerId, x, y, e.timeStamp);
+    else if (!ink.on) inkStart(e.pointerId, x, y, e.timeStamp);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "mouse") { if (drag.on || ink.on || e.buttons) mouse(e); return; }
+    const [x, y] = at(e);
+    if (e.pointerId === drag.id) dragMove(x, y);
+    else if (e.pointerId === ink.id) inkMove(x, y, e.timeStamp);
   });
   const up = (e) => {
-    if (!finger.down) return;
-    finger.down = false;
-    if (e.type === "pointerup" && e.timeStamp - finger.t0 < 300 && finger.moved < 8) X.pg_pour(finger.x, finger.y);
+    if (e.pointerType === "mouse" && e.type === "pointerup") return mouse(e);
+    if (e.pointerType === "mouse") { dragEnd(e.timeStamp, false); inkEnd(); return; }
+    if (e.pointerId === drag.id) dragEnd(e.timeStamp, e.type === "pointerup");
+    if (e.pointerId === ink.id) inkEnd();
   };
   canvas.addEventListener("pointerup", up);
   canvas.addEventListener("pointercancel", up);
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
   // ---- Controls and the frame loop -----------------------------------------------------
   let running = true;
@@ -362,9 +425,11 @@ async function main() {
   const frame = (now) => {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
-    // A finger that stopped moving no longer pushes.
-    if (finger.down && now - finger.t > 40) { finger.vx *= 0.7; finger.vy *= 0.7; }
-    X.pg_finger(finger.x, finger.y, finger.vx, finger.vy, finger.down ? 1 : 0);
+    // A stream that stopped moving pushes only with its own jet.
+    if (ink.on) {
+      if (now - ink.t > 40) { ink.vx *= 0.7; ink.vy *= 0.7; }
+      X.pg_stream(ink.x, ink.y, ink.vx, ink.vy, 1);
+    }
     const stepped = running && X.pg_advance(dt);
     if (card) {
       if (stepped) card.upload();

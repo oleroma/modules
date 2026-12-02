@@ -22,7 +22,7 @@ The goo's look is one source, `shader/goo.look`, made by `shader/gen` into AGSL 
 (oryx-win), WGSL (WebGPU: the playground) and Rust (drawing on the processor, the tests).
 
 [`playground/`](playground/README.md) runs the engine in a web page (WebAssembly and WebGPU): the
-liquid stirred by a finger, every setting and knob on a slider.
+liquid in a shape dragged as Oryx's window is, a stream of ink, every setting and knob on a slider.
 
 Everything else in PLAN.md is still to come.
 

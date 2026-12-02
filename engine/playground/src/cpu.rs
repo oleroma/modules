@@ -52,9 +52,12 @@ impl Cpu {
         let b = lerp(self.map(k, i, j + 1), self.map(k, i + 1, j + 1), tx);
         lerp(a, b, ty)
     }
+    /// The shape's distance at p: a rounded rectangle (host.wgsl's `field`).
     pub fn field(&self, p: V2) -> f32 {
-        let d = self.dot(0);
-        ((p.x - d[0]).powi(2) + (p.y - d[1]).powi(2)).sqrt() - d[2]
+        let (d, b) = (self.dot(0), self.dot(7));
+        let qx = (p.x - d[0]).abs() - (b[0] - d[2]);
+        let qy = (p.y - d[1]).abs() - (b[1] - d[2]);
+        qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - d[2]
     }
 
     /// The pixel at p as host.wgsl's `fs` gives it (over the background), 0..1.
@@ -66,11 +69,16 @@ impl Cpu {
             self.dot(5),
             self.dot(6),
         );
+        let b = self.dot(7);
         let da = self.field(p);
         let mut o = V4::default();
-        if da < 0.25 * d[2] {
+        let half = b[2];
+        if da < 0.25 * half {
             let ac = self.cover(da, d[3]);
-            let ce = V2::new(d[0], d[1]);
+            let c = V2::new(d[0], d[1]);
+            // The nearest point of the shape's spine: its middle line, as Oryx's frame has it.
+            let (sx, sy) = (b[0] - half, b[1] - half);
+            let ce = V2::new(p.x.clamp(c.x - sx, c.x + sx), p.y.clamp(c.y - sy, c.y + sy));
             o = self.look(
                 p,
                 V4::default(),
@@ -82,12 +90,12 @@ impl Cpu {
                 skin[0],
                 V4::new(glow[0], glow[1], glow[2], glow[3]),
                 ce,
-                d[2],
-                d[2],
+                half,
+                half,
                 1.0,
                 ac,
                 skin[3].max(0.001),
-                ce,
+                c,
                 false,
             );
         }

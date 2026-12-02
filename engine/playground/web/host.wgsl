@@ -1,20 +1,22 @@
-// The playground's own part of the goo's shader: one round dot, as swipely's, drawn over the whole
-// canvas. How the goo is lit and coloured (the look) is the engine's, made from the one source
+// The playground's own part of the goo's shader: one liquid shape (a circle, rounded square or
+// pill), drawn over the whole canvas. How the goo is lit and coloured (the look) is the engine's, made from the one source
 // both apps draw with (engine/shader/goo.look, made into WGSL as engine/rust/src/look/goo.wgsl);
 // the page puts it in at the "// @look" line. This file holds only what is the dot's own:
-//  - its distance: a circle, `dot.z` px round its middle `dot.xy`;
+//  - its distance: a rounded rectangle round its middle `dot.xy`, `box.xy` px each way, its
+//    corners `dot.z` px round (a circle when they're as round as it is big);
 //  - the liquid's grid (reach and cells from the engine) and its maps, read as swipely's `.eval`
 //    reads them (in their own texels, texel centres at .5);
 //  - main: one pixel, the look's colour over the page's background.
 
 struct Dot {
-    dot: vec4f,       // the dot's middle (px), its radius (px), how soft its edge is (px)
+    dot: vec4f,       // the shape's middle (px), its corners' radius (px), how soft its edge is (px)
     grid: vec4f,      // the liquid's reach each way (radii), its cells across and down
     glint: vec4f,     // the sparkles' cells across and down, a cell's size (radii), maps on (1)
     accent: vec4f,    // the dot's colour (rgb) and how solid its water is (a)
     skin: vec4f,      // sa (Skin glow), ia (its shell, px), pa, k (how far shapes melt, px)
     glowCol: vec4f,   // ga: the skin glow's colour
     back: vec4f,      // the page's background (rgb)
+    box: vec4f,       // half its width and height (px), half its smaller side (px)
 };
 @group(0) @binding(1) var<uniform> D: Dot;
 @group(0) @binding(2) var liqMap: texture_2d<f32>;
@@ -46,7 +48,10 @@ fn glintAt(c: vec2f) -> vec4f {
 }
 fn mapsOn() -> bool { return D.glint.w > 0.5; }
 
-fn field(p: vec2f) -> f32 { return length(p - D.dot.xy) - D.dot.z; }
+fn field(p: vec2f) -> f32 {
+    let q = abs(p - D.dot.xy) - (D.box.xy - D.dot.z);
+    return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - D.dot.z;
+}
 fn accentTaps(p: vec2f, e: f32, r: f32) -> vec4f {
     return vec4f(field(p + vec2f(e, 0.0)), field(p - vec2f(e, 0.0)), field(p + vec2f(0.0, e)), field(p - vec2f(0.0, e)));
 }
@@ -65,11 +70,13 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let da = field(p);
     let ac = cover(da, D.dot.w);
     var o = vec4f(0.0);
-    // The look only where the dot or its edge's glow can reach (a quarter radius past its edge).
-    if (da < 0.25 * D.dot.z) {
-        let ce = D.dot.xy;
-        let r = D.dot.z;
-        o = look(p, vec4f(0.0), da, D.accent, D.skin.z, 1.0, D.skin.y, D.skin.x, D.glowCol, ce, r, r, 1.0, ac, max(D.skin.w, 0.001), ce, false);
+    // The look only where the shape or its edge's glow can reach (a quarter of its half past its
+    // edge); measured from the nearest point of its spine (its middle line), as Oryx's frame is.
+    let half = D.box.z;
+    if (da < 0.25 * half) {
+        let s = D.box.xy - half;
+        let ce = clamp(p, D.dot.xy - s, D.dot.xy + s);
+        o = look(p, vec4f(0.0), da, D.accent, D.skin.z, 1.0, D.skin.y, D.skin.x, D.glowCol, ce, half, half, 1.0, ac, max(D.skin.w, 0.001), D.dot.xy, false);
     }
     // The look's colour is premultiplied: over the background.
     return vec4f(o.rgb + D.back.rgb * (1.0 - clamp(o.a, 0.0, 1.0)), 1.0);

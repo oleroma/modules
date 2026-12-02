@@ -1,17 +1,23 @@
 # playground
 
-The engine in a web page: the liquid, stirred by a mouse or a finger, drawn with the apps' own look,
+The engine in a web page: the liquid in a shape you drag about, with a stream of ink, drawn with the apps' own look,
 with every setting on a slider. Nothing to install: one HTML file that opens in Chrome or Edge, on a
 computer or an Android phone (it needs WebGPU).
 
 ## What's on the page
 
-- **The pool**: a round pool of the engine's liquid (`engine::fluid`, the same code swipely and Oryx
-  run), filling the page. Drag to stir it; tap to pour a new colour where you tap. **Shake** throws it
-  sideways, as a tab switch throws Oryx's liquid. **Pause** and **Reset liquid** do what they say.
+- **The shape**: a circle, rounded square or pill of the engine's liquid (`engine::fluid`, the same
+  code swipely and Oryx run) in the middle of the page. **Drag** it with the left button (or a finger):
+  the liquid sloshes as Oryx's liquid does when its window is dragged (the same felt motion, Slosh
+  when moved, Swirls when moved). **Let go** and it springs back to its place, wobbling, and the liquid
+  is thrown as a tab switch throws Oryx's (Snap kick). Hold the **right button** (or a second finger)
+  for a stream of ink that follows the pointer, its colour going round the wheel. **Tap** to pour a
+  new colour. **Shake** throws it sideways; **Pause** and **Reset liquid** do what they say.
 - **Settings**: the apps' own settings (Liquid, Sparkles, Ink, Look, Lamp) with their default values,
-  so a value found here means the same in the apps. **Pool**: its size, the ripple size (as big as the
-  pool, it's swipely's dot) and Oryx's "Full detail up to".
+  so a value found here means the same in the apps. **Shape**: which shape, its size, the ripple size
+  (as big as the circle, it's swipely's dot) and Oryx's "Full detail up to". **Moving**: Oryx's Slosh
+  when moved and Swirls when moved, the snap kick, the snap-back's speed and bounce, the stream's
+  strength.
 - **Engine knobs (tune.json)**: the engine's hidden numbers for the liquid and the look, the same knobs
   as the apps' `tune.json`. **Copy tune.json** gives the changed ones, ready to drop into an app.
 - A dot beside a name marks a value that differs from the apps'; double-click the name to put it back.
@@ -19,11 +25,12 @@ computer or an Android phone (it needs WebGPU).
 
 ## How it's built
 
-- `src/goo.rs`: the pool. Turns the settings into the engine's inputs and the look's uniforms, as
-  oryx-win's `liquid.rs` and `gel_shader.rs` do for its frame (swipely's `GooPass`), and makes the four
-  maps the shader reads.
+- `src/goo.rs`: the shape. Turns the settings and the mouse into the engine's inputs and the look's
+  uniforms, as oryx-win's `liquid.rs` and `gel_shader.rs` do for its frame (swipely's `GooPass`), and
+  makes the four maps the shader reads. The liquid stays in the shape's own frame; dragging moves
+  where it's drawn and the liquid feels the move.
 - `src/lib.rs`: the functions the page calls (WebAssembly, no bindings library).
-- `web/host.wgsl`: the pool's own part of the shader (its distance, the maps, `main`). The look itself
+- `web/host.wgsl`: the shape's own part of the shader (its distance, a rounded rectangle; the maps, `main`). The look itself
   is the engine's `goo.wgsl`, made from `engine/shader/goo.look` like the apps' AGSL and HLSL, and
   spliced in at the `// @look` line by the page.
 - `web/index.html`: the page.

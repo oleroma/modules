@@ -1,7 +1,9 @@
-//! The liquid dot: the engine's liquid (`engine::fluid`, swipely's goo dot's) and its surface slosh,
-//! stirred by a finger, and what the shader needs to draw it: the look's uniforms and the four maps.
-//! Turning settings into the engine's inputs and the look's uniforms follows oryx-win's
-//! `liquid.rs` and `gel_shader.rs` (swipely's `GooPass`), for a round dot in place of its frame.
+//! The liquid shape: the engine's liquid (`engine::fluid`, swipely's goo dot's) and its surface
+//! slosh, in a circle, rounded square or pill that the mouse drags about as Oryx's window is
+//! dragged (and that springs back when let go), with a stream of ink the right button pours; and
+//! what the shader needs to draw it: the look's uniforms and the four maps. Turning settings into
+//! the engine's inputs and the look's uniforms follows oryx-win's `liquid.rs` and `gel_shader.rs`
+//! (swipely's `GooPass`).
 
 use crate::settings::{S, SETTINGS};
 use engine::fluid::{Domain, FluidCore, FluidInput, FluidLook, FluidOutput};
@@ -24,6 +26,15 @@ const MOST_STEPS: usize = 4;
 /// "Shake": the dot thrown sideways, as a tab switch throws oryx's liquid, radii a second squared.
 const KICK: f32 = 600.0;
 const LAND: f32 = 0.6;
+/// How fast the liquid's felt place follows where the shape is shown, a second (oryx-win's `FEEL`):
+/// the liquid feels the smooth motion of the shape, not each jump of the mouse.
+const FEEL: f32 = 30.0;
+/// The stream's own push out of its nozzle, ripples a second at Stream strength 1, and how fast its
+/// way wanders, radians a second.
+const JET: f32 = 25.0;
+const WANDER: f32 = 6.0;
+/// How fast the stream's colour goes round the colour wheel, turns a second.
+const HUE_TURN: f32 = 0.2;
 /// The page's background (sRGB).
 pub const BACK: [f32; 3] = [0.035, 0.035, 0.045];
 
@@ -88,14 +99,36 @@ fn ink_of(h: f32, sat: f32) -> i32 {
     argb([t(r), t(g), t(b)], 1.0)
 }
 
-/// The finger: where it is (CSS px), how fast it moves (px a second), and whether it's down.
+/// The right button's stream: where it is on the page (CSS px) and how fast it moves (px a second).
 #[derive(Clone, Copy, Default)]
-pub struct Finger {
+pub struct Stream {
     pub x: f32,
     pub y: f32,
     pub vx: f32,
     pub vy: f32,
-    pub down: bool,
+}
+
+/// The shape, CSS px: its middle in the engine's frame (the page's middle; it's drawn moved by the
+/// offset), half its width and height, and its corners' radius.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    pub cx: f32,
+    pub cy: f32,
+    pub hx: f32,
+    pub hy: f32,
+    pub rc: f32,
+}
+
+impl Shape {
+    /// Half its smaller side: how far its middle is from its nearest edge.
+    pub fn half(&self) -> f32 {
+        self.hx.min(self.hy)
+    }
+
+    /// Its area, px².
+    pub fn area(&self) -> f32 {
+        4.0 * self.hx * self.hy - (4.0 - std::f32::consts::PI) * self.rc * self.rc
+    }
 }
 
 pub struct Goo {
@@ -108,13 +141,27 @@ pub struct Goo {
     /// The page, CSS px, and device pixels a CSS px.
     pub size: (f32, f32),
     pub dpr: f32,
-    pub finger: Finger,
+    /// The right button's stream, while it's held.
+    pub stream: Option<Stream>,
+    /// How far the shape is from its place (CSS px), how fast it springs back, and whether the
+    /// mouse holds it.
+    pub offset: (f32, f32),
+    off_v: (f32, f32),
+    pub held: bool,
+    /// The liquid's felt motion (oryx-win's): how far the shape moved that the liquid hasn't felt
+    /// yet, and its felt velocity, px and px a second.
+    moved: (f32, f32),
+    vel: (f32, f32),
+    /// The stream's way (radians) and the dice that wander it.
+    jet: f32,
+    dice: u32,
     left: f32,
     switches: i64,
     kicks: Vec<(f32, f32)>,
     hue: f32,
-    /// The pool's shape as the engine has it, and its radius in ripples it was made for.
-    domain: Option<(f32, Arc<Domain>)>,
+    /// The shape as the engine has it, and its size in ripples (half width, half height, corner)
+    /// it was made for.
+    domain: Option<([f32; 3], Arc<Domain>)>,
     pub steps: u64,
     /// The maps: flow, dye, surface, sparkles.
     pub maps: [Map; 4],
@@ -134,7 +181,14 @@ impl Default for Goo {
             vals: SETTINGS.iter().map(|s| s.default).collect(),
             size: (400.0, 400.0),
             dpr: 1.0,
-            finger: Finger::default(),
+            stream: None,
+            offset: (0.0, 0.0),
+            off_v: (0.0, 0.0),
+            held: false,
+            moved: (0.0, 0.0),
+            vel: (0.0, 0.0),
+            jet: 0.0,
+            dice: 0x9e37_79b9,
             left: 0.0,
             switches: 0,
             kicks: Vec::new(),
@@ -165,39 +219,170 @@ impl Goo {
         };
     }
 
-    /// The pool's middle and radius, and one ripple (the engine's radius), CSS px.
-    pub fn dot(&self) -> (f32, f32, f32) {
-        let r = self.get(S::POOL) * 0.5 * self.size.0.min(self.size.1);
-        (self.size.0 / 2.0, self.size.1 / 2.0, r.max(8.0))
+    /// The shape at the Shape and Size settings: circle, rounded square or pill.
+    pub fn shape(&self) -> Shape {
+        let (w, h) = self.size;
+        let big = (self.get(S::POOL) * 0.5 * w.min(h)).max(8.0);
+        let (hx, hy, rc) = match self.get(S::SHAPE).round() as i32 {
+            1 => (0.88 * big, 0.88 * big, 0.28 * big),
+            2 => {
+                let hy = 0.62 * big;
+                ((1.75 * big).min(0.45 * w).max(hy), hy, hy)
+            }
+            _ => (big, big, big),
+        };
+        Shape {
+            cx: w / 2.0,
+            cy: h / 2.0,
+            hx,
+            hy,
+            rc,
+        }
     }
 
+    /// The shape's middle on the page, CSS px: where it is, moved by the mouse.
+    pub fn shown(&self) -> (f32, f32) {
+        let b = self.shape();
+        (b.cx + self.offset.0, b.cy + self.offset.1)
+    }
+
+    /// One ripple (the engine's radius), CSS px.
     pub fn ripple(&self) -> f32 {
-        self.get(S::RIPPLE).clamp(4.0, self.dot().2)
+        self.get(S::RIPPLE).clamp(4.0, self.shape().half())
     }
 
-    /// The round pool, in ripples, made anew when its size in ripples changed.
+    /// The shape, in ripples, made anew when its size in ripples changed: a rounded rectangle
+    /// (a circle when its corners are as round as it is big).
     fn domain(&mut self) -> Arc<Domain> {
-        let rad = self.dot().2 / self.ripple();
+        let b = self.shape();
+        let r = self.ripple();
+        let key = [b.hx / r, b.hy / r, b.rc / r];
         match &self.domain {
-            Some((was, d)) if (was - rad).abs() < 1e-3 => d.clone(),
+            Some((was, d)) if was.iter().zip(&key).all(|(a, b)| (a - b).abs() < 1e-3) => d.clone(),
             _ => {
-                let n = 160;
-                let pts: Vec<(f32, f32)> = (0..n)
-                    .map(|k| {
-                        let a = k as f32 / n as f32 * std::f32::consts::TAU;
-                        (rad * a.cos(), rad * a.sin())
-                    })
-                    .collect();
+                let [hx, hy, rc] = key;
+                let (ix, iy) = ((hx - rc).max(0.0), (hy - rc).max(0.0));
+                let n = 40;
+                let mut pts: Vec<(f32, f32)> = Vec::with_capacity(4 * n);
+                for (q, (sx, sy)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    for k in 0..n {
+                        let a = (q as f32 + k as f32 / n as f32) * std::f32::consts::FRAC_PI_2;
+                        let p = (sx * ix + rc * a.cos(), sy * iy + rc * a.sin());
+                        if pts
+                            .last()
+                            .is_none_or(|l| (l.0 - p.0).hypot(l.1 - p.1) > 1e-4)
+                        {
+                            pts.push(p);
+                        }
+                    }
+                }
                 let d = Arc::new(Domain::polygon(&pts, 0.05));
-                self.domain = Some((rad, d.clone()));
+                self.domain = Some((key, d.clone()));
                 d
             }
         }
     }
 
+    /// A point on the page (CSS px) in the engine's frame: where it is in the shape as it's now.
+    fn local(&self, x: f32, y: f32) -> (f32, f32) {
+        (x - self.offset.0, y - self.offset.1)
+    }
+
+    /// The mouse takes the shape.
+    pub fn grab(&mut self) {
+        self.held = true;
+        self.off_v = (0.0, 0.0);
+    }
+
+    /// The mouse moves the shape by (dx, dy), CSS px; the liquid feels it as Oryx's does a window
+    /// moving.
+    pub fn drag(&mut self, dx: f32, dy: f32) {
+        self.offset.0 += dx;
+        self.offset.1 += dy;
+        self.moved.0 += dx;
+        self.moved.1 += dy;
+    }
+
+    /// The mouse lets go: the shape springs back to its place, and the liquid is thrown as a tab
+    /// switch throws Oryx's, the way the shape goes back.
+    pub fn release(&mut self) {
+        self.held = false;
+        let (ox, oy) = self.offset;
+        let d = ox.hypot(oy);
+        if d > 4.0 {
+            self.switches += 1;
+            let k = KICK * self.get(S::SHAKE);
+            let (ux, uy) = (-ox / d, -oy / d);
+            self.kicks.extend([
+                (ux * k, uy * k),
+                (0.0, 0.0),
+                (0.0, 0.0),
+                (-ux * k * LAND, -uy * k * LAND),
+            ]);
+        }
+    }
+
+    /// The right button: the stream on (at (x, y), moving (vx, vy), CSS px) or off.
+    pub fn stream_at(&mut self, s: Option<Stream>) {
+        if s.is_some() && self.stream.is_none() {
+            self.jet = self.roll() * std::f32::consts::TAU;
+        }
+        self.stream = s;
+    }
+
+    /// A number in 0..1 from the dice (xorshift).
+    fn roll(&mut self) -> f32 {
+        let mut x = self.dice;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.dice = x;
+        (x >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    /// The shape springing back to its place when the mouse let go of it: an underdamped spring
+    /// Snap-back speed swings a second, overshooting by Snap-back bounce. What it moves, the liquid
+    /// feels, as the mouse's moves.
+    fn spring(&mut self, dt: f32) {
+        if self.held {
+            return;
+        }
+        let w = std::f32::consts::TAU * self.get(S::SNAP_HZ).max(0.1);
+        let b = self.get(S::SNAP_BOUNCE).clamp(0.0, 0.95);
+        let zeta = if b <= 0.0 {
+            1.0
+        } else {
+            let l = -b.ln();
+            l / (std::f32::consts::PI * std::f32::consts::PI + l * l).sqrt()
+        };
+        let n = 4;
+        let h = dt / n as f32;
+        let was = self.offset;
+        for _ in 0..n {
+            let (o, v) = (self.offset, self.off_v);
+            let a = (
+                -w * w * o.0 - 2.0 * zeta * w * v.0,
+                -w * w * o.1 - 2.0 * zeta * w * v.1,
+            );
+            self.off_v = (v.0 + a.0 * h, v.1 + a.1 * h);
+            self.offset = (o.0 + self.off_v.0 * h, o.1 + self.off_v.1 * h);
+        }
+        if self.offset.0.hypot(self.offset.1) < 0.05 && self.off_v.0.hypot(self.off_v.1) < 1.0 {
+            self.offset = (0.0, 0.0);
+            self.off_v = (0.0, 0.0);
+        }
+        self.moved.0 += self.offset.0 - was.0;
+        self.moved.1 += self.offset.1 - was.1;
+    }
+
     /// A tap at (x, y), CSS px: a new colour pours in there.
     pub fn pour(&mut self, x: f32, y: f32) {
-        let (cx, cy, _) = self.dot();
+        let b = self.shape();
+        let (cx, cy) = (b.cx, b.cy);
+        let (x, y) = self.local(x, y);
         let r = self.ripple();
         self.input.pour_x = (x - cx) / r;
         self.input.pour_y = (y - cy) / r;
@@ -210,11 +395,12 @@ impl Goo {
     pub fn shake(&mut self) {
         self.switches += 1;
         let way = if self.switches % 2 == 0 { 1.0 } else { -1.0 };
+        let k = KICK * self.get(S::SHAKE);
         self.kicks.extend([
-            (way * KICK, 0.0),
+            (way * k, 0.0),
             (0.0, 0.0),
             (0.0, 0.0),
-            (-way * KICK * LAND, 0.0),
+            (-way * k * LAND, 0.0),
         ]);
     }
 
@@ -273,29 +459,57 @@ impl Goo {
     }
 
     fn step(&mut self, dt: f32) {
-        let (cx, cy, big) = self.dot();
+        self.spring(dt);
+        let b = self.shape();
+        let (cx, cy) = (b.cx, b.cy);
         let r = self.ripple();
         let domain = self.domain();
         let lp = self.liquid();
         let motion = lp.motion(0.4, SQUASH);
+        let carry = self.get(S::CARRY);
+        // The shape's own motion as felt (oryx-win's): its felt place follows where it's shown,
+        // critically damped, and the liquid feels that place's velocity and acceleration; in
+        // sub-steps short enough to stay stable, the liquid feeling their mean acceleration.
+        let n = (dt * FEEL / 0.25).ceil().max(1.0) as usize;
+        let h = dt / n as f32;
+        let v0 = self.vel;
+        for _ in 0..n {
+            let pull = self.moved;
+            let acc = (
+                FEEL * FEEL * pull.0 - 2.0 * FEEL * self.vel.0,
+                FEEL * FEEL * pull.1 - 2.0 * FEEL * self.vel.1,
+            );
+            self.vel = (self.vel.0 + acc.0 * h, self.vel.1 + acc.1 * h);
+            self.moved = (pull.0 - self.vel.0 * h, pull.1 - self.vel.1 * h);
+        }
+        let vel = (self.vel.0 * carry, self.vel.1 * carry);
+        let acc = ((self.vel.0 - v0.0) / dt, (self.vel.1 - v0.1) / dt);
         let i = &mut self.input;
         i.tick_n = 0;
+        let mut tick = |ax: f32, ay: f32| {
+            if i.tick_n < FluidInput::TICKS && (ax != 0.0 || ay != 0.0) {
+                i.tick_ax[i.tick_n] = ax;
+                i.tick_ay[i.tick_n] = ay;
+                i.tick_n += 1;
+            }
+        };
+        // The engine's ticks are the shape speeding up for a 60th of a second each; this step's
+        // is that much of it.
+        let share = dt * 60.0;
+        tick(acc.0 * share, acc.1 * share);
+        // A switch's kick (letting go, Shake) is a tick of its own, and always swirls the liquid.
         let mut kicked = false;
         if !self.kicks.is_empty() {
             let (kx, ky) = self.kicks.remove(0);
-            if kx != 0.0 || ky != 0.0 {
-                kicked = true;
-                i.tick_ax[0] = kx * r;
-                i.tick_ay[0] = ky * r;
-                i.tick_n = 1;
-            }
+            kicked = kx != 0.0 || ky != 0.0;
+            tick(kx * r, ky * r);
         }
-        // The slosh: the surface `2 r` big, and what the grid measured.
+        // The slosh: the shape's motion, a surface `2 r` big, and what the grid measured.
         let size = 2.0 * r;
         self.slosh.step(
             &motion,
-            0.0,
-            0.0,
+            vel.0 / size,
+            vel.1 / size,
             0.0,
             0.0,
             self.switches,
@@ -305,6 +519,21 @@ impl Goo {
             0.0,
             0.0,
         );
+        // The stream: ink pouring out where the right button is, its colour going round the
+        // wheel, pushed out along a wandering way and by the mouse's own moving.
+        let stream = self.stream.map(|st| {
+            let (x, y) = self.local(st.x, st.y);
+            (x, y, st.vx, st.vy)
+        });
+        if let Some((x, y, _, _)) = stream {
+            self.jet += (self.roll() - 0.5) * 2.0 * WANDER * dt.sqrt();
+            self.hue = (self.hue + HUE_TURN * dt) % 1.0;
+            self.input.pour_x = (x - cx) / r;
+            self.input.pour_y = (y - cy) / r;
+            self.input.ink_color = ink_of(self.hue, self.get(S::INK_SATURATION));
+        }
+        let jet = JET * self.get(S::STREAM) * r;
+        let (jx, jy) = (jet * self.jet.cos(), jet * self.jet.sin());
         let i = &mut self.input;
         i.drift_x = self.slosh.drift_x;
         i.drift_y = self.slosh.drift_y;
@@ -318,24 +547,29 @@ impl Goo {
         // Full detail up to an area: as many of the engine's cells as fit in it.
         let cell = r * 2.0 * 2.6 / self.vals[S::DETAIL as usize].max(1.0);
         i.most_cells = ((self.vals[S::FULL_DETAIL as usize] / cell).powi(2).round() as i32).max(16);
-        // A shake sloshes it for real, and sets swirls going.
-        i.move_slosh = 1.5;
-        i.move_swirls = if kicked { 1.0 } else { 0.0 };
+        i.body_vx = vel.0;
+        i.body_vy = vel.1;
+        // Moving the shape: real sloshing as strong as Slosh when moved asks, and the random
+        // swirls as much as Swirls when moved asks (at least some on a kick).
+        i.move_slosh = carry.clamp(0.0, 3.0);
+        let swirls = self.vals[S::MOVE_SWIRLS as usize].max(0.0);
+        i.move_swirls = if kicked { swirls.max(1.0) } else { swirls };
         i.want_push = true;
         i.base_color = argb(BODY_DYE, BODY_ALPHA);
         i.sparkles = 1.0;
-        let f = self.finger;
-        let k = self.vals[S::FINGER as usize];
-        if f.down {
-            i.finger_x = f.x;
-            i.finger_y = f.y;
-            i.finger_vx = f.vx * k;
-            i.finger_vy = f.vy * k;
-        } else {
-            i.finger_x = f32::NAN;
-            i.finger_y = f32::NAN;
-            i.finger_vx = 0.0;
-            i.finger_vy = 0.0;
+        match stream {
+            Some((x, y, vx, vy)) => {
+                i.finger_x = x;
+                i.finger_y = y;
+                i.finger_vx = vx + jx;
+                i.finger_vy = vy + jy;
+            }
+            None => {
+                i.finger_x = f32::NAN;
+                i.finger_y = f32::NAN;
+                i.finger_vx = 0.0;
+                i.finger_vy = 0.0;
+            }
         }
         let v = |s: S| self.vals[s as usize];
         let lamp = {
@@ -349,8 +583,8 @@ impl Goo {
                 Some(v(S::AMBIENT).round() as i32),
             )
         };
-        // Sparkles' count over swipely's 260 a dot, for a pool (big / r)² dots big.
-        let dots = (big / r).powi(2);
+        // Sparkles' count over swipely's 260 a dot, for a shape as big as so many dots.
+        let dots = b.area() / (std::f32::consts::PI * r * r);
         i.look = FluidLook {
             density: (v(S::SPARKLE_COUNT) / (260.0 * dots).max(1.0)).clamp(0.0, 400.0),
             brightness: v(S::SPARKLES),
@@ -428,7 +662,8 @@ impl Goo {
     /// then the dot's own block (host.wgsl's `Dot`): what swipely's `GooPass.draw` sets.
     pub fn uniforms(&self, names: &[&str], out: &mut Vec<f32>) {
         let s = self.dpr;
-        let (cx, cy, big) = self.dot();
+        let b = self.shape();
+        let (cx, cy) = self.shown();
         let r = self.ripple();
         let v = |k: S| self.vals[k as usize];
         let lamp = self.lamp();
@@ -436,7 +671,7 @@ impl Goo {
         let look = &self.input.look;
         let st = &self.slosh;
         let col = |c: i32, sh: u32| ((c as u32 >> sh) & 0xFF) as f32 / 255.0;
-        let half = big * s;
+        let half = b.half() * s;
         // The skin glow, as `innerGlow` and `put` set it.
         let inner = if fx.strength > 0.0 {
             fx.thickness.max(glow::MIN_SHELL)
@@ -464,7 +699,7 @@ impl Goo {
         };
         let skin = v(S::SKIN_TIGHT).clamp(0.0, 1.0);
         let skin_reach = 0.25 * skin / (1.0 - skin).max(0.02);
-        let fin = self.finger;
+        let fin = self.stream.map_or((0.0, 0.0), |st| (st.x, st.y));
         out.clear();
         for n in names {
             let u: [f32; 4] = match *n {
@@ -508,7 +743,7 @@ impl Goo {
                 "fullness" => [v(S::FULLNESS).clamp(0.0, 1.0), 0.0, 0.0, 0.0],
                 "fxA" => [tau, fx.bloom, 0.0, 0.0],
                 "fxB" => [0.0; 4],
-                "fxF" => [fin.x * s, fin.y * s, 0.0, 0.0],
+                "fxF" => [fin.0 * s, fin.1 * s, 0.0, 0.0],
                 "glowOver" => [0.0; 4],
                 // The maps read smooth: no crease at a cell's edge.
                 "mapSmooth" => [1.0, 0.0, 0.0, 0.0],
@@ -523,8 +758,8 @@ impl Goo {
             (o.reach.max(1.0), o.reach.max(1.0))
         };
         let on = if self.steps > 0 { 1.0 } else { 0.0 };
-        let dot: [[f32; 4]; 7] = [
-            [cx * s, cy * s, big * s, 0.0],
+        let dot: [[f32; 4]; 8] = [
+            [cx * s, cy * s, b.rc * s, 0.0],
             [
                 reach.0,
                 reach.1,
@@ -541,6 +776,7 @@ impl Goo {
             [sa, ia, 1.0, 10.0 * s],
             [EMISSION, EMISSION, EMISSION, 1.0],
             [BACK[0], BACK[1], BACK[2], 0.0],
+            [b.hx * s, b.hy * s, half, 0.0],
         ];
         for u in dot {
             out.extend_from_slice(&u);
