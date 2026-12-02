@@ -1,5 +1,14 @@
 # engine changelog
 
+## 0.9.0
+
+Shallows: what lies on a shape's liquid (oryx-win's letters, tab icon and label) makes the water under it thin, and putting something on the liquid stirs it. Additive: off by default (`shallow` 1), and with it off every output is as before; every swipely reference scene still matches bit for bit.
+
+- `blocks::push::shallows` (re-exported in `fluid`): `Floor` (the cover the app draws) and the Shallows pusher (`rise`, `lift`, `drag`, `hold`).
+- `FluidInput::floor`, `shallow` (1 off .. 0 thinnest), `shallow_drag`, `shallow_soft`, `shallow_rise`.
+- `FluidCore::depth_at(x, y)`: the liquid's depth at a point.
+- Spec: `spec/fluid/DOMAIN.md` ("Shallows"); tests `shallows`.
+
 ## 0.8.0
 
 The liquid in a shape (oryx-win's frame) moves as real liquid when its box moves, and fast swirls stay smooth. Additive: every new setting defaults to the old behaviour, and every swipely reference scene still matches bit for bit.
