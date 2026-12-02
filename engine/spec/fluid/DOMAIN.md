@@ -48,6 +48,21 @@ the behaviour below.
 - **A finger** pushes as on the dot, at 0.4 strength outside the shape, and is not pulled in.
 - **Sound pan** for glints and wall hits: `x / half_x`, from -1 to 1.
 
+## Edge softness
+
+`look.soft_edges` (0..1, default 0) eases what the maps hold into their limits instead of cutting
+it off there, with `jm::soft_limit(x, lim, soft)`: `x` as it is up to a knee at
+`lim · (1 − soft / 2)`, then `knee + (lim − knee) · tanh((|x| − knee) / (lim − knee))`, signed,
+so it bends in with no corner and never passes `lim`. At 0 it is a plain clamp, as the dot has
+always had it (its reference traces are unchanged). It softens:
+
+- the flow map's speed, along its own way (127 a top);
+- the surface's dimples (its swirl and speed terms, each 1 a top) and its tilt, along its own way;
+- the liquid's depth as the height map holds it (0.5 ± 0.5).
+
+Fast swirls pressed against a limit then keep their shape, instead of flat patches with hard,
+cell-stepped edges.
+
 ## Outputs
 
 `cells_x`, `cells_y` (maps are `(cells_x + 2) · (cells_y + 2)`, rows `cells_x + 2` long),

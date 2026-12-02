@@ -96,6 +96,11 @@ pub struct FluidLook {
     pub flow_glow: bool,
     pub flow_clear: bool,
     pub cloud: f32,
+    /// How softly what the shader is handed eases into its limits, 0..1 (`jm::soft_limit`): the
+    /// flow's speed, the surface's dimples and tilt, and the liquid's depth. 0 cuts each off (the
+    /// dot's look, its reference traces): fast swirls pressed against a limit show flat patches
+    /// with hard edges. 1 bends them in from half the limit, so fast swirls stay smooth.
+    pub soft_edges: f32,
 }
 
 impl Default for FluidLook {
@@ -123,6 +128,7 @@ impl Default for FluidLook {
             flow_glow: false,
             flow_clear: false,
             cloud: 0.0,
+            soft_edges: 0.0,
         }
     }
 }
@@ -1042,7 +1048,7 @@ impl FluidCore {
             o.ink_unrest = 0.0;
         }
         if f.reads() || f.brightness > 0.0 || f.flow_glow || f.flow_clear {
-            self.flow_picture(if sheds { f.cloud } else { 0.0 }, o);
+            self.flow_picture(if sheds { f.cloud } else { 0.0 }, f.soft_edges, o);
         }
         if f.surface_from_liquid > 0.0 || f.see_through > 0.0 || f.depth_glow {
             self.height(dt, &f, o);
@@ -1439,7 +1445,7 @@ impl FluidCore {
         }
     }
 
-    fn flow_picture(&mut self, cloud: f32, o: &mut FluidOutput) {
+    fn flow_picture(&mut self, cloud: f32, soft: f32, o: &mut FluidOutput) {
         let glow = cloud > 0.0;
         if glow {
             self.shed_light(2 + jm::round(4.0 * (1.0 - coerce(cloud, 0.0, 1.0))));
@@ -1451,6 +1457,7 @@ impl FluidCore {
             &self.ink.dye_near,
             if glow { Some(&self.shed) } else { None },
             Self::VEL,
+            soft,
             &mut o.liquid,
         );
         o.liquid_drawn = true;
@@ -1458,6 +1465,7 @@ impl FluidCore {
 
     fn height(&mut self, dt: f32, f: &FluidLook, o: &mut FluidOutput) {
         let lift = f.surface_from_liquid > 0.0;
+        let soft = f.soft_edges;
         let (nx, ny, w, wy) = (self.g.nx, self.g.ny, self.g.w, self.g.wy);
         // A shape's surface reads the flow over the dot's own cell spacing whatever its grid's
         // cells are, so a finer or coarser grid (Liquid detail, the governor) gives the same
@@ -1487,9 +1495,9 @@ impl FluidCore {
                         - (at(u, i, j, 0.0, 1.0) - at(u, i, j, 0.0, -1.0)))
                         / h2
                 };
-                let swirl = -jm::min(cu.abs() / 12.0, 1.0) * 0.5;
+                let swirl = -jm::soft_limit(cu.abs() / 12.0, 1.0, soft) * 0.5;
                 let sp2 = u[c] * u[c] + v[c] * v[c];
-                let fast = -jm::min(sp2 / 4.0, 1.0) * 0.2;
+                let fast = -jm::soft_limit(sp2 / 4.0, 1.0, soft) * 0.2;
                 self.depth.h_target[c] = (self.depth.dep[c] - 1.0) * 0.6 + swirl + fast;
             }
         }
@@ -1544,11 +1552,20 @@ impl FluidCore {
                         hy = (at(hgt, i, j, 0.0, 1.0) - at(hgt, i, j, 0.0, -1.0)) * k;
                     }
                 }
+                if soft > 0.0 {
+                    // The tilt eases into the map's steepest along its own way.
+                    let m = jm::hypot(hx, hy) * e;
+                    if m > 0.0 {
+                        let keep = jm::soft_limit(m, 127.0, soft) / m;
+                        hx *= keep;
+                        hy *= keep;
+                    }
+                }
                 let r = coerce_i((128.0 + hx * e) as i32, 1, 255);
                 let g = coerce_i((128.0 + hy * e) as i32, 1, 255);
                 let open = inner && !self.g.solid[c];
                 let thick = if open {
-                    coerce(0.5 + (self.depth.dep[c] - 1.0) * 0.8, 0.0, 1.0)
+                    0.5 + jm::soft_limit((self.depth.dep[c] - 1.0) * 0.8, 0.5, soft)
                 } else {
                     0.0
                 };
