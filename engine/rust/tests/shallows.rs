@@ -133,6 +133,7 @@ fn letter_shape(cx: f32, hw: f32, hh: f32) -> Arc<Marks> {
                 round: 0.0,
             },
         }],
+        blend: 0.0,
     })
 }
 
@@ -176,4 +177,30 @@ fn a_shapes_cover_is_the_same_at_any_grid_size() {
         assert_eq!(m.cover(0.0, 0.0, size, 0.0), 1.0);
         assert_eq!(m.cover(1.5, 0.0, size, 0.0), 0.0);
     }
+}
+
+#[test]
+fn close_shapes_melt_together_with_a_smooth_min() {
+    let bx = |x: f32| Placed {
+        x,
+        y: 0.0,
+        shape: Shape::Box {
+            hx: 0.1,
+            hy: 0.3,
+            round: 0.05,
+        },
+    };
+    let hard = Marks {
+        shapes: vec![bx(-0.15), bx(0.15)],
+        blend: 0.0,
+    };
+    let soft = Marks {
+        blend: 0.3,
+        ..hard.clone()
+    };
+    // Between the two (0.05 off each): open when hard, covered when they melt.
+    assert!(hard.sd(0.0, 0.0, 1.0) > 0.0);
+    assert!(soft.sd(0.0, 0.0, 1.0) < 0.0);
+    // Well nearer one than the other, the blend changes nothing.
+    assert!((soft.sd(1.6, 0.0, 3.0) - hard.sd(1.6, 0.0, 3.0)).abs() < 1e-5);
 }

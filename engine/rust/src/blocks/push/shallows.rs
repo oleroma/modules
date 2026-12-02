@@ -99,9 +99,12 @@ impl Floor {
 /// centred at (`x`, `y`) radii from the shape's middle. Each cell reads its cover straight from
 /// the distance to the nearest shape, so the edges are exact at any grid size and there's no
 /// image to draw.
+/// The shapes join with a smooth min `blend` radii round (0 a hard min): close ones melt into
+/// one shallow, as drops do.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marks {
     pub shapes: Vec<Placed>,
+    pub blend: f32,
 }
 
 /// A [`Shape`] centred at (`x`, `y`), radii.
@@ -113,18 +116,19 @@ pub struct Placed {
 }
 
 impl Marks {
-    /// The signed distance to the nearest shape at (`x`, `y`), radii (below 0 inside), looking
-    /// only `reach` radii out (further is `reach`).
+    /// The signed distance to the shapes at (`x`, `y`), radii (below 0 inside), joined by a
+    /// smooth min `blend` round, looking only `reach` radii out (further is `reach`).
     pub fn sd(&self, x: f32, y: f32, reach: f32) -> f32 {
-        let mut d = reach;
+        let k = jm::max(self.blend, 0.0);
+        let mut d = reach + k;
         for p in &self.shapes {
             let (hx, hy) = p.shape.half();
-            if (x - p.x).abs() > hx + d || (y - p.y).abs() > hy + d {
+            if (x - p.x).abs() > hx + d + k || (y - p.y).abs() > hy + d + k {
                 continue;
             }
-            d = d.min(p.shape.sd(x - p.x, y - p.y));
+            d = smooth_min(d, p.shape.sd(x - p.x, y - p.y), k);
         }
-        d
+        jm::min(d, reach)
     }
 
     /// How much of a cell `size` radii across at (`x`, `y`) is covered, 0 to 1, its edge smoothed
@@ -133,6 +137,16 @@ impl Marks {
         let w = jm::max(size + 2.0 * soft, 1e-4);
         coerce(0.5 - self.sd(x, y, w) / w, 0.0, 1.0)
     }
+}
+
+/// The smooth min of `a` and `b`, `k` round (polynomial: within `k` of each other the two
+/// blend, at most `k` / 4 under the min; 0 the plain min).
+pub fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
+    if k <= 0.0 {
+        return jm::min(a, b);
+    }
+    let h = jm::max(k - (a - b).abs(), 0.0) / k;
+    jm::min(a, b) - h * h * k * 0.25
 }
 
 /// The Shallows block's own state: the cover each cell is heading for and has now.

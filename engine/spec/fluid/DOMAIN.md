@@ -104,9 +104,11 @@ needs `look.compress` above 0, since the depth only moves then.
 - **Marks**: the app may give what lies on the liquid as shapes instead (`marks`: `Shape`s, each
   centred at (`x`, `y`) radii), a fast SDF with exact edges at any grid size. A cell's cover from
   them is `clamp(0.5 − d / w, 0, 1)`, `d` the signed distance at the cell's centre to the
-  nearest shape and `w` one cell plus twice `shallow_soft` · 0.2 radii: the shapes' area over
+  shapes and `w` one cell plus twice `shallow_soft` · 0.2 radii: the shapes' area over
   the cell, near enough, so a letter's total cover is the same however fine the grid. With both
-  a floor and marks, a cell takes the more of the two.
+  a floor and marks, a cell takes the more of the two. The shapes join with a smooth min
+  `blend` radii round (`min(a, b) − h²·k/4`, `h = max(k − |a − b|, 0)/k`; 0 the plain min), so
+  close ones melt into one shallow.
 - **Rise**: each step the cover a cell has eases toward its target, most of the way in
   `shallow_rise` seconds (`1 − e^(−dt / rise)`, rise at least 0.01 s). A new grid starts risen.
 - **The floor** under a cell is `bed = cover · (1 − level)`, `level` = `shallow` kept to
@@ -125,7 +127,7 @@ needs `look.compress` above 0, since the depth only moves then.
 
 Tests: `tests/shallows.rs` (held at its depth over a letter, piled beside it; a letter put on
 the liquid stirs it; off changes nothing; a letter as a shape holds the water as a drawn one
-does; a shape's cover is the same at any grid size), and the block's own in `blocks/push/shallows.rs`.
+does; a shape's cover is the same at any grid size; close shapes melt with a smooth min), and the block's own in `blocks/push/shallows.rs`.
 
 ## Outputs
 

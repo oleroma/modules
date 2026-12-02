@@ -4,7 +4,7 @@
 
 Shallows from shapes: the app can give what lies on the liquid as rounded boxes (a fast SDF) instead of drawing a cover image, so its edges are exact at any grid size. Additive: `marks` defaults to none, and everything else is as before.
 
-- `shallows::Marks` (`shapes`, `sd`, `cover`) and `Placed` (a `Shape` at a point), re-exported in `fluid`; `Shallows::rise_with` (floor and marks).
+- `shallows::Marks` (`shapes`, `blend`: a smooth min joining them, `sd`, `cover`), `smooth_min` and `Placed` (a `Shape` at a point), re-exported in `fluid`; `Shallows::rise_with` (floor and marks).
 - `FluidInput::marks`.
 - Spec: `spec/fluid/DOMAIN.md` ("Shallows", Marks); tests `shallows`.
 
