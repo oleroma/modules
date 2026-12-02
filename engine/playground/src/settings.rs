@@ -130,6 +130,14 @@ settings! {
         "How much it overshoots and wobbles on the way back (0 none).";
     STREAM = "Moving" "stream" "Stream strength" 1.0, 0.0, 3.0, 0.01,
         "How hard the right-button stream pushes out of the middle.";
+    SURFACE = "Surface" "surface" "Surface pattern" 0.0, 0.0, 7.0, 1.0,
+        "Swipely's surface relief: 0 none, 1 ripples, 2 frosted, 3 hammered, 4 cells, 5 caustics, 6 flow, 7 bubbles.";
+    SURFACE_STRENGTH = "Surface" "surface_strength" "Surface strength" 0.5, 0.0, 1.0, 0.01,
+        "How deep the pattern is (swipely's 50%).";
+    SURFACE_SIZE = "Surface" "surface_size" "Surface size" 1.0, 0.25, 3.0, 0.01,
+        "How big the pattern is, in ripples; the slosh moves it a surface this big at a time.";
+    SURFACE_FINGER = "Surface" "surface_finger" "Rings under the stream" 1.0, 0.0, 1.0, 1.0,
+        "The pattern rings out where the right button presses, as under swipely's finger (1 on).";
     TEXT_SIZE = "Text" "text_size" "Text size" 20.0, 10.0, 90.0, 1.0,
         "How big the letters in the shape are, px (smaller when they wouldn't fit).";
     SHALLOW = "Text" "shallow" "Shallows" 0.4, 0.0, 1.0, 0.01,

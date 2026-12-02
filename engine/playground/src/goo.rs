@@ -581,11 +581,15 @@ impl Goo {
             kicked = kx != 0.0 || ky != 0.0;
             tick(kx * r, ky * r);
         }
-        // The slosh: the shape's motion in surface sizes a second (a surface is one ripple big, as
-        // swipely's is its dot's radius at Surface size 100 %), and what the grid measured.
-        let size = r;
+        // The slosh: the shape's motion in surface sizes a second (a surface is Surface size
+        // ripples big, as swipely's is its dot's radius times Surface size), and what the grid
+        // measured.
+        let surface = self.get(S::SURFACE_SIZE).clamp(0.25, 3.0);
+        let size = r * surface;
         // The right button is swipely's finger on the liquid: its moving stirs the surface too.
-        let finger = self.stream.map_or((0.0, 0.0), |st| (st.vx / size, st.vy / size));
+        let finger = self
+            .stream
+            .map_or((0.0, 0.0), |st| (st.vx / size, st.vy / size));
         self.slosh.step(
             &motion,
             vel.0 / size,
@@ -705,11 +709,11 @@ impl Goo {
         let o = &self.out;
         self.grid = Grid {
             on: true,
-            // The grid's flow is in ripples a second already: one ripple is one surface size.
-            flow_x: o.core_x,
-            flow_y: o.core_y,
+            // The grid's flow is in ripples a second: over Surface size, in surface sizes.
+            flow_x: o.core_x / surface,
+            flow_y: o.core_y / surface,
             spin: o.swirl,
-            kinetic: o.kinetic,
+            kinetic: o.kinetic / (surface * surface),
         };
         self.steps += 1;
     }
@@ -792,6 +796,16 @@ impl Goo {
         let skin = v(S::SKIN_TIGHT).clamp(0.0, 1.0);
         let skin_reach = 0.25 * skin / (1.0 - skin).max(0.02);
         let fin = self.stream.map_or((0.0, 0.0), |st| (st.x, st.y));
+        // Swipely's surface pattern: none when its strength is 0; rings where the stream presses.
+        let kind = if v(S::SURFACE_STRENGTH) > 0.0 {
+            v(S::SURFACE).round().clamp(0.0, 7.0)
+        } else {
+            0.0
+        };
+        let ring = match self.stream {
+            Some(st) if kind > 0.0 && v(S::SURFACE_FINGER) > 0.5 => (st.x * s, st.y * s),
+            _ => (-1e5, -1e5),
+        };
         let step = 1.0 / self.get(S::RATE).clamp(15.0, 480.0);
         let age = self.left.clamp(0.0, step.min(0.05));
         out.clear();
@@ -822,8 +836,13 @@ impl Goo {
                     0.0,
                 ],
                 "skinK" => [skin, skin_reach, 0.0, 0.0],
-                "surf" => [0.0, 0.0, 1.0, st.time],
-                "surfF" => [-1e5, -1e5, 0.0, 0.0],
+                "surf" => [
+                    kind,
+                    v(S::SURFACE_STRENGTH),
+                    v(S::SURFACE_SIZE).clamp(0.25, 3.0),
+                    st.time,
+                ],
+                "surfF" => [ring.0, ring.1, 0.0, 0.0],
                 "surfM" => [st.offset_x, st.offset_y, st.warp, 0.0],
                 "surfK" => [st.zoom, st.clock, 0.0, 0.0],
                 "surfD" => [st.m00, st.m01, st.m10, st.m11],

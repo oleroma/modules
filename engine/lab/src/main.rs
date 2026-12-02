@@ -20,7 +20,7 @@ use rune::{App, AppSpec, Cx, Drag, El, Phase, PointerButton, TextEdit, Tx, col, 
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune_kit::{Button, ButtonVariant, Collapsible, Kit, NumberField, NumberFieldState, SegmentedControl, Slider, TextInput};
+use rune_kit::{Button, ButtonVariant, Collapsible, Kit, NumberField, NumberFieldState, SegmentedControl, Select, SelectAppearance, Slider, TextInput, root};
 
 /// What the window and the compositor share.
 pub struct Lab {
@@ -44,6 +44,8 @@ pub struct Stats {
 /// and the phone's physics, which the lab doesn't run).
 const KNOB_PARTS: [&str; 2] = ["liquid", "look"];
 const SHAPES: [&str; 4] = ["Circle", "Square", "Pill", "Oryx"];
+/// Swipely's surface patterns, in the order its shader numbers them.
+const SURFACES: [&str; 8] = ["None", "Ripples", "Frosted", "Hammered", "Cells", "Caustics", "Flow", "Bubbles"];
 /// Groups open when the lab starts.
 const OPEN: [&str; 2] = ["Shape", "Text"];
 
@@ -61,6 +63,8 @@ pub struct State {
     pressed: Option<(Instant, f32)>,
     /// The right button's stream: where it was, its speed, when.
     ink: Option<(f32, f32, f32, f32, Instant)>,
+    /// The surface pattern's list is open.
+    picking: bool,
     readout: String,
     status: String,
     last: (Instant, u32, u64, f64),
@@ -102,6 +106,7 @@ impl State {
             dragged: (0.0, 0.0),
             pressed: None,
             ink: None,
+            picking: false,
             readout: String::new(),
             status: String::new(),
             last: (Instant::now(), 0, 0, 0.0),
@@ -260,6 +265,7 @@ fn button(kit: &Kit, label: &str, f: impl Fn(&mut State, &mut Tx) + 'static) -> 
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let t = tok::theme(true);
     let kit = Kit::neutral(true);
+    let mut layer = Vec::new();
     let mut panel = col()
         .w(310.0)
         .h_full()
@@ -306,6 +312,24 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             .filter(|(i, d)| d.group == g && *i != S::SHAPE as usize)
             .map(|(i, d)| {
                 let v = s.vals[i];
+                if i == S::SURFACE as usize {
+                    let now = SURFACES[(v.round() as usize).min(SURFACES.len() - 1)];
+                    return Select::new("surface", &SURFACES)
+                        .label(d.label)
+                        .appearance(SelectAppearance::Field)
+                        .width(278.0)
+                        .current(Some(now))
+                        .open(s.picking)
+                        .on_toggle(|s: &mut State| s.picking = !s.picking)
+                        .on_close(|s: &mut State| s.picking = false)
+                        .on_choose(move |s: &mut State, v, _| {
+                            s.picking = false;
+                            if let Some(k) = SURFACES.iter().position(|n| *n == v) {
+                                s.set(i, k as f32);
+                            }
+                        })
+                        .build(&kit, &mut layer);
+                }
                 slider(&kit, s, format!("s-{}", d.name), d.label, v, (d.min, d.max, d.step), (v - d.default).abs() > 1e-6, move |s, v| s.set(i, v))
             })
             .collect();
@@ -420,7 +444,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             }
         });
     let left = col().grow(1.0).h_full().child(bar).child(stage);
-    row().w_full().h_full().fill(t.bg).child(left).child(panel)
+    root(row().w_full().h_full().fill(t.bg).child(left).child(panel), layer)
 }
 
 /// Twice a second: the readout, the text for the compositor, and the settings saved.
