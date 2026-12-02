@@ -1,1 +1,4 @@
 build/
+
+# Cargo output when a crate is built on its own (no CARGO_TARGET_DIR)
+target/
