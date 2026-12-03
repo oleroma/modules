@@ -12,8 +12,8 @@ use engine::material::LiquidPhysics;
 use engine::slosh::{Grid, Slosh};
 use std::sync::Arc;
 
-/// The water's own dye (sRGB) and how solid it is (oryx-win's `BODY_DYE`, `BODY_ALPHA`).
-const BODY_DYE: [f32; 3] = [1.0, 0.416, 0.969];
+/// How solid the water's own dye is (oryx-win's `BODY_ALPHA`); its colour is Liquid hue and
+/// Liquid saturation (oryx-win's `BODY_DYE` by default).
 const BODY_ALPHA: f32 = 0.46;
 /// The Emission colour: the skin's glow and the sparkles' own light.
 const EMISSION: f32 = 0x9d as f32 / 255.0;
@@ -92,6 +92,15 @@ fn premultiplied(c: u32) -> u32 {
 fn argb(colour: [f32; 3], alpha: f32) -> i32 {
     let c = |x: f32| ((x.clamp(0.0, 1.0) * 255.0).round() as u32) & 0xFF;
     ((c(alpha) << 24) | (c(colour[0]) << 16) | (c(colour[1]) << 8) | c(colour[2])) as i32
+}
+
+/// A bright colour of hue `h` (0..1) and saturation `s` (0..1), as HSV with value 1.
+fn hsv(h: f32, s: f32) -> [f32; 3] {
+    let f = |n: f32| {
+        let k = (n + h * 6.0) % 6.0;
+        1.0 - s.clamp(0.0, 1.0) * k.min(4.0 - k).clamp(0.0, 1.0)
+    };
+    [f(5.0), f(3.0), f(1.0)]
 }
 
 /// A colour of hue `h` (0..1), full and bright, as swipely's `InkColor.adjust` makes it at
@@ -432,7 +441,7 @@ impl Goo {
         // Each press pours a new colour, kept for that whole stream.
         if s.is_some() && self.stream.is_none() {
             self.jet = self.roll() * std::f32::consts::TAU;
-            self.hue = (self.hue + GOLDEN) % 1.0;
+            self.next_hue();
         }
         self.stream = s;
     }
@@ -490,8 +499,20 @@ impl Goo {
         let r = self.ripple();
         self.input.pour_x = (x - cx) / r;
         self.input.pour_y = (y - cy) / r;
-        self.hue = (self.hue + GOLDEN) % 1.0;
+        self.next_hue();
         self.input.ink_color = ink_of(self.hue, self.get(S::INK_SATURATION));
+    }
+
+    /// The next pour's hue: Ink hue when set (as a swipely item's own ink colour), else a new one
+    /// each time, as far from the last as can be.
+    fn next_hue(&mut self) {
+        let fixed = self.get(S::INK_HUE);
+        self.hue = if fixed >= 0.0 { (fixed / 360.0) % 1.0 } else { (self.hue + GOLDEN) % 1.0 };
+    }
+
+    /// The water's own dye (sRGB): Liquid hue and saturation, as a swipely item's colour.
+    fn body(&self) -> [f32; 3] {
+        hsv(self.get(S::LIQUID_HUE) / 360.0, self.get(S::LIQUID_SATURATION))
     }
 
     /// The slosh as it is now (for checks).
@@ -669,6 +690,7 @@ impl Goo {
                 .then_some((x, y, way * k * 0.6 + vel.0, -way * k * 0.8 + vel.1))
         };
         let burst = std::mem::take(&mut self.burst);
+        let body = self.body();
         let i = &mut self.input;
         i.drift_x = self.slosh.drift_x;
         i.drift_y = self.slosh.drift_y;
@@ -696,7 +718,7 @@ impl Goo {
         i.shallow_drag = self.vals[S::SHALLOW_DRAG as usize].clamp(0.0, 1.0);
         i.shallow_soft = self.vals[S::SHALLOW_SOFT as usize].clamp(0.0, 1.0);
         i.shallow_rise = self.vals[S::SHALLOW_RISE as usize].max(0.0);
-        i.base_color = argb(BODY_DYE, BODY_ALPHA);
+        i.base_color = argb(body, BODY_ALPHA);
         i.sparkles = 1.0;
         match stream {
             Some((x, y, vx, vy)) => {
@@ -856,6 +878,7 @@ impl Goo {
         let skin = v(S::SKIN_TIGHT).clamp(0.0, 1.0);
         let skin_reach = 0.25 * skin / (1.0 - skin).max(0.02);
         let fin = self.stream.map_or((0.0, 0.0), |st| (st.x, st.y));
+        let body = self.body();
         // Swipely's surface pattern: none when its strength is 0; rings where the stream presses.
         let kind = if v(S::SURFACE_STRENGTH) > 0.0 {
             v(S::SURFACE).round().clamp(0.0, 7.0)
@@ -951,7 +974,7 @@ impl Goo {
                 o.glint_cell,
                 on,
             ],
-            [BODY_DYE[0], BODY_DYE[1], BODY_DYE[2], BODY_ALPHA],
+            [body[0], body[1], body[2], BODY_ALPHA],
             [sa, ia, 1.0, 10.0 * s],
             [EMISSION, EMISSION, EMISSION, 1.0],
             [BACK[0], BACK[1], BACK[2], 0.0],

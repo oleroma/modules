@@ -66,6 +66,12 @@ settings! {
         "How much they mirror the light.";
     FLAKE_GLOW = "Sparkles" "flake_glow" "Glow" 3.0, 0.0, 6.0, 0.01,
         "How much light they give off themselves.";
+    LIQUID_HUE = "Ink" "liquid_hue" "Liquid hue" 303.2, 0.0, 360.0, 1.0,
+        "The water's own colour, degrees round the colour wheel (Oryx's pink 303; swipely: each item's colour).";
+    LIQUID_SATURATION = "Ink" "liquid_saturation" "Liquid saturation" 0.584, 0.0, 1.0, 0.01,
+        "How strong the water's own colour is (Oryx's pink 0.58; 0 white).";
+    INK_HUE = "Ink" "ink_hue" "Ink hue" -1.0, -1.0, 360.0, 1.0,
+        "The colour each pour takes, degrees (as a swipely item's own ink); -1 a new colour every pour.";
     INK_POUR = "Ink" "ink_pour" "Pour" 1.0, 0.0, 2.0, 0.01,
         "How fast a new colour pours in where you tap.";
     INK_SPREAD = "Ink" "ink_spread" "Spread" 1.0, 0.0, 3.0, 0.01,
