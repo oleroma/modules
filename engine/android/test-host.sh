@@ -17,6 +17,7 @@ java -Djava.library.path="$lib" -cp "$out/classes" SoundReference "$here/../spec
 java -Djava.library.path="$lib" -cp "$out/classes" BankReference "$here/../spec"
 java -Djava.library.path="$lib" -cp "$out/classes" FrameReference "$here/../spec"
 java -Djava.library.path="$lib" -cp "$out/classes" GovernorReference "$here/../spec"
+java -Djava.library.path="$lib" -cp "$out/classes" ProfileReference
 java -cp "$out/classes" LookReference "$here/../rust/src/look"
 for c in taken old api; do
   java -cp "$out/classes" EngineFileReference "$(ls "$lib"/libengine_jni.so "$lib"/engine_jni.dll 2>/dev/null | head -1)" "$here/../rust/src/look" "$c"
