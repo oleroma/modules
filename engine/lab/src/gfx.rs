@@ -274,7 +274,14 @@ impl<St: 'static> Compositor<St> for GooPaint {
             st.steps += goo.steps - n;
             st.busy += t0.elapsed().as_secs_f64();
         }
-        lab.stats.lock().unwrap().frames += 1;
+        {
+            let mut st = lab.stats.lock().unwrap();
+            st.frames += 1;
+            st.ripple = goo.ripple();
+            st.cell = goo.cell();
+            st.asked = goo.ripple_asked();
+            st.grid = (goo.out().cells_x, goo.out().cells_y);
+        }
         self.words(&mut goo);
         goo.uniforms(&self.names, &mut self.uniforms);
         let look_floats = self.names.len() * 4;

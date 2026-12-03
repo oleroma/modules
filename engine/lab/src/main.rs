@@ -38,6 +38,12 @@ pub struct Stats {
     pub steps: u64,
     /// Time spent moving the liquid on, seconds.
     pub busy: f64,
+    /// The ripple in use (px) and the liquid's grid, cells across and down.
+    pub ripple: f32,
+    pub cell: f32,
+    /// The ripple the grid asks for, px: more than `ripple` when the shape caps it.
+    pub asked: f32,
+    pub grid: (i32, i32),
 }
 
 /// The engine knobs on the panel: the liquid's and the look's (tune.json's other parts are sound
@@ -55,6 +61,8 @@ pub struct State {
     /// Engine knobs set away from their built-in values (by index in `KNOBS`).
     knobs: Vec<Option<f32>>,
     words: TextEdit,
+    /// The settings search: only the settings and knobs whose name, group or words match.
+    search: TextEdit,
     /// Each slider's value box, by the slider's key.
     fields: HashMap<String, NumberFieldState>,
     open: Vec<String>,
@@ -114,6 +122,7 @@ impl State {
             vals,
             knobs,
             words: TextEdit::new(words),
+            search: TextEdit::new(String::new()),
             fields,
             open: OPEN.iter().map(|s| s.to_string()).collect(),
             dragged: (0.0, 0.0),
@@ -255,8 +264,16 @@ fn slider(kit: &Kit, s: &State, key: String, label: &str, v: f32, (lo, hi, step)
         )
 }
 
+/// Whether the search (lower case, empty: everything) finds these words.
+fn found(q: &str, words: &[&str]) -> bool {
+    q.is_empty()
+        || q.split_whitespace()
+            .all(|w| words.iter().any(|t| t.to_lowercase().replace('_', " ").contains(w)))
+}
+
 fn group(kit: &Kit, s: &State, title: &str, rows: Vec<El>) -> El {
-    let open = s.open.iter().any(|g| g == title);
+    // While searching, every group with a match is open.
+    let open = !s.search.text.trim().is_empty() || s.open.iter().any(|g| g == title);
     let name = title.to_string();
     let mut c = Collapsible::new(title, open).arrow_always().on_toggle(move |s: &mut State| {
         if let Some(i) = s.open.iter().position(|g| *g == name) {
@@ -307,12 +324,20 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .build(&kit),
         )
         .child(
+            TextInput::new(&s.search)
+                .placeholder("Search settings")
+                .width(Some(278.0))
+                .on_edit(|s: &mut State| &mut s.search)
+                .build(&kit),
+        )
+        .child(
             SegmentedControl::new(&SHAPES, Some(s.vals[S::SHAPE as usize].round() as usize))
                 .label("Shape")
                 .width(Some(278.0))
                 .on_pick(|s: &mut State, i, _| s.set(S::SHAPE as usize, i as f32))
                 .build(&kit),
         );
+    let q = s.search.text.trim().to_lowercase();
     let mut groups: Vec<&str> = Vec::new();
     for d in SETTINGS {
         if !groups.contains(&d.group) {
@@ -323,7 +348,12 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         let rows = SETTINGS
             .iter()
             .enumerate()
-            .filter(|(i, d)| d.group == g && *i != S::SHAPE as usize && settings::shown(*i, &s.vals))
+            .filter(|(i, d)| {
+                d.group == g
+                    && *i != S::SHAPE as usize
+                    && settings::shown(*i, &s.vals)
+                    && found(&q, &[d.group, d.name, d.label, d.about])
+            })
             .map(|(i, d)| {
                 let v = s.vals[i];
                 if i == S::SURFACE as usize {
@@ -346,21 +376,32 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 }
                 slider(&kit, s, format!("s-{}", d.name), d.label, v, (d.min, d.max, d.step), (v - d.default).abs() > 1e-6, move |s, v| s.set(i, v))
             })
-            .collect();
-        panel = panel.child(group(&kit, s, g, rows));
+            .collect::<Vec<El>>();
+        if !rows.is_empty() {
+            panel = panel.child(group(&kit, s, g, rows));
+        }
     }
     let mut knob_rows = Vec::new();
     for part in KNOB_PARTS {
-        knob_rows.push(text(part).font(type_::SECTION).color(t.text_secondary));
-        for (i, k) in KNOBS.iter().enumerate().filter(|(_, k)| k.part == part) {
+        let mut heading = Some(text(part).font(type_::SECTION).color(t.text_secondary));
+        for (i, k) in KNOBS
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| k.part == part && found(&q, &["engine knobs tune", k.part, k.name, k.about]))
+        {
+            if let Some(h) = heading.take() {
+                knob_rows.push(h);
+            }
             let range = k.max - k.min;
             let step = knob_step(range);
             let v = s.knobs[i].unwrap_or(k.default);
             knob_rows.push(slider(&kit, s, format!("k-{}-{}", k.part, k.name), &k.name.replace('_', " "), v, (k.min, k.max, step), s.knobs[i].is_some(), move |s, v| s.set_knob(i, Some(v))));
         }
     }
+    if !knob_rows.is_empty() {
+        panel = panel.child(group(&kit, s, "Engine knobs (tune.json)", knob_rows));
+    }
     panel = panel
-        .child(group(&kit, s, "Engine knobs (tune.json)", knob_rows))
         .child(
             row()
                 .gap(8.0)
@@ -478,10 +519,21 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     }
     let st = s.lab.stats.lock().unwrap();
     let (frames, steps, busy) = (st.frames - s.last.1, st.steps - s.last.2, st.busy - s.last.3);
+    let why = if st.ripple < st.asked * 0.99 {
+        ", capped at half the shape"
+    } else if st.ripple > st.asked * 1.01 {
+        ", cells grown to keep under Most cells"
+    } else {
+        ""
+    };
+    let grid = format!(
+        " · grid {}×{}, cell {:.2} px · ripple {:.1} px{why}",
+        st.grid.0, st.grid.1, st.cell, st.ripple
+    );
     s.last = (now, st.frames, st.steps, st.busy);
     drop(st);
     let per = if steps > 0 { format!(" · {:.2} ms a step", busy * 1000.0 / steps as f64) } else { String::new() };
-    s.readout = format!("{:.0} fps · {:.0} steps/s{per}", frames as f64 / secs, steps as f64 / secs);
+    s.readout = format!("{:.0} fps · {:.0} steps/s{per}", frames as f64 / secs, steps as f64 / secs) + &grid;
     if s.dirty {
         s.dirty = false;
         if let Err(e) = saved::store(&s.saved()) {

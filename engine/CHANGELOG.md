@@ -1,5 +1,18 @@
 # engine changelog
 
+## 0.14.0
+
+One grid. A shape's grid cells are now exactly as big as Liquid detail asks (the dot's own at the
+same detail), instead of the nearest of a few fixed sizes √2 apart; Most cells still coarsens them,
+now a little at a time. An app at the dot's 40 cells (Oryx, swipely) gets the same grid as before
+unless Most cells caps it, where the grid is now as fine as the cap allows instead of one √2 step
+coarser.
+
+- Goo lab: the grid first. Grid group: Cell size (px), Most cells (the cost limit: a bigger shape
+  gets bigger cells, its ripples with them) and Ripple, in cells (Oryx's and swipely's 7.7).
+  Detail, Ripple size and Full detail up to are gone. The stats show the grid, the cell and the
+  ripple in px, and say when the shape caps the ripple. A settings search box.
+
 ## 0.13.0
 
 The look in WGSL, for WebGPU, and the playground: the engine in a web page. Additive: the apps' AGSL,

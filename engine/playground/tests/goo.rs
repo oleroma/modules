@@ -2,13 +2,15 @@
 //! sloshes it and letting go springs it back, and the uniforms fill the look's block and the
 //! shape's.
 
+use engine::fluid::FluidCore;
 use playground::goo::{Goo, Stream};
 use playground::settings::S;
 
 fn stirred() -> Goo {
     let mut g = Goo::default();
     g.vals[S::SHAPE as usize] = 0.0;
-    g.vals[S::RIPPLE as usize] = 24.0;
+    g.vals[S::CELL as usize] = 24.0 * FluidCore::H_REF;
+    g.vals[S::RIPPLE as usize] = 7.7;
     g.size = (400.0, 300.0);
     g.dpr = 2.0;
     g.pour(200.0, 150.0);
@@ -248,4 +250,31 @@ fn typing_and_a_burst_stir_the_still_liquid() {
         flow(&burst),
         flow(&calm)
     );
+}
+
+/// One grid: the engine always gets the dot's own cells, and a shape too big for Most cells
+/// gets bigger cells, and the ripple (always the same cells) with them.
+#[test]
+fn most_cells_grows_the_cells_and_the_ripple_with_them() {
+    let mut g = Goo::default();
+    g.size = (1200.0, 800.0);
+    g.vals[S::SHAPE as usize] = 0.0;
+    g.vals[S::CELL as usize] = 0.8;
+    g.vals[S::MOST_CELLS as usize] = 4000.0;
+    let r = g.ripple();
+    assert!(g.cell() > 0.8, "cell {}", g.cell());
+    let b = g.shape();
+    assert!(Goo::cells_for(b.hx / r, b.hy / r, g.cell() / r) <= 4000.0);
+    g.advance(1.0 / 60.0);
+    let o = g.out();
+    assert!(
+        ((o.cells_x + 2) * (o.cells_y + 2)) as f32 <= 4000.0,
+        "{}x{}",
+        o.cells_x,
+        o.cells_y
+    );
+    // A small shape keeps the ripple asked for.
+    g.vals[S::MOST_CELLS as usize] = 100000.0;
+    g.vals[S::CELL as usize] = 5.0;
+    assert!((g.cell() - 5.0).abs() < 1e-3);
 }

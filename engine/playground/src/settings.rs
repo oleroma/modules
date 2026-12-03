@@ -30,6 +30,12 @@ macro_rules! settings {
 }
 
 settings! {
+    CELL = "Grid" "cell" "Cell size" 1.82, 0.5, 26.0, 0.01,
+        "How big one of the liquid's grid cells is, px: the one grid everything is worked out from. Oryx's 1.82.";
+    MOST_CELLS = "Grid" "most_cells" "Most cells" 12000.0, 2000.0, 100000.0, 500.0,
+        "The cost limit: the grid never has more cells than this. A shape too big for it gets bigger cells, and its ripples with them (the stats show the grid in use).";
+    RIPPLE = "Grid" "ripple" "Ripple" 7.7, 3.1, 15.4, 0.1,
+        "How big the swirls, waves and sparkles are, in cells (the engine's unit of length; the stats show it in px). Swipely's and Oryx's 7.7; fewer cells make smaller, livelier swirls, more make bigger, smoother ones.";
     DENSITY = "Liquid" "density" "Density" 1.37, 0.5, 3.0, 0.01,
         "How heavy the liquid is, times water's.";
     VISCOSITY = "Liquid" "viscosity" "Viscosity" -35.0, -100.0, 100.0, 1.0,
@@ -44,8 +50,6 @@ settings! {
         "How freely it slides against the edge.";
     COMPRESS = "Liquid" "compress" "Squeeze" 1.0, 0.0, 1.0, 0.01,
         "How soft it is to squeeze: lets it heap up and fall back.";
-    DETAIL = "Liquid" "detail" "Detail" 40.0, 16.0, 80.0, 1.0,
-        "The liquid's grid cells across one dot (2 ripples): finer is sharper and costs more.";
     RATE = "Liquid" "rate" "Steps a second" 120.0, 30.0, 240.0, 1.0,
         "How many times a second the liquid moves on.";
     SPARKLES = "Sparkles" "sparkles" "Brightness" 1.4, 0.0, 3.0, 0.01,
@@ -108,10 +112,6 @@ settings! {
         "Blows up the finished picture, each pixel a square this many across, as a photo editor zooms: the liquid, its grid and the picture stay at real size.";
     POOL = "Shape" "pool" "Size" 0.55, 0.2, 1.0, 0.01,
         "How much of the page the shape fills.";
-    RIPPLE = "Shape" "ripple" "Ripple size" 14.0, 6.0, 200.0, 1.0,
-        "The engine's unit of length, px: how big the ripples, eddies and sparkles are (the radius of the swipely dot they'd fit). Oryx's 14. As big as a circle: swipely's dot.";
-    FULL_DETAIL = "Shape" "full_detail" "Full detail up to" 200.0, 60.0, 800.0, 10.0,
-        "A shape bigger than a square this many px across gets coarser cells, so it costs no more (Oryx's setting).";
     CARRY = "Moving" "carry" "Slosh when moved" 1.5, 0.0, 3.0, 0.01,
         "How hard moving the shape sloshes the liquid (Oryx's setting, 150%).";
     MOVE_SWIRLS = "Moving" "move_swirls" "Swirls when moved" 0.0, 0.0, 3.0, 0.01,
