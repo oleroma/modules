@@ -1,0 +1,4 @@
+# Shaders are spliced and compiled as text: keep them LF on every checkout.
+*.wgsl text eol=lf
+*.agsl text eol=lf
+*.hlsl text eol=lf

@@ -1,5 +1,37 @@
 # engine changelog
 
+## 0.13.0
+
+The look in WGSL, for WebGPU, and the playground: the engine in a web page. Additive: the apps' AGSL,
+HLSL and Rust look are unchanged.
+
+- The shader generator writes `look/goo.wgsl` too (`engine/shader/gen/src/wgsl.rs`): WGSL's stricter
+  rules handled in the generator (a number given for a vector is made one, `?:` is `select`,
+  parameters copied into locals), the uniforms in one block `U`, each a `vec4f`; the host gives the
+  host functions, optional ones too (as HLSL's). `look::WGSL`, and
+  `look::wgsl_uniforms()` (their order). Checked on a graphics card against the look's Rust: worst
+  channel 1 of 255.
+- `playground/`: the liquid in a circle, rounded square or pill that the mouse drags (sloshing as
+  Oryx's window does, springing back with a switch's kick when let go), a right-button stream of ink,
+  text typed in the shape held shallow (Shallows, and `shoalAt` to the pixel),
+  every setting and the liquid and look knobs on sliders, copy as tune.json (see `playground/README.md`). Its own crate, not sent to the
+  apps.
+- Fix: the liquid's colour no longer drains away (Oryx's colour loss, also seen in Goo lab: the
+  liquid kept moving and only Reset brought the colour back). A refit (the shape or window
+  changing size) carried the water's depth over to the new grid but not the depth the ink was
+  last measured against, so with text's shallows each refit scaled the ink by the wrong amount;
+  it now carries both (`playground/tests/colour_loss.rs`). Apps change nothing.
+- Sparkles turn off the shallows as off a wall: where the water over a letter is thinner than
+  `shallows::FLAKE_DEPTH` (0.7 of full depth) a sparkle can't pass, and one the floor rises under
+  slides off (`Shallows::keep_out`). Only with shallows on (Oryx's text, Goo lab's text): swipely,
+  which has none, is unchanged. At Shallows 0.7 and above sparkles still pass over.
+- `pushes`: what an app does to its liquid (the shape moving, a finger, a tab switch, a typed
+  character, a burst, being kept stirred) turned into the liquid's and the surface liquid's input,
+  in one unit at the app's side (px and seconds) and one surface size (a ripple) inside: `Pushes`,
+  `Feel`, `Finger`, `Body`, `Pushes::measured`. Goo lab uses it; Oryx and swipely next. Additive.
+- `lab/` (Goo lab): the same liquid in a native desktop window (Rune UI) with sliders, installable
+  on Windows. Not sent to the apps either.
+
 ## 0.12.0
 
 Engine reload: the engine can run as a file of its own next to an app, swapped with no app build. Additive: an app that loads no file runs its built-in engine exactly as before.
