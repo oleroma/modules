@@ -2,7 +2,7 @@
   "app": "oryx-win",
   "settings": {
     "cell": 1.82,
-    "most_cells": 12000,
+    "most_cells": 16000,
     "ripple": 7.7,
     "density": 1.37,
     "viscosity": -35,
