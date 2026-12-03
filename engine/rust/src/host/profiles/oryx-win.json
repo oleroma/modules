@@ -44,7 +44,7 @@
     "shake": 1,
     "stirred": 0,
     "surface": 0,
-    "surface_strength": 0.5,
+    "surface_strength": 0,
     "surface_size": 1,
     "surface_finger": 1,
     "typing": 1,

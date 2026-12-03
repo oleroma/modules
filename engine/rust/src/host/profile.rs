@@ -99,7 +99,8 @@ const fn k(key: &'static str, setting: &'static str, scale: f32) -> AppKey {
 }
 
 /// Oryx's settings (its config.json keys, Settings → Animation), each a whole number in its
-/// units. Those not here (the gel body, the frame rate, saver mode) are Oryx's own.
+/// units. Those not here are Oryx's own: the gel body, frame rates, saver mode, and its grid
+/// (Liquid detail is the governor's most, Ripple in px), until Oryx takes the engine's grid.
 pub const ORYX: &[AppKey] = &[
     k("gooDensity", "density", 100.0),
     k("gooViscosity", "viscosity", 1.0),
@@ -124,20 +125,6 @@ pub const ORYX: &[AppKey] = &[
     k("gooInkSpread", "ink_spread", 100.0),
     k("gooInkSaturation", "ink_saturation", 100.0),
     k("gooRate", "rate", 1.0),
-    // Oryx's grid: a ripple in px (Cell size times Ripple's cells), and cells across the dot's
-    // span of 5.2 ripples.
-    AppKey {
-        key: "gooRipple",
-        setting: "",
-        scale: 1.0,
-        from: Some(|v| v("cell") * v("ripple")),
-    },
-    AppKey {
-        key: "gooLiquidCells",
-        setting: "",
-        scale: 1.0,
-        from: Some(|v| v("ripple") * 2.0 * crate::fluid::FluidCore::MIN_R),
-    },
 ];
 
 /// The table of `app`'s own settings.

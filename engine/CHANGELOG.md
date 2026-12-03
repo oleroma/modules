@@ -1,5 +1,22 @@
 # engine changelog
 
+## 0.16.0
+
+App profiles: each app's goo defaults set in Goo lab and shipped in the engine. Additive.
+
+- `host::profile`: one profile per app (`host/profiles/<app>.json`, the settings list's names),
+  each app's own settings read from it in its own names and units (`keys`, `app_value`;
+  `from_app` the other way), and `link::profile`, the profile of the engine in use: a newer
+  engine file brings newer defaults with no app build. `settings::LAB_ONLY` names Goo lab's
+  own controls, which no profile holds.
+- Oryx's profile is Oryx's look and liquid today (a test in oryx-win holds them equal); its grid,
+  gel body and frame rates stay its own. Swipely's profile is the settings list's defaults
+  until swipely reads it.
+- Goo lab: Lab, Oryx and Swipely tabs. An app tab shows its goo in its shape with its profile,
+  marks what's changed from the saved profile (•) and what the app on this PC set itself
+  ("app: …", Oryx's config.json), and saves the tab as the app's defaults (the profile file in
+  this repository), reverts it, or takes the app's own settings.
+
 ## 0.15.0
 
 The pushes in the engine file. Additive (`pack::API` stays 1): an app built on 0.15.0 takes later

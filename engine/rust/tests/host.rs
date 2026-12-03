@@ -89,12 +89,12 @@ fn oryx_reads_its_own_settings_from_its_profile() {
         Some(137.0)
     );
     assert_eq!(
-        profile::app_value("oryx-win", "gooRipple", &vals),
-        Some(14.0)
+        profile::app_value("oryx-win", "gooShallowRise", &vals),
+        Some(150.0)
     );
     assert_eq!(
         profile::app_value("oryx-win", "gooLiquidCells", &vals),
-        Some(40.0)
+        None
     );
     assert_eq!(profile::app_value("oryx-win", "gooOvershoot", &vals), None);
     let (i, v) = profile::from_app("oryx-win", "gooShallowRise", 150.0).unwrap();
