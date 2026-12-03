@@ -64,3 +64,39 @@ fn a_switch_moves_the_liquid_and_counts_at_once() {
     }
     assert!(h.out().kinetic > k0);
 }
+
+#[test]
+fn each_app_has_a_profile_saved_as_goo_lab_writes_it() {
+    use engine::host::profile;
+    for app in profile::APPS {
+        let vals = profile::values(app).expect(app);
+        assert_eq!(vals.len(), SETTINGS.len());
+        let text = std::fs::read_to_string(format!(
+            "{}/src/host/profiles/{app}.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        assert_eq!(profile::write(app, &vals), text, "{app}");
+    }
+}
+
+#[test]
+fn oryx_reads_its_own_settings_from_its_profile() {
+    use engine::host::profile;
+    let vals = profile::values("oryx-win").unwrap();
+    assert_eq!(
+        profile::app_value("oryx-win", "gooDensity", &vals),
+        Some(137.0)
+    );
+    assert_eq!(
+        profile::app_value("oryx-win", "gooRipple", &vals),
+        Some(14.0)
+    );
+    assert_eq!(
+        profile::app_value("oryx-win", "gooLiquidCells", &vals),
+        Some(40.0)
+    );
+    assert_eq!(profile::app_value("oryx-win", "gooOvershoot", &vals), None);
+    let (i, v) = profile::from_app("oryx-win", "gooShallowRise", 150.0).unwrap();
+    assert_eq!((SETTINGS[i].name, v), ("shallow_rise", 0.15));
+}

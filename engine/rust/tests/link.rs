@@ -361,3 +361,10 @@ fn the_version_is_engine_version() {
         );
     }
 }
+
+#[test]
+fn a_profile_comes_from_the_engine_in_use() {
+    let built_in = engine::host::profile::values("oryx-win").unwrap();
+    assert_eq!(engine::link::profile("oryx-win").unwrap(), built_in);
+    assert!(engine::link::profile("nothing").is_none());
+}
