@@ -1,5 +1,91 @@
 # engine changelog
 
+## 0.16.0
+
+App profiles: each app's goo defaults set in Goo lab and shipped in the engine. Additive.
+
+- `host::profile`: one profile per app (`host/profiles/<app>.json`, the settings list's names),
+  each app's own settings read from it in its own names and units (`keys`, `app_value`;
+  `from_app` the other way), and `link::profile`, the profile of the engine in use: a newer
+  engine file brings newer defaults with no app build. `settings::LAB_ONLY` names Goo lab's
+  own controls, which no profile holds.
+- Oryx's profile is Oryx's look and liquid today (a test in oryx-win holds them equal); its grid,
+  gel body and frame rates stay its own. Swipely's profile is swipely's Settings → Goo and Lamp
+  defaults today (a test holds them equal); its gel body, dot and each item's own look stay its own.
+- Android bridge: `oleroma.engine.Profile` (`use("swipely")`, `get(key, fallback)`, `on`,
+  `reload`), the app's own settings from the engine in use. A new call, so `engine/android/API`
+  is 2: an engine file pushed before this release isn't taken by an app built on it.
+- Goo lab: Lab, Oryx and Swipely tabs. An app tab shows its goo in its shape with its profile,
+  marks what's changed from the saved profile (•) and what the app on this PC set itself
+  ("app: …", Oryx's config.json), and saves the tab as the app's defaults (the profile file in
+  this repository), reverts it, or takes the app's own settings.
+
+## 0.15.0
+
+The pushes in the engine file. Additive (`pack::API` stays 1): an app built on 0.15.0 takes later
+changes to how the liquid is pushed with a new engine.dll or phone library, no app build.
+
+- `link::LinkedPushes`: `engine::pushes` (the box's motion as felt, a switch's kick, a typed
+  character's push, the open burst, the stir) and its surface liquid, run inside a loaded engine
+  file as a new kind, "surface", or built in when none is loaded. The same numbers either way
+  (a test runs both). `pack` reads and writes `pushes::Feel` and `pushes::Finger`.
+- `engine::host`, the host part: what Goo lab did around the engine, for every app. The one
+  settings list (`host::settings`, moved from the playground), the liquid in a rounded shape on
+  a fixed clock, text held shallow, the pushes (through `LinkedPushes`, and the liquid through
+  `link::Fluid`, so both follow a loaded engine file), the look's five maps and its uniforms.
+  Goo lab and the playground now run on it, with the same picture to the bit (a scripted session
+  of drags, pours, a stream, switches and typing hashes the same before and after).
+- `LinkedPushes::switches` counts a switch or kick at once, not at the next step (as `Pushes`).
+- Oryx moves onto it (its next Engine PR): its own copy of the pushes goes, and its surface liquid
+  is now stepped with one ripple as its unit, as swipely's and Goo lab's (it used twice the
+  radius before), so Oryx's surface sloshing may look a little different.
+
+## 0.14.0
+
+One grid. A shape's grid cells are now exactly as big as Liquid detail asks (the dot's own at the
+same detail), instead of the nearest of a few fixed sizes √2 apart; Most cells still coarsens them,
+now a little at a time. An app at the dot's 40 cells (Oryx, swipely) gets the same grid as before
+unless Most cells caps it, where the grid is now as fine as the cap allows instead of one √2 step
+coarser. A shape's grid may take up to 208 cells across the dot's span (`MAX_N_SHAPE`, 40 a
+ripple; the dot itself stays at 80).
+
+- Goo lab: the grid first. Grid group: Cell size (px), Most cells (the cost limit: a bigger shape
+  gets bigger cells, its ripples with them) and Ripple, in cells (Oryx's and swipely's 7.7; up to 40, past 15 untested).
+  Detail, Ripple size and Full detail up to are gone. The stats show the grid, the cell and the
+  ripple in px, and say when the shape caps the ripple. A settings search box.
+
+## 0.13.0
+
+The look in WGSL, for WebGPU, and the playground: the engine in a web page. Additive: the apps' AGSL,
+HLSL and Rust look are unchanged.
+
+- The shader generator writes `look/goo.wgsl` too (`engine/shader/gen/src/wgsl.rs`): WGSL's stricter
+  rules handled in the generator (a number given for a vector is made one, `?:` is `select`,
+  parameters copied into locals), the uniforms in one block `U`, each a `vec4f`; the host gives the
+  host functions, optional ones too (as HLSL's). `look::WGSL`, and
+  `look::wgsl_uniforms()` (their order). Checked on a graphics card against the look's Rust: worst
+  channel 1 of 255.
+- `playground/`: the liquid in a circle, rounded square or pill that the mouse drags (sloshing as
+  Oryx's window does, springing back with a switch's kick when let go), a right-button stream of ink,
+  text typed in the shape held shallow (Shallows, and `shoalAt` to the pixel),
+  every setting and the liquid and look knobs on sliders, copy as tune.json (see `playground/README.md`). Its own crate, not sent to the
+  apps.
+- Fix: the liquid's colour no longer drains away (Oryx's colour loss, also seen in Goo lab: the
+  liquid kept moving and only Reset brought the colour back). A refit (the shape or window
+  changing size) carried the water's depth over to the new grid but not the depth the ink was
+  last measured against, so with text's shallows each refit scaled the ink by the wrong amount;
+  it now carries both (`playground/tests/colour_loss.rs`). Apps change nothing.
+- Sparkles turn off the shallows as off a wall: where the water over a letter is thinner than
+  `shallows::FLAKE_DEPTH` (0.7 of full depth) a sparkle can't pass, and one the floor rises under
+  slides off (`Shallows::keep_out`). Only with shallows on (Oryx's text, Goo lab's text): swipely,
+  which has none, is unchanged. At Shallows 0.7 and above sparkles still pass over.
+- `pushes`: what an app does to its liquid (the shape moving, a finger, a tab switch, a typed
+  character, a burst, being kept stirred) turned into the liquid's and the surface liquid's input,
+  in one unit at the app's side (px and seconds) and one surface size (a ripple) inside: `Pushes`,
+  `Feel`, `Finger`, `Body`, `Pushes::measured`. Goo lab uses it; Oryx and swipely next. Additive.
+- `lab/` (Goo lab): the same liquid in a native desktop window (Rune UI) with sliders, installable
+  on Windows. Not sent to the apps either.
+
 ## 0.12.0
 
 Engine reload: the engine can run as a file of its own next to an app, swapped with no app build. Additive: an app that loads no file runs its built-in engine exactly as before.

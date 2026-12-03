@@ -18,6 +18,20 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 | Sound (struck notes, the wobble they bend with, room, low cut, mixer and limiter, the goo's sounds and effects) | `rust/src/sound.rs` (`Voice`, `WobbleFollower`, `Reverb`, `LowCut`, `SynthMixer`, `SoundBank`, `fx`, `offline`) | `gesture/Synth.kt`, `gesture/SynthMixer.kt`, `gesture/SoundBank.kt` | `spec/sound/` | matches swipely bit for bit on all 5 mixer scenes (413 blocks, every sample's CRC) and 4 offline notes, in Rust and through the bridge (`GelMixer`, its `renderOffline` and `lengthMs`) |
 | Frame's CPU parts (the Lamp, the skin glow's shell and flare, what animates it, the engine's sleep, animation quality) | `rust/src/frame.rs` (`lamp`, `glow`, `sleep`, `quality`) | `data/Lamp.kt`, `menu/InnerFx.kt` (`InnerFx`, `GlowMotion`), `menu/EngineSleep.kt`, `menu/AnimQuality.kt` | `spec/frame/` | matches swipely bit for bit on every row (51,245 values), in Rust and through the bridge (`GelFrame`); the goo shader (`goo.agsl`) stays on the GPU, fed by these |
 
+The goo's look is one source, `shader/goo.look`, made by `shader/gen` into AGSL (swipely), HLSL
+(oryx-win), WGSL (WebGPU: the playground) and Rust (drawing on the processor, the tests).
+
+The host part, `rust/src/host/` (`engine::host`), is what an app does around the engine to show
+its liquid, so the app only draws: the one settings list (`host::settings`, Goo lab's sliders, by
+name), the liquid in a rounded shape on a fixed clock (`Host::advance`, or `due` and `step` with a
+finger), text held shallow (`set_text`), the pushes (`moved`, `kick`, `switched`, `typed`,
+`burst`, in the engine file when one is loaded), and what the look's shader takes: its five maps
+(`maps`) and its uniforms (`uniforms`, in any shader's order). Goo lab and the playground run on
+it; Oryx moves onto it with Rune. Windows, wgpu and input stay in the app.
+
+[`playground/`](playground/README.md) runs the engine in a web page (WebAssembly and WebGPU): the
+liquid in a shape dragged as Oryx's window is, a stream of ink, every setting and knob on a slider.
+
 Everything else in PLAN.md is still to come.
 
 ## How apps get the engine

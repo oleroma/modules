@@ -1,0 +1,527 @@
+<title>Goo Playground</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: the liquid fills the stage; settings sit in a side panel (below the stage on a phone). One dark look: the goo glows on black. */
+:root {
+  --ground: #0a0a0d;
+  --panel: #121217;
+  --line: #24242c;
+  --ink: #e9e7ef;
+  --muted: #8d8a99;
+  --accent: #ff6af7;
+  --accent-soft: #ff6af74d;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); overflow: hidden; }
+.app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
+.stage { position: relative; min-width: 0; min-height: 0; touch-action: none; overflow: hidden; }
+#view { position: absolute; left: 0; top: 0; display: block; image-rendering: pixelated; }
+.bar { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); bottom: 16px; right: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; pointer-events: none; }
+.bar > * { pointer-events: auto; }
+button { font: 500 13px/1 var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.primary { border-color: var(--accent-soft); }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
+.seg button { padding: 7px 6px; }
+.seg button[aria-checked="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+#view { cursor: grab; touch-action: none; }
+.words { position: absolute; left: 0; top: 0; margin: 0; padding: 0; border: 0; outline: none; background: transparent; color: rgba(255, 255, 255, 0.92); caret-color: #fff; font-family: var(--sans); font-weight: 500; text-align: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+#view:active { cursor: grabbing; }
+.hint { font-size: 12px; color: var(--muted); padding-inline: 4px; }
+.stats { margin-left: auto; font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.side { min-width: 0; min-height: 0; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding-block: 16px 24px; padding-left: 16px; padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 12px; }
+h1 { font: 600 17px/1.2 var(--sans); margin: 0; letter-spacing: 0.01em; }
+.lede { font-size: 12.5px; line-height: 1.5; color: var(--muted); margin: 0; }
+details { border-top: 1px solid var(--line); padding-top: 10px; }
+summary { cursor: pointer; font: 600 11px/1.4 var(--sans); text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); list-style: none; display: flex; justify-content: space-between; }
+summary::after { content: "+"; font-family: var(--mono); }
+details[open] summary::after { content: "−"; }
+.rows { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: baseline; }
+.row label { font-size: 13px; cursor: default; overflow-wrap: anywhere; }
+.row.changed label::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; }
+.row output { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.row input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 2px 0 0; }
+.row small { grid-column: 1 / -1; font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.part { font: 500 11px var(--mono); color: var(--muted); padding-top: 4px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.status { font: 11.5px/1.4 var(--mono); color: var(--muted); min-height: 1.4em; overflow-wrap: anywhere; }
+textarea#copied { width: 100%; height: 120px; font: 11.5px var(--mono); color: var(--ink); background: var(--ground); border: 1px solid var(--line); border-radius: 6px; }
+.nogpu { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); font-size: 14px; line-height: 1.5; }
+@media (max-width: 760px) {
+  body { overflow: auto; }
+  .app { height: auto; grid-template-columns: minmax(0, 1fr); }
+  .stage { height: 62vh; min-height: 320px; }
+  .side { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+  .hint { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+</style>
+
+<div class="app">
+  <div class="stage" id="stage">
+    <canvas id="view" aria-label="The liquid shape: drag to throw it, right button for a stream of ink, tap to pour a colour"></canvas>
+    <input id="words" class="words" type="text" value="" maxlength="60" spellcheck="false" autocomplete="off" aria-label="Text in the shape">
+    <div class="nogpu" id="nogpu" hidden></div>
+    <div class="bar">
+      <button id="play" class="primary" type="button">Pause</button>
+      <button id="reset" type="button">Reset liquid</button>
+      <button id="shake" type="button">Shake</button>
+      <span class="hint">Drag to throw · right button: stream of ink · tap to pour · type in the shape</span>
+      <span class="stats" id="stats"></span>
+    </div>
+  </div>
+  <aside class="side">
+    <h1>Goo Playground</h1>
+    <p class="lede">The shared engine's liquid, running here as it runs in swipely and Oryx, drawn with the same look. Drag the shape and let go to throw the liquid, as an Oryx window does; hold the right button (or a second finger) for a stream of ink; tap to pour a colour. Type in the shape: the water over the letters goes shallow, and the liquid flows round them. A dot next to a name means it differs from the apps' value; double-click a name to put it back.</p>
+    <div id="groups"></div>
+    <div class="actions">
+      <button id="copyTune" type="button">Copy tune.json</button>
+      <button id="copySettings" type="button">Copy settings</button>
+      <button id="defaults" type="button">All back to the apps' values</button>
+    </div>
+    <div class="status" id="status" role="status"></div>
+    <textarea id="copied" aria-label="Copied text" readonly hidden></textarea>
+  </aside>
+</div>
+
+<script id="host-wgsl" type="text/plain">__HOST_WGSL__</script>
+<script>
+const WASM = "__WASM_B64__";
+const $ = (id) => document.getElementById(id);
+const status = (s) => { $("status").textContent = s; };
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+async function main() {
+  const bytes = Uint8Array.from(atob(WASM), (c) => c.charCodeAt(0));
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const X = instance.exports;
+  const mem = () => X.memory.buffer;
+  const text = (len) => new TextDecoder().decode(new Uint8Array(mem(), X.pg_text(), len));
+  const send = (fn, s) => {
+    const b = new TextEncoder().encode(s);
+    const p = X.pg_alloc(b.length);
+    new Uint8Array(mem(), p, b.length).set(b);
+    const n = fn(p, b.length);
+    X.pg_free(p, b.length);
+    return n;
+  };
+
+  // ---- Settings and knobs -------------------------------------------------------------
+  const settings = JSON.parse(text(X.pg_settings()));
+  const knobs = JSON.parse(text(X.pg_knobs()));
+  const saved = store.get("goo-playground") || {};
+  $("words").value = typeof saved.text === "string" ? saved.text : "oryx";
+  const vals = settings.map((s) => (saved.settings && s.name in saved.settings ? saved.settings[s.name] : s.default));
+  const tune = { liquid: {}, look: {} };
+  for (const part of Object.keys(tune)) Object.assign(tune[part], (saved.tune || {})[part] || {});
+
+  const fmt = (v, step) => (step >= 1 ? String(Math.round(v)) : step >= 0.01 ? v.toFixed(2) : v.toFixed(3));
+  const groups = $("groups");
+  const section = (title, open) => {
+    const d = document.createElement("details");
+    d.open = open;
+    d.innerHTML = `<summary>${title}</summary><div class="rows"></div>`;
+    groups.append(d);
+    return d.querySelector(".rows");
+  };
+  const row = (rows, id, label, about, min, max, step, value, def, onInput) => {
+    const r = document.createElement("div");
+    r.className = "row";
+    r.innerHTML = `<label for="${id}" title="${about.replace(/"/g, "&quot;")}"></label><output for="${id}"></output>` +
+      `<input id="${id}" type="range" min="${min}" max="${max}" step="${step || "any"}">`;
+    r.querySelector("label").textContent = label;
+    const input = r.querySelector("input");
+    const out = r.querySelector("output");
+    const show = (v) => { out.textContent = fmt(v, step); r.classList.toggle("changed", Math.abs(v - def) > 1e-6); };
+    input.value = value;
+    show(value);
+    input.addEventListener("input", () => { const v = parseFloat(input.value); show(v); onInput(v); });
+    r.querySelector("label").addEventListener("dblclick", () => { input.value = def; show(def); onInput(def); });
+    rows.append(r);
+    return { set(v) { input.value = v; show(v); } };
+  };
+
+  // A setting with named options: one button each.
+  const choice = (rows, s, i) => {
+    const r = document.createElement("div");
+    r.className = "seg";
+    r.setAttribute("role", "radiogroup");
+    r.setAttribute("aria-label", s.label);
+    r.title = s.about;
+    const buttons = s.options.map((name, k) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = name;
+      b.setAttribute("role", "radio");
+      b.onclick = () => { vals[i] = k; X.pg_set(i, k); show(k); save(); };
+      r.append(b);
+      return b;
+    });
+    const show = (v) => buttons.forEach((b, k) => b.setAttribute("aria-checked", String(k === Math.round(v))));
+    show(vals[i]);
+    rows.append(r);
+    return { set(v) { show(v); } };
+  };
+
+  const save = () => store.set("goo-playground", {
+    settings: Object.fromEntries(settings.map((s, i) => [s.name, vals[i]]).filter(([, v], i) => v !== settings[i].default)),
+    tune,
+    text: $("words").value,
+  });
+  const settingRows = [];
+  const byGroup = {};
+  settings.forEach((s, i) => { (byGroup[s.group] ||= []).push(i); });
+  Object.entries(byGroup).forEach(([g, list], gi) => {
+    const rows = section(g, gi === 0);
+    for (const i of list) {
+      const s = settings[i];
+      X.pg_set(i, vals[i]);
+      if (s.options) { settingRows[i] = choice(rows, s, i); continue; }
+      settingRows[i] = row(rows, "s-" + s.name, s.label, s.about, s.min, s.max, s.step, vals[i], s.default, (v) => {
+        vals[i] = v; X.pg_set(i, v); save();
+      });
+    }
+  });
+
+  const tuneText = () => {
+    const t = {};
+    for (const [part, m] of Object.entries(tune)) if (Object.keys(m).length) t[part] = m;
+    return JSON.stringify(t, null, 2);
+  };
+  const applyTune = () => { status(text(send(X.pg_tune, tuneText()))); save(); };
+  const knobRows = [];
+  const krows = section("Engine knobs (tune.json)", false);
+  for (const part of ["liquid", "look"]) {
+    const p = document.createElement("div");
+    p.className = "part";
+    p.textContent = part;
+    krows.append(p);
+    for (const [name, k] of Object.entries(knobs[part] || {})) {
+      const range = k.max - k.min;
+      const step = range <= 1 ? 0.001 : range <= 10 ? 0.01 : range <= 100 ? 0.1 : 1;
+      const v = name in tune[part] ? tune[part][name] : k.built_in;
+      knobRows.push({ part, name, k, r: row(krows, `k-${part}-${name}`, name.replace(/_/g, " "), k.about, k.min, k.max, step, v, k.built_in, (x) => {
+        if (Math.abs(x - k.built_in) < 1e-9) delete tune[part][name]; else tune[part][name] = x;
+        applyTune();
+      }) });
+    }
+  }
+  applyTune();
+
+  const copy = async (s, what) => {
+    try { await navigator.clipboard.writeText(s); status(`${what} copied.`); $("copied").hidden = true; }
+    catch { const t = $("copied"); t.hidden = false; t.value = s; t.select(); status(`Select and copy ${what} below.`); }
+  };
+  $("copyTune").onclick = () => copy(tuneText(), "tune.json");
+  $("copySettings").onclick = () => copy(JSON.stringify(Object.fromEntries(settings.map((s, i) => [s.name, vals[i]])), null, 2), "Settings");
+  $("defaults").onclick = () => {
+    settings.forEach((s, i) => { vals[i] = s.default; X.pg_set(i, s.default); settingRows[i].set(s.default); });
+    for (const part of Object.keys(tune)) tune[part] = {};
+    for (const kr of knobRows) kr.r.set(kr.k.built_in);
+    applyTune();
+  };
+
+  // ---- Graphics card -------------------------------------------------------------------
+  const fail = (msg) => { const n = $("nogpu"); n.hidden = false; n.textContent = msg; };
+  if (!navigator.gpu) return fail("This browser can't draw with WebGPU. Open the playground in Chrome or Edge, on a computer or an Android phone.");
+  const canvas = $("view");
+  const look = text(X.pg_look());
+  const code = $("host-wgsl").textContent.replace("\n// @look\n", "\n" + look + "\n");
+  X.pg_uniforms();
+  const lookFloats = X.pg_look_floats();
+  const allFloats = X.pg_uniforms_len();
+
+  // Everything on the card, made anew if the card is lost (a driver reset, a phone putting the
+  // tab to sleep): the liquid itself lives in the engine and carries on.
+  let card = null;
+  let restarts = 0;
+  let textDirty = true;
+  const startCard = async () => {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) return fail("WebGPU is switched off or this graphics card isn't supported. Try Chrome or Edge, with hardware acceleration on.");
+    const device = await adapter.requestDevice();
+    device.addEventListener("uncapturederror", (e) => console.error("WebGPU:", e.error.message));
+    const ctx = canvas.getContext("webgpu");
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    ctx.configure({ device, format, alphaMode: "opaque" });
+    const module = device.createShaderModule({ code });
+    const errs = (await module.getCompilationInfo()).messages.filter((m) => m.type === "error");
+    if (errs.length) return fail("The shader didn't compile: " + errs.map((m) => `line ${m.lineNum}: ${m.message}`).join("; "));
+    const F = GPUShaderStage.FRAGMENT;
+    const layout = device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: F, buffer: {} },
+      { binding: 1, visibility: F, buffer: {} },
+      ...[2, 3, 4, 5].map((b) => ({ binding: b, visibility: F, texture: {} })),
+      { binding: 6, visibility: F, sampler: {} },
+      { binding: 7, visibility: F, texture: {} },
+    ] });
+    const pipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      vertex: { module, entryPoint: "vs" },
+      fragment: { module, entryPoint: "fs", targets: [{ format }] },
+      primitive: { topology: "triangle-list" },
+    });
+    const lookBuf = device.createBuffer({ size: lookFloats * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const dotBuf = device.createBuffer({ size: (allFloats - lookFloats) * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+    const tex = [null, null, null, null, null];
+    let group = null;
+    const c = {
+      // The engine's maps, onto the card.
+      upload() {
+        let fresh = false;
+        for (let k = 0; k < 5; k++) {
+          const w = X.pg_map_w(k), h = X.pg_map_h(k);
+          const remake = !tex[k] || tex[k].width !== w || tex[k].height !== h;
+          // The text's picture changes only as the text does.
+          if (k === 4 && !remake && !textDirty) continue;
+          if (remake) {
+            if (tex[k]) tex[k].destroy();
+            tex[k] = device.createTexture({ size: [w, h], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+            fresh = true;
+          }
+          device.queue.writeTexture({ texture: tex[k] }, new Uint8Array(mem(), X.pg_map(k), w * h * 4), { bytesPerRow: w * 4 }, [w, h]);
+        }
+        textDirty = false;
+        if (fresh || !group) {
+          group = device.createBindGroup({ layout, entries: [
+            { binding: 0, resource: { buffer: lookBuf } },
+            { binding: 1, resource: { buffer: dotBuf } },
+            ...tex.slice(0, 4).map((t, i) => ({ binding: 2 + i, resource: t.createView() })),
+            { binding: 6, resource: sampler },
+            { binding: 7, resource: tex[4].createView() },
+          ] });
+        }
+      },
+      // One picture with the uniforms now, into `view` (the canvas's, when none is given).
+      draw(view) {
+        const u = new Float32Array(mem(), X.pg_uniforms(), allFloats);
+        device.queue.writeBuffer(lookBuf, 0, u, 0, lookFloats);
+        device.queue.writeBuffer(dotBuf, 0, u, lookFloats, allFloats - lookFloats);
+        const enc = device.createCommandEncoder();
+        const pass = enc.beginRenderPass({ colorAttachments: [{ view: view || ctx.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, group);
+        pass.draw(3);
+        pass.end();
+        return enc;
+      },
+      // The picture as the card draws it, read back (for checking the page in a test).
+      async snapshot() {
+        const [w, h] = [canvas.width, canvas.height];
+        const t = device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+        const row = Math.ceil(w * 4 / 256) * 256;
+        const buf = device.createBuffer({ size: row * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const enc = c.draw(t.createView());
+        enc.copyTextureToBuffer({ texture: t }, { buffer: buf, bytesPerRow: row }, [w, h]);
+        device.queue.submit([enc.finish()]);
+        await buf.mapAsync(GPUMapMode.READ);
+        const src = new Uint8Array(buf.getMappedRange());
+        const out = new Uint8Array(w * h * 4);
+        const bgr = format === "bgra8unorm";
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const i = y * row + x * 4, o = (y * w + x) * 4;
+          out[o] = src[i + (bgr ? 2 : 0)]; out[o + 1] = src[i + 1]; out[o + 2] = src[i + (bgr ? 0 : 2)]; out[o + 3] = 255;
+        }
+        buf.unmap(); t.destroy(); buf.destroy();
+        return { w, h, rgba: out };
+      },
+      submit(enc) { device.queue.submit([enc.finish()]); },
+    };
+    c.upload();
+    device.lost.then((i) => {
+      if (card === c) card = null;
+      if (restarts++ < 3) setTimeout(startCard, 500);
+      else fail("The graphics card stopped drawing (" + (i.message || i.reason) + "). Reload the page to start again.");
+    });
+    card = c;
+  };
+  await startCard();
+  if (!card) return;
+
+  // ---- Size and finger -----------------------------------------------------------------
+  const stage = $("stage");
+  // Zoom: the picture is made at real size (CSS px as Oryx's DIPs, at the screen's own pixels)
+  // and each of its pixels shown as a square `zoom` screen pixels across, unsmoothed, as a photo
+  // editor zooms. The engine, its grid and the picture don't change with it.
+  const zoomAt = settings.findIndex((s) => s.name === "zoom");
+  let zoom = 1, dpr = 1;
+  const fit = () => {
+    const r = stage.getBoundingClientRect();
+    zoom = Math.max(1, Math.round(vals[zoomAt]));
+    dpr = Math.min(window.devicePixelRatio || 1, 3);
+    canvas.width = Math.max(1, Math.ceil(r.width * dpr / zoom));
+    canvas.height = Math.max(1, Math.ceil(r.height * dpr / zoom));
+    canvas.style.width = `${canvas.width * zoom / dpr}px`;
+    canvas.style.height = `${canvas.height * zoom / dpr}px`;
+    X.pg_size(canvas.width / dpr, canvas.height / dpr, dpr);
+  };
+  new ResizeObserver(fit).observe(stage);
+  fit();
+
+  // ---- The text in the shape --------------------------------------------------------------
+  // A text box rides on the shape; the page draws its letters into a picture (device px,
+  // centred on the shape) that the engine raises the liquid's floor under (Shallows) and the
+  // look thins the water over, to the pixel.
+  const words = $("words");
+  const maskCanvas = document.createElement("canvas");
+  const mctx = maskCanvas.getContext("2d", { willReadFrequently: true });
+  const textSize = settings.findIndex((s) => s.name === "text_size");
+  let textKey = "";
+  const placeText = () => {
+    const [cx, cy, hx, hy] = new Float32Array(mem(), X.pg_box(), 5);
+    const family = getComputedStyle(words).fontFamily;
+    const font = (px) => `500 ${px}px ${family}`;
+    // As big as Text size, smaller when it wouldn't fit across the shape.
+    let size = vals[textSize];
+    mctx.font = font(size);
+    const room = 2 * hx * 0.86, wide = mctx.measureText(words.value).width;
+    if (wide > room) size = Math.max(6, size * room / wide);
+    // The box only as wide as its text and a little room to type, so the rest of the shape
+    // still drags.
+    const boxW = Math.min(2 * hx, Math.max(wide * size / vals[textSize] + 2 * size, 4 * size));
+    const line = Math.ceil(size * 1.4);
+    // The box on the page, zoomed as the picture is.
+    const st = words.style;
+    st.left = `${(cx - boxW / 2) * zoom}px`; st.top = `${(cy - line / 2) * zoom}px`; st.width = `${boxW * zoom}px`;
+    st.height = st.lineHeight = `${line * zoom}px`; st.fontSize = `${size * zoom}px`;
+    const key = [words.value, size, hx, hy, dpr, family].join("|");
+    if (key === textKey) return;
+    textKey = key;
+    const W = Math.max(1, Math.ceil(2 * hx * dpr)), H = Math.max(1, Math.ceil(2 * hy * dpr));
+    maskCanvas.width = W; maskCanvas.height = H;
+    mctx.clearRect(0, 0, W, H);
+    mctx.font = font(size * dpr);
+    mctx.textAlign = "center";
+    mctx.textBaseline = "alphabetic";
+    mctx.fillStyle = "#fff";
+    // On the box's baseline: its line's middle, moved by half the font's ascent less its descent.
+    const m = mctx.measureText(words.value);
+    mctx.fillText(words.value, W / 2, H / 2 + (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2);
+    const px = mctx.getImageData(0, 0, W, H).data;
+    const p = X.pg_alloc(W * H);
+    const a = new Uint8Array(mem(), p, W * H);
+    for (let i = 0; i < W * H; i++) a[i] = px[i * 4 + 3];
+    X.pg_set_text(p, W, H);
+    X.pg_free(p, W * H);
+    textDirty = true;
+  };
+  words.addEventListener("input", () => { placeText(); save(); });
+  words.addEventListener("pointerdown", (e) => e.stopPropagation());
+  document.fonts.ready.then(() => { textKey = ""; });
+
+  // Left button (or a finger): drags the shape; a quick tap pours a colour. Right button (or a
+  // second finger): a stream of ink that follows the pointer.
+  const drag = { on: false, id: null, x: 0, y: 0, x0: 0, y0: 0, t0: 0, moved: 0 };
+  const ink = { on: false, id: null, x: 0, y: 0, vx: 0, vy: 0, t: 0 };
+  const at = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / zoom, (e.clientY - r.top) / zoom]; };
+  const dragStart = (id, x, y, t) => { Object.assign(drag, { on: true, id, x, y, x0: x, y0: y, t0: t, moved: 0 }); X.pg_grab(); };
+  const dragMove = (x, y) => {
+    X.pg_drag(x - drag.x, y - drag.y);
+    drag.moved = Math.max(drag.moved, Math.hypot(x - drag.x0, y - drag.y0));
+    drag.x = x; drag.y = y;
+  };
+  const dragEnd = (t, tap) => {
+    if (!drag.on) return;
+    drag.on = false; drag.id = null;
+    X.pg_release();
+    if (tap && t - drag.t0 < 300 && drag.moved < 8) X.pg_pour(drag.x, drag.y);
+  };
+  const inkStart = (id, x, y, t) => Object.assign(ink, { on: true, id, x, y, vx: 0, vy: 0, t });
+  const inkMove = (x, y, t) => {
+    const dt = (t - ink.t) / 1000;
+    if (dt > 0.001) {
+      const a = Math.min(1, dt / 0.03);
+      ink.vx += ((x - ink.x) / dt - ink.vx) * a;
+      ink.vy += ((y - ink.y) / dt - ink.vy) * a;
+    }
+    Object.assign(ink, { x, y, t });
+  };
+  const inkEnd = () => { if (!ink.on) return; ink.on = false; ink.id = null; X.pg_stream(0, 0, 0, 0, 0); };
+  // A mouse is one pointer whose buttons go down and up: follow both from its buttons.
+  const mouse = (e) => {
+    const [x, y] = at(e);
+    const left = (e.buttons & 1) !== 0, right = (e.buttons & 2) !== 0;
+    if (left && !drag.on) dragStart(e.pointerId, x, y, e.timeStamp);
+    else if (left) dragMove(x, y);
+    else if (drag.on) { dragMove(x, y); dragEnd(e.timeStamp, e.type === "pointerup"); }
+    if (right && !ink.on) inkStart(e.pointerId, x, y, e.timeStamp);
+    else if (right) inkMove(x, y, e.timeStamp);
+    else inkEnd();
+  };
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === "mouse") return mouse(e);
+    const [x, y] = at(e);
+    if (!drag.on) dragStart(e.pointerId, x, y, e.timeStamp);
+    else if (!ink.on) inkStart(e.pointerId, x, y, e.timeStamp);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "mouse") { if (drag.on || ink.on || e.buttons) mouse(e); return; }
+    const [x, y] = at(e);
+    if (e.pointerId === drag.id) dragMove(x, y);
+    else if (e.pointerId === ink.id) inkMove(x, y, e.timeStamp);
+  });
+  const up = (e) => {
+    if (e.pointerType === "mouse" && e.type === "pointerup") return mouse(e);
+    if (e.pointerType === "mouse") { dragEnd(e.timeStamp, false); inkEnd(); return; }
+    if (e.pointerId === drag.id) dragEnd(e.timeStamp, e.type === "pointerup");
+    if (e.pointerId === ink.id) inkEnd();
+  };
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", up);
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  // ---- Controls and the frame loop -----------------------------------------------------
+  let running = true;
+  $("play").onclick = () => { running = !running; $("play").textContent = running ? "Pause" : "Play"; };
+  $("reset").onclick = () => { X.pg_reset(); fit(); };
+  $("shake").onclick = () => X.pg_shake();
+
+  window.goo = { engine: X, snapshot: () => card.snapshot() };
+
+  let last = performance.now(), frames = 0, since = last, stepsThen = X.pg_steps(), engineMs = 0;
+  const frame = (now) => {
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    // A stream that stopped moving pushes only with its own jet.
+    if (ink.on) {
+      if (now - ink.t > 40) { ink.vx *= 0.7; ink.vy *= 0.7; }
+      X.pg_stream(ink.x, ink.y, ink.vx, ink.vy, 1);
+    }
+    if (Math.round(vals[zoomAt]) !== zoom) fit();
+    placeText();
+    // The engine's own time (its steps and the maps it makes), for comparing with Oryx's log.
+    const t0 = performance.now();
+    const stepped = running && X.pg_advance(dt);
+    engineMs += performance.now() - t0;
+    if (card) {
+      if (stepped) card.upload();
+      card.submit(card.draw());
+    }
+    frames++;
+    if (now - since > 1000) {
+      const steps = X.pg_steps();
+      const n = steps - stepsThen;
+      const per = n > 0 ? ` · ${(engineMs / n).toFixed(2)} ms a step` : "";
+      $("stats").textContent = `${Math.round(frames * 1000 / (now - since))} fps · ${Math.round(n * 1000 / (now - since))} steps/s${per}`;
+      frames = 0; since = now; stepsThen = steps; engineMs = 0;
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+main().catch((e) => { const n = $("nogpu"); n.hidden = false; n.textContent = "The playground stopped: " + (e && e.message ? e.message : e); console.error(e); });
+</script>

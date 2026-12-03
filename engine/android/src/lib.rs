@@ -328,6 +328,14 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
             ],
         ),
         (
+            "oleroma/engine/Profile",
+            vec![(
+                "nJson",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                f(tune::profile_json as *const ()),
+            )],
+        ),
+        (
             "oleroma/engine/GelBody",
             vec![
                 ("nNew", "()J", f(body::n_new as *const ())),
