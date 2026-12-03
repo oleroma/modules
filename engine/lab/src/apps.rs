@@ -26,7 +26,13 @@ pub fn shape(app: &str) -> f32 {
 /// The profiles' folder in this repository (`engine/rust/src/host/profiles`), found above the
 /// running exe or the working folder.
 fn folder() -> Option<PathBuf> {
-    let starts = [std::env::current_exe().ok(), std::env::current_dir().ok()];
+    // The installed Goo lab runs outside the repository: then the checkout it was built from.
+    let built = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let starts = [
+        std::env::current_exe().ok(),
+        std::env::current_dir().ok(),
+        Some(built),
+    ];
     for start in starts.into_iter().flatten() {
         for dir in start.ancestors() {
             let p = dir.join("engine/rust/src/host/profiles");
