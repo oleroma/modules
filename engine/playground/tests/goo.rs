@@ -264,7 +264,7 @@ fn most_cells_grows_the_cells_and_the_ripple_with_them() {
     let r = g.ripple();
     assert!(g.cell() > 0.8, "cell {}", g.cell());
     let b = g.shape();
-    assert!(Goo::cells_for(b.hx / r, b.hy / r, g.cell() / r) <= 4000.0);
+    assert!(playground::goo::Host::cells_for(b.hx / r, b.hy / r, g.cell() / r) <= 4000.0);
     g.advance(1.0 / 60.0);
     let o = g.out();
     assert!(

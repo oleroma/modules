@@ -8,7 +8,7 @@
 
 pub mod cpu;
 pub mod goo;
-pub mod settings;
+pub use engine::host::settings;
 
 use goo::Goo;
 use settings::S;
