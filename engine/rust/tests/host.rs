@@ -75,7 +75,9 @@ fn each_app_has_a_profile_saved_as_goo_lab_writes_it() {
             "{}/src/host/profiles/{app}.json",
             env!("CARGO_MANIFEST_DIR")
         ))
-        .unwrap();
+        .unwrap()
+        // A Windows checkout may turn line ends into CRLF.
+        .replace("\r\n", "\n");
         assert_eq!(profile::write(app, &vals), text, "{app}");
     }
 }
