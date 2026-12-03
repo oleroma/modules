@@ -1,0 +1,66 @@
+//! The host part: the liquid in a shape on a fixed clock, and what the look's shader takes.
+
+use engine::host::settings::{S, SETTINGS};
+use engine::host::{Host, Shape, Shown};
+
+fn pill() -> Shape {
+    Shape {
+        cx: 400.0,
+        cy: 300.0,
+        hx: 340.0,
+        hy: 28.0,
+        rc: 28.0,
+    }
+}
+
+#[test]
+fn settings_are_set_by_name() {
+    let mut h = Host::default();
+    assert!(h.set("viscosity", 12.0));
+    assert_eq!(h.get(S::VISCOSITY), 12.0);
+    assert!(!h.set("no such setting", 1.0));
+    assert_eq!(h.vals.len(), SETTINGS.len());
+}
+
+#[test]
+fn it_steps_on_its_clock_and_gives_maps_and_uniforms() {
+    let mut h = Host::default();
+    let b = pill();
+    let step = h.step_len();
+    assert!(!h.advance(0.5 * step, &b));
+    assert!(h.advance(0.5 * step, &b));
+    for _ in 0..30 {
+        h.advance(1.0 / 60.0, &b);
+    }
+    assert!(h.steps >= 60);
+    let o = h.out();
+    assert!(o.cells_x > 0 && o.cells_y > 0);
+    let m = &h.maps[0];
+    assert_eq!((m.w, m.h), (o.cells_x as u32 + 2, o.cells_y as u32 + 2));
+    assert_eq!(m.rgba.len(), (m.w * m.h * 4) as usize);
+    let names = engine::look::wgsl_uniforms();
+    let mut u = Vec::new();
+    let at = Shown {
+        x: 400.0,
+        y: 300.0,
+        pointer: None,
+    };
+    h.uniforms(&names, &b, &at, &mut u);
+    assert_eq!(u.len(), 4 * names.len() + 4 * 8);
+    assert!(u.iter().all(|x| x.is_finite()));
+}
+
+#[test]
+fn a_switch_moves_the_liquid_and_counts_at_once() {
+    let mut h = Host::default();
+    let b = pill();
+    h.advance(0.1, &b);
+    h.switched(true);
+    h.switched(false);
+    assert_eq!(h.switches(), 2);
+    let k0 = h.out().kinetic;
+    for _ in 0..10 {
+        h.advance(1.0 / 60.0, &b);
+    }
+    assert!(h.out().kinetic > k0);
+}

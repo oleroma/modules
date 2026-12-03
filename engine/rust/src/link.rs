@@ -1048,13 +1048,15 @@ impl LinkedPushes {
         self.events.burst = true;
     }
 
-    /// Tab switches so far ([`Pushes::switches`]).
+    /// Tab switches and kicks so far ([`Pushes::switches`]), counting those since the last step.
     pub fn switches(&self) -> i64 {
-        if self.remote.is_some() {
-            self.switches
-        } else {
-            self.local.switches
-        }
+        let queued = (self.events.kicks.len() / 3) as i64;
+        queued
+            + if self.remote.is_some() {
+                self.switches
+            } else {
+                self.local.switches
+            }
     }
 
     /// One step ([`Pushes::step`]): what happened since the last one, then the step. `i.cx` and
