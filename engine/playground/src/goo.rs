@@ -332,9 +332,47 @@ impl Goo {
         (b.cx + self.offset.0, b.cy + self.offset.1)
     }
 
-    /// One ripple (the engine's radius), CSS px.
+    /// The engine's cells across its dot (5.2 ripples): Ripple, in cells, times 5.2.
+    pub fn dot_cells(&self) -> i32 {
+        (self.get(S::RIPPLE) * 2.0 * FluidCore::MIN_R)
+            .round()
+            .clamp(FluidCore::MIN_N as f32, FluidCore::MAX_N_SHAPE as f32) as i32
+    }
+
+    /// One cell, in ripples.
+    fn cell_r(&self) -> f32 {
+        2.0 * FluidCore::MIN_R / self.dot_cells() as f32
+    }
+
+    /// One ripple (the engine's radius), CSS px, from the grid: Cell size times Ripple's cells,
+    /// bigger (cells and ripple together) when the shape would need more than Most cells.
     pub fn ripple(&self) -> f32 {
-        self.get(S::RIPPLE).clamp(4.0, self.shape().half())
+        let b = self.shape();
+        let most = self.get(S::MOST_CELLS).max(256.0);
+        let h = self.cell_r();
+        let mut r = (self.get(S::CELL) / h).clamp(0.5, b.half());
+        while Self::cells_for(b.hx / r, b.hy / r, h) > most && r < b.half() {
+            r = (r * 1.02).min(b.half());
+        }
+        r
+    }
+
+    /// The ripple the grid asks for, CSS px (Cell size times Ripple's cells), before the shape's
+    /// size (at most half of it) and Most cells change it.
+    pub fn ripple_asked(&self) -> f32 {
+        self.get(S::CELL) / self.cell_r()
+    }
+
+    /// One grid cell, CSS px.
+    pub fn cell(&self) -> f32 {
+        self.ripple() * self.cell_r()
+    }
+
+    /// The cells the engine's grid has for a shape this many ripples across (half width, half
+    /// height) with cells `h` ripples big: `FluidCore::fit`'s, with its 2-cell margin and border.
+    pub fn cells_for(hx: f32, hy: f32, h: f32) -> f32 {
+        let n = |half: f32| (2.0 * (half + 2.0 * h) / h).ceil().max(4.0) + 2.0;
+        n(hx) * n(hy)
     }
 
     /// The shape, in ripples, made anew when its size in ripples changed: a rounded rectangle
@@ -494,6 +532,11 @@ impl Goo {
     }
 
     /// The slosh as it is now (for checks).
+    /// What the engine gave last step.
+    pub fn out(&self) -> &FluidOutput {
+        &self.out
+    }
+
     pub fn slosh(&self) -> &Slosh {
         &self.slosh
     }
@@ -616,16 +659,17 @@ impl Goo {
             &mut self.input,
         );
         let body = self.body();
+        let dot_cells = self.dot_cells();
         let i = &mut self.input;
         if stream.is_some() {
             i.finger_vx += jx;
             i.finger_vy += jy;
         }
         i.domain = Some(domain);
-        i.cells = self.vals[S::DETAIL as usize].round() as i32;
-        // Full detail up to an area: as many of the engine's cells as fit in it.
-        let cell = r * 2.0 * 2.6 / self.vals[S::DETAIL as usize].max(1.0);
-        i.most_cells = ((self.vals[S::FULL_DETAIL as usize] / cell).powi(2).round() as i32).max(16);
+        // One grid: as many cells a ripple as Ripple asks, never coarsened by the engine; Most
+        // cells is kept by growing the cells, and the ripple with them, instead (`ripple`).
+        i.cells = dot_cells;
+        i.most_cells = i32::MAX / 2;
         // The text: the floor rises under it so the water there is Shallows deep.
         i.floor = floor;
         i.shallow = self.vals[S::SHALLOW as usize].clamp(0.0, 1.0);
