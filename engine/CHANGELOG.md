@@ -1,5 +1,18 @@
 # engine changelog
 
+## 0.15.0
+
+The pushes in the engine file. Additive (`pack::API` stays 1): an app built on 0.15.0 takes later
+changes to how the liquid is pushed with a new engine.dll or phone library, no app build.
+
+- `link::LinkedPushes`: `engine::pushes` (the box's motion as felt, a switch's kick, a typed
+  character's push, the open burst, the stir) and its surface liquid, run inside a loaded engine
+  file as a new kind, "surface", or built in when none is loaded. The same numbers either way
+  (a test runs both). `pack` reads and writes `pushes::Feel` and `pushes::Finger`.
+- Oryx moves onto it (its next Engine PR): its own copy of the pushes goes, and its surface liquid
+  is now stepped with one ripple as its unit, as swipely's and Goo lab's (it used twice the
+  radius before), so Oryx's surface sloshing may look a little different.
+
 ## 0.14.0
 
 One grid. A shape's grid cells are now exactly as big as Liquid detail asks (the dot's own at the
