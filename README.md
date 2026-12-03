@@ -39,4 +39,5 @@ and the app updates by merging it. See [engine/README.md](engine/README.md).
 ## Pipeline
 
 The agent pipeline (the shared part of `AGENTS.md`, `.agents/`, workflows) is set up
-by the Rulesetter, not here.
+by the Rulesetter, not here. modules makes no builds of its own; the apps build on the
+Windows PC in Git Bash, as [How builds run on Windows](.agents/docs/building.md) explains.
