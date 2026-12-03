@@ -424,6 +424,9 @@ impl FluidCore {
     pub const CELLS: usize = grid::CELLS;
     pub const MIN_N: usize = 16;
     pub const MAX_N: usize = 80;
+    /// The most cells across the dot's span a shape's grid takes (40 a ripple): a shape's
+    /// fields grow to its grid, so it isn't held to the dot's own [`MAX_N`](Self::MAX_N).
+    pub const MAX_N_SHAPE: usize = 208;
     pub const MAX_W: usize = Self::MAX_N + 2;
     pub const PARTS: usize = dot_shape::PARTS;
     pub const WALL: f32 = 1.0;
@@ -597,8 +600,13 @@ impl FluidCore {
         }
     }
 
-    fn resize(&mut self, n: i32) {
-        self.g.n = coerce_i(n, Self::MIN_N as i32, Self::MAX_N as i32) as usize;
+    fn resize(&mut self, n: i32, shape: bool) {
+        let most = if shape {
+            Self::MAX_N_SHAPE
+        } else {
+            Self::MAX_N
+        };
+        self.g.n = coerce_i(n, Self::MIN_N as i32, most as i32) as usize;
         self.g.nx = self.g.n;
         self.g.ny = self.g.n;
         self.g.w = self.g.n + 2;
@@ -891,7 +899,7 @@ impl FluidCore {
         let dot_was = self.domain.is_none();
         if i.cells != self.g.n as i32 || dot_was != i.domain.is_none() {
             self.domain = None;
-            self.resize(i.cells);
+            self.resize(i.cells, i.domain.is_some());
         }
         self.since_fit += i.dt;
         if let Some(d) = &i.domain {

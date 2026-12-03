@@ -32,10 +32,10 @@ macro_rules! settings {
 settings! {
     CELL = "Grid" "cell" "Cell size" 1.82, 0.5, 26.0, 0.01,
         "How big one of the liquid's grid cells is, px: the one grid everything is worked out from. Oryx's 1.82.";
-    MOST_CELLS = "Grid" "most_cells" "Most cells" 12000.0, 2000.0, 100000.0, 500.0,
+    MOST_CELLS = "Grid" "most_cells" "Most cells" 12000.0, 2000.0, 400000.0, 1000.0,
         "The cost limit: the grid never has more cells than this. A shape too big for it gets bigger cells, and its ripples with them (the stats show the grid in use).";
-    RIPPLE = "Grid" "ripple" "Ripple" 7.7, 3.1, 15.4, 0.1,
-        "How big the swirls, waves and sparkles are, in cells (the engine's unit of length; the stats show it in px). Swipely's and Oryx's 7.7; fewer cells make smaller, livelier swirls, more make bigger, smoother ones.";
+    RIPPLE = "Grid" "ripple" "Ripple" 7.7, 3.1, 40.0, 0.1,
+        "How big the swirls, waves and sparkles are, in cells (the engine's unit of length; the stats show it in px). Swipely's and Oryx's 7.7 (past 15 untested: more cells a ripple let finer swirls live inside each, and the solver does more passes).";
     DENSITY = "Liquid" "density" "Density" 1.37, 0.5, 3.0, 0.01,
         "How heavy the liquid is, times water's.";
     VISCOSITY = "Liquid" "viscosity" "Viscosity" -35.0, -100.0, 100.0, 1.0,

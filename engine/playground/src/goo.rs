@@ -336,7 +336,7 @@ impl Goo {
     pub fn dot_cells(&self) -> i32 {
         (self.get(S::RIPPLE) * 2.0 * FluidCore::MIN_R)
             .round()
-            .clamp(FluidCore::MIN_N as f32, FluidCore::MAX_N as f32) as i32
+            .clamp(FluidCore::MIN_N as f32, FluidCore::MAX_N_SHAPE as f32) as i32
     }
 
     /// One cell, in ripples.

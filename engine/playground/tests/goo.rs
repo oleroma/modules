@@ -278,3 +278,29 @@ fn most_cells_grows_the_cells_and_the_ripple_with_them() {
     g.vals[S::CELL as usize] = 5.0;
     assert!((g.cell() - 5.0).abs() < 1e-3);
 }
+
+/// Fine cells and big ripples: past the dot's 80 cells (15.4 a ripple), a shape's grid takes as
+/// many cells a ripple as asked, and the liquid still moves.
+#[test]
+fn a_shape_takes_many_cells_a_ripple() {
+    let mut g = Goo::default();
+    g.size = (300.0, 300.0);
+    g.vals[S::SHAPE as usize] = 0.0;
+    g.vals[S::CELL as usize] = 1.0;
+    g.vals[S::RIPPLE as usize] = 30.0;
+    g.vals[S::MOST_CELLS as usize] = 400000.0;
+    assert!((g.ripple() - 30.0).abs() < 0.3, "ripple {}", g.ripple());
+    g.pour(150.0, 150.0);
+    for _ in 0..30 {
+        g.stream_at(Some(Stream {
+            x: 150.0,
+            y: 150.0,
+            vx: 400.0,
+            vy: 0.0,
+        }));
+        g.advance(1.0 / 60.0);
+    }
+    let o = g.out();
+    assert!(o.cells_x > 150, "{}", o.cells_x);
+    assert!(o.kinetic.is_finite() && o.kinetic > 0.0, "{}", o.kinetic);
+}

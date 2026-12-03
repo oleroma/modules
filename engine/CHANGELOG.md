@@ -6,10 +6,11 @@ One grid. A shape's grid cells are now exactly as big as Liquid detail asks (the
 same detail), instead of the nearest of a few fixed sizes √2 apart; Most cells still coarsens them,
 now a little at a time. An app at the dot's 40 cells (Oryx, swipely) gets the same grid as before
 unless Most cells caps it, where the grid is now as fine as the cap allows instead of one √2 step
-coarser.
+coarser. A shape's grid may take up to 208 cells across the dot's span (`MAX_N_SHAPE`, 40 a
+ripple; the dot itself stays at 80).
 
 - Goo lab: the grid first. Grid group: Cell size (px), Most cells (the cost limit: a bigger shape
-  gets bigger cells, its ripples with them) and Ripple, in cells (Oryx's and swipely's 7.7).
+  gets bigger cells, its ripples with them) and Ripple, in cells (Oryx's and swipely's 7.7; up to 40, past 15 untested).
   Detail, Ripple size and Full detail up to are gone. The stats show the grid, the cell and the
   ripple in px, and say when the shape caps the ripple. A settings search box.
 
