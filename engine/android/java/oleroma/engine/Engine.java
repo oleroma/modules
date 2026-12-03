@@ -18,7 +18,7 @@ public final class Engine {
      * Which calls these classes make into the library (engine/android/API). An engine file pushed
      * to the phone is taken only when it says the same number.
      */
-    public static final int API = 1;
+    public static final int API = 2;
 
     private static volatile Boolean loaded;
     private static volatile Throwable failure;

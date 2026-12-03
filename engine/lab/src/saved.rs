@@ -12,6 +12,9 @@ pub struct Saved {
     /// Engine knobs set away from built-in: part, name, value.
     pub knobs: Vec<(String, String, f32)>,
     pub text: Option<String>,
+    /// The tab shown, and each app tab's settings (app, then setting name and value).
+    pub tab: usize,
+    pub apps: Vec<(String, Vec<(String, f32)>)>,
 }
 
 fn path() -> Option<PathBuf> {
@@ -38,7 +41,19 @@ pub fn load() -> Saved {
             }
         }
     }
-    Saved { settings, knobs, text: v["text"].as_str().map(str::to_string) }
+    let apps = v["apps"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .map(|(app, vals)| {
+                    let vals = vals.as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), num(v)?))).collect()).unwrap_or_default();
+                    (app.clone(), vals)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let tab = v["tab"].as_u64().unwrap_or(0) as usize;
+    Saved { settings, knobs, text: v["text"].as_str().map(str::to_string), tab, apps }
 }
 
 pub fn store(s: &Saved) -> Result<(), String> {
@@ -48,7 +63,12 @@ pub fn store(s: &Saved) -> Result<(), String> {
         tune.entry(part.clone()).or_insert_with(|| json!({}))[name] = json!(v);
     }
     let settings: Map<String, Value> = s.settings.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-    let v = json!({ "settings": settings, "tune": tune, "text": s.text });
+    let apps: Map<String, Value> = s
+        .apps
+        .iter()
+        .map(|(app, vals)| (app.clone(), Value::Object(vals.iter().map(|(k, v)| (k.clone(), json!(v))).collect())))
+        .collect();
+    let v = json!({ "settings": settings, "tune": tune, "text": s.text, "tab": s.tab, "apps": apps });
     std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(&p, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())
 }
