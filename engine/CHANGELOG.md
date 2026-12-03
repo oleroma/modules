@@ -10,8 +10,11 @@ App profiles: each app's goo defaults set in Goo lab and shipped in the engine. 
   engine file brings newer defaults with no app build. `settings::LAB_ONLY` names Goo lab's
   own controls, which no profile holds.
 - Oryx's profile is Oryx's look and liquid today (a test in oryx-win holds them equal); its grid,
-  gel body and frame rates stay its own. Swipely's profile is the settings list's defaults
-  until swipely reads it.
+  gel body and frame rates stay its own. Swipely's profile is swipely's Settings → Goo and Lamp
+  defaults today (a test holds them equal); its gel body, dot and each item's own look stay its own.
+- Android bridge: `oleroma.engine.Profile` (`use("swipely")`, `get(key, fallback)`, `on`,
+  `reload`), the app's own settings from the engine in use. A new call, so `engine/android/API`
+  is 2: an engine file pushed before this release isn't taken by an app built on it.
 - Goo lab: Lab, Oryx and Swipely tabs. An app tab shows its goo in its shape with its profile,
   marks what's changed from the saved profile (•) and what the app on this PC set itself
   ("app: …", Oryx's config.json), and saves the tab as the app's defaults (the profile file in

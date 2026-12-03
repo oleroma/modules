@@ -127,10 +127,56 @@ pub const ORYX: &[AppKey] = &[
     k("gooRate", "rate", 1.0),
 ];
 
+/// Swipely's global settings (its SharedPreferences keys, Settings → Goo and Lamp), each a whole
+/// number in its units; "lamp" is on (1) or off (0). Those not here are swipely's own: the gel
+/// body, the dot's size and colour, the sparkles' count (a share of 260 a dot), the surface
+/// pattern's name, the sparkles' own glow and metalness (they follow the skin's unless set), and each
+/// item's own look.
+pub const SWIPELY: &[AppKey] = &[
+    k("goo_density_pct", "density", 100.0),
+    k("goo_viscosity_step", "viscosity", 1.0),
+    k("goo_flow_index", "flow", 100.0),
+    k("goo_temperature_c", "temperature", 1.0),
+    k("goo_eddies_pct", "eddies", 100.0),
+    k("goo_slosh_pct", "slip", 100.0),
+    k("goo_compress_pct", "compress", 100.0),
+    k("goo_gel_pct", "fullness", 100.0),
+    k("goo_cloudiness_pct", "cloud", 100.0),
+    k("goo_clear_where_thin_pct", "clear_thin", 100.0),
+    k("goo_flow_clear_pct", "flow_clear", 100.0),
+    k("goo_reflect_pct", "reflect", 100.0),
+    k("goo_surface_pct", "surface_strength", 100.0),
+    k("goo_surface_size_pct", "surface_size", 100.0),
+    k("goo_skin_tight_pct", "skin_tight", 100.0),
+    k("goo_skin_glow_pct", "glow", 100.0),
+    k("skin_glow_thickness_pm", "glow_thickness", 1000.0),
+    k("skin_clarity_pct", "glow_clarity", 100.0),
+    k("selector_inner_bloom_pct", "bloom", 100.0),
+    k("goo_liquid_glow_pct", "liquid_glow", 100.0),
+    k("goo_sparkle_pct", "sparkles", 100.0),
+    k("goo_sparkle_size_pct", "sparkle_size", 100.0),
+    k("goo_sparkle_twinkle_pct", "twinkle", 100.0),
+    k("goo_ink_pour_pct", "ink_pour", 100.0),
+    // Swipely's ink diffusion is the engine's: 30 % at Spread 1.
+    k("goo_ink_diffusion_pct", "ink_spread", 30.0),
+    k("goo_ink_saturation_pct", "ink_saturation", 100.0),
+    AppKey {
+        key: "lamp",
+        setting: "",
+        scale: 1.0,
+        from: Some(|v| if v("lamp") > 0.0 { 1.0 } else { 0.0 }),
+    },
+    k("lamp_brightness_pct", "lamp", 1.0),
+    k("lamp_direction_deg", "lamp_direction", 1.0),
+    k("lamp_height_deg", "lamp_height", 1.0),
+    k("lamp_ambient_pct", "ambient", 1.0),
+];
+
 /// The table of `app`'s own settings.
 pub fn keys(app: &str) -> &'static [AppKey] {
     match app {
         "oryx-win" => ORYX,
+        "swipely" => SWIPELY,
         _ => &[],
     }
 }
@@ -160,4 +206,14 @@ pub fn from_app(app: &str, key: &str, v: f32) -> Option<(usize, f32)> {
         .find(|a| a.key == key && a.from.is_none())?;
     let i = SETTINGS.iter().position(|s| s.name == a.setting)?;
     Some((i, v / a.scale))
+}
+
+/// Each of `app`'s own settings in the profile `vals`, as one JSON object (`{"key": value}`,
+/// whole numbers): what an app reads its defaults from.
+pub fn app_json(app: &str, vals: &[f32]) -> String {
+    let rows: Vec<String> = keys(app)
+        .iter()
+        .filter_map(|a| Some(format!("\"{}\":{}", a.key, app_value(app, a.key, vals)?)))
+        .collect();
+    format!("{{{}}}", rows.join(","))
 }
