@@ -9,6 +9,7 @@ use crate::settings::{S, SETTINGS};
 use engine::fluid::{Domain, Floor, FluidCore, FluidInput, FluidLook, FluidOutput};
 use engine::frame::{glow, lamp::Lamp};
 use engine::material::LiquidPhysics;
+use engine::pushes::{Feel, Finger, Pushes};
 use engine::slosh::{Grid, Slosh};
 use std::sync::Arc;
 
@@ -32,23 +33,6 @@ const SQUASH: f32 = 0.32;
 const STILL: u32 = 0xFF80_8000;
 /// The most steps it catches up at once (a longer gap jumps).
 const MOST_STEPS: usize = 4;
-/// "Shake": the dot thrown sideways, as a tab switch throws oryx's liquid, radii a second squared.
-const KICK: f32 = 600.0;
-const LAND: f32 = 0.6;
-/// How fast the liquid's felt place follows where the shape is shown, a second (oryx-win's `FEEL`):
-/// the liquid feels the smooth motion of the shape, not each jump of the mouse.
-const FEEL: f32 = 30.0;
-/// The stream's own push out of its nozzle, ripples a second at Stream strength 1, and how fast its
-/// way wanders, radians a second.
-/// A typed character pushes the liquid at the caret this fast, ripples a second, for this long
-/// (seconds, whatever the Rate): a short jet that rolls up into a pair of swirls. At most two
-/// characters' pushes wait, so it never runs on after the typing stops (Oryx's).
-const TYPE_PUSH: f32 = 60.0;
-const TYPE_TIME: f32 = 1.0 / 30.0;
-/// How hard a burst (Oryx opening) stirs the liquid: random swirls all through it (a hard jolt is 1).
-const OPEN_BURST: f32 = 0.6;
-/// How much drift Kept stirred adds at 1 (Oryx while an answer is written).
-const STIR_DRIFT: f32 = 2.0;
 const JET: f32 = 25.0;
 const WANDER: f32 = 6.0;
 /// The golden angle round the colour wheel, turns: each new colour unlike the last.
@@ -175,20 +159,12 @@ pub struct Goo {
     pub offset: (f32, f32),
     off_v: (f32, f32),
     pub held: bool,
-    /// Typed characters' pushes still to give: where (CSS px on the page), and whether added.
-    pushes: Vec<((f32, f32), bool)>,
-    /// A burst of swirls still to give.
-    burst: bool,
-    /// The liquid's felt motion (oryx-win's): how far the shape moved that the liquid hasn't felt
-    /// yet, and its felt velocity, px and px a second.
-    moved: (f32, f32),
-    vel: (f32, f32),
+    /// What's waiting to push the liquid and the shape's felt motion (the engine's, as Oryx's).
+    pushes: Pushes,
     /// The stream's way (radians) and the dice that wander it.
     jet: f32,
     dice: u32,
     left: f32,
-    switches: i64,
-    kicks: Vec<(f32, f32)>,
     hue: f32,
     /// The shape as the engine has it, and its size in ripples (half width, half height, corner)
     /// it was made for.
@@ -221,15 +197,10 @@ impl Default for Goo {
             offset: (0.0, 0.0),
             off_v: (0.0, 0.0),
             held: false,
-            pushes: Vec::new(),
-            burst: false,
-            moved: (0.0, 0.0),
-            vel: (0.0, 0.0),
+            pushes: Pushes::default(),
             jet: 0.0,
             dice: 0x9e37_79b9,
             left: 0.0,
-            switches: 0,
-            kicks: Vec::new(),
             hue: 0.12,
             domain: None,
             steps: 0,
@@ -251,18 +222,14 @@ impl Goo {
     /// A character typed (`added`) or taken away at `at` (the caret, CSS px on the page): it
     /// pushes the liquid there, out and up as the text goes, back in as it's taken away (Oryx's).
     pub fn typed(&mut self, at: (f32, f32), added: bool) {
-        let steps = ((TYPE_TIME * self.get(S::RATE).clamp(15.0, 480.0)).round() as usize).max(1);
-        let most = 2 * steps;
-        if self.pushes.len() + steps > most {
-            self.pushes
-                .drain(..(self.pushes.len() + steps - most).min(self.pushes.len()));
-        }
-        self.pushes.extend(std::iter::repeat_n((at, added), steps));
+        let (x, y) = self.shown();
+        let rate = self.get(S::RATE);
+        self.pushes.typed((at.0 - x, at.1 - y), added, rate);
     }
 
     /// One burst of random swirls all through the liquid (Oryx's launcher opening).
     pub fn burst(&mut self) {
-        self.burst = true;
+        self.pushes.burst();
     }
 
     /// The liquid anew, settings and text kept.
@@ -421,8 +388,7 @@ impl Goo {
     pub fn drag(&mut self, dx: f32, dy: f32) {
         self.offset.0 += dx;
         self.offset.1 += dy;
-        self.moved.0 += dx;
-        self.moved.1 += dy;
+        self.pushes.moved(dx, dy);
     }
 
     /// The mouse lets go: the shape springs back to its place, and the liquid is thrown as a tab
@@ -432,15 +398,7 @@ impl Goo {
         let (ox, oy) = self.offset;
         let d = ox.hypot(oy);
         if d > 4.0 {
-            self.switches += 1;
-            let k = KICK * self.get(S::SHAKE);
-            let (ux, uy) = (-ox / d, -oy / d);
-            self.kicks.extend([
-                (ux * k, uy * k),
-                (0.0, 0.0),
-                (0.0, 0.0),
-                (-ux * k * LAND, -uy * k * LAND),
-            ]);
+            self.pushes.kick((-ox / d, -oy / d), self.get(S::SHAKE));
         }
     }
 
@@ -500,8 +458,8 @@ impl Goo {
             self.offset = (0.0, 0.0);
             self.off_v = (0.0, 0.0);
         }
-        self.moved.0 += self.offset.0 - was.0;
-        self.moved.1 += self.offset.1 - was.1;
+        self.pushes
+            .moved(self.offset.0 - was.0, self.offset.1 - was.1);
     }
 
     /// A tap at (x, y), CSS px: a new colour pours in there.
@@ -536,18 +494,12 @@ impl Goo {
     /// A tab switch, as Oryx's: the liquid thrown sideways and landing, and the new tab's icon
     /// colour poured in on the side it went to (each switch the other way).
     pub fn shake(&mut self) {
-        self.switches += 1;
-        let way = if self.switches % 2 == 0 { 1.0 } else { -1.0 };
+        let forward = self.pushes.switches % 2 == 1;
+        let way = if forward { 1.0 } else { -1.0 };
         let b = self.shape();
         let (x, y) = self.shown();
         self.pour(x + way * 0.6 * b.hx, y);
-        let k = KICK * self.get(S::SHAKE);
-        self.kicks.extend([
-            (way * k, 0.0),
-            (0.0, 0.0),
-            (0.0, 0.0),
-            (-way * k * LAND, 0.0),
-        ]);
+        self.pushes.switched(forward, self.get(S::SHAKE));
     }
 
     fn liquid(&self) -> LiquidPhysics {
@@ -613,69 +565,8 @@ impl Goo {
         let floor = self.floor();
         let lp = self.liquid();
         let mut motion = lp.motion(0.4, SQUASH);
-        // Kept stirred (Oryx while an answer is written): it drifts more.
-        motion.drift += STIR_DRIFT * self.get(S::STIRRED).clamp(0.0, 1.0);
-        let carry = self.get(S::CARRY);
-        // The shape's own motion as felt (oryx-win's): its felt place follows where it's shown,
-        // critically damped, and the liquid feels that place's velocity and acceleration; in
-        // sub-steps short enough to stay stable, the liquid feeling their mean acceleration.
-        let n = (dt * FEEL / 0.25).ceil().max(1.0) as usize;
-        let h = dt / n as f32;
-        let v0 = self.vel;
-        for _ in 0..n {
-            let pull = self.moved;
-            let acc = (
-                FEEL * FEEL * pull.0 - 2.0 * FEEL * self.vel.0,
-                FEEL * FEEL * pull.1 - 2.0 * FEEL * self.vel.1,
-            );
-            self.vel = (self.vel.0 + acc.0 * h, self.vel.1 + acc.1 * h);
-            self.moved = (pull.0 - self.vel.0 * h, pull.1 - self.vel.1 * h);
-        }
-        let vel = (self.vel.0 * carry, self.vel.1 * carry);
-        let acc = ((self.vel.0 - v0.0) / dt, (self.vel.1 - v0.1) / dt);
-        let i = &mut self.input;
-        i.tick_n = 0;
-        let mut tick = |ax: f32, ay: f32| {
-            if i.tick_n < FluidInput::TICKS && (ax != 0.0 || ay != 0.0) {
-                i.tick_ax[i.tick_n] = ax;
-                i.tick_ay[i.tick_n] = ay;
-                i.tick_n += 1;
-            }
-        };
-        // The engine's ticks are the shape speeding up for a 60th of a second each; this step's
-        // is that much of it.
-        let share = dt * 60.0;
-        tick(acc.0 * share, acc.1 * share);
-        // A switch's kick (letting go, Shake) is a tick of its own, and always swirls the liquid.
-        let mut kicked = false;
-        if !self.kicks.is_empty() {
-            let (kx, ky) = self.kicks.remove(0);
-            kicked = kx != 0.0 || ky != 0.0;
-            tick(kx * r, ky * r);
-        }
-        // The slosh: the shape's motion in surface sizes a second, and what the grid measured. A
-        // surface is one ripple, whatever size the pattern is drawn at (swipely ties it to Surface
-        // size, so there a bigger pattern sloshes less: the slider audit found it).
-        let size = r;
-        // The right button is swipely's finger on the liquid: its moving stirs the surface too.
-        let finger = self
-            .stream
-            .map_or((0.0, 0.0), |st| (st.vx / size, st.vy / size));
-        self.slosh.step(
-            &motion,
-            vel.0 / size,
-            vel.1 / size,
-            finger.0,
-            finger.1,
-            self.switches,
-            dt * 1000.0,
-            true,
-            Some(&self.grid),
-            0.0,
-            0.0,
-        );
         // The stream: ink of its own colour pouring out where the right button is, pushed out
-        // along a wandering way and by the mouse's own moving.
+        // along a wandering way (its nozzle, Goo lab's own) and by the mouse's own moving.
         let stream = self.stream.map(|st| {
             let (x, y) = self.local(st.x, st.y);
             (x, y, st.vx, st.vy)
@@ -688,42 +579,46 @@ impl Goo {
         }
         let jet = JET * self.get(S::STREAM) * r;
         let (jx, jy) = (jet * self.jet.cos(), jet * self.jet.sin());
-        // A typed character's push waiting (the caret's place, in the shape, and its speed).
-        let push = if self.pushes.is_empty() {
-            None
-        } else {
-            let ((x, y), added) = self.pushes.remove(0);
-            let (x, y) = self.local(x, y);
-            let way = if added { 1.0 } else { -1.0 };
-            let typing = self.vals[S::TYPING as usize].max(0.0);
-            let k = TYPE_PUSH * typing * r;
-            stream
-                .is_none()
-                .then_some((x, y, way * k * 0.6 + vel.0, -way * k * 0.8 + vel.1))
+        // The right button is swipely's finger on the liquid.
+        let finger = stream.map(|(x, y, vx, vy)| Finger {
+            x: x - cx,
+            y: y - cy,
+            vx,
+            vy,
+        });
+        // What the shape's moving, the stream, a switch, typing and a burst do to the liquid: the
+        // engine's own pushes, as Oryx's.
+        let feel = Feel {
+            r,
+            carry: self.get(S::CARRY),
+            move_swirls: self.get(S::MOVE_SWIRLS),
+            typing: self.get(S::TYPING),
+            stirred: self.get(S::STIRRED),
         };
-        let burst = std::mem::take(&mut self.burst);
+        self.input.cx = cx;
+        self.input.cy = cy;
+        self.input.r = r;
+        self.pushes.step(
+            dt,
+            &feel,
+            None,
+            finger,
+            &mut motion,
+            &mut self.slosh,
+            &self.grid,
+            &mut self.input,
+        );
         let body = self.body();
         let i = &mut self.input;
-        i.drift_x = self.slosh.drift_x;
-        i.drift_y = self.slosh.drift_y;
-        i.drift_way = self.slosh.drift_way;
-        i.r = r;
-        i.cx = cx;
-        i.cy = cy;
-        i.dt = dt;
+        if stream.is_some() {
+            i.finger_vx += jx;
+            i.finger_vy += jy;
+        }
         i.domain = Some(domain);
         i.cells = self.vals[S::DETAIL as usize].round() as i32;
         // Full detail up to an area: as many of the engine's cells as fit in it.
         let cell = r * 2.0 * 2.6 / self.vals[S::DETAIL as usize].max(1.0);
         i.most_cells = ((self.vals[S::FULL_DETAIL as usize] / cell).powi(2).round() as i32).max(16);
-        i.body_vx = vel.0;
-        i.body_vy = vel.1;
-        // Moving the shape: real sloshing as strong as Slosh when moved asks, and the random
-        // swirls as much as Swirls when moved asks (at least some on a kick).
-        i.move_slosh = carry.clamp(0.0, 3.0);
-        let swirls = self.vals[S::MOVE_SWIRLS as usize].max(0.0);
-        i.move_swirls = if kicked { swirls.max(1.0) } else { swirls };
-        i.want_push = true;
         // The text: the floor rises under it so the water there is Shallows deep.
         i.floor = floor;
         i.shallow = self.vals[S::SHALLOW as usize].clamp(0.0, 1.0);
@@ -732,28 +627,6 @@ impl Goo {
         i.shallow_rise = self.vals[S::SHALLOW_RISE as usize].max(0.0);
         i.base_color = argb(body, BODY_ALPHA);
         i.sparkles = 1.0;
-        match stream {
-            Some((x, y, vx, vy)) => {
-                i.finger_x = x;
-                i.finger_y = y;
-                i.finger_vx = vx + jx;
-                i.finger_vy = vy + jy;
-            }
-            None => {
-                i.finger_x = f32::NAN;
-                i.finger_y = f32::NAN;
-                i.finger_vx = 0.0;
-                i.finger_vy = 0.0;
-            }
-        }
-        // A typed character: a push at the caret, as a finger's (when the stream isn't one).
-        if let Some((x, y, vx, vy)) = push {
-            i.finger_x = x;
-            i.finger_y = y;
-            i.finger_vx = vx;
-            i.finger_vy = vy;
-        }
-        i.swirl_burst = if burst { OPEN_BURST } else { 0.0 };
         let v = |s: S| self.vals[s as usize];
         let lamp = {
             let pct = v(S::LAMP).round() as i32;
@@ -800,15 +673,7 @@ impl Goo {
         self.core.step(&self.input, &mut self.out);
         self.input.fresh = false;
         self.input.forget = false;
-        let o = &self.out;
-        self.grid = Grid {
-            on: true,
-            // The grid's flow is in ripples a second: surface sizes a second already.
-            flow_x: o.core_x,
-            flow_y: o.core_y,
-            spin: o.swirl,
-            kinetic: o.kinetic,
-        };
+        self.grid = Pushes::measured(&self.out);
         self.steps += 1;
     }
 

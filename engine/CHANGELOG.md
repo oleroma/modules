@@ -25,6 +25,10 @@ HLSL and Rust look are unchanged.
   `shallows::FLAKE_DEPTH` (0.7 of full depth) a sparkle can't pass, and one the floor rises under
   slides off (`Shallows::keep_out`). Only with shallows on (Oryx's text, Goo lab's text): swipely,
   which has none, is unchanged. At Shallows 0.7 and above sparkles still pass over.
+- `pushes`: what an app does to its liquid (the shape moving, a finger, a tab switch, a typed
+  character, a burst, being kept stirred) turned into the liquid's and the surface liquid's input,
+  in one unit at the app's side (px and seconds) and one surface size (a ripple) inside: `Pushes`,
+  `Feel`, `Finger`, `Body`, `Pushes::measured`. Goo lab uses it; Oryx and swipely next. Additive.
 - `lab/` (Goo lab): the same liquid in a native desktop window (Rune UI) with sliders, installable
   on Windows. Not sent to the apps either.
 
