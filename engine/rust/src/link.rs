@@ -433,10 +433,10 @@ impl Events {
         if self.moved != (0.0, 0.0) {
             p.moved(self.moved.0, self.moved.1);
         }
-        for k in self.kicks.chunks_exact(3) {
+        for k in self.kicks.as_chunks::<3>().0 {
             p.kick((k[0], k[1]), k[2]);
         }
-        for t in self.typed.chunks_exact(4) {
+        for t in self.typed.as_chunks::<4>().0 {
             p.typed((t[0], t[1]), t[2] > 0.5, t[3]);
         }
         if self.burst {
@@ -508,7 +508,12 @@ impl SurfaceStep {
                 }
             }
             "ticks" => {
-                self.ticks = fs().chunks_exact(2).map(|t| (t[0], t[1])).collect();
+                self.ticks = fs()
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|t| (t[0], t[1]))
+                    .collect();
             }
             _ => {
                 if let Some(rest) = n.strip_prefix("feel.") {
