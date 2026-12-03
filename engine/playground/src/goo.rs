@@ -15,6 +15,15 @@ use std::sync::Arc;
 /// How solid the water's own dye is (oryx-win's `BODY_ALPHA`); its colour is Liquid hue and
 /// Liquid saturation (oryx-win's `BODY_DYE` by default).
 const BODY_ALPHA: f32 = 0.46;
+/// Settings the slider audit (tests/audit.rs) found doing what another does, or nothing seen,
+/// held at Olex's values: Edge focus (as Skin glow), Flow glow and See-through where thin (as
+/// Liquid glow), Soft swirls, the skin's Gloss and the sparkles' Gloss.
+const EDGE_FOCUS: f32 = 3.37;
+const FLOW_GLOW: f32 = 3.0;
+const SEE_THROUGH: f32 = 1.0;
+const EDGE_SOFT: f32 = 1.0;
+const GLOSS: f32 = 0.0;
+const FLAKE_GLOSS: f32 = 0.72;
 /// The Emission colour: the skin's glow and the sparkles' own light.
 const EMISSION: f32 = 0x9d as f32 / 255.0;
 /// The gel body's squash (oryx-win's `Body` default): how the surface slosh feels it.
@@ -571,7 +580,7 @@ impl Goo {
             strength: self.get(S::GLOW),
             clarity: self.get(S::GLOW_CLARITY),
             bloom: self.get(S::BLOOM),
-            edge_focus: self.get(S::EDGE_FOCUS),
+            edge_focus: EDGE_FOCUS,
             ..glow::InnerFx::default()
         }
     }
@@ -644,11 +653,10 @@ impl Goo {
             kicked = kx != 0.0 || ky != 0.0;
             tick(kx * r, ky * r);
         }
-        // The slosh: the shape's motion in surface sizes a second (a surface is Surface size
-        // ripples big, as swipely's is its dot's radius times Surface size), and what the grid
-        // measured.
-        let surface = self.get(S::SURFACE_SIZE).clamp(0.25, 3.0);
-        let size = r * surface;
+        // The slosh: the shape's motion in surface sizes a second, and what the grid measured. A
+        // surface is one ripple, whatever size the pattern is drawn at (swipely ties it to Surface
+        // size, so there a bigger pattern sloshes less: the slider audit found it).
+        let size = r;
         // The right button is swipely's finger on the liquid: its moving stirs the surface too.
         let finger = self
             .stream
@@ -767,21 +775,21 @@ impl Goo {
             twinkle: v(S::TWINKLE).clamp(0.0, 1.0),
             motion,
             ink: 1.0,
-            flake_gloss: v(S::FLAKE_GLOSS),
+            flake_gloss: FLAKE_GLOSS,
             flake_reflect: v(S::FLAKE_REFLECT),
             flake_glow: v(S::FLAKE_GLOW),
             ink_pour: (0.5 * v(S::INK_POUR)).clamp(0.0, 1.0),
             ink_diffusion: (0.3 * v(S::INK_SPREAD)).clamp(0.0, 1.0),
             compress: v(S::COMPRESS).clamp(0.0, 1.0),
-            see_through: v(S::SEE_THROUGH).clamp(0.0, 1.0),
+            see_through: SEE_THROUGH,
             surface_from_liquid: 1.0,
             half_x: lamp.half_x(),
             half_y: lamp.half_y(),
             half_z: lamp.half_z(),
             depth_glow: v(S::LIQUID_GLOW) > 0.0,
-            flow_glow: v(S::FLOW_GLOW) > 0.0,
+            flow_glow: FLOW_GLOW > 0.0,
             flow_clear: v(S::FLOW_CLEAR) != 0.0,
-            soft_edges: v(S::EDGE_SOFT).clamp(0.0, 1.0),
+            soft_edges: EDGE_SOFT,
             cloud: if v(S::FULLNESS) > 0.0 {
                 v(S::CLOUD)
             } else {
@@ -795,11 +803,11 @@ impl Goo {
         let o = &self.out;
         self.grid = Grid {
             on: true,
-            // The grid's flow is in ripples a second: over Surface size, in surface sizes.
-            flow_x: o.core_x / surface,
-            flow_y: o.core_y / surface,
+            // The grid's flow is in ripples a second: surface sizes a second already.
+            flow_x: o.core_x,
+            flow_y: o.core_y,
             spin: o.swirl,
-            kinetic: o.kinetic / (surface * surface),
+            kinetic: o.kinetic,
         };
         self.steps += 1;
     }
@@ -864,7 +872,7 @@ impl Goo {
         };
         let tau = if inner > 0.0 { fx.tau() } else { 0.0 };
         let flow_lit = if v(S::LIQUID_GLOW) > 0.0 && look.flow_glow {
-            v(S::FLOW_GLOW)
+            FLOW_GLOW
         } else {
             0.0
         };
@@ -917,7 +925,7 @@ impl Goo {
                 ],
                 "edgeN" => [fx.edge_focus, fx.edge_focus, 0.0, 0.0],
                 "gelM" => [
-                    v(S::GLOSS).clamp(0.0, 1.0),
+                    GLOSS,
                     v(S::REFLECT).clamp(0.0, 1.0),
                     0.0,
                     0.0,

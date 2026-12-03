@@ -51,8 +51,10 @@ fn olex(g: &mut Goo) {
         ("zoom", 2.0),
     ];
     for (n, v) in saved {
-        let i = SETTINGS.iter().position(|d| d.name == n).unwrap();
-        g.vals[i] = v;
+        // Settings since folded into others (Edge focus) are held at these values already.
+        if let Some(i) = SETTINGS.iter().position(|d| d.name == n) {
+            g.vals[i] = v;
+        }
     }
 }
 

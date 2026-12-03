@@ -16,10 +16,13 @@ fn scene(i: Option<usize>, v: f32) -> (Vec<u8>, f64) {
     let mut g = Goo::default();
     g.vals[S::SHAPE as usize] = 0.0;
     g.size = (W as f32, H as f32);
-    g.dpr = 1.0;
+    g.dpr = dpr();
     // AUDIT_LAMP=1: the lamp on (what only shows in its light); AUDIT_SURFACE=1: a surface pattern.
     if std::env::var("AUDIT_LAMP").is_ok() {
         g.vals[S::LAMP as usize] = 100.0;
+    }
+    if let Some(b) = std::env::var("AUDIT_SPARKLES").ok().and_then(|v| v.parse().ok()) {
+        g.vals[S::SPARKLES as usize] = b;
     }
     if std::env::var("AUDIT_SURFACE").is_ok() {
         g.vals[S::SURFACE as usize] = 5.0;
@@ -38,6 +41,7 @@ fn scene(i: Option<usize>, v: f32) -> (Vec<u8>, f64) {
     g.set_text(tw, th, &cover);
     g.pour(120.0, 90.0);
     let mut moved = 0.0f64;
+    let mut pics = Vec::new();
     let flow = |g: &Goo| {
         g.maps[0].rgba.chunks(4).map(|p| (p[0] as f64 - 128.0).abs() + (p[1] as f64 - 128.0).abs()).sum::<f64>()
             / (g.maps[0].rgba.len() / 4).max(1) as f64
@@ -56,13 +60,35 @@ fn scene(i: Option<usize>, v: f32) -> (Vec<u8>, f64) {
         }
         g.advance(1.0 / 60.0);
         moved += flow(&g);
+        // The picture while the stream stirs and while the shape is dragged too (AUDIT_TIMES=1):
+        // what changes only while it moves shows there.
+        if std::env::var("AUDIT_TIMES").is_ok() && (k == 30 || k == 60) {
+            pics.extend(draw(&g));
+        }
     }
+    pics.extend(draw(&g));
+    (pics, moved / 150.0)
+}
+
+/// The picture now, drawn by the look on the processor.
+fn draw(g: &Goo) -> Vec<u8> {
     let names = engine::look::wgsl_uniforms();
     let mut u = Vec::new();
     g.uniforms(&names, &mut u);
     let maps = std::array::from_fn(|k| g.maps[k].clone());
     let cpu = playground::cpu::Cpu { u, names, maps };
-    (cpu.draw(W, H), moved / 150.0)
+    let d = dpr() as usize;
+    cpu.draw(W * d, H * d)
+}
+
+/// AUDIT_DPR=3: device pixels a point (sparkles are a pixel or two at 1).
+fn dpr() -> f32 {
+    std::env::var("AUDIT_DPR").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0)
+}
+
+/// AUDIT_ONLY=a,b: only these settings (by name).
+fn only(name: &str) -> bool {
+    std::env::var("AUDIT_ONLY").map_or(true, |v| v.split(',').any(|n| n == name))
 }
 
 fn diff(a: &[u8], b: &[u8]) -> Vec<f32> {
@@ -87,6 +113,9 @@ fn audit() {
     println!("setting | look at lowest (mean, pixels changed) | at highest | motion lowest / default / highest");
     let mut spans = Vec::new();
     for (i, d) in SETTINGS.iter().enumerate() {
+        if !only(d.name) {
+            continue;
+        }
         // A direction's ends are the same way: its other end is half way round.
         let top = if d.name == "lamp_direction" { (d.default + 180.0) % 360.0 } else { d.max };
         let (lo, lo_m) = scene(Some(i), d.min);

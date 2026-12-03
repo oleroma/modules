@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use engine::tune::KNOBS;
 use playground::goo::{Goo, Stream};
-use playground::settings::{S, SETTINGS};
+use playground::settings::{self, S, SETTINGS};
 use rune::tok::{self, type_};
 use rune::{App, AppSpec, Cx, Drag, El, Phase, PointerButton, TextEdit, Tx, col, row, text};
 use std::collections::HashMap;
@@ -323,7 +323,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         let rows = SETTINGS
             .iter()
             .enumerate()
-            .filter(|(i, d)| d.group == g && *i != S::SHAPE as usize)
+            .filter(|(i, d)| d.group == g && *i != S::SHAPE as usize && settings::shown(*i, &s.vals))
             .map(|(i, d)| {
                 let v = s.vals[i];
                 if i == S::SURFACE as usize {

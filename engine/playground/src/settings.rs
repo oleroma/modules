@@ -44,10 +44,6 @@ settings! {
         "How freely it slides against the edge.";
     COMPRESS = "Liquid" "compress" "Squeeze" 1.0, 0.0, 1.0, 0.01,
         "How soft it is to squeeze: lets it heap up and fall back.";
-    SEE_THROUGH = "Liquid" "see_through" "See-through where thin" 1.0, 0.0, 1.0, 0.01,
-        "How much of the water's thickness is its own depth.";
-    EDGE_SOFT = "Liquid" "edge_soft" "Soft swirls" 1.0, 0.0, 1.0, 0.01,
-        "How softly fast swirls ease into what the picture shows (0: hard-edged patches).";
     DETAIL = "Liquid" "detail" "Detail" 40.0, 16.0, 80.0, 1.0,
         "The liquid's grid cells across one dot (2 ripples): finer is sharper and costs more.";
     RATE = "Liquid" "rate" "Steps a second" 120.0, 30.0, 240.0, 1.0,
@@ -60,10 +56,6 @@ settings! {
         "How big each sparkle is.";
     TWINKLE = "Sparkles" "twinkle" "Twinkle" 1.0, 0.0, 1.0, 0.01,
         "How far the liquid tumbles each flake from lying flat.";
-    FLAKE_GLOSS = "Sparkles" "flake_gloss" "Gloss" 0.72, 0.0, 1.0, 0.01,
-        "How glossy the flakes are.";
-    FLAKE_REFLECT = "Sparkles" "flake_reflect" "Mirror" 1.0, 0.0, 1.0, 0.01,
-        "How much they mirror the light.";
     FLAKE_GLOW = "Sparkles" "flake_glow" "Glow" 3.0, 0.0, 6.0, 0.01,
         "How much light they give off themselves.";
     LIQUID_HUE = "Ink" "liquid_hue" "Liquid hue" 303.2, 0.0, 360.0, 1.0,
@@ -80,18 +72,10 @@ settings! {
         "How vivid the ink is.";
     LIQUID_GLOW = "Look" "liquid_glow" "Liquid glow" 1.29, 0.0, 3.0, 0.01,
         "How much the liquid glows from inside.";
-    FLOW_GLOW = "Look" "flow_glow" "Flow glow" 3.0, 0.0, 6.0, 0.01,
-        "How much faster-moving liquid glows brighter.";
     FLOW_CLEAR = "Look" "flow_clear" "Flow clearness" -1.0, -1.0, 1.0, 0.01,
         "How moving liquid changes its colour's thickness (-1 thicker, 1 clearer).";
-    CLEAR_THIN = "Look" "clear_thin" "Clear where thin" 3.0, 0.0, 3.0, 0.01,
-        "How see-through the gel is where it is thin.";
     CLOUD = "Look" "cloud" "Milky" 0.0, 0.0, 1.0, 0.01,
         "How milky the gel is.";
-    GLOSS = "Look" "gloss" "Gloss" 0.0, 0.0, 1.0, 0.01,
-        "How glossy the gel's skin is.";
-    REFLECT = "Look" "reflect" "Metal" 1.0, 0.0, 1.0, 0.01,
-        "How metallic its reflections are.";
     SKIN_TIGHT = "Look" "skin_tight" "Skin tightness" 0.5, 0.0, 1.0, 0.01,
         "How tight the membrane over the gel is.";
     FULLNESS = "Look" "fullness" "Fullness" 1.0, 0.0, 1.0, 0.01,
@@ -102,8 +86,6 @@ settings! {
         "How thick that shell is, as a share of the dot's radius.";
     GLOW_CLARITY = "Look" "glow_clarity" "Skin glow clarity" 1.0, 0.0, 1.0, 0.01,
         "How clear the shell is (less is hazier along the edge).";
-    EDGE_FOCUS = "Look" "edge_focus" "Edge focus" 3.37, 0.0, 4.0, 0.01,
-        "How tightly the glow hugs the edge.";
     BLOOM = "Look" "bloom" "Edge bloom" 0.0, 0.0, 1.0, 0.01,
         "How much the edge blooms.";
     LAMP = "Lamp" "lamp" "Lamp" 0.0, 0.0, 100.0, 1.0,
@@ -114,6 +96,12 @@ settings! {
         "How high the lamp stands, degrees.";
     AMBIENT = "Lamp" "ambient" "Room light" 0.0, 0.0, 100.0, 1.0,
         "How much light the room gives, %.";
+    REFLECT = "Lamp" "reflect" "Metal" 1.0, 0.0, 1.0, 0.01,
+        "How metallic its reflections are (needs Lamp).";
+    FLAKE_REFLECT = "Lamp" "flake_reflect" "Sparkle mirror" 1.0, 0.0, 1.0, 0.01,
+        "How much the sparkles mirror the lamp (needs Lamp).";
+    CLEAR_THIN = "Lamp" "clear_thin" "Clear where thin" 3.0, 0.0, 3.0, 0.01,
+        "How see-through the gel is where it is thin, in the lamp's light (needs Lamp).";
     SHAPE = "Shape" "shape" "Shape" 3.0, 0.0, 3.0, 1.0,
         "Circle, rounded square, pill, or Oryx's input as it opens (680 × 56 px, corners 28 px: Size leaves it as it is).";
     ZOOM = "Shape" "zoom" "Zoom" 1.0, 1.0, 8.0, 1.0,
@@ -143,7 +131,7 @@ settings! {
     SURFACE_STRENGTH = "Surface" "surface_strength" "Surface strength" 0.5, 0.0, 1.0, 0.01,
         "How deep the pattern is (swipely's 50%).";
     SURFACE_SIZE = "Surface" "surface_size" "Surface size" 1.0, 0.25, 3.0, 0.01,
-        "How big the pattern is, in ripples; the slosh moves it a surface this big at a time.";
+        "How big the pattern is, in ripples.";
     SURFACE_FINGER = "Surface" "surface_finger" "Rings under the stream" 1.0, 0.0, 1.0, 1.0,
         "The pattern rings out where the right button presses, as under swipely's finger (1 on).";
     TEXT_SIZE = "Text" "text_size" "Text size" 20.0, 10.0, 90.0, 1.0,
@@ -190,4 +178,17 @@ pub fn json() -> String {
         })
         .collect();
     format!("[{}]", items.join(","))
+}
+
+/// Whether setting `i` does anything with the settings `vals`: what only shows in the lamp's
+/// light is hidden while the lamp is off, and a surface pattern's strength, size and rings while
+/// there's no pattern.
+pub fn shown(i: usize, vals: &[f32]) -> bool {
+    let lamp = vals[S::LAMP as usize] > 0.0;
+    let pattern = vals[S::SURFACE as usize].round() > 0.0;
+    match SETTINGS[i].name {
+        "lamp_direction" | "lamp_height" | "reflect" | "flake_reflect" | "clear_thin" => lamp,
+        "surface_strength" | "surface_size" | "surface_finger" => pattern,
+        _ => true,
+    }
 }
