@@ -298,6 +298,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     let mut panel = col()
         .w(310.0)
+        .min_w(310.0)
         .h_full()
         .gap(12.0)
         .padding(16.0)
@@ -439,7 +440,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .child(button(&kit, "Tab switch", |s, _| s.lab.goo.lock().unwrap().shake()))
         .child(button(&kit, "Burst", |s, _| s.lab.goo.lock().unwrap().burst()))
         .child(rune::spacer())
-        .child(text(s.readout.clone()).font(type_::MONO_CAPTION).color(t.text_secondary));
+        .child(text(s.readout.clone()).font(type_::MONO_CAPTION).color(t.text_secondary).truncate());
     let stage = rune::el()
         .effect(gfx::SLOT)
         .key("goo")
@@ -499,7 +500,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 }
             }
         });
-    let left = col().grow(1.0).h_full().child(bar).child(stage);
+    let left = col().grow(1.0).min_w(0.0).h_full().child(bar).child(stage);
     root(row().w_full().h_full().fill(t.bg).child(left).child(panel), layer)
 }
 
@@ -520,14 +521,14 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let st = s.lab.stats.lock().unwrap();
     let (frames, steps, busy) = (st.frames - s.last.1, st.steps - s.last.2, st.busy - s.last.3);
     let why = if st.ripple < st.asked * 0.99 {
-        ", capped at half the shape"
+        " (capped: half the shape)"
     } else if st.ripple > st.asked * 1.01 {
-        ", cells grown to keep under Most cells"
+        " (grown: Most cells)"
     } else {
         ""
     };
     let grid = format!(
-        " · grid {}×{}, cell {:.2} px · ripple {:.1} px{why}",
+        " · grid {}×{} · cell {:.2} px · ripple {:.1} px{why}",
         st.grid.0, st.grid.1, st.cell, st.ripple
     );
     s.last = (now, st.frames, st.steps, st.busy);
