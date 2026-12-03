@@ -34,11 +34,11 @@ settings! {
         "How heavy the liquid is, times water's.";
     VISCOSITY = "Liquid" "viscosity" "Viscosity" -35.0, -100.0, 100.0, 1.0,
         "How thick it is, in log steps: 0 water, 100 honey, below 0 thinner than water.";
-    FLOW = "Liquid" "flow" "Flow index" 2.0, 0.5, 3.0, 0.01,
+    FLOW = "Liquid" "flow" "Flow index" 2.0, 0.5, 2.0, 0.01,
         "1 plain; more thickens when stirred hard, less thins.";
     TEMPERATURE = "Liquid" "temperature" "Temperature" 100.0, 0.0, 100.0, 1.0,
         "How warm it is, °C: warmer is thinner.";
-    EDDIES = "Liquid" "eddies" "Eddies" 2.0, 0.0, 3.0, 0.01,
+    EDDIES = "Liquid" "eddies" "Eddies" 2.0, 0.0, 2.0, 0.01,
         "How much of the swirling its density and thinness give it.";
     SLIP = "Liquid" "slip" "Slip" 1.0, 0.0, 1.0, 0.01,
         "How freely it slides against the edge.";
