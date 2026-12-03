@@ -478,12 +478,19 @@ impl Goo {
     /// each time, as far from the last as can be.
     fn next_hue(&mut self) {
         let fixed = self.get(S::INK_HUE);
-        self.hue = if fixed >= 0.0 { (fixed / 360.0) % 1.0 } else { (self.hue + GOLDEN) % 1.0 };
+        self.hue = if fixed >= 0.0 {
+            (fixed / 360.0) % 1.0
+        } else {
+            (self.hue + GOLDEN) % 1.0
+        };
     }
 
     /// The water's own dye (sRGB): Liquid hue and saturation, as a swipely item's colour.
     fn body(&self) -> [f32; 3] {
-        hsv(self.get(S::LIQUID_HUE) / 360.0, self.get(S::LIQUID_SATURATION))
+        hsv(
+            self.get(S::LIQUID_HUE) / 360.0,
+            self.get(S::LIQUID_SATURATION),
+        )
     }
 
     /// The slosh as it is now (for checks).
@@ -789,12 +796,7 @@ impl Goo {
                     flow_lit,
                 ],
                 "edgeN" => [fx.edge_focus, fx.edge_focus, 0.0, 0.0],
-                "gelM" => [
-                    GLOSS,
-                    v(S::REFLECT).clamp(0.0, 1.0),
-                    0.0,
-                    0.0,
-                ],
+                "gelM" => [GLOSS, v(S::REFLECT).clamp(0.0, 1.0), 0.0, 0.0],
                 "skinK" => [skin, skin_reach, 0.0, 0.0],
                 "surf" => [
                     kind,

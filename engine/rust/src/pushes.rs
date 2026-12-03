@@ -61,7 +61,13 @@ pub struct Feel {
 
 impl Default for Feel {
     fn default() -> Self {
-        Feel { r: 14.0, carry: 1.5, move_swirls: 0.0, typing: 1.0, stirred: 0.0 }
+        Feel {
+            r: 14.0,
+            carry: 1.5,
+            move_swirls: 0.0,
+            typing: 1.0,
+            stirred: 0.0,
+        }
     }
 }
 
@@ -110,7 +116,8 @@ impl Pushes {
         self.switches += 1;
         let k = KICK * strength;
         let (x, y) = (way.0 * k, way.1 * k);
-        self.kicks.extend([(x, y), (0.0, 0.0), (0.0, 0.0), (-x * LAND, -y * LAND)]);
+        self.kicks
+            .extend([(x, y), (0.0, 0.0), (0.0, 0.0), (-x * LAND, -y * LAND)]);
     }
 
     /// A character typed (`added`) or taken away at `at` (the caret, px from the shape's middle):
@@ -182,7 +189,11 @@ impl Pushes {
                 }
                 let dt = dt.max(1e-6);
                 let share = dt * 60.0;
-                tick(i, (self.vel.0 - v0.0) / dt * share, (self.vel.1 - v0.1) / dt * share);
+                tick(
+                    i,
+                    (self.vel.0 - v0.0) / dt * share,
+                    (self.vel.1 - v0.1) / dt * share,
+                );
                 (self.vel.0 * feel.carry, self.vel.1 * feel.carry)
             }
         };
@@ -198,7 +209,12 @@ impl Pushes {
             typed.map(|((x, y), added)| {
                 let way = if added { 1.0 } else { -1.0 };
                 let k = TYPE_PUSH * feel.typing.max(0.0) * r;
-                Finger { x, y, vx: way * k * 0.6 + vel.0, vy: -way * k * 0.8 + vel.1 }
+                Finger {
+                    x,
+                    y,
+                    vx: way * k * 0.6 + vel.0,
+                    vy: -way * k * 0.8 + vel.1,
+                }
             })
         });
         // The surface liquid: the shape's and the finger's speed in surface sizes (ripples) a
@@ -242,7 +258,11 @@ impl Pushes {
         i.move_slosh = feel.carry.clamp(0.0, 3.0);
         let swirls = feel.move_swirls.max(0.0);
         i.move_swirls = if kicked { swirls.max(1.0) } else { swirls };
-        i.swirl_burst = if std::mem::take(&mut self.burst) { OPEN_BURST } else { 0.0 };
+        i.swirl_burst = if std::mem::take(&mut self.burst) {
+            OPEN_BURST
+        } else {
+            0.0
+        };
         i.want_push = true;
     }
 
@@ -266,12 +286,29 @@ mod tests {
 
     fn run(p: &mut Pushes, steps: usize, finger: Option<Finger>) -> (Slosh, FluidInput) {
         let mut slosh = Slosh::new(11);
-        let mut i = FluidInput { r: 14.0, cx: 100.0, cy: 50.0, ..FluidInput::default() };
+        let mut i = FluidInput {
+            r: 14.0,
+            cx: 100.0,
+            cy: 50.0,
+            ..FluidInput::default()
+        };
         let feel = Feel::default();
         for _ in 0..steps {
-            let lp = LiquidPhysics { slip: 100, ..LiquidPhysics::default() };
+            let lp = LiquidPhysics {
+                slip: 100,
+                ..LiquidPhysics::default()
+            };
             let mut m = lp.motion(0.4, 0.32);
-            p.step(1.0 / 120.0, &feel, None, finger, &mut m, &mut slosh, &Grid::default(), &mut i);
+            p.step(
+                1.0 / 120.0,
+                &feel,
+                None,
+                finger,
+                &mut m,
+                &mut slosh,
+                &Grid::default(),
+                &mut i,
+            );
         }
         (slosh, i)
     }
@@ -316,7 +353,12 @@ mod tests {
     #[test]
     fn the_finger_is_handed_over_from_the_middle() {
         let mut p = Pushes::default();
-        let f = Finger { x: -20.0, y: 5.0, vx: 300.0, vy: 0.0 };
+        let f = Finger {
+            x: -20.0,
+            y: 5.0,
+            vx: 300.0,
+            vy: 0.0,
+        };
         let (_, i) = run(&mut p, 10, Some(f));
         assert_eq!((i.finger_x, i.finger_y, i.finger_vx), (80.0, 55.0, 300.0));
     }
