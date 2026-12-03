@@ -4,6 +4,7 @@
 //! dragged (a quick tap pours a colour), the right button pours a stream of ink that follows the
 //! mouse, and text typed in the panel sits in the shape, the water over it held shallow.
 
+mod apps;
 mod gfx;
 mod saved;
 mod words;
@@ -58,6 +59,12 @@ const OPEN: [&str; 2] = ["Shape", "Text"];
 pub struct State {
     lab: Arc<Lab>,
     vals: Vec<f32>,
+    /// The tab shown (`apps::TABS`), each tab's settings (the one shown in `vals`), each app's
+    /// profile as saved, and what each app on this PC has set itself.
+    tab: usize,
+    tabs: Vec<Vec<f32>>,
+    profiles: Vec<Vec<f32>>,
+    current: Vec<Option<Vec<(usize, f32)>>>,
     /// Engine knobs set away from their built-in values (by index in `KNOBS`).
     knobs: Vec<Option<f32>>,
     words: TextEdit,
@@ -101,8 +108,24 @@ impl State {
                 goo.vals[i] = v.clamp(d.min, d.max);
             }
         }
-        let vals = goo.vals.clone();
+        let lab_vals = goo.vals.clone();
         drop(goo);
+        // Each app tab: its profile as saved, with the changes not saved yet.
+        let profiles: Vec<Vec<f32>> = (0..apps::TABS.len()).map(|t| apps::app(t).map_or_else(|| lab_vals.clone(), apps::load)).collect();
+        let mut tabs = profiles.clone();
+        tabs[0] = lab_vals.clone();
+        for (t, vals) in tabs.iter_mut().enumerate().skip(1) {
+            let app = apps::app(t).unwrap();
+            if let Some((_, edits)) = saved.apps.iter().find(|(a, _)| a == app) {
+                for (i, d) in SETTINGS.iter().enumerate() {
+                    if let Some((_, v)) = edits.iter().find(|(n, _)| n == d.name) {
+                        vals[i] = v.clamp(d.min, d.max);
+                    }
+                }
+            }
+        }
+        let current = (0..apps::TABS.len()).map(|t| apps::app(t).and_then(apps::current)).collect();
+        let vals = lab_vals;
         let knobs: Vec<Option<f32>> = KNOBS
             .iter()
             .map(|k| saved.knobs.iter().find(|(p, n, _)| p == k.part && n == k.name).map(|(_, _, v)| v.clamp(k.min, k.max)))
@@ -117,9 +140,14 @@ impl State {
         for (k, v) in KNOBS.iter().zip(&knobs) {
             fields.insert(format!("k-{}-{}", k.part, k.name), boxed(v.unwrap_or(k.default), knob_step(k.max - k.min), k.max - k.min));
         }
-        State {
+        let tab = saved.tab.min(apps::TABS.len() - 1);
+        let mut s = State {
             lab,
             vals,
+            tab: 0,
+            tabs,
+            profiles,
+            current,
             knobs,
             words: TextEdit::new(words),
             search: TextEdit::new(String::new()),
@@ -133,6 +161,81 @@ impl State {
             status: String::new(),
             last: (Instant::now(), 0, 0, 0.0),
             dirty: false,
+        };
+        s.pick(tab);
+        s
+    }
+
+    /// Shows tab `t`: its settings on the sliders and in the liquid (an app's in its shape); the
+    /// lab's own controls (zoom, size…) stay as they are.
+    fn pick(&mut self, t: usize) {
+        self.tabs[self.tab] = self.vals.clone();
+        self.tab = t;
+        let vals = self.tabs[t].clone();
+        for (i, d) in SETTINGS.iter().enumerate() {
+            if t == 0 || !settings::lab_only(d.name) {
+                self.set(i, vals[i]);
+            }
+        }
+        if let Some(app) = apps::app(t) {
+            self.set(S::SHAPE as usize, apps::shape(app));
+            self.current[t] = apps::current(app);
+        }
+        self.dirty = true;
+    }
+
+    /// The tab's settings now (the one shown is in `vals`).
+    fn tab_vals(&self, t: usize) -> &[f32] {
+        if t == self.tab { &self.vals } else { &self.tabs[t] }
+    }
+
+    /// How many of an app tab's settings differ from its saved profile.
+    fn unsaved(&self, t: usize) -> usize {
+        let v = self.tab_vals(t);
+        SETTINGS.iter().enumerate().filter(|(i, d)| !settings::lab_only(d.name) && (v[*i] - self.profiles[t][*i]).abs() > 1e-6).count()
+    }
+
+    /// Saves the app tab's settings as that app's defaults (its profile in this repository).
+    fn save_profile(&mut self) {
+        let Some(app) = apps::app(self.tab) else { return };
+        match apps::save(app, &self.vals) {
+            Ok(p) => {
+                self.profiles[self.tab] = self.vals.clone();
+                self.status = format!(
+                    "Saved as {}'s defaults ({}). The app gets them with the next engine release or live push; its settings you changed there stay until Reset to defaults.",
+                    apps::TABS[self.tab],
+                    p.display()
+                );
+            }
+            Err(e) => self.status = format!("Couldn't save: {e}"),
+        }
+        self.dirty = true;
+    }
+
+    /// The app tab back to its saved profile.
+    fn revert_profile(&mut self) {
+        let vals = self.profiles[self.tab].clone();
+        for (i, d) in SETTINGS.iter().enumerate() {
+            if !settings::lab_only(d.name) {
+                self.set(i, vals[i]);
+            }
+        }
+        self.status = format!("{} back to its saved defaults.", apps::TABS[self.tab]);
+    }
+
+    /// The app tab takes what the app on this PC has set itself.
+    fn take_current(&mut self) {
+        let Some(app) = apps::app(self.tab) else { return };
+        self.current[self.tab] = apps::current(app);
+        match self.current[self.tab].clone() {
+            Some(set) => {
+                for (i, v) in &set {
+                    let d = &SETTINGS[*i];
+                    self.set(*i, v.clamp(d.min, d.max));
+                }
+                self.status = format!("Took {} settings {} set itself ({}).", set.len(), apps::TABS[self.tab], apps::source(app));
+            }
+            None => self.status = format!("Can't read {}'s own settings: {}.", apps::TABS[self.tab], apps::source(app)),
         }
     }
 
@@ -167,13 +270,26 @@ impl State {
 
     fn saved(&self) -> saved::Saved {
         saved::Saved {
-            settings: SETTINGS.iter().zip(&self.vals).map(|(d, v)| (d.name.to_string(), *v)).collect(),
+            settings: SETTINGS.iter().zip(self.tab_vals(0)).map(|(d, v)| (d.name.to_string(), *v)).collect(),
             knobs: KNOBS
                 .iter()
                 .zip(&self.knobs)
                 .filter_map(|(k, v)| v.map(|v| (k.part.to_string(), k.name.to_string(), v)))
                 .collect(),
             text: Some(self.words.text.clone()),
+            tab: self.tab,
+            apps: (1..apps::TABS.len())
+                .map(|t| {
+                    let v = self.tab_vals(t);
+                    let set = SETTINGS
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, d)| !settings::lab_only(d.name) && (v[*i] - self.profiles[t][*i]).abs() > 1e-6)
+                        .map(|(i, d)| (d.name.to_string(), v[i]))
+                        .collect();
+                    (apps::app(t).unwrap().to_string(), set)
+                })
+                .collect(),
         }
     }
 
@@ -292,6 +408,27 @@ fn button(kit: &Kit, label: &str, f: impl Fn(&mut State, &mut Tx) + 'static) -> 
     Button::new(label).variant(ButtonVariant::Outline).on_press_tx(f).build(kit)
 }
 
+/// An app tab's line and buttons: what isn't saved yet, what the app set itself, and saving.
+fn app_bar(kit: &Kit, s: &State, t: &tok::Theme) -> Vec<El> {
+    let Some(app) = apps::app(s.tab) else { return Vec::new() };
+    let name = apps::TABS[s.tab];
+    let unsaved = s.unsaved(s.tab);
+    let own = match &s.current[s.tab] {
+        Some(c) if c.is_empty() => format!("{name} on this PC follows its defaults."),
+        Some(c) => format!("{name} on this PC changed {} of them itself (shown as \"app\").", c.len()),
+        None => format!("{name}'s own settings: {}.", apps::source(app)),
+    };
+    let line = if unsaved == 0 { format!("{name}'s defaults, as saved. {own}") } else { format!("{unsaved} changed from {name}'s saved defaults (•). {own}") };
+    vec![
+        text(line).font(type_::BODY).color(t.text_secondary).wrap().w(278.0),
+        row()
+            .gap(8.0)
+            .child(button(kit, &format!("Save as {name} defaults"), |s, _| s.save_profile()))
+            .child(button(kit, "Revert", |s, _| s.revert_profile())),
+        button(kit, &format!("Take {name}'s own settings"), |s, _| s.take_current()),
+    ]
+}
+
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let t = tok::theme(true);
     let kit = Kit::neutral(true);
@@ -305,6 +442,13 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .fill(t.card)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(text("Goo lab").font(type_::TITLE).color(t.text))
+        .child(
+            SegmentedControl::new(&apps::TABS, Some(s.tab))
+                .label("Profile")
+                .width(Some(278.0))
+                .on_pick(|s: &mut State, i, _| s.pick(i))
+                .build(&kit),
+        )
         .child(
             text("Left drag moves the shape, a tap pours a colour. Right drag pours a stream of ink.")
                 .font(type_::BODY)
@@ -324,6 +468,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .on_change(|s: &mut State, _| s.typed())
                 .build(&kit),
         )
+        .children(app_bar(&kit, s, &t))
         .child(
             TextInput::new(&s.search)
                 .placeholder("Search settings")
@@ -375,7 +520,13 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                         })
                         .build(&kit, &mut layer);
                 }
-                slider(&kit, s, format!("s-{}", d.name), d.label, v, (d.min, d.max, d.step), (v - d.default).abs() > 1e-6, move |s, v| s.set(i, v))
+                let base = if s.tab == 0 { d.default } else { s.profiles[s.tab][i] };
+                let own = s.current[s.tab].as_ref().and_then(|c| c.iter().find(|(k, _)| *k == i)).map(|(_, v)| *v);
+                let label = match own {
+                    Some(o) => format!("{} (app: {})", d.label, shown(o, if d.step > 0.0 { d.step } else { 0.001 })),
+                    None => d.label.to_string(),
+                };
+                slider(&kit, s, format!("s-{}", d.name), &label, v, (d.min, d.max, d.step), (v - base).abs() > 1e-6, move |s, v| s.set(i, v))
             })
             .collect::<Vec<El>>();
         if !rows.is_empty() {
@@ -416,6 +567,10 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 })),
         )
         .child(button(&kit, "Defaults", |s, _| {
+            if s.tab > 0 {
+                s.revert_profile();
+                return;
+            }
             for (i, d) in SETTINGS.iter().enumerate() {
                 s.set(i, d.default);
             }

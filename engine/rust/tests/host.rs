@@ -64,3 +64,65 @@ fn a_switch_moves_the_liquid_and_counts_at_once() {
     }
     assert!(h.out().kinetic > k0);
 }
+
+#[test]
+fn each_app_has_a_profile_saved_as_goo_lab_writes_it() {
+    use engine::host::profile;
+    for app in profile::APPS {
+        let vals = profile::values(app).expect(app);
+        assert_eq!(vals.len(), SETTINGS.len());
+        let text = std::fs::read_to_string(format!(
+            "{}/src/host/profiles/{app}.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+        // A Windows checkout may turn line ends into CRLF.
+        .replace("\r\n", "\n");
+        assert_eq!(profile::write(app, &vals), text, "{app}");
+    }
+}
+
+#[test]
+fn oryx_reads_its_own_settings_from_its_profile() {
+    use engine::host::profile;
+    let vals = profile::values("oryx-win").unwrap();
+    assert_eq!(
+        profile::app_value("oryx-win", "gooDensity", &vals),
+        Some(137.0)
+    );
+    assert_eq!(
+        profile::app_value("oryx-win", "gooShallowRise", &vals),
+        Some(150.0)
+    );
+    assert_eq!(
+        profile::app_value("oryx-win", "gooLiquidCells", &vals),
+        None
+    );
+    assert_eq!(profile::app_value("oryx-win", "gooOvershoot", &vals), None);
+    let (i, v) = profile::from_app("oryx-win", "gooShallowRise", 150.0).unwrap();
+    assert_eq!((SETTINGS[i].name, v), ("shallow_rise", 0.15));
+}
+
+#[test]
+fn swipelys_profile_is_swipelys_defaults_today() {
+    // Prefs.kt's defaults (LiquidPhysics, FanLook, Lamp): the profile changes nothing until
+    // Goo lab saves a new one.
+    use engine::host::profile;
+    let vals = profile::values("swipely").unwrap();
+    assert_eq!(
+        profile::app_json("swipely", &vals),
+        concat!(
+            "{\"goo_density_pct\":100,\"goo_viscosity_step\":37,\"goo_flow_index\":140,",
+            "\"goo_temperature_c\":20,\"goo_eddies_pct\":100,\"goo_slosh_pct\":0,",
+            "\"goo_compress_pct\":0,\"goo_gel_pct\":0,\"goo_cloudiness_pct\":0,",
+            "\"goo_clear_where_thin_pct\":0,\"goo_flow_clear_pct\":0,\"goo_reflect_pct\":10,",
+            "\"goo_surface_pct\":50,\"goo_surface_size_pct\":100,\"goo_skin_tight_pct\":0,",
+            "\"goo_skin_glow_pct\":0,\"skin_glow_thickness_pm\":80,\"skin_clarity_pct\":70,",
+            "\"selector_inner_bloom_pct\":0,\"goo_liquid_glow_pct\":0,\"goo_sparkle_pct\":0,",
+            "\"goo_sparkle_size_pct\":100,\"goo_sparkle_twinkle_pct\":60,\"goo_ink_pour_pct\":50,",
+            "\"goo_ink_diffusion_pct\":30,\"goo_ink_saturation_pct\":100,\"lamp\":1,",
+            "\"lamp_brightness_pct\":100,\"lamp_direction_deg\":323,\"lamp_height_deg\":41,",
+            "\"lamp_ambient_pct\":100}"
+        )
+    );
+}
