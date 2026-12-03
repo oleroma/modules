@@ -325,12 +325,16 @@ impl Goo {
     /// The shape at the Shape and Size settings: circle, rounded square, pill or Oryx's input.
     pub fn shape(&self) -> Shape {
         let (w, h) = self.size;
-        let big = (self.get(S::POOL) * 0.5 * w.min(h)).max(8.0);
+        // Sized from the view before Zoom: zooming only magnifies (the picture shows the middle
+        // of it), the shape keeping its px and its cells.
+        let z = self.get(S::ZOOM).round().max(1.0);
+        let (vw, vh) = (w * z, h * z);
+        let big = (self.get(S::POOL) * 0.5 * vw.min(vh)).max(8.0);
         let (hx, hy, rc) = match self.get(S::SHAPE).round() as i32 {
             1 => (0.88 * big, 0.88 * big, 0.28 * big),
             2 => {
                 let hy = 0.62 * big;
-                ((1.75 * big).min(0.45 * w).max(hy), hy, hy)
+                ((1.75 * big).min(0.45 * vw).max(hy), hy, hy)
             }
             // Oryx's input as the launcher opens: its window, 680 × 56 DIPs, ends as round as
             // its side buttons allow (28).
