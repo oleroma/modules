@@ -358,6 +358,12 @@ impl Default for FluidOutput {
 
 /// `java.lang.Float` from an argb colour's channel.
 #[inline]
+/// Field `f` at cell (`i`, `j`) moved (`dx`, `dy`) of `span` cells: read over the dot's cell
+/// spacing on a finer or coarser grid.
+fn spaced(g: &Grid, f: &[f32], i: usize, j: usize, dx: f32, dy: f32, span: f32) -> f32 {
+    sample(f, g.w, g.wy, i as f32 + dx * span, j as f32 + dy * span)
+}
+
 fn ch(color: i32, shift: u32) -> i32 {
     ((color as u32 >> shift) & 0xFF) as i32
 }
@@ -1304,19 +1310,7 @@ impl FluidCore {
         let f = i.look;
         let m = f.motion;
         let ww = self.g.w * self.g.wy;
-        self.shallows.level = i.shallow;
-        if i.shallow < 1.0 && (i.floor.is_some() || i.marks.is_some() || self.shallows.on) {
-            self.shallows.rise_with(
-                &self.g,
-                i.floor.as_ref(),
-                i.marks.as_ref(),
-                i.shallow_soft,
-                i.shallow_rise,
-                dt,
-            );
-        } else {
-            self.shallows.on = false;
-        }
+        self.shallows_rise(i, dt);
         for k in 0..ww {
             self.liquid.u[k] += self.liquid.flow_u[k];
             self.liquid.v[k] += self.liquid.flow_v[k];
@@ -1387,6 +1381,40 @@ impl FluidCore {
         self.shallows
             .block(&self.g, &mut self.liquid, i.shallow, dt);
         self.project(&f, dt);
+        let top = self.top_speed();
+        let e = jm::min(top / 4.0, 1.0);
+        let calm = jm::exp(-dt * m.calm_rate(e));
+        self.calm_loss = 1.0 - calm * calm;
+        calm::calm(&self.g, &mut self.liquid, calm);
+        if f.compress > 0.0 {
+            self.pile(dt);
+            let take = 1.0 - jm::exp(-dt / jm::max(i.shallow_rise, shallows::RISE_MIN_S));
+            self.shallows
+                .hold(&self.g, &mut self.depth, &mut self.tmp, i.shallow, take);
+        }
+        self.top_now = top * calm;
+    }
+
+    /// The shallows under the text rising to `i`'s floor and marks, or gone.
+    fn shallows_rise(&mut self, i: &FluidInput, dt: f32) {
+        self.shallows.level = i.shallow;
+        if i.shallow < 1.0 && (i.floor.is_some() || i.marks.is_some() || self.shallows.on) {
+            self.shallows.rise_with(
+                &self.g,
+                i.floor.as_ref(),
+                i.marks.as_ref(),
+                i.shallow_soft,
+                i.shallow_rise,
+                dt,
+            );
+        } else {
+            self.shallows.on = false;
+        }
+    }
+
+    /// The flow's peak speed (|u| + |v|, radii a second), as the dot's cells would see it.
+    fn top_speed(&self) -> f32 {
+        let ww = self.g.w * self.g.wy;
         let mut top = 0f32;
         let span = Self::H_REF / self.g.h;
         if self.domain.is_none() || (span - 1.0).abs() < 1e-4 {
@@ -1421,17 +1449,7 @@ impl FluidCore {
                 }
             }
         }
-        let e = jm::min(top / 4.0, 1.0);
-        let calm = jm::exp(-dt * m.calm_rate(e));
-        self.calm_loss = 1.0 - calm * calm;
-        calm::calm(&self.g, &mut self.liquid, calm);
-        if f.compress > 0.0 {
-            self.pile(dt);
-            let take = 1.0 - jm::exp(-dt / jm::max(i.shallow_rise, shallows::RISE_MIN_S));
-            self.shallows
-                .hold(&self.g, &mut self.depth, &mut self.tmp, i.shallow, take);
-        }
-        self.top_now = top * calm;
+        top
     }
 
     fn measure_push(&self, push: &mut [f32; 6], angle: f32) {
@@ -1580,32 +1598,7 @@ impl FluidCore {
             self.shed[c] = if self.g.solid[c] { 0.0 } else { self.count[c] };
         }
         for _ in 0..passes {
-            for j in 1..=ny {
-                for i in 1..=nx {
-                    let c = j * w + i;
-                    if self.g.solid[c] {
-                        continue;
-                    }
-                    let mut sum = self.shed[c] * 2.0;
-                    let mut wt = 2.0f32;
-                    for d in self.next {
-                        let q = (c as isize + d) as usize;
-                        if !self.g.solid[q] {
-                            sum += self.shed[q];
-                            wt += 1.0;
-                        }
-                    }
-                    self.tmp[c] = sum / wt;
-                }
-            }
-            for j in 1..=ny {
-                for i in 1..=nx {
-                    let c = j * w + i;
-                    if !self.g.solid[c] {
-                        self.shed[c] = self.tmp[c];
-                    }
-                }
-            }
+            self.shed_pass();
         }
         let half = Self::SHED_HALF * self.g.h * self.g.h;
         for j in 1..=ny {
@@ -1616,6 +1609,43 @@ impl FluidCore {
                 }
             }
         }
+        self.shed_into_walls();
+    }
+
+    /// The light shed smoothed once over each open cell's open neighbours.
+    fn shed_pass(&mut self) {
+        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
+        for j in 1..=ny {
+            for i in 1..=nx {
+                let c = j * w + i;
+                if self.g.solid[c] {
+                    continue;
+                }
+                let mut sum = self.shed[c] * 2.0;
+                let mut wt = 2.0f32;
+                for d in self.next {
+                    let q = (c as isize + d) as usize;
+                    if !self.g.solid[q] {
+                        sum += self.shed[q];
+                        wt += 1.0;
+                    }
+                }
+                self.tmp[c] = sum / wt;
+            }
+        }
+        for j in 1..=ny {
+            for i in 1..=nx {
+                let c = j * w + i;
+                if !self.g.solid[c] {
+                    self.shed[c] = self.tmp[c];
+                }
+            }
+        }
+    }
+
+    /// Each wall cell given its open neighbours' mean shed light, so the light reads to the rim.
+    fn shed_into_walls(&mut self) {
+        let (w, wy) = (self.g.w, self.g.wy);
         for j in 0..wy {
             for i in 0..w {
                 let c = j * w + i;
@@ -1662,9 +1692,6 @@ impl FluidCore {
     }
 
     fn height(&mut self, dt: f32, f: &FluidLook, o: &mut FluidOutput) {
-        let lift = f.surface_from_liquid > 0.0;
-        let soft = f.soft_edges;
-        let (nx, ny, w, wy) = (self.g.nx, self.g.ny, self.g.w, self.g.wy);
         // A shape's surface reads the flow over the dot's own cell spacing whatever its grid's
         // cells are, so a finer or coarser grid (Liquid detail, the governor) gives the same
         // look. The dot reads its own cells, as swipely's Kotlin does (its reference traces).
@@ -1675,9 +1702,30 @@ impl FluidCore {
         } else {
             2.0 * Self::H_REF
         };
-        let at = |f: &[f32], i: usize, j: usize, dx: f32, dy: f32| {
-            sample(f, w, wy, i as f32 + dx * span, j as f32 + dy * span)
-        };
+        self.height_target(f.soft_edges, span, exact, h2);
+        self.height_ease(dt, span, exact);
+        let (w, wy) = (self.g.w, self.g.wy);
+        let k = 0.35 / h2;
+        for j in 0..wy {
+            for i in 0..w {
+                let c = j * w + i;
+                o.height[c] = self.height_texel(f, i, j, span, exact, k);
+            }
+        }
+        self.near();
+        for c in 0..w * wy {
+            let s = self.ink.dye_near[c];
+            if s >= 0 && s as usize != c {
+                o.height[c] = o.height[s as usize];
+            }
+        }
+        o.height_drawn = true;
+    }
+
+    /// Where the surface heads in each open cell: up where the liquid is deep, down in swirls
+    /// and where it runs fast.
+    fn height_target(&mut self, soft: f32, span: f32, exact: bool, h2: f32) {
+        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
         for j in 1..=ny {
             for i in 1..=nx {
                 let c = j * w + i;
@@ -1689,8 +1737,10 @@ impl FluidCore {
                 let cu = if exact {
                     ((v[c + 1] - v[c - 1]) - (u[c + w] - u[c - w])) / h2
                 } else {
-                    ((at(v, i, j, 1.0, 0.0) - at(v, i, j, -1.0, 0.0))
-                        - (at(u, i, j, 0.0, 1.0) - at(u, i, j, 0.0, -1.0)))
+                    ((spaced(&self.g, v, i, j, 1.0, 0.0, span)
+                        - spaced(&self.g, v, i, j, -1.0, 0.0, span))
+                        - (spaced(&self.g, u, i, j, 0.0, 1.0, span)
+                            - spaced(&self.g, u, i, j, 0.0, -1.0, span)))
                         / h2
                 };
                 let swirl = -jm::soft_limit(cu.abs() / 12.0, 1.0, soft) * 0.5;
@@ -1699,6 +1749,11 @@ impl FluidCore {
                 self.depth.h_target[c] = (self.depth.dep[c] - 1.0) * 0.6 + swirl + fast;
             }
         }
+    }
+
+    /// The surface easing toward its target, smoothed over each cell's open neighbours.
+    fn height_ease(&mut self, dt: f32, span: f32, exact: bool) {
+        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
         let ease = jm::min(1.0, dt * 10.0);
         for j in 1..=ny {
             for i in 1..=nx {
@@ -1720,85 +1775,89 @@ impl FluidCore {
                 } else {
                     let t = &self.depth.h_target;
                     for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-                        sum += at(t, i, j, dx, dy);
+                        sum += spaced(&self.g, t, i, j, dx, dy, span);
                         wt += 1.0;
                     }
                 }
                 self.depth.hgt[c] += (sum / wt - self.depth.hgt[c]) * ease;
             }
         }
+    }
+
+    /// The surface's tilt in cell (`i`, `j`), `k` per unit of height (0 outside the liquid).
+    fn tilt(&self, i: usize, j: usize, span: f32, exact: bool, k: f32) -> (f32, f32) {
+        let (w, c) = (self.g.w, j * self.g.w + i);
+        let inner = (1..=self.g.nx).contains(&i) && (1..=self.g.ny).contains(&j);
+        if !inner || self.g.solid[c] {
+            return (0.0, 0.0);
+        }
+        let (hgt, solid) = (&self.depth.hgt, &self.g.solid);
+        if !exact {
+            let at = |dx, dy| spaced(&self.g, hgt, i, j, dx, dy, span);
+            return (
+                (at(1.0, 0.0) - at(-1.0, 0.0)) * k,
+                (at(0.0, 1.0) - at(0.0, -1.0)) * k,
+            );
+        }
+        let h0 = hgt[c];
+        let xp = if solid[c + 1] { h0 } else { hgt[c + 1] };
+        let xm = if solid[c - 1] { h0 } else { hgt[c - 1] };
+        let yp = if solid[c + w] { h0 } else { hgt[c + w] };
+        let ym = if solid[c - w] { h0 } else { hgt[c - w] };
+        ((xp - xm) * k, (yp - ym) * k)
+    }
+
+    /// The height map's texel for cell (`i`, `j`): its tilt (red, green), thickness (blue) and
+    /// what of it isn't shallows (alpha).
+    fn height_texel(
+        &self,
+        f: &FluidLook,
+        i: usize,
+        j: usize,
+        span: f32,
+        exact: bool,
+        k: f32,
+    ) -> i32 {
+        let soft = f.soft_edges;
         let e = 127.0 / Self::SLOPE;
-        let k = 0.35 / h2;
-        for j in 0..wy {
-            for i in 0..w {
-                let c = j * w + i;
-                let inner = (1..=nx).contains(&i) && (1..=ny).contains(&j);
-                let mut hx = 0f32;
-                let mut hy = 0f32;
-                if inner && !self.g.solid[c] {
-                    let (hgt, solid) = (&self.depth.hgt, &self.g.solid);
-                    if exact {
-                        let h0 = hgt[c];
-                        let xp = if solid[c + 1] { h0 } else { hgt[c + 1] };
-                        let xm = if solid[c - 1] { h0 } else { hgt[c - 1] };
-                        let yp = if solid[c + w] { h0 } else { hgt[c + w] };
-                        let ym = if solid[c - w] { h0 } else { hgt[c - w] };
-                        hx = (xp - xm) * k;
-                        hy = (yp - ym) * k;
-                    } else {
-                        hx = (at(hgt, i, j, 1.0, 0.0) - at(hgt, i, j, -1.0, 0.0)) * k;
-                        hy = (at(hgt, i, j, 0.0, 1.0) - at(hgt, i, j, 0.0, -1.0)) * k;
-                    }
-                }
-                if soft > 0.0 {
-                    // The tilt eases into the map's steepest along its own way.
-                    let m = jm::hypot(hx, hy) * e;
-                    if m > 0.0 {
-                        let keep = jm::soft_limit(m, 127.0, soft) / m;
-                        hx *= keep;
-                        hy *= keep;
-                    }
-                }
-                let r = coerce_i((128.0 + hx * e) as i32, 1, 255);
-                let g = coerce_i((128.0 + hy * e) as i32, 1, 255);
-                let open = inner && !self.g.solid[c];
-                let thick = if open {
-                    0.5 + jm::soft_limit((self.depth.dep[c] - 1.0) * 0.8, 0.5, soft)
-                } else {
-                    0.0
-                };
-                let b = if open {
-                    coerce_i((64.0 + 191.0 * thick) as i32, 64, 255)
-                } else {
-                    0
-                };
-                // Alpha: 1 less the cell's share of the shallows (255 with none), so the look can
-                // swap it for the app's shapes' at each pixel (`shoal`).
-                let a = if self.shallows.on && open {
-                    let cover = self.shallows.now.get(c).copied().unwrap_or(0.0);
-                    coerce_i(
-                        (255.0 - 255.0 * coerce(cover, 0.0, 1.0)).round() as i32,
-                        0,
-                        255,
-                    )
-                } else {
-                    0xFF
-                };
-                o.height[c] = if lift {
-                    argb(a, r, g, b)
-                } else {
-                    argb(a, 128, 128, b)
-                };
+        let c = j * self.g.w + i;
+        let (mut hx, mut hy) = self.tilt(i, j, span, exact, k);
+        if soft > 0.0 {
+            // The tilt eases into the map's steepest along its own way.
+            let m = jm::hypot(hx, hy) * e;
+            if m > 0.0 {
+                let keep = jm::soft_limit(m, 127.0, soft) / m;
+                hx *= keep;
+                hy *= keep;
             }
         }
-        self.near();
-        for c in 0..w * wy {
-            let s = self.ink.dye_near[c];
-            if s >= 0 && s as usize != c {
-                o.height[c] = o.height[s as usize];
-            }
+        let r = coerce_i((128.0 + hx * e) as i32, 1, 255);
+        let g = coerce_i((128.0 + hy * e) as i32, 1, 255);
+        let inner = (1..=self.g.nx).contains(&i) && (1..=self.g.ny).contains(&j);
+        let open = inner && !self.g.solid[c];
+        let b = if open {
+            let thick = 0.5 + jm::soft_limit((self.depth.dep[c] - 1.0) * 0.8, 0.5, soft);
+            coerce_i((64.0 + 191.0 * thick) as i32, 64, 255)
+        } else {
+            0
+        };
+        // Alpha: 1 less the cell's share of the shallows (255 with none), so the look can
+        // swap it for the app's shapes' at each pixel (`shoal`).
+        let a = if self.shallows.on && open {
+            let cover = self.shallows.now.get(c).copied().unwrap_or(0.0);
+            coerce_i(
+                (255.0 - 255.0 * coerce(cover, 0.0, 1.0)).round() as i32,
+                0,
+                255,
+            )
+        } else {
+            0xFF
+        };
+        if f.surface_from_liquid > 0.0 {
+            argb(a, r, g, b)
+        } else {
+            argb(a, 128, 128, b)
         }
-        o.height_drawn = true;
     }
 
     fn dye_of(color: i32, alpha: f32, out: &mut [f32; 4]) {
@@ -1953,198 +2012,212 @@ impl FluidCore {
         fresh: bool,
         o: &mut FluidOutput,
     ) {
-        let (nx, ny, w, wy) = (self.g.nx, self.g.ny, self.g.w, self.g.wy);
-        let ww = w * wy;
-        if f.ink > 0.0 {
-            Self::dye_of(
-                base,
-                (base as u32 >> 24) as f32 / 255.0,
-                &mut self.ink.base_dye,
-            );
-            if ink != 0 {
-                Self::dye_of(
-                    ink,
-                    f.ink * (ink as u32 >> 24) as f32 / 255.0,
-                    &mut self.ink.pour_dye,
-                );
-                for c in 0..4 {
-                    self.ink.pour_dye[c] += self.ink.base_dye[c] * (1.0 - f.ink);
-                }
-            } else {
-                self.ink.pour_dye = self.ink.base_dye;
-            }
-            if fresh || !self.ink.ink_set || base != self.ink.ink_base {
-                for c in 0..4 {
-                    self.ink.dye[c].fill(self.ink.base_dye[c]);
-                }
-                self.depth.dep_was.copy_from_slice(&self.depth.dep);
-                self.ink.ink_set = true;
-                self.ink.ink_base = base;
-                self.ink.ink_far = -1.0;
-            }
-            let d = dt / self.g.h;
-            let blur = crate::tune::get(crate::tune::K::DIFFUSION)
-                * f.ink_diffusion
-                * f.ink_diffusion
-                * dt
+        if !(f.ink > 0.0) {
+            self.ink.ink_set = false;
+            o.ink_unrest = 0.0;
+            return;
+        }
+        self.ink_dyes(f, base, ink, fresh);
+        let d = dt / self.g.h;
+        let blur =
+            crate::tune::get(crate::tune::K::DIFFUSION) * f.ink_diffusion * f.ink_diffusion * dt
                 / (self.g.h * self.g.h);
+        for c in 0..4 {
+            self.carry_dye(c, d, blur);
+        }
+        self.depth.dep_was.copy_from_slice(&self.depth.dep);
+        let far = self.pour(dt, f);
+        o.ink_unrest = if self.ink.ink_far < 0.0 {
+            0.0
+        } else {
+            (far - self.ink.ink_far).abs() / dt
+        };
+        self.ink.ink_far = far;
+        self.dye_out();
+        self.ink_map(o);
+    }
+
+    /// The dyes of the liquid (`base`) and of the ink poured (`ink`, `f.ink` of it over the
+    /// liquid's); the whole liquid the liquid's dye when it starts afresh or its colour changed.
+    fn ink_dyes(&mut self, f: &FluidLook, base: i32, ink: i32, fresh: bool) {
+        Self::dye_of(
+            base,
+            (base as u32 >> 24) as f32 / 255.0,
+            &mut self.ink.base_dye,
+        );
+        if ink != 0 {
+            Self::dye_of(
+                ink,
+                f.ink * (ink as u32 >> 24) as f32 / 255.0,
+                &mut self.ink.pour_dye,
+            );
             for c in 0..4 {
-                let mut src = std::mem::take(&mut self.ink.dye[c]);
-                let mut old = std::mem::take(&mut self.ink.ink_old);
-                let mut fwd = std::mem::take(&mut self.ink.ink_fwd);
-                let mut tmp = std::mem::take(&mut self.tmp);
-                let mut before = 0f32;
-                for k in 0..ww {
-                    if !self.g.solid[k] {
-                        before += src[k] * self.depth.dep_was[k];
-                    }
-                }
-                self.g.fill_walls(&mut src);
-                old.copy_from_slice(&src);
-                fwd.copy_from_slice(&src);
-                carry::carry_scalar(
-                    &self.g,
-                    &self.liquid,
-                    &mut fwd,
-                    &old,
-                    d,
-                    Some((&mut self.ink.ink_lo, &mut self.ink.ink_hi)),
-                );
-                self.g.fill_walls(&mut fwd);
-                tmp.copy_from_slice(&fwd);
-                carry::carry_scalar(&self.g, &self.liquid, &mut tmp, &fwd, -d, None);
-                for j in 1..=ny {
-                    for i in 1..=nx {
-                        let k = j * w + i;
-                        if self.g.solid[k] {
-                            continue;
-                        }
-                        src[k] = coerce(
-                            fwd[k] + 0.5 * (old[k] - tmp[k]),
-                            self.ink.ink_lo[k],
-                            self.ink.ink_hi[k],
-                        );
-                    }
-                }
-                if blur > 0.0 {
-                    old.copy_from_slice(&src);
-                    let solid = &self.g.solid;
-                    for _ in 0..Self::INK_SWEEPS {
-                        for j in 1..=ny {
-                            for i in 1..=nx {
-                                let k = j * w + i;
-                                if solid[k] {
-                                    continue;
-                                }
-                                let x0 = src[k];
-                                let sum = (if solid[k - 1] || i == 1 {
-                                    x0
-                                } else {
-                                    src[k - 1]
-                                }) + (if solid[k + 1] || i == nx {
-                                    x0
-                                } else {
-                                    src[k + 1]
-                                }) + (if solid[k - w] || j == 1 {
-                                    x0
-                                } else {
-                                    src[k - w]
-                                }) + (if solid[k + w] || j == ny {
-                                    x0
-                                } else {
-                                    src[k + w]
-                                });
-                                src[k] = (old[k] + blur * sum) / (1.0 + 4.0 * blur);
-                            }
-                        }
-                    }
-                }
-                let mut after = 0f32;
-                for k in 0..ww {
-                    if !self.g.solid[k] {
-                        after += src[k] * self.depth.dep[k];
-                    }
-                }
-                if after > 1e-9 && before != after {
-                    let keep = before / after;
-                    for k in 0..ww {
-                        if !self.g.solid[k] {
-                            src[k] = jm::max(src[k] * keep, 0.0);
-                        }
-                    }
-                }
-                self.ink.dye[c] = src;
-                self.ink.ink_old = old;
-                self.ink.ink_fwd = fwd;
-                self.tmp = tmp;
+                self.ink.pour_dye[c] += self.ink.base_dye[c] * (1.0 - f.ink);
+            }
+        } else {
+            self.ink.pour_dye = self.ink.base_dye;
+        }
+        if fresh || !self.ink.ink_set || base != self.ink.ink_base {
+            for c in 0..4 {
+                self.ink.dye[c].fill(self.ink.base_dye[c]);
             }
             self.depth.dep_was.copy_from_slice(&self.depth.dep);
-            let rate = dt * Self::POUR_FAST * f.ink_pour * f.ink_pour;
-            let r2 = Self::POUR_R * Self::POUR_R;
-            let mut far = 0f32;
-            let mut open = 0i32;
-            let pd = self.ink.pour_dye;
-            let at = Self::absorb_top();
+            self.ink.ink_set = true;
+            self.ink.ink_base = base;
+            self.ink.ink_far = -1.0;
+        }
+    }
+
+    /// Dye channel `c` carried `d` cells a second by the flow (forward, back and corrected,
+    /// within its neighbours' range), spread `blur`, and its amount kept as it was.
+    fn carry_dye(&mut self, c: usize, d: f32, blur: f32) {
+        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
+        let mut src = std::mem::take(&mut self.ink.dye[c]);
+        let mut old = std::mem::take(&mut self.ink.ink_old);
+        let mut fwd = std::mem::take(&mut self.ink.ink_fwd);
+        let mut tmp = std::mem::take(&mut self.tmp);
+        let before = self.amount(&src, &self.depth.dep_was);
+        self.g.fill_walls(&mut src);
+        old.copy_from_slice(&src);
+        fwd.copy_from_slice(&src);
+        carry::carry_scalar(
+            &self.g,
+            &self.liquid,
+            &mut fwd,
+            &old,
+            d,
+            Some((&mut self.ink.ink_lo, &mut self.ink.ink_hi)),
+        );
+        self.g.fill_walls(&mut fwd);
+        tmp.copy_from_slice(&fwd);
+        carry::carry_scalar(&self.g, &self.liquid, &mut tmp, &fwd, -d, None);
+        for j in 1..=ny {
+            for i in 1..=nx {
+                let k = j * w + i;
+                if self.g.solid[k] {
+                    continue;
+                }
+                src[k] = coerce(
+                    fwd[k] + 0.5 * (old[k] - tmp[k]),
+                    self.ink.ink_lo[k],
+                    self.ink.ink_hi[k],
+                );
+            }
+        }
+        if blur > 0.0 {
+            old.copy_from_slice(&src);
+            self.blur(&mut src, &old, blur);
+        }
+        let after = self.amount(&src, &self.depth.dep);
+        if after > 1e-9 && before != after {
+            let keep = before / after;
+            for k in 0..w * self.g.wy {
+                if !self.g.solid[k] {
+                    src[k] = jm::max(src[k] * keep, 0.0);
+                }
+            }
+        }
+        self.ink.dye[c] = src;
+        self.ink.ink_old = old;
+        self.ink.ink_fwd = fwd;
+        self.tmp = tmp;
+    }
+
+    /// How much of `dye` the open cells hold, `dep` deep.
+    fn amount(&self, dye: &[f32], dep: &[f32]) -> f32 {
+        let mut sum = 0f32;
+        for k in 0..self.g.w * self.g.wy {
+            if !self.g.solid[k] {
+                sum += dye[k] * dep[k];
+            }
+        }
+        sum
+    }
+
+    /// `src` spread `blur` from `old` over INK_SWEEPS sweeps; walls and the grid's edge give
+    /// back the cell's own.
+    fn blur(&self, src: &mut [f32], old: &[f32], blur: f32) {
+        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
+        let solid = &self.g.solid;
+        for _ in 0..Self::INK_SWEEPS {
             for j in 1..=ny {
                 for i in 1..=nx {
                     let k = j * w + i;
-                    if self.g.solid[k] {
+                    if solid[k] {
                         continue;
                     }
-                    let x = self.g.at(i) - self.pour_x;
-                    let y = self.g.at_y(j) - self.pour_y;
-                    let s = 1.0 - (x * x + y * y) / r2;
-                    if s > 0.0 {
-                        let wgt = 1.0 - jm::exp(-rate * s * s);
-                        for c in 0..4 {
-                            self.ink.dye[c][k] += (pd[c] - self.ink.dye[c][k]) * wgt;
-                        }
-                    }
-                    let [ir, ig, ib, iq] = [
-                        self.ink.dye[0][k],
-                        self.ink.dye[1][k],
-                        self.ink.dye[2][k],
-                        self.ink.dye[3][k],
-                    ];
-                    far += (iq - pd[3]).abs()
-                        + ((ir - pd[0]).abs() + (ig - pd[1]).abs() + (ib - pd[2]).abs())
-                            / (3.0 * at);
-                    open += 1;
+                    let x0 = src[k];
+                    let side = |q: usize, edge: bool| if solid[q] || edge { x0 } else { src[q] };
+                    let sum = side(k - 1, i == 1)
+                        + side(k + 1, i == nx)
+                        + side(k - w, j == 1)
+                        + side(k + w, j == ny);
+                    src[k] = (old[k] + blur * sum) / (1.0 + 4.0 * blur);
                 }
             }
-            far = if open > 0 {
-                far / (open as f32 * Self::SOLID)
-            } else {
-                0.0
-            };
-            o.ink_unrest = if self.ink.ink_far < 0.0 {
-                0.0
-            } else {
-                (far - self.ink.ink_far).abs() / dt
-            };
-            self.ink.ink_far = far;
-            self.dye_out();
-        } else {
-            self.ink.ink_set = false;
-            o.ink_unrest = 0.0;
         }
-        if f.ink > 0.0 {
-            for k in 0..ww {
-                let q = self.ink.dye[3][k];
-                o.ink[k] = if q > 1e-5 {
-                    let a = coerce_i((Self::alpha_of(q) * 255.0 + 0.5) as i32, 0, 255);
-                    argb(
-                        a,
-                        Self::shade_of(self.ink.dye[0][k] / q),
-                        Self::shade_of(self.ink.dye[1][k] / q),
-                        Self::shade_of(self.ink.dye[2][k] / q),
-                    )
-                } else {
-                    0
-                };
+    }
+
+    /// Ink poured round (`pour_x`, `pour_y`), and how far the liquid is from the ink's colour:
+    /// its share of a SOLID dye, over the open cells.
+    fn pour(&mut self, dt: f32, f: &FluidLook) -> f32 {
+        let (nx, ny, w) = (self.g.nx, self.g.ny, self.g.w);
+        let rate = dt * Self::POUR_FAST * f.ink_pour * f.ink_pour;
+        let r2 = Self::POUR_R * Self::POUR_R;
+        let mut far = 0f32;
+        let mut open = 0i32;
+        let pd = self.ink.pour_dye;
+        let at = Self::absorb_top();
+        for j in 1..=ny {
+            for i in 1..=nx {
+                let k = j * w + i;
+                if self.g.solid[k] {
+                    continue;
+                }
+                let x = self.g.at(i) - self.pour_x;
+                let y = self.g.at_y(j) - self.pour_y;
+                let s = 1.0 - (x * x + y * y) / r2;
+                if s > 0.0 {
+                    let wgt = 1.0 - jm::exp(-rate * s * s);
+                    for c in 0..4 {
+                        self.ink.dye[c][k] += (pd[c] - self.ink.dye[c][k]) * wgt;
+                    }
+                }
+                let [ir, ig, ib, iq] = [
+                    self.ink.dye[0][k],
+                    self.ink.dye[1][k],
+                    self.ink.dye[2][k],
+                    self.ink.dye[3][k],
+                ];
+                far += (iq - pd[3]).abs()
+                    + ((ir - pd[0]).abs() + (ig - pd[1]).abs() + (ib - pd[2]).abs()) / (3.0 * at);
+                open += 1;
             }
-            o.ink_drawn = true;
         }
+        if open > 0 {
+            far / (open as f32 * Self::SOLID)
+        } else {
+            0.0
+        }
+    }
+
+    /// The ink's map: each cell's dye as a colour and how solid it is.
+    fn ink_map(&self, o: &mut FluidOutput) {
+        for k in 0..self.g.w * self.g.wy {
+            let q = self.ink.dye[3][k];
+            o.ink[k] = if q > 1e-5 {
+                let a = coerce_i((Self::alpha_of(q) * 255.0 + 0.5) as i32, 0, 255);
+                argb(
+                    a,
+                    Self::shade_of(self.ink.dye[0][k] / q),
+                    Self::shade_of(self.ink.dye[1][k] / q),
+                    Self::shade_of(self.ink.dye[2][k] / q),
+                )
+            } else {
+                0
+            };
+        }
+        o.ink_drawn = true;
     }
 
     fn spawn(&mut self, k: usize) -> bool {
