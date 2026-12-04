@@ -192,13 +192,13 @@ fast_calls! {
         // One block; it goes into the buffer after the input.
         fn nRender(h: jlong, filter_k: jfloat) -> jboolean, "(JF)Z" => { sound::mixer_render(h, filter_k) }
         fn nEvent(h: jlong, kind: jint, delay_ms: jfloat, size: jfloat, way: jfloat), "(JIFFF)V" => {
-            sound::with(h, |m| m.event(kind, delay_ms, size, way))
+            sound::send(h, sound::Cmd::Event(kind, delay_ms, size, way))
         }
-        fn nPulse(h: jlong, k: jint, delay_ms: jfloat, size: jfloat), "(JIFF)V" => { sound::with(h, |m| m.pulse(k, delay_ms, size)) }
-        fn nLiquid(h: jlong, energy: jfloat, flow: jfloat, side: jfloat), "(JFFF)V" => { sound::with(h, |m| m.liquid(energy, flow, side)) }
-        fn nChurn(h: jlong, eddies: jfloat, shear: jfloat), "(JFF)V" => { sound::with(h, |m| m.churn(eddies, shear)) }
-        fn nReleaseHeld(h: jlong), "(J)V" => { sound::with(h, |m| m.release_held()) }
-        fn nReset(h: jlong), "(J)V" => { sound::with(h, |m| m.reset()) }
+        fn nPulse(h: jlong, k: jint, delay_ms: jfloat, size: jfloat), "(JIFF)V" => { sound::send(h, sound::Cmd::Pulse(k, delay_ms, size)) }
+        fn nLiquid(h: jlong, energy: jfloat, flow: jfloat, side: jfloat), "(JFFF)V" => { sound::send(h, sound::Cmd::Liquid(energy, flow, side)) }
+        fn nChurn(h: jlong, eddies: jfloat, shear: jfloat), "(JFF)V" => { sound::send(h, sound::Cmd::Churn(eddies, shear)) }
+        fn nReleaseHeld(h: jlong), "(J)V" => { sound::send(h, sound::Cmd::ReleaseHeld) }
+        fn nReset(h: jlong), "(J)V" => { sound::send(h, sound::Cmd::Reset) }
     }
     "oleroma/engine/GelBank" as gel_bank {
         // A click note whose patch Java wrote into the buffer, on menu moment kind.

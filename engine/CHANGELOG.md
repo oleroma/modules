@@ -5,7 +5,8 @@
 The engine plays sound on Android: `GelOut` plays a `GelMixer` through Android's real-time audio
 stream (AAudio). The phone's audio thread mixes each block the moment the speaker needs it,
 behind a fixed buffer of one mixed block and two of the phone's bursts (6 to 12 ms), so a struck
-note is heard after only that buffer. The app keeps feeding the mixer from its own thread; the mixer is shared under a lock.
+note is heard after only that buffer. The app keeps feeding the mixer from its own thread: while a stream plays, its calls queue
+and the callback takes them before each block, so the audio thread never waits for the app.
 
 - `GelOut.open(mixer, capture)`: low latency, exclusive where the phone allows, stereo float at
   48 kHz; null where the phone gives no such stream (the app keeps its own `AudioTrack`).

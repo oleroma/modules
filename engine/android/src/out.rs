@@ -2,7 +2,7 @@
 //! stream (AAudio). The phone's audio thread asks for sound exactly when the speaker needs it and the
 //! callback mixes it there and then, so what was struck reaches the speaker after only the stream's
 //! own small buffer: one mixed block and two of the phone's bursts, fixed. The app's thread keeps feeding the mixer (notes,
-//! signals, events) through `GelMixer`'s calls, which share the mixer's lock with the callback.
+//! signals, events) through `GelMixer`'s calls, which queue for the callback while it plays.
 //!
 //! The stream measures itself: how late the last struck note reached the speaker (from the
 //! stream's timestamps), how often it ran dry, and what a block costs to mix. It keeps the last
@@ -15,7 +15,7 @@
 #![cfg_attr(not(target_os = "android"), allow(dead_code, clippy::boxed_local))]
 
 use crate::io::{free, shared};
-use crate::sound::GelMixer;
+use crate::sound::{Cmd, GelMixer};
 use jni::objects::JClass;
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
 use jni::JNIEnv;
@@ -87,8 +87,8 @@ struct Pending {
     at: usize,
     /// Frames handed to the stream so far.
     handed: i64,
-    /// Strikes seen by the callback.
-    seen: u32,
+    /// The app's calls taken for the next block.
+    cmds: Vec<Cmd>,
     capture: Vec<f32>,
     cap_at: usize,
     cap_full: bool,
@@ -113,9 +113,15 @@ impl Live {
         while done < out.len() {
             if p.at == p.left.len() {
                 let start = p.handed + (done / 2) as i64;
-                let strikes = g.strikes.load(Ordering::Acquire);
                 let t0 = now_ns();
+                let p = &mut *p;
+                g.take(&mut p.cmds);
+                // Only this callback takes the mixer while the stream plays: no waiting here.
                 let mut m = g.mixer();
+                let mut struck = None;
+                for c in p.cmds.drain(..) {
+                    struck = c.apply(&mut m).or(struck);
+                }
                 let any = m.render(FILTER_K);
                 p.left.clear();
                 p.left.extend_from_slice(&m.out);
@@ -124,10 +130,8 @@ impl Live {
                     .store((now_ns() - t0).max(0) as u64, Ordering::Relaxed);
                 self.busy.store(any, Ordering::Relaxed);
                 p.at = 0;
-                if strikes != p.seen {
-                    p.seen = strikes;
-                    self.onset_struck_ns
-                        .store(g.struck_ns.load(Ordering::Relaxed), Ordering::Relaxed);
+                if let Some(at) = struck {
+                    self.onset_struck_ns.store(at, Ordering::Relaxed);
                     self.onset_frame.store(start, Ordering::Release);
                 }
             }
@@ -251,7 +255,7 @@ pub extern "system" fn out_open(
             left: Vec::with_capacity(block),
             at: 0,
             handed: 0,
-            seen: m.strikes.load(Ordering::Acquire),
+            cmds: Vec::with_capacity(crate::sound::QUEUE),
             capture: if capture != 0 {
                 vec![0.0; SR as usize * 2 * CAPTURE_S]
             } else {
@@ -266,7 +270,13 @@ pub extern "system" fn out_open(
         onset_struck_ns: AtomicI64::new(0),
         cost_ns: AtomicU64::new(0),
     });
-    open(live)
+    // From the first callback on, the app's calls queue for it.
+    m.stream(true);
+    let h = open(live);
+    if h == 0 {
+        m.stream(false);
+    }
+    h
 }
 
 #[cfg(target_os = "android")]
@@ -327,15 +337,18 @@ fn open(_live: Box<Live>) -> jlong {
     0
 }
 
-/// Stops and closes the stream (waiting for a callback that is mixing), then frees it.
+/// Stops and closes the stream (waiting for a callback that is mixing), hands the mixer back to
+/// the app's calls, then frees it.
 pub extern "system" fn out_free(_env: JNIEnv, _c: JClass, h: jlong) {
-    #[cfg(target_os = "android")]
     if let Some(o) = shared::<GelOut>(h) {
+        #[cfg(target_os = "android")]
         // SAFETY: the stream this object opened, closed once here.
         unsafe {
             sys::AAudioStream_requestStop(o.stream);
             sys::AAudioStream_close(o.stream);
         }
+        // SAFETY: as in `Live::mixer`.
+        unsafe { &*o.live.mixer }.stream(false);
     }
     free::<GelOut>(h)
 }
@@ -446,14 +459,16 @@ mod tests {
 
     const BLOCK: usize = 192;
 
+    /// A stream's shared part playing `mixer`, as `out_open` makes it.
     fn live(mixer: &GelMixer) -> Live {
+        mixer.stream(true);
         Live {
             mixer: mixer as *const GelMixer,
             pending: Mutex::new(Pending {
                 left: Vec::new(),
                 at: 0,
                 handed: 0,
-                seen: 0,
+                cmds: Vec::new(),
                 capture: vec![0.0; BLOCK * 8],
                 cap_at: 0,
                 cap_full: false,
@@ -466,16 +481,17 @@ mod tests {
         }
     }
 
-    fn strike(g: &GelMixer) {
-        let mut p = Patch {
+    /// Strikes a note as the app does; when, ns.
+    fn strike(g: &GelMixer) -> i64 {
+        let p = Patch {
             hz: 880.0,
             level: 0.3,
             release_ms: 80.0,
             ..Patch::default()
         };
-        g.mixer().start(&mut p);
-        g.struck_ns.store(now_ns(), Ordering::Relaxed);
-        g.strikes.fetch_add(1, Ordering::Release);
+        let at = now_ns();
+        g.send(Cmd::Start(p, at));
+        at
     }
 
     /// The stream hands out exactly the mixer's blocks, in the phone's own burst sizes.
@@ -530,7 +546,7 @@ mod tests {
             -1,
             "nothing struck yet"
         );
-        strike(&g);
+        let at = strike(&g);
         l.fill(&mut out);
         assert_eq!(
             l.onset_frame.load(Ordering::Acquire),
@@ -539,9 +555,36 @@ mod tests {
         );
         l.fill(&mut out);
         assert_eq!(l.onset_frame.load(Ordering::Acquire), BLOCK as i64);
-        assert_eq!(
-            l.onset_struck_ns.load(Ordering::Relaxed),
-            g.struck_ns.load(Ordering::Relaxed)
+        assert_eq!(l.onset_struck_ns.load(Ordering::Relaxed), at);
+    }
+
+    /// The callback never waits for the app: while the app is queueing a call it mixes on, and
+    /// the call plays in the next block. (It used to share the mixer's lock with every call, and
+    /// ran late, crackling, whenever the app's thread was held up holding it.)
+    #[test]
+    fn the_callback_never_waits_for_the_app() {
+        let g = GelMixer::new(BLOCK);
+        let l = live(&g);
+        let mut out = vec![0.0; BLOCK * 2];
+        strike(&g);
+        let held = g.hold_queue();
+        l.fill(&mut out);
+        assert!(
+            out.iter().all(|&v| v == 0.0),
+            "the note waits for the next block"
         );
+        drop(held);
+        l.fill(&mut out);
+        assert!(out.iter().any(|&v| v != 0.0), "and plays in it");
+    }
+
+    /// Calls left queued when the stream stops are done then, in order.
+    #[test]
+    fn calls_left_when_the_stream_stops_are_done() {
+        let g = GelMixer::new(BLOCK);
+        let _l = live(&g);
+        strike(&g);
+        g.stream(false);
+        assert!(g.mixer().render(FILTER_K), "the note sounds");
     }
 }
