@@ -109,10 +109,11 @@ fn same(a: &FluidOutput, b: &FluidOutput, s: usize) {
     );
 }
 
-#[test]
-fn a_linked_engine_matches_the_built_in_one() {
-    let lp = LiquidPhysics::default();
-    // Built in, plain.
+/// What the built-in liquid and slosh give each of 90 frames: the output, the sparkles' places,
+/// the slosh's energy and the motion.
+type Frames = Vec<(FluidOutput, Vec<f32>, f32, engine::fluid::SurfaceMotion)>;
+
+fn built_in(lp: &LiquidPhysics) -> Frames {
     let mut core = FluidCore::new();
     let mut slosh = Slosh::new(11);
     let (mut i, mut o) = (input(), FluidOutput::default());
@@ -145,7 +146,11 @@ fn a_linked_engine_matches_the_built_in_one() {
         want.push((o.clone(), flakes, slosh.energy, m));
     }
 
-    // Through the link, as an app with an engine file runs it.
+    want
+}
+
+/// The same frames through the link, as an app with an engine file runs it: bit for bit.
+fn through_the_link(lp: &LiquidPhysics, want: &Frames) -> (Fluid, FluidInput, FluidOutput) {
     let l = unsafe { Link::new(link::api(), "test") }.expect("the table is accepted");
     assert!(l.name.starts_with(link::VERSION.trim()));
     link::install(Some(l), "");
@@ -155,7 +160,7 @@ fn a_linked_engine_matches_the_built_in_one() {
     let (mut i, mut o) = (input(), FluidOutput::default());
     for (s, (wo, wf, we, wm)) in want.iter().enumerate() {
         frame(&mut i, s);
-        let m = fluid.motion(&lp, 0.4, 0.0);
+        let m = fluid.motion(lp, 0.4, 0.0);
         assert_eq!(m, *wm);
         ls.step(
             &m,
@@ -192,89 +197,99 @@ fn a_linked_engine_matches_the_built_in_one() {
         assert_eq!(ls.energy, *we);
     }
 
-    // The pushes through the file give what the built-in ones give.
-    {
-        let feel = Feel::default();
-        let script = |k: usize, p: &mut dyn FnMut(u8)| match k {
-            2 => p(0),
-            10 => p(1),
-            20 => p(2),
-            30 => p(3),
-            _ => {}
+    (fluid, i, o)
+}
+
+/// The pushes through the file give what the built-in ones give.
+fn pushes_through_the_link(lp: &LiquidPhysics) {
+    let feel = Feel::default();
+    let script = |k: usize, p: &mut dyn FnMut(u8)| match k {
+        2 => p(0),
+        10 => p(1),
+        20 => p(2),
+        30 => p(3),
+        _ => {}
+    };
+    let finger = |k: usize| {
+        (40..50).contains(&k).then_some(Finger {
+            x: 5.0,
+            y: -3.0,
+            vx: 200.0,
+            vy: 0.0,
+        })
+    };
+    let grid = Grid {
+        on: true,
+        flow_x: 0.2,
+        ..Grid::default()
+    };
+    let mut pushes = Pushes::default();
+    let mut slosh = Slosh::new(11);
+    let mut want = Vec::new();
+    for k in 0..60 {
+        script(k, &mut |e| match e {
+            0 => pushes.moved(30.0, -10.0),
+            1 => pushes.switched(true, 1.0),
+            2 => pushes.typed((12.0, 0.0), true, 120.0),
+            _ => pushes.burst(),
+        });
+        let mut i = FluidInput {
+            cx: 100.0,
+            cy: 50.0,
+            ..FluidInput::default()
         };
-        let finger = |k: usize| {
-            (40..50).contains(&k).then_some(Finger {
-                x: 5.0,
-                y: -3.0,
-                vx: 200.0,
-                vy: 0.0,
-            })
-        };
-        let grid = Grid {
-            on: true,
-            flow_x: 0.2,
-            ..Grid::default()
-        };
-        let mut pushes = Pushes::default();
-        let mut slosh = Slosh::new(11);
-        let mut want = Vec::new();
-        for k in 0..60 {
-            script(k, &mut |e| match e {
-                0 => pushes.moved(30.0, -10.0),
-                1 => pushes.switched(true, 1.0),
-                2 => pushes.typed((12.0, 0.0), true, 120.0),
-                _ => pushes.burst(),
-            });
-            let mut i = FluidInput {
-                cx: 100.0,
-                cy: 50.0,
-                ..FluidInput::default()
-            };
-            let mut m = lp.motion(0.4, 0.0);
-            pushes.step(
-                1.0 / 120.0,
-                &feel,
-                None,
-                finger(k),
-                &mut m,
-                &mut slosh,
-                &grid,
-                &mut i,
-            );
-            want.push((i, m.drift, slosh.energy, slosh.offset_x));
-        }
-        let mut lpush = LinkedPushes::new(11);
-        for (k, (wi, wd, we, wo)) in want.iter().enumerate() {
-            script(k, &mut |e| match e {
-                0 => lpush.moved(30.0, -10.0),
-                1 => lpush.switched(true, 1.0),
-                2 => lpush.typed((12.0, 0.0), true, 120.0),
-                _ => lpush.burst(),
-            });
-            let mut i = FluidInput {
-                cx: 100.0,
-                cy: 50.0,
-                ..FluidInput::default()
-            };
-            let mut m = lp.motion(0.4, 0.0);
-            lpush.step(1.0 / 120.0, &feel, None, finger(k), &mut m, &grid, &mut i);
-            let bits = |a: f32, b: f32| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
-            assert!(
-                bits(i.body_vx, wi.body_vx)
-                    && bits(i.finger_x, wi.finger_x)
-                    && bits(i.finger_vy, wi.finger_vy)
-                    && i.tick_n == wi.tick_n
-                    && bits(i.tick_ax[0], wi.tick_ax[0])
-                    && bits(i.drift_x, wi.drift_x)
-                    && bits(i.move_swirls, wi.move_swirls)
-                    && bits(i.swirl_burst, wi.swirl_burst),
-                "pushes differ at {k}"
-            );
-            assert!(bits(m.drift, *wd) && bits(lpush.energy, *we) && bits(lpush.offset_x, *wo));
-        }
-        assert_eq!(lpush.switches(), pushes.switches);
-        assert_eq!(lpush.lag(), pushes.lag());
+        let mut m = lp.motion(0.4, 0.0);
+        pushes.step(
+            1.0 / 120.0,
+            &feel,
+            None,
+            finger(k),
+            &mut m,
+            &mut slosh,
+            &grid,
+            &mut i,
+        );
+        want.push((i, m.drift, slosh.energy, slosh.offset_x));
     }
+    let mut lpush = LinkedPushes::new(11);
+    for (k, (wi, wd, we, wo)) in want.iter().enumerate() {
+        script(k, &mut |e| match e {
+            0 => lpush.moved(30.0, -10.0),
+            1 => lpush.switched(true, 1.0),
+            2 => lpush.typed((12.0, 0.0), true, 120.0),
+            _ => lpush.burst(),
+        });
+        let mut i = FluidInput {
+            cx: 100.0,
+            cy: 50.0,
+            ..FluidInput::default()
+        };
+        let mut m = lp.motion(0.4, 0.0);
+        lpush.step(1.0 / 120.0, &feel, None, finger(k), &mut m, &grid, &mut i);
+        let bits = |a: f32, b: f32| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
+        assert!(
+            bits(i.body_vx, wi.body_vx)
+                && bits(i.finger_x, wi.finger_x)
+                && bits(i.finger_vy, wi.finger_vy)
+                && i.tick_n == wi.tick_n
+                && bits(i.tick_ax[0], wi.tick_ax[0])
+                && bits(i.drift_x, wi.drift_x)
+                && bits(i.move_swirls, wi.move_swirls)
+                && bits(i.swirl_burst, wi.swirl_burst),
+            "pushes differ at {k}"
+        );
+        assert!(bits(m.drift, *wd) && bits(lpush.energy, *we) && bits(lpush.offset_x, *wo));
+    }
+    assert_eq!(lpush.switches(), pushes.switches);
+    assert_eq!(lpush.lag(), pushes.lag());
+}
+
+#[test]
+fn a_linked_engine_matches_the_built_in_one() {
+    let lp = LiquidPhysics::default();
+    let want = built_in(&lp);
+    let (mut fluid, mut i, mut o) = through_the_link(&lp, &want);
+    pushes_through_the_link(&lp);
 
     // Saying why the built-in engine stays isn't a swap.
     let (g, _) = link::current();

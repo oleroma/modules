@@ -60,130 +60,145 @@ public final class SoundReference {
         return c.getValue();
     }
 
+    // Where the run is: the reference rows, the next of each to check, and the scene's mixer.
+    static List<String> rows, notes;
+    static int r = 1, notesAt = 1, blocks, n;
+    static GelMixer m;
+    static float[] out;
+    static String scene = "";
+    static final List<int[]> click = new ArrayList<>();
+    static final List<int[]> sounds = new ArrayList<>();
+    static final List<List<int[]>> soundFx = new ArrayList<>();
+
     public static void main(String[] args) throws Exception {
         Path dir = Path.of(args.length > 0 ? args[0] : "../spec").resolve("sound");
         if (!Engine.available()) throw new IllegalStateException("library didn't load", Engine.failure());
-        List<String> rows = Files.readAllLines(dir.resolve("blocks.csv"));
-        List<String> notes = Files.readAllLines(dir.resolve("offline.csv"));
-        int notesAt = 1;
-        int r = 1, blocks = 0, n = 0;
-        GelMixer m = null;
-        float[] out = null;
-        List<int[]> click = new ArrayList<>();
-        List<int[]> sounds = new ArrayList<>();
-        List<List<int[]>> soundFx = new ArrayList<>();
-        String scene = "";
+        rows = Files.readAllLines(dir.resolve("blocks.csv"));
+        notes = Files.readAllLines(dir.resolve("offline.csv"));
         for (String raw : Files.readAllLines(dir.resolve("scenes.txt"))) {
             String line = raw.split("#", 2)[0].trim();
             if (line.isEmpty()) continue;
-            String[] w = line.split("\\s+");
-            switch (w[0]) {
-                case "scene":
-                    if (m != null) m.close();
-                    m = new GelMixer(w.length > 2 ? Integer.parseInt(w[2]) : 192);
-                    out = new float[2 * m.block];
-                    scene = w[1];
-                    click.clear(); sounds.clear(); soundFx.clear();
-                    n = 0;
-                    break;
-                case "settings":
-                    m.settings(Integer.parseInt(w[1]), f(w[2]), f(w[3]), f(w[4]), f(w[5]), f(w[6]));
-                    break;
-                case "click": click.add(effect(w, 1)); break;
-                case "sound": {
-                    int[] s = {w[18].equals("1") ? 1 : 0, trigger(w[1]), at(INSTRUMENTS, w[2]), i(w[3]), i(w[4]), i(w[5]), i(w[6]), i(w[7]),
-                        i(w[8]), i(w[9]), i(w[10]), i(w[11]), i(w[12]), i(w[13]), w[14].equals("1") ? 1 : 0, i(w[15]), i(w[16]), i(w[17])};
-                    sounds.add(s);
-                    soundFx.add(new ArrayList<>());
-                    break;
-                }
-                case "fx": soundFx.get(soundFx.size() - 1).add(effect(w, 1)); break;
-                case "bank": {
-                    List<Integer> d = new ArrayList<>();
-                    d.add(click.size());
-                    for (int[] e : click) for (int x : e) d.add(x);
-                    d.add(sounds.size());
-                    for (int k = 0; k < sounds.size(); k++) {
-                        for (int x : sounds.get(k)) d.add(x);
-                        d.add(soundFx.get(k).size());
-                        for (int[] e : soundFx.get(k)) for (int x : e) d.add(x);
-                    }
-                    if (!m.bank(d.stream().mapToInt(Integer::intValue).toArray())) throw new AssertionError("bank refused");
-                    break;
-                }
-                case "note": {
-                    for (int k = 0; k < KEYS.size(); k++) {
-                        if (INT_KEYS.contains(KEYS.get(k))) m.putInt(k, (int) DEFAULTS[k]); else m.put(k, DEFAULTS[k]);
-                    }
-                    for (int k = 1; k < w.length; k++) {
-                        String[] kv = w[k].split("=");
-                        int slot = at(KEYS, kv[0]);
-                        if (INT_KEYS.contains(kv[0])) m.putInt(slot, Integer.parseInt(kv[1])); else m.put(slot, f(kv[1]));
-                    }
-                    m.start();
-                    break;
-                }
-                case "event": m.event(i(w[1]), f(w[2]), f(w[3]), f(w[4])); break;
-                case "pulse": m.pulse(i(w[1]), f(w[2]), f(w[3])); break;
-                case "follow": {
-                    float[] sig = new float[20];
-                    for (int k = 0; k < 20; k++) sig[k] = f(w[2 + k]);
-                    m.follow(sig, f(w[1]));
-                    break;
-                }
-                case "liquid": m.liquid(f(w[1]), f(w[2]), f(w[3])); break;
-                case "churn": m.churn(f(w[1]), f(w[2])); break;
-                case "release": m.releaseHeld(); break;
-                case "reset": m.reset(); break;
-                case "render": {
-                    int count = i(w[1]);
-                    float fk = w.length > 2 ? f(w[2]) : 1f;
-                    for (int c = 0; c < count; c++) {
-                        boolean any = m.render(fk);
-                        m.out(out);
-                        n++;
-                        String[] e = rows.get(r++).split(",");
-                        if (!e[0].equals(scene) || Integer.parseInt(e[1]) != n) throw new AssertionError(scene + " block " + n + " is " + e[0] + " " + e[1]);
-                        int b = m.block;
-                        if ((any ? 1 : 0) != i(e[2])) throw new AssertionError(scene + " block " + n + ": sounding " + any);
-                        if (crc(out, 2 * b) != Long.parseLong(e[3]))
-                            throw new AssertionError(scene + " block " + n + ": samples differ (first " + out[0] + ", swipely " + e[4] + ")");
-                        float[] got = {out[0], out[1], out[b], out[2 * b - 1]};
-                        for (int k = 0; k < 4; k++) {
-                            if (Float.floatToIntBits(got[k]) != Float.floatToIntBits(f(e[4 + k])))
-                                throw new AssertionError(scene + " block " + n + " sample " + k + ": bridge " + got[k] + ", swipely " + e[4 + k]);
-                        }
-                        blocks++;
-                    }
-                    break;
-                }
-                case "offline": {
-                    float[] p = new float[GelMixer.SLOTS];
-                    for (int k = 0; k < KEYS.size(); k++) p[k] = INT_KEYS.contains(KEYS.get(k)) ? Float.intBitsToFloat((int) DEFAULTS[k]) : DEFAULTS[k];
-                    for (int k = 2; k < w.length; k++) {
-                        String[] kv = w[k].split("=");
-                        int slot = at(KEYS, kv[0]);
-                        p[slot] = INT_KEYS.contains(kv[0]) ? Float.intBitsToFloat(Integer.parseInt(kv[1])) : f(kv[1]);
-                    }
-                    float[] o = GelMixer.renderOffline(p, f(w[1]));
-                    String[] e = notes.get(notesAt++).split(",");
-                    if (o.length != i(e[2]) || crc(o, o.length) != Long.parseLong(e[3]))
-                        throw new AssertionError("offline note " + notesAt + ": samples differ");
-                    float[] got = {o[0], o[o.length / 4], o[o.length / 2], o[o.length - 1], GelMixer.lengthMs(p)};
-                    for (int k = 0; k < 5; k++) {
-                        if (Float.floatToIntBits(got[k]) != Float.floatToIntBits(f(e[4 + k])))
-                            throw new AssertionError("offline note " + notesAt + " value " + k + ": bridge " + got[k] + ", swipely " + e[4 + k]);
-                    }
-                    break;
-                }
-                default: throw new IllegalArgumentException("unknown op: " + line);
-            }
+            op(line, line.split("\\s+"));
         }
         if (m != null) m.close();
         if (r != rows.size()) throw new AssertionError("blocks left unchecked: " + (rows.size() - r));
         if (notesAt != notes.size()) throw new AssertionError("offline notes left unchecked: " + (notes.size() - notesAt));
         System.out.println("GelMixer (" + (Engine.fastCalls() ? "critical" : "plain") + " natives): " + blocks
             + " blocks and " + (notesAt - 1) + " offline notes bit for bit, every sample");
+    }
+
+    /** One line of scenes.txt, split into words `w`. */
+    static void op(String line, String[] w) {
+        switch (w[0]) {
+            case "scene":
+                if (m != null) m.close();
+                m = new GelMixer(w.length > 2 ? Integer.parseInt(w[2]) : 192);
+                out = new float[2 * m.block];
+                scene = w[1];
+                click.clear(); sounds.clear(); soundFx.clear();
+                n = 0;
+                break;
+            case "settings":
+                m.settings(Integer.parseInt(w[1]), f(w[2]), f(w[3]), f(w[4]), f(w[5]), f(w[6]));
+                break;
+            case "click": click.add(effect(w, 1)); break;
+            case "sound": {
+                int[] s = {w[18].equals("1") ? 1 : 0, trigger(w[1]), at(INSTRUMENTS, w[2]), i(w[3]), i(w[4]), i(w[5]), i(w[6]), i(w[7]),
+                    i(w[8]), i(w[9]), i(w[10]), i(w[11]), i(w[12]), i(w[13]), w[14].equals("1") ? 1 : 0, i(w[15]), i(w[16]), i(w[17])};
+                sounds.add(s);
+                soundFx.add(new ArrayList<>());
+                break;
+            }
+            case "fx": soundFx.get(soundFx.size() - 1).add(effect(w, 1)); break;
+            case "bank": bank(); break;
+            case "note": note(w); break;
+            case "event": m.event(i(w[1]), f(w[2]), f(w[3]), f(w[4])); break;
+            case "pulse": m.pulse(i(w[1]), f(w[2]), f(w[3])); break;
+            case "follow": {
+                float[] sig = new float[20];
+                for (int k = 0; k < 20; k++) sig[k] = f(w[2 + k]);
+                m.follow(sig, f(w[1]));
+                break;
+            }
+            case "liquid": m.liquid(f(w[1]), f(w[2]), f(w[3])); break;
+            case "churn": m.churn(f(w[1]), f(w[2])); break;
+            case "release": m.releaseHeld(); break;
+            case "reset": m.reset(); break;
+            case "render": {
+                int count = i(w[1]);
+                float fk = w.length > 2 ? f(w[2]) : 1f;
+                for (int c = 0; c < count; c++) render(fk);
+                break;
+            }
+            case "offline": offline(w); break;
+            default: throw new IllegalArgumentException("unknown op: " + line);
+        }
+    }
+
+    /** The click's effects and the sounds so far, handed to the mixer as one bank. */
+    static void bank() {
+        List<Integer> d = new ArrayList<>();
+        d.add(click.size());
+        for (int[] e : click) for (int x : e) d.add(x);
+        d.add(sounds.size());
+        for (int k = 0; k < sounds.size(); k++) {
+            for (int x : sounds.get(k)) d.add(x);
+            d.add(soundFx.get(k).size());
+            for (int[] e : soundFx.get(k)) for (int x : e) d.add(x);
+        }
+        if (!m.bank(d.stream().mapToInt(Integer::intValue).toArray())) throw new AssertionError("bank refused");
+    }
+
+    /** A note started with the patch `w` sets (the rest at Patch's defaults). */
+    static void note(String[] w) {
+        for (int k = 0; k < KEYS.size(); k++) {
+            if (INT_KEYS.contains(KEYS.get(k))) m.putInt(k, (int) DEFAULTS[k]); else m.put(k, DEFAULTS[k]);
+        }
+        for (int k = 1; k < w.length; k++) {
+            String[] kv = w[k].split("=");
+            int slot = at(KEYS, kv[0]);
+            if (INT_KEYS.contains(kv[0])) m.putInt(slot, Integer.parseInt(kv[1])); else m.put(slot, f(kv[1]));
+        }
+        m.start();
+    }
+
+    /** One block mixed, held against the next row of blocks.csv. */
+    static void render(float fk) {
+        boolean any = m.render(fk);
+        m.out(out);
+        n++;
+        String[] e = rows.get(r++).split(",");
+        if (!e[0].equals(scene) || Integer.parseInt(e[1]) != n) throw new AssertionError(scene + " block " + n + " is " + e[0] + " " + e[1]);
+        int b = m.block;
+        if ((any ? 1 : 0) != i(e[2])) throw new AssertionError(scene + " block " + n + ": sounding " + any);
+        if (crc(out, 2 * b) != Long.parseLong(e[3]))
+            throw new AssertionError(scene + " block " + n + ": samples differ (first " + out[0] + ", swipely " + e[4] + ")");
+        float[] got = {out[0], out[1], out[b], out[2 * b - 1]};
+        for (int k = 0; k < 4; k++) {
+            if (Float.floatToIntBits(got[k]) != Float.floatToIntBits(f(e[4 + k])))
+                throw new AssertionError(scene + " block " + n + " sample " + k + ": bridge " + got[k] + ", swipely " + e[4 + k]);
+        }
+        blocks++;
+    }
+
+    /** A note rendered alone (`GelMixer.renderOffline`), held against the next row of offline.csv. */
+    static void offline(String[] w) {
+        float[] p = new float[GelMixer.SLOTS];
+        for (int k = 0; k < KEYS.size(); k++) p[k] = INT_KEYS.contains(KEYS.get(k)) ? Float.intBitsToFloat((int) DEFAULTS[k]) : DEFAULTS[k];
+        for (int k = 2; k < w.length; k++) {
+            String[] kv = w[k].split("=");
+            int slot = at(KEYS, kv[0]);
+            p[slot] = INT_KEYS.contains(kv[0]) ? Float.intBitsToFloat(Integer.parseInt(kv[1])) : f(kv[1]);
+        }
+        float[] o = GelMixer.renderOffline(p, f(w[1]));
+        String[] e = notes.get(notesAt++).split(",");
+        if (o.length != i(e[2]) || crc(o, o.length) != Long.parseLong(e[3]))
+            throw new AssertionError("offline note " + notesAt + ": samples differ");
+        float[] got = {o[0], o[o.length / 4], o[o.length / 2], o[o.length - 1], GelMixer.lengthMs(p)};
+        for (int k = 0; k < 5; k++) {
+            if (Float.floatToIntBits(got[k]) != Float.floatToIntBits(f(e[4 + k])))
+                throw new AssertionError("offline note " + notesAt + " value " + k + ": bridge " + got[k] + ", swipely " + e[4 + k]);
+        }
     }
 
     static float f(String s) { return Float.parseFloat(s); }

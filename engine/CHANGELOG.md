@@ -1,5 +1,21 @@
 # engine changelog
 
+## 0.16.1
+
+Code cleanup (#15): the shared code rules applied. No behaviour changes: every reference trace,
+golden picture and the full inner state of the liquid, sound, gel body, governor and blocks come
+out bit for bit as in 0.16.0. Apps need no change.
+
+- Complexity limits: clippy fails any function over 100 lines or past complexity 20
+  (`clippy.toml`, each crate's `[lints.clippy]`). The generated shader code is exempt.
+- Every function past them split into named parts: the liquid's step, flow, surface, ink and
+  shed light; squeeze; the gel body's step; the governor's frame; the pushes; the surface slosh;
+  the host's uniforms; reading a blocks recipe; a voice's start and render; the bank mixer's play
+  and render; the sound sources; the default bank (one function per sound); the Android
+  bridge's call table; and the long reference tests, in Rust and the Java bridge's.
+- `fluid.rs` and `sound.rs` are folders now, one file per part (`fluid/`: step, flow, sparkles,
+  surface, ink; `sound/`: voice, wobble, room, goo_bank, mixer). Paths in the API are unchanged.
+
 ## 0.16.0
 
 App profiles: each app's goo defaults set in Goo lab and shipped in the engine. Additive.

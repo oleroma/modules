@@ -128,10 +128,10 @@ engine/rust/src/blocks/
   look/          Outputs: readings (swirl, squeeze, total, top), picture (flow picture)
   sim.rs         Recipes: Shape (SDF), Block, Sim (from JSON, poke/twirl/dab, step), plus Spread, Fade,
                  Buoyancy. Spec: spec/blocks/RECIPES.md
-engine/rust/src/fluid.rs   swipely's dot: the same blocks in swipely's fixed order, bit for bit
+engine/rust/src/fluid/     swipely's dot: the same blocks in swipely's fixed order, bit for bit
 ```
 
-Still inside `fluid.rs`: the ink and height pictures, the glints and sparkle flashes, and the order the
+Still inside `fluid/`: the ink and height pictures, the glints and sparkle flashes, and the order the
 dot runs its blocks in. The dot's head is not a true distance yet (its inside test scales with the
 margin, as swipely's does), so it stays `DotShape` beside the recipe `Shape`; making it one SDF would move
 swipely's numbers, so that waits until Olex wants the dot's look to change.

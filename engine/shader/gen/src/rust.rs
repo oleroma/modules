@@ -69,7 +69,7 @@ pub fn rust(s: &Shader, trait_name: &str, source: &str) -> String {
         "// Made by engine/shader/gen from {source}: don't edit it, edit that and run the generator."
     );
     o.push_str(
-        "#![allow(non_snake_case, unused_parens, unused_mut, unused_variables, unused_assignments, clippy::all)]\n\n\
+        "#![allow(non_snake_case, unused_parens, unused_mut, unused_variables, unused_assignments, clippy::all, clippy::cognitive_complexity, clippy::too_many_lines)]\n\n\
          use super::rt::*;\n\n",
     );
     o.push_str(&consts);

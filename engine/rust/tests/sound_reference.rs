@@ -145,10 +145,92 @@ fn patch(kvs: &[&str]) -> Patch {
     p
 }
 
+/// A `sound` line's v1 sound.
+fn sound_of(a: &[&str]) -> Sound {
+    let int = |i: usize| a[i].parse::<i32>().unwrap();
+    Sound {
+        trigger: trigger_of(a[0]),
+        instrument: idx(&INSTRUMENTS, a[1]),
+        hz: int(2),
+        sharp_pct: int(3),
+        ring_level: int(4),
+        body_pct: int(5),
+        attack_ms: int(6),
+        release_ms: int(7),
+        glide_pct: int(8),
+        glide_ms: int(9),
+        level_pct: int(10),
+        reverb_pct: int(11),
+        vary_pct: int(12),
+        pentatonic: a[13] == "1",
+        chance_pct: int(14),
+        gap_ms: int(15),
+        gate_pct: int(16),
+        on: a[17] == "1",
+        effects: Vec::new(),
+    }
+}
+
+/// What the mixer gave block `n` of `scene`, as blocks.csv has it (floats as bits).
+fn block_row(scene: &str, n: i32, any: bool, mixer: &SynthMixer) -> Vec<String> {
+    let f = |x: f32| x.to_bits().to_string();
+    let o = &mixer.out;
+    let b = mixer.block;
+    let wb = &mixer.wobble;
+    let mut row = vec![
+        scene.to_string(),
+        n.to_string(),
+        (any as i32).to_string(),
+        crc32(o).to_string(),
+    ];
+    for v in [
+        o[0],
+        o[1],
+        o[b],
+        o[2 * b - 1],
+        wb.core,
+        wb.core_c,
+        wb.s,
+        wb.c,
+        mixer.stir,
+        mixer.flow,
+        mixer.side,
+        mixer.eddies,
+        mixer.shear,
+        mixer.finger,
+    ] {
+        row.push(f(v));
+    }
+    row
+}
+
+/// An `offline` line's note, rendered alone, as notes.csv has it (floats as bits).
+fn offline_row(scene: &str, note_n: i32, a: &[&str]) -> Vec<String> {
+    let f = |x: f32| x.to_bits().to_string();
+    let fl = |i: usize| a[i].parse::<f32>().unwrap();
+    let p = patch(&a[1..]);
+    let o = offline::render(&p, fl(0));
+    let mut row = vec![
+        scene.to_string(),
+        note_n.to_string(),
+        o.len().to_string(),
+        crc32(&o).to_string(),
+    ];
+    for v in [
+        o[0],
+        o[o.len() / 4],
+        o[o.len() / 2],
+        o[o.len() - 1],
+        offline::length_ms(&p),
+    ] {
+        row.push(f(v));
+    }
+    row
+}
+
 /// The rows the Rust port gives for the scenes: blocks and offline notes, as the Kotlin writes them.
 fn run() -> (Vec<Vec<String>>, Vec<Vec<String>>) {
     let text = fs::read_to_string(spec().join("scenes.txt")).unwrap();
-    let f = |x: f32| x.to_bits().to_string();
     let mut blocks = Vec::new();
     let mut notes = Vec::new();
     let mut scene = String::new();
@@ -187,27 +269,7 @@ fn run() -> (Vec<Vec<String>>, Vec<Vec<String>>) {
                 mixer.settle_ms = fl(5);
             }
             "click" => click.push(effect(a)),
-            "sound" => sounds.push(Sound {
-                trigger: trigger_of(a[0]),
-                instrument: idx(&INSTRUMENTS, a[1]),
-                hz: int(2),
-                sharp_pct: int(3),
-                ring_level: int(4),
-                body_pct: int(5),
-                attack_ms: int(6),
-                release_ms: int(7),
-                glide_pct: int(8),
-                glide_ms: int(9),
-                level_pct: int(10),
-                reverb_pct: int(11),
-                vary_pct: int(12),
-                pentatonic: a[13] == "1",
-                chance_pct: int(14),
-                gap_ms: int(15),
-                gate_pct: int(16),
-                on: a[17] == "1",
-                effects: Vec::new(),
-            }),
+            "sound" => sounds.push(sound_of(a)),
             "fx" => sounds.last_mut().unwrap().effects.push(effect(a)),
             "bank" => mixer.set_bank(SoundBank {
                 click_effects: click.clone(),
@@ -230,56 +292,12 @@ fn run() -> (Vec<Vec<String>>, Vec<Vec<String>>) {
                 for _ in 0..int(0) {
                     let any = mixer.render(if a.len() > 1 { fl(1) } else { 1.0 });
                     n += 1;
-                    let o = &mixer.out;
-                    let b = mixer.block;
-                    let wb = &mixer.wobble;
-                    let mut row = vec![
-                        scene.clone(),
-                        n.to_string(),
-                        (any as i32).to_string(),
-                        crc32(o).to_string(),
-                    ];
-                    for v in [
-                        o[0],
-                        o[1],
-                        o[b],
-                        o[2 * b - 1],
-                        wb.core,
-                        wb.core_c,
-                        wb.s,
-                        wb.c,
-                        mixer.stir,
-                        mixer.flow,
-                        mixer.side,
-                        mixer.eddies,
-                        mixer.shear,
-                        mixer.finger,
-                    ] {
-                        row.push(f(v));
-                    }
-                    blocks.push(row);
+                    blocks.push(block_row(&scene, n, any, &mixer));
                 }
             }
             "offline" => {
-                let p = patch(&a[1..]);
-                let o = offline::render(&p, fl(0));
                 note_n += 1;
-                let mut row = vec![
-                    scene.clone(),
-                    note_n.to_string(),
-                    o.len().to_string(),
-                    crc32(&o).to_string(),
-                ];
-                for v in [
-                    o[0],
-                    o[o.len() / 4],
-                    o[o.len() / 2],
-                    o[o.len() - 1],
-                    offline::length_ms(&p),
-                ] {
-                    row.push(f(v));
-                }
-                notes.push(row);
+                notes.push(offline_row(&scene, note_n, a));
             }
             op => panic!("unknown op {op}"),
         }

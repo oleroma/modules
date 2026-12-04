@@ -27,6 +27,9 @@ the reference traces in `engine/spec/` must come out identical before and after.
 - Not run: `engine/dll`, `engine/android` (needs the Android NDK) and the Kotlin `refgen`.
 
 ## Plan
+Olex (2026-12-04): all six steps on one branch (`cleanup`, PR 29), built once, tested, merged.
+Each step below is ticked with what it came to.
+
 1. **Baseline.** Run full-check on the PC on main and note the result, so later steps can show
    nothing broke.
 2. **Complexity limits in full-check** (a Cargo.toml change, but it changes what full-check fails
@@ -43,3 +46,23 @@ the reference traces in `engine/spec/` must come out identical before and after.
    ifs, early returns. Don't churn code you aren't otherwise touching.
 6. **Test code:** split `fluid_matches_swipely` and the Java reference mains into smaller cases
    once the engine steps are done.
+
+## Done (PR 29, engine 0.16.1)
+- [x] 1. Baseline: cloud `cargo test` 120 passed (1 ignored) on main cf4fca2; PC full-check result
+  in PR 29. A scratch golden-state test (not committed: it hashes the whole inner state of the
+  liquid, the host, sound, gel body, governor, slosh and blocks over random scenes) recorded main
+  and showed every later commit bit for bit the same.
+- [x] 2. Limits: `clippy.toml` at the repo root (complexity 20, 100 lines, as oryx-win), and
+  `[lints.clippy]` in `engine/rust`, `engine/android` and `engine/dll`. No function is allowed by
+  name: all were split. The generated shader code (`look/goo.rs`, from `shader/goo.look`) is
+  exempt through the generator, so the look's one source stays as written.
+- [x] 3. Every function past the limits split (31 at the start), each checked against the golden
+  state and the reference tests.
+- [x] 4. `fluid.rs` (now `fluid/`: mod, step, flow, sparkles, surface, ink) and `sound.rs` (now
+  `sound/`: mod, voice, wobble, room, goo_bank, mixer). `link.rs` and `bank/mixer.rs` stay whole
+  (under 1,200 lines, one part each).
+- [x] 5. Style in the code touched: named constants, `match` for chained ifs, early returns.
+- [x] 6. Tests: `fluid_matches_swipely`, the link, sound, feedback and slosh references, and the
+  Java bridge's `FluidReference` and `SoundReference` mains split into helpers. The Kotlin
+  `spec/refgen` stays as is: it is swipely's code run to write the references, and changing it
+  would need a fresh run against swipely to show the references don't move.

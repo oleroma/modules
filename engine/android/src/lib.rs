@@ -301,6 +301,11 @@ fast_calls! {
 // ---- Calls that need the JNI env (made, bound and freed once per object; bound only in `J`) --
 
 fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
+    [engine_calls(), gel_calls(), sound_calls(), frame_calls()].concat()
+}
+
+/// The engine's own: its look, live tuning and profiles.
+fn engine_calls() -> Vec<(&'static str, Vec<Native>)> {
     let f = |p: *const ()| p as *mut c_void;
     vec![
         (
@@ -335,6 +340,13 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                 f(tune::profile_json as *const ()),
             )],
         ),
+    ]
+}
+
+/// The gel and its liquid: body, trail, physics, taps, feedback, drive, fluid, slosh.
+fn gel_calls() -> Vec<(&'static str, Vec<Native>)> {
+    let f = |p: *const ()| p as *mut c_void;
+    vec![
         (
             "oleroma/engine/GelBody",
             vec![
@@ -426,6 +438,13 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                 ),
             ],
         ),
+    ]
+}
+
+/// The sound: the synth mixer and the bank.
+fn sound_calls() -> Vec<(&'static str, Vec<Native>)> {
+    let f = |p: *const ()| p as *mut c_void;
+    vec![
         (
             "oleroma/engine/GelMixer",
             vec![
@@ -477,6 +496,13 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
                 ),
             ],
         ),
+    ]
+}
+
+/// Each frame: the governor, and the gel's look and lamp.
+fn frame_calls() -> Vec<(&'static str, Vec<Native>)> {
+    let f = |p: *const ()| p as *mut c_void;
+    vec![
         (
             "oleroma/engine/GelGovernor",
             vec![
