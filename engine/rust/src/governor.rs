@@ -29,7 +29,7 @@ pub const FLOOR_FPS: i32 = 24;
 /// The frame rates the ladder uses between the top and the floor.
 pub const RATES: [i32; 11] = [240, 165, 144, 120, 90, 72, 60, 45, 40, 30, 24];
 /// The liquid grid's levels (cells across), each twice the area of the next: the levels a liquid
-/// shape runs at (`fluid.rs`). A base between levels steps down to the next one.
+/// shape runs at (`fluid/`). A base between levels steps down to the next one.
 pub const CELLS: [i32; 4] = [28, 40, 56, 80];
 /// The share of the kept frame period the liquid may take at launch ([pick_cells]).
 pub const LIQUID_SHARE: f32 = 0.35;
