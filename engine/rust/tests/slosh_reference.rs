@@ -41,6 +41,46 @@ pub fn row(s: &Slosh, m: &SurfaceMotion) -> Vec<f32> {
     ]
 }
 
+/// One `motion` setting, as swipely's `SurfaceMotion` names it.
+fn set_motion(m: &mut SurfaceMotion, k: &str, v: f32) {
+    match k {
+        "slosh" => m.slosh = v,
+        "settleMs" => m.settle_ms = v,
+        "curve" => m.curve = v,
+        "inertiaMs" => m.inertia_ms = v,
+        "drift" => m.drift = v,
+        "turbulence" => m.turbulence = v,
+        "finer" => m.finer = v,
+        "drive" => m.drive = v,
+        "squash" => m.squash = v,
+        _ => panic!("motion {k}"),
+    }
+}
+
+/// How many values matched swipely's bit for bit, and the first that didn't.
+#[derive(Default)]
+struct Tally {
+    values: usize,
+    exact: usize,
+    first_off: Option<String>,
+}
+
+impl Tally {
+    /// A row's values held against the reference's columns.
+    fn check(&mut self, got: &[f32], want: &[&str], at: &str) {
+        for (c, g) in got.iter().enumerate() {
+            let want: f32 = want[c].parse().unwrap();
+            self.values += 1;
+            if g.to_bits() == want.to_bits() || *g == want {
+                self.exact += 1;
+            } else {
+                self.first_off
+                    .get_or_insert_with(|| format!("{at} column {c}: rust {g}, swipely {want}"));
+            }
+        }
+    }
+}
+
 #[test]
 fn slosh_matches_swipely() {
     let text = fs::read_to_string(spec().join("scenes.txt")).unwrap();
@@ -59,8 +99,7 @@ fn slosh_matches_swipely() {
     let mut noise = true;
     let mut scene = String::new();
     let (mut n, mut r) = (0usize, 0usize);
-    let (mut values, mut exact) = (0, 0);
-    let mut first_off: Option<String> = None;
+    let mut tally = Tally::default();
     for raw in text.lines() {
         let line = raw.split('#').next().unwrap().trim();
         if line.is_empty() {
@@ -83,19 +122,7 @@ fn slosh_matches_swipely() {
             "motion" => {
                 for kv in &w[1..] {
                     let (k, v) = kv.split_once('=').unwrap();
-                    let v: f32 = v.parse().unwrap();
-                    match k {
-                        "slosh" => m.slosh = v,
-                        "settleMs" => m.settle_ms = v,
-                        "curve" => m.curve = v,
-                        "inertiaMs" => m.inertia_ms = v,
-                        "drift" => m.drift = v,
-                        "turbulence" => m.turbulence = v,
-                        "finer" => m.finer = v,
-                        "drive" => m.drive = v,
-                        "squash" => m.squash = v,
-                        _ => panic!("motion {k}"),
-                    }
+                    set_motion(&mut m, k, v.parse().unwrap());
                 }
             }
             "body" => (bvx, bvy) = (x(0), x(1)),
@@ -133,23 +160,19 @@ fn slosh_matches_swipely() {
                     let e = &rows[r];
                     r += 1;
                     assert_eq!((e[0], e[1].parse::<usize>().unwrap()), (scene.as_str(), n));
-                    for (c, g) in row(&s, &m).iter().enumerate() {
-                        let want: f32 = e[2 + c].parse().unwrap();
-                        values += 1;
-                        if g.to_bits() == want.to_bits() || *g == want {
-                            exact += 1;
-                        } else {
-                            first_off.get_or_insert_with(|| {
-                                format!("{scene} step {n} column {c}: rust {g}, swipely {want}")
-                            });
-                        }
-                    }
+                    let at = format!("{scene} step {n}");
+                    tally.check(&row(&s, &m), &e[2..], &at);
                 }
             }
             op => panic!("unknown op {op}"),
         }
     }
     assert_eq!(r, rows.len());
+    let Tally {
+        values,
+        exact,
+        first_off,
+    } = tally;
     println!("slosh: {exact} of {values} values bit for bit; first off: {first_off:?}");
     assert_eq!(exact, values, "not bit for bit: {first_off:?}");
 }
