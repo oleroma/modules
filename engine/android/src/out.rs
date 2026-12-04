@@ -33,8 +33,18 @@ const CAPTURE_S: usize = 8;
 const FILTER_K: f32 = 1.0;
 
 /// Now on the monotonic clock, ns: Java's `System.nanoTime` and the stream's timestamps use it.
+#[cfg(target_os = "android")]
 pub fn now_ns() -> i64 {
-    let mut t = libc_timespec {
+    #[repr(C)]
+    struct Timespec {
+        tv_sec: i64,
+        tv_nsec: i64,
+    }
+    const CLOCK_MONOTONIC: i32 = 1;
+    extern "C" {
+        fn clock_gettime(clock: i32, t: *mut Timespec) -> i32;
+    }
+    let mut t = Timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
@@ -43,16 +53,14 @@ pub fn now_ns() -> i64 {
     t.tv_sec * 1_000_000_000 + t.tv_nsec
 }
 
-#[repr(C)]
-struct libc_timespec {
-    tv_sec: i64,
-    tv_nsec: i64,
-}
-
-const CLOCK_MONOTONIC: i32 = 1;
-
-extern "C" {
-    fn clock_gettime(clock: i32, t: *mut libc_timespec) -> i32;
+/// Off Android (the host tests): ns since the first call, which is all the tests compare.
+#[cfg(not(target_os = "android"))]
+pub fn now_ns() -> i64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_nanos() as i64
 }
 
 /// What the callback and the app's thread share. Boxed, so its place never moves.
@@ -159,6 +167,7 @@ mod sys {
     pub const USAGE_ASSISTANCE_SONIFICATION: i32 = 13;
     pub const CONTENT_SONIFICATION: i32 = 4;
     pub const CALLBACK_CONTINUE: i32 = 0;
+    pub const CLOCK_MONOTONIC: i32 = 1;
 
     #[link(name = "aaudio")]
     extern "C" {
@@ -386,7 +395,7 @@ impl GelOut {
         let (mut pos, mut at) = (0i64, 0i64);
         // SAFETY: this object's open stream.
         let r = unsafe {
-            sys::AAudioStream_getTimestamp(self.stream, CLOCK_MONOTONIC, &mut pos, &mut at)
+            sys::AAudioStream_getTimestamp(self.stream, sys::CLOCK_MONOTONIC, &mut pos, &mut at)
         };
         (r == sys::OK).then_some((pos, at))
     }
