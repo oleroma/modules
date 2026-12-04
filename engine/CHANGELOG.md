@@ -8,8 +8,8 @@ behind a fixed buffer of one mixed block and two of the phone's bursts (6 to 12 
 note is heard after only that buffer. The app keeps feeding the mixer from its own thread: while a stream plays, its calls queue
 and the callback takes them before each block, so the audio thread never waits for the app.
 
-- `GelOut.open(mixer, capture)`: low latency, shared (an exclusive stream skips the phone's own
-  output processing, and its speaker crackled on sharp clicks), stereo float at 48 kHz; null where the phone gives no such stream (the app keeps its own `AudioTrack`).
+- `GelOut.open(mixer, capture)`: low latency, exclusive where the phone allows, stereo float at
+  48 kHz; null where the phone gives no such stream (the app keeps its own `AudioTrack`).
 - It measures itself: how late the last struck note reaches the speaker (`latencyMs`, from the
   stream's timestamps), how often it ran dry, its modes, burst and buffer, and a block's mixing cost.
 - It keeps the last 8 s it played when asked (`capture`), for swipely's "Record sound".
