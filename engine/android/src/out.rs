@@ -167,7 +167,7 @@ mod sys {
 
     pub const OK: i32 = 0;
     pub const FORMAT_PCM_FLOAT: i32 = 2;
-    pub const SHARING_EXCLUSIVE: i32 = 0;
+    pub const SHARING_SHARED: i32 = 1;
     pub const PERFORMANCE_LOW_LATENCY: i32 = 12;
     pub const USAGE_ASSISTANCE_SONIFICATION: i32 = 13;
     pub const CONTENT_SONIFICATION: i32 = 4;
@@ -292,7 +292,10 @@ fn open(live: Box<Live>) -> jlong {
         AAudioStreamBuilder_setFormat(b, FORMAT_PCM_FLOAT);
         AAudioStreamBuilder_setChannelCount(b, 2);
         AAudioStreamBuilder_setSampleRate(b, SR as i32);
-        AAudioStreamBuilder_setSharingMode(b, SHARING_EXCLUSIVE);
+        // Shared, never exclusive: an exclusive stream goes to the device with none of the phone's
+        // own output processing, and the speaker crackled on sharp clicks that headphones played
+        // cleanly (the stream never ran dry).
+        AAudioStreamBuilder_setSharingMode(b, SHARING_SHARED);
         AAudioStreamBuilder_setPerformanceMode(b, PERFORMANCE_LOW_LATENCY);
         AAudioStreamBuilder_setUsage(b, USAGE_ASSISTANCE_SONIFICATION);
         AAudioStreamBuilder_setContentType(b, CONTENT_SONIFICATION);
