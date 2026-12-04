@@ -632,7 +632,6 @@ impl Voice {
 
     pub fn start(&mut self, p: &Patch, order: i64) {
         use instrument::*;
-        let sr = self.sr;
         self.order = order;
         self.source = p.source;
         self.drone = false;
@@ -650,7 +649,6 @@ impl Voice {
         let r = p.ring.clamp(0, 100);
         let sharp = jm::coerce(p.sharp, 0.0, 1.0);
         self.rng = p.seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) | 1;
-        let vary = p.vary;
         let (ring_k, tone) = if ratchet {
             (
                 p.ring_k * 0.2 * 15.0f64.powf(r.min(50) as f64 / 50.0) as f32,
@@ -659,8 +657,35 @@ impl Voice {
         } else {
             (p.ring_k * 2.0f64.powf((r - 50) as f64 / 25.0) as f32, 0.0)
         };
-        self.parts = 0;
+        // How loud it can get at most, so `level` sets its peak.
         let mut bound = 0.0f32;
+        let first = self.partials(p, m, ratchet, ring_k, tone, &mut bound);
+        let wv = wave_of(id);
+        let low_w = self.overtones(p, wv, ring_k, first, &mut bound);
+        self.body_partial(p, m, ring_k, &mut bound);
+        self.snap(m, sharp, &mut bound);
+        self.oscillator(p, wv, ring_k, low_w, &mut bound);
+        self.envelope(p, m, sharp);
+        self.filter(p, sharp);
+        self.gain = p.level / jm::max(bound, 0.3) * if self.wave > 0 { 1.0 } else { 1.4 };
+        self.active = true;
+    }
+
+    /// The model's partials, each a little off at random (`vary`) and dying off `ring_k` as
+    /// fast; `tone` moves a ratchet's toward a tone's. The first's pitch, decay and level.
+    #[allow(clippy::too_many_arguments)]
+    fn partials(
+        &mut self,
+        p: &Patch,
+        m: &Model,
+        ratchet: bool,
+        ring_k: f32,
+        tone: f32,
+        bound: &mut f32,
+    ) -> (f32, f32, f32) {
+        let sharp = jm::coerce(p.sharp, 0.0, 1.0);
+        let vary = p.vary;
+        self.parts = 0;
         let mut f0 = 0.0f32;
         let mut tau0 = 0.0f32;
         let mut a0_main = 0.0f32;
@@ -694,14 +719,28 @@ impl Voice {
                 * bright
                 * jm::min(1.0, (Self::TOP_HZ - fq) / 3_000.0);
             self.add(fq, tau_ms, a);
-            bound += a;
+            *bound += a;
             if k == 0 {
                 f0 = fq;
                 tau0 = tau_ms;
                 a0_main = a;
             }
         }
-        let wv = wave_of(id);
+        (f0, tau0, a0_main)
+    }
+
+    /// Overtones of a low note (below OVERTONES_BELOW_HZ) the model's own partials or its wave
+    /// `wv` lack, from the `first` partial's pitch, decay and level. How much they take over.
+    fn overtones(
+        &mut self,
+        p: &Patch,
+        wv: i32,
+        ring_k: f32,
+        first: (f32, f32, f32),
+        bound: &mut f32,
+    ) -> f32 {
+        use instrument::*;
+        let (f0, tau0, a0_main) = first;
         let osc_hz0 = if wv == SINE || wv == TRIANGLE {
             p.hz
         } else {
@@ -716,7 +755,7 @@ impl Voice {
                 1.0,
             );
             low_w = w;
-            bound -= a0_main * w * Self::LOW_SHARE;
+            *bound -= a0_main * w * Self::LOW_SHARE;
             let tau_ms = if f0 > 0.0 {
                 tau0
             } else {
@@ -740,16 +779,27 @@ impl Voice {
                     },
                     a,
                 );
-                bound += a;
+                *bound += a;
             }
         }
+        low_w
+    }
+
+    /// The model's body: one low partial, `p.body` loud.
+    fn body_partial(&mut self, p: &Patch, m: &Model, ring_k: f32, bound: &mut f32) {
+        let vary = p.vary;
         let body_amp = p.body * p.body_k * 1.4;
         if body_amp > 0.0 {
             let fq = p.hz * m.body_ratio * (1.0 + (self.rand() - 0.5) * 0.06 * vary);
             let body_ms = m.body_ms * jm::sqrt(ring_k);
             self.add(fq, body_ms, body_amp);
-            bound += body_amp;
+            *bound += body_amp;
         }
+    }
+
+    /// The strike's snap: a short burst, shorter and brighter the sharper.
+    fn snap(&mut self, m: &Model, sharp: f32, bound: &mut f32) {
+        let sr = self.sr;
         let tau = (0.3 + (1.0 - sharp) * 0.4) / 1000.0 * sr;
         self.snap_mul = jm::exp(-1.0 / tau);
         self.snap_len = (tau * 6.0) as i32;
@@ -760,7 +810,14 @@ impl Voice {
         self.snap_k2 = 1.0 - jm::exp(-2.0 * PI * 8_000.0 / sr);
         self.sy1 = 0.0;
         self.sy2 = 0.0;
-        bound += self.snap_amp0 * 0.5;
+        *bound += self.snap_amp0 * 0.5;
+    }
+
+    /// The wave `wv` played beside the partials, when the instrument has one.
+    fn oscillator(&mut self, p: &Patch, wv: i32, ring_k: f32, low_w: f32, bound: &mut f32) {
+        use instrument::*;
+        let sr = self.sr;
+        let vary = p.vary;
         self.wave = wv;
         if self.wave > 0 {
             self.osc_hz = p.hz * (1.0 + (self.rand() - 0.5) * 0.02 * vary);
@@ -773,8 +830,13 @@ impl Voice {
                 ms = jm::max(ms, p.wob_ring_ms);
             }
             self.osc_dec = jm::exp(-1.0 / (jm::max(ms, 0.5) / 1000.0 * sr));
-            bound += self.osc_a0 * (1.0 - low_w * Self::LOW_SHARE);
+            *bound += self.osc_a0 * (1.0 - low_w * Self::LOW_SHARE);
         }
+    }
+
+    /// Its delay, attack, hold and release, glide and wobble.
+    fn envelope(&mut self, p: &Patch, m: &Model, sharp: f32) {
+        let sr = self.sr;
         self.ic1 = 0.0;
         self.ic2 = 0.0;
         self.wait = (at_least(p.delay_ms, 0.0) / 1000.0 * sr) as i32;
@@ -807,6 +869,12 @@ impl Voice {
         self.wob_depth = p.wob_depth;
         self.wob_o = p.wob_overshoot;
         self.wob_s = p.wob_squash;
+    }
+
+    /// Its low-pass corner, brighter the sharper, and its place left to right.
+    fn filter(&mut self, p: &Patch, sharp: f32) {
+        use instrument::*;
+        let sr = self.sr;
         self.loud = 1.0;
         self.g_last = -1.0;
         self.bend_last = -1.0;
@@ -828,8 +896,6 @@ impl Voice {
         self.gl = jm::cos((pan + 1.0) * PI / 4.0);
         self.gr = jm::sin((pan + 1.0) * PI / 4.0);
         self.send = p.reverb;
-        self.gain = p.level / jm::max(bound, 0.3) * if self.wave > 0 { 1.0 } else { 1.4 };
-        self.active = true;
     }
 
     /// Lets it go over `ms` (its release when `None`).
@@ -864,7 +930,6 @@ impl Voice {
         frames: usize,
         follower: Option<&WobbleFollower>,
     ) {
-        let sr = self.sr;
         let mut s0 = 0usize;
         if self.wait > 0 {
             if self.wait >= frames as i32 {
@@ -874,6 +939,46 @@ impl Voice {
             s0 = self.wait as usize;
             self.wait = 0;
         }
+        let bend = self.bend(follower);
+        let bend0 = if self.bend_last < 0.0 {
+            bend
+        } else {
+            self.bend_last
+        };
+        self.bend_last = bend;
+        let span = ((frames - s0) as i32).max(1);
+        let still = (frames as i64)
+            .min(s0 as i64 + 0i64.max(self.decay_from as i64 - self.pos as i64))
+            as usize;
+        let mut total = 0.0f32;
+        self.tmp[..frames].fill(0.0);
+        self.lh = if self.pos > self.liquid_most || self.fading || self.rel_mul < 1.0 {
+            0.0
+        } else {
+            jm::coerce(self.base_hold + self.liquid_hold, 0.0, fx::HOLD_K)
+        };
+        if self.wave > 0 {
+            total += self.oscillate(s0, frames, bend0, bend, still, span);
+        }
+        for k in 0..self.parts {
+            total += self.ring(k, s0, frames, bend0, bend, still, span);
+        }
+        if self.snap_left > 0 {
+            self.snap_noise(s0, frames);
+        }
+        self.mix(l, r, rev, off, s0, frames, span);
+        self.glide =
+            1.0 + (self.glide - 1.0) * (self.glide_mul as f64).powf((frames - s0) as f64) as f32;
+        if self.snap_left <= 0
+            && (total * self.rel_gain * self.gain * self.mod_level < 1e-5 || self.rel_gain < 1e-5)
+        {
+            self.active = false;
+        }
+    }
+
+    /// How far its pitch is bent this block: its glide, the wobble `follower`'s bend and
+    /// vibrato (and its tremolo into `loud`), and the cents it's modulated by.
+    fn bend(&mut self, follower: Option<&WobbleFollower>) -> f32 {
         let mut bend = self.glide;
         if let Some(fo) = follower {
             if self.wobbles() {
@@ -895,93 +1000,105 @@ impl Voice {
         if self.mod_cents != 0.0 {
             bend *= pow2(self.mod_cents as f64 / 1200.0);
         }
-        let bend0 = if self.bend_last < 0.0 {
-            bend
-        } else {
-            self.bend_last
-        };
-        self.bend_last = bend;
+        bend
+    }
+
+    /// Partial `k` rung into `tmp` over `s0..frames`, its pitch bent from `bend0` to `bend` in
+    /// BEND_STEP steps; it decays from `still` on (to its hold, and swelling toward the
+    /// liquid's). Its level at the end.
+    fn ring(
+        &mut self,
+        k: usize,
+        s0: usize,
+        frames: usize,
+        bend0: f32,
+        bend: f32,
+        still: usize,
+        span: i32,
+    ) -> f32 {
+        let sr = self.sr;
         let moving = (bend - bend0).abs() > 1e-5;
-        let span = ((frames - s0) as i32).max(1);
-        let still = (frames as i64)
-            .min(s0 as i64 + 0i64.max(self.decay_from as i64 - self.pos as i64))
-            as usize;
-        let mut total = 0.0f32;
-        self.tmp[..frames].fill(0.0);
-        self.lh = if self.pos > self.liquid_most || self.fading || self.rel_mul < 1.0 {
-            0.0
-        } else {
-            jm::coerce(self.base_hold + self.liquid_hold, 0.0, fx::HOLD_K)
-        };
-        if self.wave > 0 {
-            total += self.oscillate(s0, frames, bend0, bend, still, span);
-        }
         let swell = self.swell;
-        for k in 0..self.parts {
-            let mut x = self.px[k];
-            let mut y = self.py[k];
-            let norm = 1.0 / jm::sqrt(x * x + y * y);
-            x *= norm;
-            y *= norm;
-            let mut a = self.amp[k];
-            let d = self.dec[k];
-            let floor = if self.held {
-                self.a0[k] * self.hold
+        let mut x = self.px[k];
+        let mut y = self.py[k];
+        let norm = 1.0 / jm::sqrt(x * x + y * y);
+        x *= norm;
+        y *= norm;
+        let mut a = self.amp[k];
+        let d = self.dec[k];
+        let floor = if self.held {
+            self.a0[k] * self.hold
+        } else {
+            0.0
+        };
+        let wet = self.a0[k] * self.lh;
+        let fk = self.f[k];
+        let mut i = s0;
+        while i < frames {
+            let end = if moving {
+                frames.min(i + Self::BEND_STEP)
             } else {
-                0.0
+                frames
             };
-            let wet = self.a0[k] * self.lh;
-            let fk = self.f[k];
-            let mut i = s0;
-            while i < frames {
-                let end = if moving {
-                    frames.min(i + Self::BEND_STEP)
-                } else {
-                    frames
-                };
-                let b = if moving {
-                    bend0 + (bend - bend0) * (end - s0) as f32 / span as f32
-                } else {
-                    bend
-                };
-                let w = 2.0 * PI * fk * b / sr;
-                let c = jm::cos(w);
-                let s = jm::sin(w);
-                let audible = jm::coerce((Self::TOP_HZ - fk * b) / 3_000.0, 0.0, 1.0);
-                while i < end {
-                    let nx = x * c - y * s;
-                    y = x * s + y * c;
-                    x = nx;
-                    self.tmp[i] += a * y * audible;
-                    if i >= still {
-                        a *= d;
-                        if a < floor {
-                            a = floor;
-                        }
-                        if a < wet {
-                            a += (wet - a) * swell;
-                        }
+            let b = if moving {
+                bend0 + (bend - bend0) * (end - s0) as f32 / span as f32
+            } else {
+                bend
+            };
+            let w = 2.0 * PI * fk * b / sr;
+            let c = jm::cos(w);
+            let s = jm::sin(w);
+            let audible = jm::coerce((Self::TOP_HZ - fk * b) / 3_000.0, 0.0, 1.0);
+            while i < end {
+                let nx = x * c - y * s;
+                y = x * s + y * c;
+                x = nx;
+                self.tmp[i] += a * y * audible;
+                if i >= still {
+                    a *= d;
+                    if a < floor {
+                        a = floor;
                     }
-                    i += 1;
+                    if a < wet {
+                        a += (wet - a) * swell;
+                    }
                 }
-            }
-            self.px[k] = x;
-            self.py[k] = y;
-            self.amp[k] = a;
-            total += a;
-        }
-        if self.snap_left > 0 {
-            for i in s0..frames {
-                if self.snap_left > 0 {
-                    let n = self.rand() * 2.0 - 1.0 - self.sy1;
-                    self.sy1 += self.snap_k * n;
-                    self.sy2 += self.snap_k2 * (self.sy1 - self.sy2);
-                    self.tmp[i] += self.sy2 * self.snap_amp;
-                    self.snap_amp *= self.snap_mul;
-                    self.snap_left -= 1;
-                }
+                i += 1;
             }
         }
+        self.px[k] = x;
+        self.py[k] = y;
+        self.amp[k] = a;
+        a
+    }
+
+    /// The strike's snap into `tmp`: noise, filtered and dying away.
+    fn snap_noise(&mut self, s0: usize, frames: usize) {
+        for i in s0..frames {
+            if self.snap_left > 0 {
+                let n = self.rand() * 2.0 - 1.0 - self.sy1;
+                self.sy1 += self.snap_k * n;
+                self.sy2 += self.snap_k2 * (self.sy1 - self.sy2);
+                self.tmp[i] += self.sy2 * self.snap_amp;
+                self.snap_amp *= self.snap_mul;
+                self.snap_left -= 1;
+            }
+        }
+    }
+
+    /// `tmp` filtered (a wave's two-pole, the partials' one-pole), shaped by the attack and
+    /// release, its gain eased over the block, into `l`, `r` and `rev` from `off`.
+    fn mix(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        rev: &mut [f32],
+        off: usize,
+        s0: usize,
+        frames: usize,
+        span: i32,
+    ) {
+        let sr = self.sr;
         let k = jm::min(self.lp_base * self.filter_k, 1.0);
         let g = self.gain * self.loud * self.mod_level;
         let g0 = if self.g_last < 0.0 { g } else { self.g_last };
@@ -1019,13 +1136,6 @@ impl Voice {
             rev[o] += v * self.send;
             self.pos += 1;
             o += 1;
-        }
-        self.glide =
-            1.0 + (self.glide - 1.0) * (self.glide_mul as f64).powf((frames - s0) as f64) as f32;
-        if self.snap_left <= 0
-            && (total * self.rel_gain * self.gain * self.mod_level < 1e-5 || self.rel_gain < 1e-5)
-        {
-            self.active = false;
         }
     }
 
