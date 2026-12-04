@@ -2,8 +2,8 @@ package oleroma.engine;
 
 /**
  * A {@link GelMixer} played through Android's real-time audio stream (AAudio): the phone's audio
- * thread mixes each block exactly when the speaker needs it, behind a fixed buffer of two of the
- * phone's bursts. The app keeps feeding the mixer from its own thread ({@link GelMixer#start},
+ * thread mixes each block exactly when the speaker needs it, behind a fixed buffer of one mixed
+ * block and two of the phone's bursts. The app keeps feeding the mixer from its own thread ({@link GelMixer#start},
  * {@link GelMixer#follow}, ...) but never calls {@link GelMixer#render} while a stream plays it.
  * Close the stream before the mixer.
  */

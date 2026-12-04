@@ -1,7 +1,7 @@
 //! `oleroma.engine.GelOut`: a live mixer ([`GelMixer`]) played through Android's real-time audio
 //! stream (AAudio). The phone's audio thread asks for sound exactly when the speaker needs it and the
 //! callback mixes it there and then, so what was struck reaches the speaker after only the stream's
-//! own small buffer: two of the phone's bursts, fixed. The app's thread keeps feeding the mixer (notes,
+//! own small buffer: one mixed block and two of the phone's bursts, fixed. The app's thread keeps feeding the mixer (notes,
 //! signals, events) through `GelMixer`'s calls, which share the mixer's lock with the callback.
 //!
 //! The stream measures itself: how late the last struck note reached the speaker (from the
@@ -25,8 +25,9 @@ use std::sync::Mutex;
 
 /// The stream's rate, frames a second: the mixer's own.
 const SR: i64 = engine::sound::SR as i64;
-/// Frames the stream's buffer holds: this many of the phone's bursts, never more.
-const BURSTS: i32 = 2;
+/// Bursts the stream's buffer holds besides the block the callback may have to mix: the one
+/// playing, and one of slack for the audio thread's own timing.
+const BURSTS: usize = 2;
 /// Seconds of what it played kept for "Record sound".
 const CAPTURE_S: usize = 8;
 /// Bound to the stream's mixing: how far its filters are open, as the app's mixer uses it.
@@ -301,14 +302,24 @@ fn open(live: Box<Live>) -> jlong {
             AAudioStream_close(s);
             return 0;
         }
-        let burst = AAudioStream_getFramesPerBurst(s).max(1);
-        AAudioStream_setBufferSizeInFrames(s, burst * BURSTS);
+        let burst = AAudioStream_getFramesPerBurst(s).max(1) as usize;
+        let block = (*(live.mixer)).mixer().block;
+        AAudioStream_setBufferSizeInFrames(s, buffer_frames(block, burst) as i32);
         if AAudioStream_requestStart(s) != OK {
             AAudioStream_close(s);
             return 0;
         }
         crate::io::new(GelOut { stream: s, live })
     }
+}
+
+/// The stream's buffer, frames, for a mixer of `block` frames and the phone's `burst`: a whole
+/// number of bursts that holds one block besides [`BURSTS`] bursts. A callback that finds nothing
+/// left mixes a whole block before it can hand out its burst, and a buffer of only two bursts runs
+/// dry while it does (a crackle on every busy moment, when the phone's burst is under a block).
+fn buffer_frames(block: usize, burst: usize) -> usize {
+    let burst = burst.max(1);
+    (block + BURSTS * burst).div_ceil(burst) * burst
 }
 
 #[cfg(not(target_os = "android"))]
@@ -488,6 +499,22 @@ mod tests {
         }
         assert!(got.iter().any(|&v| v != 0.0), "the note sounds");
         assert_eq!(got, want[..got.len()]);
+    }
+
+    /// The buffer always holds a whole block besides two bursts, in whole bursts, whatever the
+    /// phone's burst: with only two small bursts it ran dry while a block was mixed, and crackled.
+    #[test]
+    fn the_buffer_holds_a_block_besides_two_bursts() {
+        for burst in [1, 32, 48, 96, 128, 144, 192, 240, 256, 480] {
+            let b = buffer_frames(BLOCK, burst);
+            assert!(b >= BLOCK + 2 * burst, "burst {burst}: {b}");
+            assert_eq!(b % burst, 0, "burst {burst}: {b}");
+            assert!(
+                b < BLOCK + 3 * burst,
+                "burst {burst}: no more than it needs, {b}"
+            );
+        }
+        assert_eq!(buffer_frames(BLOCK, 48), 288);
     }
 
     /// A note struck between two bursts starts in the next block mixed: its frame is where that

@@ -78,7 +78,7 @@ and the app's repo in the token's repository list.
   `GelSlosh` (`Slosh`), `GelMixer` (`SynthMixer`, for the audio thread: a note's patch and the frame's signals go in
   through the buffer, each block comes back in it; the bank goes in as numbers when it changes), `GelOut` (a `GelMixer`
   played through Android's real-time audio stream, AAudio: the phone's audio thread mixes each block when the speaker
-  needs it, behind a fixed buffer of two bursts; it measures how late a struck note reaches the speaker), `GelFrame` (`GlowMotion`, `EngineSleep` and `AnimQuality` in one object whose state is read with no call; `InnerFx`'s shell and flare, the sleep's energy and `Lamp.of` as statics), `GelFluid` (`FluidCore`: the input and output are slots in one shared buffer, the maps copied out
+  needs it, behind a fixed buffer of one mixed block and two bursts; it measures how late a struck note reaches the speaker), `GelFrame` (`GlowMotion`, `EngineSleep` and `AnimQuality` in one object whose state is read with no call; `InnerFx`'s shell and flare, the sleep's energy and `Lamp.of` as statics), `GelFluid` (`FluidCore`: the input and output are slots in one shared buffer, the maps copied out
   only when drawn; the icon mask goes in by `region()` when it changes).
 - `test-host.sh`: builds the bridge for the PC and runs the reference scenes through the Java classes.
   The bridge matches swipely bit for bit, the same as the Rust tests, and `step()` matches its three calls.
