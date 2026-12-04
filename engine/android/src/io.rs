@@ -12,6 +12,13 @@ pub fn obj<'a, T>(h: jlong) -> Option<&'a mut T> {
     unsafe { (h as *mut T).as_mut() }
 }
 
+/// The object behind a handle, shared: for objects that two threads use at once, each through
+/// its own lock (the mixer and its audio stream).
+pub fn shared<'a, T>(h: jlong) -> Option<&'a T> {
+    // SAFETY: as in `obj`.
+    unsafe { (h as *const T).as_ref() }
+}
+
 pub fn new<T>(t: T) -> jlong {
     Box::into_raw(Box::new(t)) as jlong
 }

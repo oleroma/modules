@@ -26,6 +26,7 @@ mod fluid;
 mod frame;
 mod governor;
 mod io;
+mod out;
 mod slosh;
 mod sound;
 mod trail;
@@ -462,6 +463,17 @@ fn sound_calls() -> Vec<(&'static str, Vec<Native>)> {
                     f(sound::voice_render as *const ()),
                 ),
                 ("nLengthMs", "([F)F", f(sound::voice_length as *const ())),
+            ],
+        ),
+        (
+            "oleroma/engine/GelOut",
+            vec![
+                ("nOpen", "(JZ)J", f(out::out_open as *const ())),
+                ("nFree", "(J)V", f(out::out_free as *const ())),
+                ("nState", "(J)I", f(out::out_state as *const ())),
+                ("nLatency", "(J)F", f(out::out_latency as *const ())),
+                ("nInfo", "(JI)I", f(out::out_info as *const ())),
+                ("nCapture", "(J)[F", f(out::out_capture as *const ())),
             ],
         ),
         (
