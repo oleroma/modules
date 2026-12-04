@@ -94,6 +94,20 @@ by hand only (the `.aar` is about 160 KB, its library 300 KB unpacked). To try a
 - `rust/tests/*_reference.rs` runs the same scenes in Rust and checks every value of every frame
   (tolerance: a couple of units in the last place, for maths libraries that round exp/sin/cos differently).
 
+## Spec pages
+
+The parts that are more than swipely's reference scenes have a page in words:
+
+- [`spec/look/SPEC.md`](spec/look/SPEC.md): the goo's look (light and colour) and its golden pictures.
+- [`spec/fluid/DOMAIN.md`](spec/fluid/DOMAIN.md): the liquid in a shape of its own, not only swipely's dot.
+- [`spec/sound/SLOTS.md`](spec/sound/SLOTS.md): the sound bank v2 (sources, envelope, slots).
+- [`spec/governor/README.md`](spec/governor/README.md): the frame-time governor, with its scenes and expected values.
+- [`spec/material/README.md`](spec/material/README.md): the liquid's physics settings and what they make of its motion.
+- [`spec/blocks/RECIPES.md`](spec/blocks/RECIPES.md): recipes, blocks snapped together as data (design in [BLOCKS.md](BLOCKS.md)).
+
+The host part (`rust/src/host/`, with the app profiles) and the engine file (`link`, `pack`) have no
+spec page or shared cases: only Rust has them, and `rust/tests/host.rs` and `rust/tests/link.rs` test them.
+
 Regenerate after swipely changes, then run the Rust tests:
 
 ```
