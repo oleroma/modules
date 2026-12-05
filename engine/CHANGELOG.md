@@ -1,5 +1,23 @@
 # engine changelog
 
+## 0.17.0
+
+The engine plays sound on Android: `GelOut` plays a `GelMixer` through Android's real-time audio
+stream (AAudio). The phone's audio thread mixes each block the moment the speaker needs it,
+behind a fixed buffer of one mixed block and two of the phone's bursts (6 to 12 ms), so a struck
+note is heard after only that buffer. The app keeps feeding the mixer from its own thread: while a stream plays, its calls queue
+and the callback takes them before each block, so the audio thread never waits for the app.
+
+- `GelOut.open(mixer, capture)`: low latency, exclusive where the phone allows, stereo float at
+  48 kHz; null where the phone gives no such stream (the app keeps its own `AudioTrack`).
+- It measures itself: how late the last struck note reaches the speaker (`latencyMs`, from the
+  stream's timestamps), how often it ran dry, its modes, burst and buffer, and a block's mixing cost.
+- It keeps the last 8 s it played when asked (`capture`), for swipely's "Record sound".
+- Engine API 3 (`engine/android/API`): an app built on 0.16 doesn't take a 0.17 engine file pushed to
+  it, and the other way round.
+- Apps: swipely plays through it when the Rust engine runs, and calls `GelMixer.render` only when
+  it has no stream.
+
 ## 0.16.1
 
 Code cleanup (#15): the shared code rules applied. No behaviour changes: every reference trace,

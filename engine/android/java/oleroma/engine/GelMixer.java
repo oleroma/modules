@@ -12,7 +12,7 @@ import java.nio.IntBuffer;
  * notes struck by {@link #start} after their patch is written ({@link #put}, {@link #putInt}), the
  * engine's signals and events followed, a block at a time mixed by {@link #render} and read back by
  * {@link #out}. Signals, parameters, triggers, curves and instruments are numbers, in the order of
- * swipely's {@code IDS} lists. One thread only (the audio thread).
+ * swipely's {@code IDS} lists. One thread feeds it; a {@link GelOut} may mix it on the phone's audio thread.
  */
 public final class GelMixer implements AutoCloseable {
     private static final boolean FAST = Engine.fastCalls();
@@ -47,6 +47,9 @@ public final class GelMixer implements AutoCloseable {
         Cleanup.register(this, handle);
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
+
+    /** The native mixer, for the stream that plays it ({@link GelOut}). */
+    long handle() { return handle.h; }
 
     /** A note's slot. */
     public void put(int slot, float v) { s.put(slot, v); }

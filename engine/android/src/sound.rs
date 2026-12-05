@@ -3,21 +3,148 @@
 //! last mixed block, stereo interleaved, which [`mixer_render`] writes. Slots that hold whole numbers
 //! (a patch's instrument, ring, seed, wobble alone and source) are written as ints, bit for bit.
 
-use crate::io::{free, new, obj};
+use crate::io::{free, new, obj, shared};
+use engine::feedback::signal;
 use engine::sound::{Effect, Patch, Sound, SoundBank, SynthMixer};
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray};
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
 use jni::JNIEnv;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 /// The slots before the block: a patch's 32 fields, or the engine's 20 signals.
 pub const IN: usize = 32;
 
-pub struct GelMixer {
-    m: SynthMixer,
-    ptr: *mut f32,
+/// What a call asks of the mixer. While a stream plays it ([`crate::out`]) calls wait in a queue
+/// that the stream's callback takes before each block, so the callback never waits for the app.
+pub(crate) enum Cmd {
+    /// A note, and when it was struck (ns, monotonic clock), from which the stream measures how
+    /// late it reaches the speaker.
+    Start(Patch, i64),
+    Follow([f32; signal::N], f32),
+    Settings {
+        max_voices: i32,
+        room: f32,
+        stereo: f32,
+        volume: f32,
+        viscosity: f32,
+        settle_ms: f32,
+    },
+    Event(i32, f32, f32, f32),
+    Pulse(i32, f32, f32),
+    Liquid(f32, f32, f32),
+    Churn(f32, f32),
+    ReleaseHeld,
+    Reset,
+    Bank(Box<SoundBank>),
 }
 
+impl Cmd {
+    /// Does it to `m`; the strike time of a note.
+    pub(crate) fn apply(self, m: &mut SynthMixer) -> Option<i64> {
+        match self {
+            Cmd::Start(mut p, at) => {
+                m.start(&mut p);
+                return Some(at);
+            }
+            Cmd::Follow(s, age_s) => m.follow(&s, age_s),
+            Cmd::Settings {
+                max_voices,
+                room,
+                stereo,
+                volume,
+                viscosity,
+                settle_ms,
+            } => {
+                m.max_voices = max_voices;
+                m.room = room;
+                m.stereo = stereo;
+                m.volume = volume;
+                m.viscosity = viscosity;
+                m.settle_ms = settle_ms;
+            }
+            Cmd::Event(kind, delay_ms, size, way) => m.event(kind, delay_ms, size, way),
+            Cmd::Pulse(k, delay_ms, size) => m.pulse(k, delay_ms, size),
+            Cmd::Liquid(energy, flow, side) => m.liquid(energy, flow, side),
+            Cmd::Churn(eddies, shear) => m.churn(eddies, shear),
+            Cmd::ReleaseHeld => m.release_held(),
+            Cmd::Reset => m.reset(),
+            Cmd::Bank(b) => m.set_bank(*b),
+        }
+        None
+    }
+}
+
+/// Calls queued while a stream plays, before the callback takes them: room for this many.
+pub(crate) const QUEUE: usize = 256;
+
+pub struct GelMixer {
+    /// The mixer: the app's calls use it while no stream plays it, the stream's callback alone
+    /// while one does.
+    m: Mutex<SynthMixer>,
+    ptr: *mut f32,
+    /// A stream plays it: calls go into [`queue`](Self::queue).
+    streaming: AtomicBool,
+    queue: Mutex<Vec<Cmd>>,
+}
+
+// SAFETY: `ptr` is only read and written by the Java thread that calls the mixer (the stream's
+// callback never touches it); the mixer and the queue are behind their locks.
+unsafe impl Sync for GelMixer {}
+
 impl GelMixer {
+    pub(crate) fn new(block: usize) -> Self {
+        Self {
+            m: Mutex::new(SynthMixer::new(block)),
+            ptr: std::ptr::null_mut(),
+            streaming: AtomicBool::new(false),
+            queue: Mutex::new(Vec::with_capacity(QUEUE)),
+        }
+    }
+
+    /// The mixer. While a stream plays it only the stream's callback takes it, so it never waits.
+    pub(crate) fn mixer(&self) -> MutexGuard<'_, SynthMixer> {
+        self.m.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Does `c` now, or queues it for the stream's callback while one plays the mixer.
+    pub(crate) fn send(&self, c: Cmd) {
+        if self.streaming.load(Ordering::Acquire) {
+            self.queue.lock().unwrap_or_else(|e| e.into_inner()).push(c);
+        } else {
+            c.apply(&mut self.mixer());
+        }
+    }
+
+    /// The calls queued since the last look, into `into` (emptied first), unless the app is
+    /// queueing one this moment: then they wait for the next block, and the callback never waits.
+    pub(crate) fn take(&self, into: &mut Vec<Cmd>) {
+        into.clear();
+        if let Ok(mut q) = self.queue.try_lock() {
+            std::mem::swap(&mut *q, into);
+        }
+    }
+
+    /// Holds the queue as the app does while it queues a call (tests).
+    #[cfg(test)]
+    pub(crate) fn hold_queue(&self) -> MutexGuard<'_, Vec<Cmd>> {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A stream starts playing the mixer (true), or stopped (false): what it left queued is done now.
+    pub(crate) fn stream(&self, on: bool) {
+        if on {
+            self.streaming.store(true, Ordering::Release);
+            return;
+        }
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        self.streaming.store(false, Ordering::Release);
+        let mut m = self.mixer();
+        for c in q.drain(..) {
+            c.apply(&mut m);
+        }
+    }
+
     fn input(&self) -> Option<&[f32]> {
         // SAFETY: `ptr` points at a direct buffer of at least IN + 2 * block floats that the Java
         // object holds for as long as this handle lives (checked by `mixer_bind`).
@@ -67,18 +194,22 @@ pub(crate) fn patch_of(i: &[f32]) -> Patch {
 }
 
 pub fn mixer_start(h: jlong) {
-    let Some(t) = obj::<GelMixer>(h) else { return };
+    let Some(t) = shared::<GelMixer>(h) else {
+        return;
+    };
     let Some(i) = t.input() else { return };
-    let mut p = patch_of(i);
-    t.m.start(&mut p);
+    let p = patch_of(i);
+    t.send(Cmd::Start(p, crate::out::now_ns()));
 }
 
 pub fn mixer_follow(h: jlong, age_s: jfloat) {
-    let Some(t) = obj::<GelMixer>(h) else { return };
+    let Some(t) = shared::<GelMixer>(h) else {
+        return;
+    };
     let Some(i) = t.input() else { return };
-    let mut s = [0f32; engine::feedback::signal::N];
-    s.copy_from_slice(&i[..engine::feedback::signal::N]);
-    t.m.follow(&s, age_s);
+    let mut s = [0f32; signal::N];
+    s.copy_from_slice(&i[..signal::N]);
+    t.send(Cmd::Follow(s, age_s));
 }
 
 pub fn mixer_settings(
@@ -90,42 +221,44 @@ pub fn mixer_settings(
     viscosity: jfloat,
     settle_ms: jfloat,
 ) {
-    with(h, |m| {
-        m.max_voices = max_voices;
-        m.room = room;
-        m.stereo = stereo;
-        m.volume = volume;
-        m.viscosity = viscosity;
-        m.settle_ms = settle_ms;
-    })
+    send(
+        h,
+        Cmd::Settings {
+            max_voices,
+            room,
+            stereo,
+            volume,
+            viscosity,
+            settle_ms,
+        },
+    )
 }
 
 pub fn mixer_render(h: jlong, filter_k: jfloat) -> jboolean {
-    let Some(t) = obj::<GelMixer>(h) else {
+    let Some(t) = shared::<GelMixer>(h) else {
         return 0;
     };
     if t.ptr.is_null() {
         return 0;
     }
-    let any = t.m.render(filter_k);
+    let mut m = t.mixer();
+    let any = m.render(filter_k);
     // SAFETY: as in `input`.
-    let out = unsafe { std::slice::from_raw_parts_mut(t.ptr.add(IN), t.m.out.len()) };
-    out.copy_from_slice(&t.m.out);
+    let out = unsafe { std::slice::from_raw_parts_mut(t.ptr.add(IN), m.out.len()) };
+    out.copy_from_slice(&m.out);
     any as jboolean
 }
 
-pub fn with(h: jlong, f: impl FnOnce(&mut SynthMixer)) {
-    if let Some(t) = obj::<GelMixer>(h) {
-        f(&mut t.m)
+/// Sends `c` to the mixer behind `h` ([`GelMixer::send`]).
+pub(crate) fn send(h: jlong, c: Cmd) {
+    if let Some(t) = shared::<GelMixer>(h) {
+        t.send(c)
     }
 }
 
 pub extern "system" fn mixer_new(_env: JNIEnv, _c: JClass, block: jint) -> jlong {
     let block = (block.clamp(1, engine::sound::MAX_BLOCK as i32)) as usize;
-    new(GelMixer {
-        m: SynthMixer::new(block),
-        ptr: std::ptr::null_mut(),
-    })
+    new(GelMixer::new(block))
 }
 
 pub extern "system" fn mixer_free(_env: JNIEnv, _c: JClass, h: jlong) {
@@ -142,7 +275,8 @@ pub extern "system" fn mixer_bind(env: JNIEnv, _c: JClass, h: jlong, buf: JByteB
     ) else {
         return 0;
     };
-    if cap < (IN + t.m.out.len()) * 4 || !(ptr as usize).is_multiple_of(4) {
+    let out = t.mixer().out.len();
+    if cap < (IN + out) * 4 || !(ptr as usize).is_multiple_of(4) {
         return 0;
     }
     t.ptr = ptr as *mut f32;
@@ -154,7 +288,7 @@ pub extern "system" fn mixer_bind(env: JNIEnv, _c: JClass, h: jlong, buf: JByteB
 /// trigger, instrument, hz, sharp, ring, body, attack, release, glide, glideMs, level, reverb, vary,
 /// pentatonic, chance, gap, gate; then its effects as the click's). False when they don't add up.
 pub extern "system" fn mixer_bank(env: JNIEnv, _c: JClass, h: jlong, data: JIntArray) -> jboolean {
-    let Some(t) = obj::<GelMixer>(h) else {
+    let Some(t) = shared::<GelMixer>(h) else {
         return 0;
     };
     let Ok(n) = env.get_array_length(&data) else {
@@ -166,7 +300,7 @@ pub extern "system" fn mixer_bank(env: JNIEnv, _c: JClass, h: jlong, data: JIntA
     }
     match bank_of(&d) {
         Some(b) => {
-            t.m.set_bank(b);
+            t.send(Cmd::Bank(Box::new(b)));
             1
         }
         None => 0,
