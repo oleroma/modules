@@ -111,6 +111,14 @@ public final class GelMixer implements AutoCloseable {
         if (FAST) C.nReset(handle.h); else J.nReset(handle.h);
     }
 
+    /** Where the mix plays: headphones and other full-range outputs, or the phone's own speaker. */
+    public static final int FULL_RANGE = 0, PHONE_SPEAKER = 1;
+
+    /** Plays to {@code output} ({@link #FULL_RANGE} or {@link #PHONE_SPEAKER}): on the speaker its bass becomes overtones the speaker can play. */
+    public void output(int output) {
+        if (FAST) C.nOutput(handle.h, output); else J.nOutput(handle.h, output);
+    }
+
     /**
      * A new bank: the click's effects (a count, then six numbers each: signal, param, amount, curve,
      * smooth, fade ms), then the sounds (a count, then each sound's 18: on, trigger, instrument, hz,
@@ -157,6 +165,7 @@ public final class GelMixer implements AutoCloseable {
         @CriticalNative static native void nChurn(long h, float eddies, float shear);
         @CriticalNative static native void nReleaseHeld(long h);
         @CriticalNative static native void nReset(long h);
+        @CriticalNative static native void nOutput(long h, int output);
     }
 
     static final class J {
@@ -177,5 +186,6 @@ public final class GelMixer implements AutoCloseable {
         static native void nChurn(long h, float eddies, float shear);
         static native void nReleaseHeld(long h);
         static native void nReset(long h);
+        static native void nOutput(long h, int output);
     }
 }

@@ -199,6 +199,8 @@ fast_calls! {
         fn nChurn(h: jlong, eddies: jfloat, shear: jfloat), "(JFF)V" => { sound::send(h, sound::Cmd::Churn(eddies, shear)) }
         fn nReleaseHeld(h: jlong), "(J)V" => { sound::send(h, sound::Cmd::ReleaseHeld) }
         fn nReset(h: jlong), "(J)V" => { sound::send(h, sound::Cmd::Reset) }
+        // Where the mix plays: 0 full range, 1 the phone's speaker.
+        fn nOutput(h: jlong, output: jint), "(JI)V" => { sound::mixer_output(h, output) }
     }
     "oleroma/engine/GelBank" as gel_bank {
         // A click note whose patch Java wrote into the buffer, on menu moment kind.

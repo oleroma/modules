@@ -33,6 +33,9 @@ pub struct SynthMixer {
     reverb: Reverb,
     cut_l: LowCut,
     cut_r: LowCut,
+    /// Where the mix plays: on the phone's speaker its bass becomes overtones.
+    pub output: Output,
+    speaker: SpeakerBass,
     /// The last block mixed: stereo, interleaved.
     pub out: Vec<f32>,
     pub max_voices: i32,
@@ -122,6 +125,8 @@ impl SynthMixer {
             reverb: Reverb::default(),
             cut_l: LowCut::default(),
             cut_r: LowCut::default(),
+            output: Output::FullRange,
+            speaker: SpeakerBass::new(block),
             out: vec![0.0; block * 2],
             max_voices: 6,
             room: 0.5,
@@ -720,6 +725,7 @@ impl SynthMixer {
         self.reverb.clear();
         self.cut_l.clear();
         self.cut_r.clear();
+        self.speaker.clear();
         self.dl = [0.0; LOOK];
         self.dr = [0.0; LOOK];
         self.need = [1.0; LOOK];
@@ -805,6 +811,10 @@ impl SynthMixer {
             .process(&self.send, &mut self.left, &mut self.right, block);
         self.cut_l.process(&mut self.left, block);
         self.cut_r.process(&mut self.right, block);
+        match self.output {
+            Output::FullRange => {}
+            Output::PhoneSpeaker => self.speaker.process(&mut self.left, &mut self.right, block),
+        }
         let mut sum = self.reverb.tail;
         for i in 0..block {
             sum += self.left[i] + self.right[i];

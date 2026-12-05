@@ -16,6 +16,7 @@
 mod goo_bank;
 mod mixer;
 mod room;
+mod speaker;
 mod voice;
 mod wobble;
 
@@ -25,6 +26,7 @@ pub use goo_bank::{
 pub(crate) use mixer::Edge;
 pub use mixer::{Play, SynthMixer};
 pub use room::{LowCut, Reverb};
+pub use speaker::{Output, SpeakerBass};
 pub use voice::Voice;
 pub use wobble::WobbleFollower;
 

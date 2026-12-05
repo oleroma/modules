@@ -5,7 +5,7 @@
 
 use crate::io::{free, new, obj, shared};
 use engine::feedback::signal;
-use engine::sound::{Effect, Instrument, Patch, Sound, SoundBank, SynthMixer, Trigger};
+use engine::sound::{Effect, Instrument, Output, Patch, Sound, SoundBank, SynthMixer, Trigger};
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray};
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
 use jni::JNIEnv;
@@ -36,6 +36,7 @@ pub(crate) enum Cmd {
     Churn(f32, f32),
     ReleaseHeld,
     Reset,
+    Output(Output),
     Bank(Box<SoundBank>),
 }
 
@@ -69,6 +70,7 @@ impl Cmd {
             Cmd::Churn(eddies, shear) => m.churn(eddies, shear),
             Cmd::ReleaseHeld => m.release_held(),
             Cmd::Reset => m.reset(),
+            Cmd::Output(o) => m.output = o,
             Cmd::Bank(b) => m.set_bank(*b),
         }
         None
@@ -406,4 +408,13 @@ fn patch_from(env: &JNIEnv, a: &JFloatArray) -> Option<Patch> {
     }
     env.get_float_array_region(a, 0, &mut i).ok()?;
     Some(patch_of(&i))
+}
+
+/// Where the mix plays (`GelMixer.FULL_RANGE`, `PHONE_SPEAKER`); another number plays full range.
+pub fn mixer_output(h: jlong, output: jint) {
+    let o = match output {
+        1 => Output::PhoneSpeaker,
+        _ => Output::FullRange,
+    };
+    send(h, Cmd::Output(o));
 }
