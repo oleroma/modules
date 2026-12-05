@@ -114,7 +114,7 @@ public final class GelMixer implements AutoCloseable {
     /** Where the mix plays: headphones and other full-range outputs, or the phone's own speaker. */
     public static final int FULL_RANGE = 0, PHONE_SPEAKER = 1;
 
-    /** Plays to {@code output} ({@link #FULL_RANGE} or {@link #PHONE_SPEAKER}): on the speaker its bass becomes overtones the speaker can play. */
+    /** Plays to {@code output} ({@link #FULL_RANGE} or {@link #PHONE_SPEAKER}): on the speaker what it can't play is cut. */
     public void output(int output) {
         if (FAST) C.nOutput(handle.h, output); else J.nOutput(handle.h, output);
     }

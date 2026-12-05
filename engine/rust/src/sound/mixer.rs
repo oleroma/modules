@@ -33,9 +33,9 @@ pub struct SynthMixer {
     reverb: Reverb,
     cut_l: LowCut,
     cut_r: LowCut,
-    /// Where the mix plays: on the phone's speaker its bass becomes overtones.
+    /// Where the mix plays: on the phone's speaker what it can't play is cut.
     pub output: Output,
-    speaker: SpeakerBass,
+    speaker: SpeakerCut,
     /// The last block mixed: stereo, interleaved.
     pub out: Vec<f32>,
     pub max_voices: i32,
@@ -126,7 +126,7 @@ impl SynthMixer {
             cut_l: LowCut::default(),
             cut_r: LowCut::default(),
             output: Output::FullRange,
-            speaker: SpeakerBass::new(block),
+            speaker: SpeakerCut::new(),
             out: vec![0.0; block * 2],
             max_voices: 6,
             room: 0.5,

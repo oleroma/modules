@@ -5,10 +5,11 @@
 No crackle on the phone's speaker. A phone speaker can't play below a few hundred Hz; low notes
 (such as Soft at note 42, about 92 Hz) stacked by a rapid swipe only overdrove it, and it
 crackled, while headphones played them cleanly. `SynthMixer.output` says where the mix plays:
-on `Output::PhoneSpeaker` it splits the mix at 300 Hz and puts the bass's overtones (2 to 6 times
-its pitch, 12 dB down, which the ear hears as loud) in its place (`SpeakerBass`), so the low note
-is still heard and the speaker's cone moves about a third as far (`tests/speaker_crackle.rs`
-replays the rapid swipe). `Output::FullRange`, the default, plays the mix as before, bit for bit.
+on `Output::PhoneSpeaker` a plain fourth-order high-pass at 300 Hz (`SpeakerCut`) drops what the
+speaker can't play. Every note under 300 Hz already plays its own overtones (`Voice`), so the note
+is still heard at its pitch, and the speaker's cone moves about a third as far. The cut bends
+nothing, so it adds no tone of its own (`tests/speaker_crackle.rs` replays the rapid swipe and
+checks this). `Output::FullRange`, the default, plays the mix as before, bit for bit.
 
 - Android: `GelMixer.output(FULL_RANGE | PHONE_SPEAKER)`. Engine API 4: an app built on 0.17
   doesn't take a 0.18 engine file pushed to it, and the other way round.

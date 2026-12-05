@@ -26,7 +26,7 @@ pub use goo_bank::{
 pub(crate) use mixer::Edge;
 pub use mixer::{Play, SynthMixer};
 pub use room::{LowCut, Reverb};
-pub use speaker::{Output, SpeakerBass};
+pub use speaker::{Output, SpeakerCut};
 pub use voice::Voice;
 pub use wobble::WobbleFollower;
 

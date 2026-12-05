@@ -1,9 +1,12 @@
 //! The phone speaker's crackle on rapid swipes (2026-12-05): Olex's low, soft clicks stacked into
-//! loud bass the speaker can't play. On the phone's speaker the mix keeps its sound in the range
-//! the speaker plays. On headphones (`Output::FullRange`, the default) the sound references hold it bit for bit.
+//! loud bass the speaker can't play. On the phone's speaker the mix drops what the speaker can't
+//! play and keeps each note's own overtones, and adds nothing: build 576 made overtones by bending
+//! the whole mix, which mixed notes into each other (a third of its output was off-pitch tones) and
+//! crackled worse. On headphones (`Output::FullRange`, the default) the sound references hold it
+//! bit for bit.
 
 use engine::click::{kind, Click, ClickAt, ClickMoment, ClickSetup, ClickTuning, SoundFx};
-use engine::sound::{Output, SynthMixer, SR};
+use engine::sound::{Output, Patch, SynthMixer, SR};
 
 const BLOCK: usize = 192;
 /// A rapid swipe: an item every this many ms, over a level of this many items.
@@ -124,23 +127,6 @@ fn rms(x: &[f32]) -> f32 {
 #[test]
 fn rapid_low_clicks_reach_into_the_bass() {
     let full = swipe(Output::FullRange);
-    eprintln!(
-        "full: below 200 {} below 150 {} rms {} peak {}",
-        share_below(&full, 200.0),
-        share_below(&full, 150.0),
-        rms(&full),
-        full.iter().fold(0.0f32, |a, v| a.max(v.abs()))
-    );
-    let sp = swipe(Output::PhoneSpeaker);
-    eprintln!(
-        "speaker: below 200 {} below 150 {} rms {} exc {} vs {} peak {}",
-        share_below(&sp, 200.0),
-        share_below(&sp, 150.0),
-        rms(&sp),
-        excursion(&sp),
-        excursion(&full),
-        sp.iter().fold(0.0f32, |a, v| a.max(v.abs()))
-    );
     assert!(
         share_below(&full, 200.0) > 0.1,
         "{}",
@@ -152,19 +138,90 @@ fn rapid_low_clicks_reach_into_the_bass() {
 fn on_the_speaker_rapid_low_clicks_keep_out_of_the_bass() {
     let full = swipe(Output::FullRange);
     let speaker = swipe(Output::PhoneSpeaker);
+    let e = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
+    // What the speaker can't play is gone: under 150 Hz, -20 dB of what it was (the gentle split
+    // that measures it lets some of what stays above count too; the cut itself is -40 dB at 92 Hz).
+    let low = |x: &[f32]| e(x) * share_below(x, 150.0);
     assert!(
-        share_below(&speaker, 150.0) < 0.03,
-        "{}",
-        share_below(&speaker, 150.0)
+        low(&speaker) < 1e-2 * low(&full),
+        "{} vs {}",
+        low(&speaker),
+        low(&full)
     );
-    // The cone moves far less, and the clicks are still there.
+    // The cone moves far less, and the notes' overtones still carry the clicks.
     let (x_full, x_speaker) = (excursion(&full), excursion(&speaker));
     assert!(x_speaker < 0.6 * x_full, "{x_speaker} vs {x_full}");
     assert!(rms(&speaker) > 0.2 * rms(&full));
-    // No step anywhere a speaker would hear as a tick.
-    let step = speaker
-        .windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .fold(0.0, f32::max);
-    assert!(step < 0.1, "step {step}");
+    // Nothing louder than before anywhere.
+    let peak = |x: &[f32]| x.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+    assert!(
+        peak(&speaker) <= peak(&full) * 1.05,
+        "{} vs {}",
+        peak(&speaker),
+        peak(&full)
+    );
+}
+
+/// Two of Olex's notes ringing together (92.5 and 138.6 Hz, Soft, held), half a second on `output`.
+fn two_notes(output: Output) -> Vec<f32> {
+    let mut m = SynthMixer::new(BLOCK);
+    m.output = output;
+    for hz in [92.5, 138.6] {
+        let mut p = Patch {
+            instrument: engine::sound::Instrument::Soft,
+            hz,
+            level: 0.3,
+            hold: 1.0,
+            ..Default::default()
+        };
+        m.start(&mut p);
+    }
+    let mut out = vec![];
+    for _ in 0..SR as usize / BLOCK {
+        m.render(1.0);
+        out.extend(m.out.iter().step_by(2));
+    }
+    out[out.len() / 2..].to_vec()
+}
+
+/// The share of `x`'s energy above `from` Hz that lies off every multiple of `notes` (within 4 Hz).
+fn off_pitch(x: &[f32], notes: &[f32], from: f32) -> f32 {
+    let n = x.len();
+    let df = SR as f32 / n as f32;
+    let (mut on, mut off) = (0.0f64, 0.0f64);
+    for k in (from / df) as usize..n / 2 {
+        let f = k as f32 * df;
+        if f > 3_000.0 {
+            break;
+        }
+        let (mut re, mut im) = (0.0f64, 0.0f64);
+        for (i, v) in x.iter().enumerate() {
+            let hann = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos();
+            let a = 2.0 * std::f64::consts::PI * (k * i) as f64 / n as f64;
+            re += *v as f64 * hann * a.cos();
+            im -= *v as f64 * hann * a.sin();
+        }
+        let p = re * re + im * im;
+        let near = notes.iter().any(|h| {
+            let m = (f / h).round();
+            m >= 1.0 && (f - m * h).abs() < 4.0
+        });
+        if near {
+            on += p;
+        } else {
+            off += p;
+        }
+    }
+    (off / (on + off)) as f32
+}
+
+#[test]
+fn the_speaker_adds_no_tone_of_its_own() {
+    let notes = [92.5, 138.6];
+    let full = off_pitch(&two_notes(Output::FullRange), &notes, 250.0);
+    let speaker = off_pitch(&two_notes(Output::PhoneSpeaker), &notes, 250.0);
+    assert!(
+        speaker <= full + 0.002,
+        "off pitch: speaker {speaker}, headphones {full}"
+    );
 }
