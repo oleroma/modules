@@ -9,7 +9,10 @@ on `Output::PhoneSpeaker` a plain fourth-order high-pass at 300 Hz (`SpeakerCut`
 speaker can't play. Every note under 300 Hz already plays its own overtones (`Voice`), so the note
 is still heard at its pitch, and the speaker's cone moves about a third as far. The cut bends
 nothing, so it adds no tone of its own (`tests/speaker_crackle.rs` replays the rapid swipe and
-checks this). `Output::FullRange`, the default, plays the mix as before, bit for bit.
+checks this). A near-pure tone under about 600 Hz still came out of the speaker grainy (the
+speaker's own distortion), so on the speaker a note under 600 Hz gets a fuller series of its own
+overtones (`Voice::SPEAKER_OVERTONES`, up to 1.6 kHz), which carries most of it where the speaker
+plays cleanly. `Output::FullRange`, the default, plays the mix as before, bit for bit.
 
 - Android: `GelMixer.output(FULL_RANGE | PHONE_SPEAKER)`. Engine API 4: an app built on 0.17
   doesn't take a 0.18 engine file pushed to it, and the other way round.

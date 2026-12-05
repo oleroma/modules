@@ -225,3 +225,66 @@ fn the_speaker_adds_no_tone_of_its_own() {
         "off pitch: speaker {speaker}, headphones {full}"
     );
 }
+
+/// One of Olex's notes (Soft, 139 Hz), struck alone, on `output`: the left channel from 60 ms
+/// (past its attack) for half a second.
+fn one_note(output: Output) -> Vec<f32> {
+    let mut m = SynthMixer::new(BLOCK);
+    m.output = output;
+    let mut p = Patch {
+        instrument: engine::sound::Instrument::Soft,
+        hz: 138.6,
+        level: 0.3,
+        sharp: 0.17,
+        ..Default::default()
+    };
+    m.start(&mut p);
+    let mut out = vec![];
+    for _ in 0..SR as usize * 56 / 100 / BLOCK {
+        m.render(1.0);
+        out.extend(m.out.iter().step_by(2));
+    }
+    out[SR as usize * 6 / 100..].to_vec()
+}
+
+/// The share of `x`'s energy above `hz`, of all of it up to 4 kHz (a Hann-windowed DFT).
+fn share_above(x: &[f32], hz: f32) -> f32 {
+    let n = x.len();
+    let df = SR as f32 / n as f32;
+    let (mut lo, mut hi) = (0.0f64, 0.0f64);
+    for k in 1..(4_000.0 / df) as usize {
+        let (mut re, mut im) = (0.0f64, 0.0f64);
+        for (i, v) in x.iter().enumerate() {
+            let hann = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos();
+            let a = 2.0 * std::f64::consts::PI * (k * i) as f64 / n as f64;
+            re += *v as f64 * hann * a.cos();
+            im -= *v as f64 * hann * a.sin();
+        }
+        if k as f32 * df < hz {
+            lo += re * re + im * im;
+        } else {
+            hi += re * re + im * im;
+        }
+    }
+    (hi / (lo + hi)) as f32
+}
+
+#[test]
+fn on_the_speaker_a_low_note_is_carried_where_the_speaker_plays_cleanly() {
+    // A near-pure tone under 600 Hz comes out of a phone speaker grainy (its own distortion):
+    // on the speaker a low note's overtones carry most of it above 600 Hz, all on its pitch.
+    let speaker = one_note(Output::PhoneSpeaker);
+    let full = one_note(Output::FullRange);
+    let (above, full_above) = (share_above(&speaker, 600.0), share_above(&full, 600.0));
+    assert!(
+        above > 0.5 && full_above < 0.05,
+        "speaker {above}, headphones {full_above}"
+    );
+    // Only its own pitch: as little between its harmonics as the plain note has (a decaying note's
+    // harmonics spread a little past the measure's few hertz).
+    let (off, full_off) = (
+        off_pitch(&speaker, &[138.6], 250.0),
+        off_pitch(&full, &[138.6], 100.0),
+    );
+    assert!(off <= full_off + 0.005, "off pitch {off} vs {full_off}");
+}

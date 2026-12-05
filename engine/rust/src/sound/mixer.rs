@@ -250,6 +250,7 @@ impl SynthMixer {
         }
         let i = pick.or(faintest).or(oldest)?;
         self.order += 1;
+        self.voices[i].output = self.output;
         self.voices[i].start(p, self.order);
         if p.wob_alone && p.delay_ms <= 0.0 && (self.voices[i].wobbles() || (n > 0 && wob_fx)) {
             self.wobble.alone(p.wob_hz, p.wob_settle_ms);
