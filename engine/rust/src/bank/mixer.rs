@@ -33,11 +33,42 @@ fn param_of(k: usize) -> i32 {
     }
 }
 
-/// What `play` keeps of a sound while it starts it.
-struct Lite {
+/// How a sound plays: struck once, or held as its hold's drone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Play {
+    Strike,
+    Hold,
+}
+
+/// A sound's drone: the voice or the tone that holds it, by its start order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drone {
+    Voice { v: usize, order: i64 },
+    Tone { t: usize, order: i64 },
+}
+
+/// Where a state stands in a sound's Strike, as of the last block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edge {
+    /// Not watched yet (or the sound doesn't listen to it).
+    Unknown,
+    Off,
+    On,
+}
+
+/// A sound `play` starts: which one, what of it plays, how loud, when, and how.
+struct Start {
+    i: usize,
     source: Source,
-    level: i32,
-    reverb: i32,
+    level_pct: i32,
+    reverb_pct: i32,
+    env: Env,
+    /// How loud, 0..1 (the sound's level, the goo's level and the volume).
+    level: f32,
+    delay_ms: f32,
+    /// A random number for this start, 0..1.
+    r: f32,
+    how: Play,
 }
 
 /// The bank v2 mixer.
@@ -66,10 +97,10 @@ pub struct BankMixer {
     bank: Bank,
     clock: i64,
     last_at: [i64; SOUNDS],
-    drones: [Option<(bool, usize, i64)>; SOUNDS],
+    drones: [Option<Drone>; SOUNDS],
     gate: [bool; SOUNDS],
     quiet: [i32; SOUNDS],
-    edge_state: [[i32; STATES]; SOUNDS],
+    edge_state: [[Edge; STATES]; SOUNDS],
     edge_peak: [[f32; STATES]; SOUNDS],
     grain_tokens: [f32; SOUNDS],
     smooth: [f32; SynthMixer::LIVE],
@@ -149,7 +180,7 @@ impl BankMixer {
             drones: [None; SOUNDS],
             gate: [false; SOUNDS],
             quiet: [0; SOUNDS],
-            edge_state: [[0; STATES]; SOUNDS],
+            edge_state: [[Edge::Unknown; STATES]; SOUNDS],
             edge_peak: [[0.0; STATES]; SOUNDS],
             grain_tokens: [0.0; SOUNDS],
             smooth: [0.0; SynthMixer::LIVE],
@@ -210,7 +241,7 @@ impl BankMixer {
         self.drones = [None; SOUNDS];
         self.gate = [false; SOUNDS];
         self.quiet = [0; SOUNDS];
-        self.edge_state = [[0; STATES]; SOUNDS];
+        self.edge_state = [[Edge::Unknown; STATES]; SOUNDS];
         self.grain_tokens = [0.0; SOUNDS];
     }
 
@@ -365,7 +396,7 @@ impl BankMixer {
             if !s.on || s.is_click() || !s.strike.contains(&trig) {
                 continue;
             }
-            self.play(i, delay_ms, size, kick, place, false);
+            self.play(i, delay_ms, size, kick, place, Play::Strike);
         }
     }
 
@@ -539,7 +570,7 @@ impl BankMixer {
         Some(k)
     }
 
-    /// Plays sound `i`: struck (`held` false) or as its hold's drone. Returns whether it sounds.
+    /// Plays sound `i`, struck or held as its hold's drone. Returns whether it sounds.
     fn play(
         &mut self,
         i: usize,
@@ -547,11 +578,11 @@ impl BankMixer {
         size: f32,
         kick: f32,
         place: f32,
-        held: bool,
+        how: Play,
     ) -> bool {
         let due = self.now_ms() + delay_ms as i64;
         let (gap, chance) = (self.bank.sounds[i].gap, self.bank.sounds[i].chance);
-        if !held {
+        if how == Play::Strike {
             if due - self.last_at[i] < gap as i64 {
                 return false;
             }
@@ -561,18 +592,20 @@ impl BankMixer {
         }
         self.last_at[i] = due;
         let r = self.random();
-        let s = {
-            let x = &self.bank.sounds[i];
-            Lite {
-                source: x.source,
-                level: x.level,
-                reverb: x.reverb,
-            }
+        let x = &self.bank.sounds[i];
+        let start = Start {
+            i,
+            source: x.source,
+            level_pct: x.level,
+            reverb_pct: x.reverb,
+            env: x.env,
+            level: x.level.clamp(0, 100) as f32 / 100.0
+                * crate::tune::get(crate::tune::K::GOO_LEVEL)
+                * self.volume,
+            delay_ms,
+            r,
+            how,
         };
-        let env = self.bank.sounds[i].env;
-        let level = s.level.clamp(0, 100) as f32 / 100.0
-            * crate::tune::get(crate::tune::K::GOO_LEVEL)
-            * self.volume;
         let p = Patch {
             source: i as i32,
             delay_ms: delay_ms.max(0.0),
@@ -583,30 +616,19 @@ impl BankMixer {
             settle_ms: self.settle_ms,
             ..Patch::default()
         };
-        match s.source {
-            Source::Synth(syn) => self.play_synth(p, i, syn, &s, env, r, held),
-            Source::Particles(src) => self.play_grain(p, i, src, &s, (level, delay_ms), r, held),
-            Source::Modes(_) | Source::Liquid(_) => {
-                self.play_tone(p, i, &s, env, (level, delay_ms), r, held)
-            }
+        match start.source {
+            Source::Synth(syn) => self.play_synth(p, syn, &start),
+            Source::Particles(src) => self.play_grain(p, src, &start),
+            Source::Modes(_) | Source::Liquid(_) => self.play_tone(p, &start),
         }
     }
 
-    /// Sound `i` as a synth voice (v1's): `p` filled from its settings, and its drone held.
-    #[allow(clippy::too_many_arguments)]
-    fn play_synth(
-        &mut self,
-        mut p: Patch,
-        i: usize,
-        syn: Synth,
-        s: &Lite,
-        env: Env,
-        r: f32,
-        held: bool,
-    ) -> bool {
+    /// A sound as a synth voice (v1's): `p` filled from its settings, and its drone held.
+    fn play_synth(&mut self, mut p: Patch, syn: Synth, s: &Start) -> bool {
         if syn.instrument == Synth::CLICK {
             return false;
         }
+        let env = s.env;
         let v1 = crate::sound::Sound {
             on: true,
             trigger: 0,
@@ -619,8 +641,8 @@ impl BankMixer {
             release_ms: env.r,
             glide_pct: syn.glide,
             glide_ms: syn.glide_ms,
-            level_pct: s.level,
-            reverb_pct: s.reverb,
+            level_pct: s.level_pct,
+            reverb_pct: s.reverb_pct,
             vary_pct: syn.vary,
             pentatonic: syn.penta,
             chance_pct: 100,
@@ -629,7 +651,7 @@ impl BankMixer {
             gate_pct: 3,
         };
         let keep = p;
-        fill_patch(&mut p, &v1, r);
+        fill_patch(&mut p, &v1, s.r);
         p.source = keep.source;
         p.delay_ms = keep.delay_ms;
         p.size = keep.size;
@@ -641,79 +663,57 @@ impl BankMixer {
         if env.d > 0 {
             p.ring_k = env.d as f32 / crate::sound::main_decay_ms(syn.instrument, syn.ring);
         }
+        let held = s.how == Play::Hold;
         if held {
             p.hold = env.s.clamp(0, 100) as f32 / 100.0;
             p.attack_ms = jm::max(p.attack_ms, SynthMixer::DRONE_ATTACK_MS);
             p.release_ms = jm::max(p.release_ms, SynthMixer::DRONE_ATTACK_MS);
         }
-        match self.start_synth(&mut p, i) {
-            Some(v) => {
-                self.voices[v].drone = held;
-                if held {
-                    self.drones[i] = Some((true, v, self.voices[v].order));
-                }
-                true
-            }
-            None => false,
+        let Some(v) = self.start_synth(&mut p, s.i) else {
+            return false;
+        };
+        self.voices[v].drone = held;
+        if held {
+            let order = self.voices[v].order;
+            self.drones[s.i] = Some(Drone::Voice { v, order });
         }
+        true
     }
 
-    /// Sound `i` as grains, at most as many a second as its density; `level_delay`: how loud,
-    /// and how long after now (ms).
-    #[allow(clippy::too_many_arguments)]
-    fn play_grain(
-        &mut self,
-        mut p: Patch,
-        i: usize,
-        src: Particles,
-        s: &Lite,
-        level_delay: (f32, f32),
-        r: f32,
-        held: bool,
-    ) -> bool {
-        let (level, delay_ms) = level_delay;
-        if held {
+    /// A sound as grains, at most as many a second as its density. Grains are only struck.
+    fn play_grain(&mut self, mut p: Patch, src: Particles, s: &Start) -> bool {
+        if s.how == Play::Hold {
             return false;
         }
+        let i = s.i;
         // Grains a second, at most: a bucket that fills at the density.
         if self.grain_tokens[i] < 1.0 {
             return false;
         }
         self.grain_tokens[i] -= 1.0;
-        p.level = level;
+        p.level = s.level;
         p.hz = src.hz as f32;
         p.pan = 0.0;
-        p.reverb = s.reverb as f32 / 100.0;
+        p.reverb = s.reverb_pct as f32 / 100.0;
         self.shape_strike(&mut p, i);
         let m = self.live_mods(i);
         let hz = p.hz * 2f32.powf(m[1] / 1200.0);
         let lv = p.level * jm::coerce(m[0], 0.0, 2.0);
-        let seed = (r * 65_536.0) as u32 + 1;
+        let seed = (s.r * 65_536.0) as u32 + 1;
         match self.grains.iter_mut().find(|g| !g.active) {
-            Some(g) => g.start(&src, hz, lv, p.pan, p.reverb, delay_ms, seed),
+            Some(g) => g.start(&src, hz, lv, p.pan, p.reverb, s.delay_ms, seed),
             None => false,
         }
     }
 
-    /// Sound `i` as a tone (modes or liquid), struck or held as a drone; `level_delay`: how
-    /// loud, and how long after now (ms).
-    #[allow(clippy::too_many_arguments)]
-    fn play_tone(
-        &mut self,
-        mut p: Patch,
-        i: usize,
-        s: &Lite,
-        env: Env,
-        level_delay: (f32, f32),
-        r: f32,
-        held: bool,
-    ) -> bool {
-        let (level, delay_ms) = level_delay;
-        p.level = level;
+    /// A sound as a tone (modes or liquid), struck or held as a drone.
+    fn play_tone(&mut self, mut p: Patch, s: &Start) -> bool {
+        let (i, env) = (s.i, s.env);
+        p.level = s.level;
         p.hz = 1.0;
         p.sharp = 0.5;
         p.pan = 0.0;
-        p.reverb = s.reverb as f32 / 100.0;
+        p.reverb = s.reverb_pct as f32 / 100.0;
         self.shape_strike(&mut p, i);
         let kind = match s.source {
             Source::Modes(m) => Kind::Modes {
@@ -737,10 +737,9 @@ impl BankMixer {
         } else {
             super::sources::DEFAULT_DECAY_MS
         } * p.ring_k;
-        let sustain = if held {
-            env.s.clamp(0, 100) as f32 / 100.0
-        } else {
-            0.0
+        let sustain = match s.how {
+            Play::Hold => env.s.clamp(0, 100) as f32 / 100.0,
+            Play::Strike => 0.0,
         };
         let carry = p.liquid_hold / fx::HOLD_K;
         let Some(t) = self.free_tone() else {
@@ -759,15 +758,13 @@ impl BankMixer {
             p.hz,
             1.0 + (p.sharp - 0.5) * 2.0,
             (env.a as f32, decay, sustain, env.r as f32),
-            held,
-            delay_ms,
-            (r * 65_536.0) as u32 + 7,
+            s.how,
+            s.delay_ms,
+            (s.r * 65_536.0) as u32 + 7,
         );
-        if !held {
-            tone.env.sustain = jm::coerce(carry, 0.0, 1.0);
-        }
-        if held {
-            self.drones[i] = Some((false, t, order));
+        match s.how {
+            Play::Strike => tone.env.sustain = jm::coerce(carry, 0.0, 1.0),
+            Play::Hold => self.drones[i] = Some(Drone::Tone { t, order }),
         }
         true
     }
@@ -795,11 +792,11 @@ impl BankMixer {
     /// Whether sound `i`'s drone still sounds.
     fn drone_alive(&self, i: usize) -> bool {
         match self.drones[i] {
-            Some((true, v, order)) => {
+            Some(Drone::Voice { v, order }) => {
                 let x = &self.voices[v];
                 x.active && x.order == order && x.source == i as i32 && x.drone
             }
-            Some((false, t, order)) => {
+            Some(Drone::Tone { t, order }) => {
                 let x = &self.tones[t];
                 x.active && x.order == order && x.source == i as i32 && x.drone
             }
@@ -809,11 +806,11 @@ impl BankMixer {
 
     fn release_drone(&mut self, i: usize) {
         match self.drones[i] {
-            Some((true, v, _)) => {
+            Some(Drone::Voice { v, .. }) => {
                 self.voices[v].drone = false;
                 self.voices[v].release(None);
             }
-            Some((false, t, _)) => self.tones[t].release(None),
+            Some(Drone::Tone { t, .. }) => self.tones[t].release(None),
             None => {}
         }
         self.drones[i] = None;
@@ -847,7 +844,7 @@ impl BankMixer {
                 self.quiet[i] = 0;
                 if self.drones[i].is_none() {
                     let side = self.side;
-                    self.play(i, 0.0, x, 1.0, side, true);
+                    self.play(i, 0.0, x, 1.0, side, Play::Hold);
                 }
             } else if self.drones[i].is_some() {
                 self.quiet[i] += 1;
@@ -874,32 +871,32 @@ impl BankMixer {
                     )
                 };
                 if !on_ || !(starts || stops) {
-                    self.edge_state[i][st] = 0;
+                    self.edge_state[i][st] = Edge::Unknown;
                     continue;
                 }
                 let x = self.hold_value(state_quantity(state));
                 let gate = at.clamp(1, 95) as f32 / 100.0;
                 let was = self.edge_state[i][st];
-                let on = if was == 2 {
+                let on = if was == Edge::On {
                     x >= gate * SynthMixer::EDGE_BACK
                 } else {
                     x >= gate
                 };
                 if on {
-                    self.edge_peak[i][st] = if was == 2 {
+                    self.edge_peak[i][st] = if was == Edge::On {
                         jm::max(self.edge_peak[i][st], x)
                     } else {
                         x
                     };
                 }
-                self.edge_state[i][st] = if on { 2 } else { 1 };
-                if was == 0 || (was == 2) == on {
+                self.edge_state[i][st] = if on { Edge::On } else { Edge::Off };
+                if was == Edge::Unknown || (was == Edge::On) == on {
                     continue;
                 }
                 if (on && starts) || (!on && stops) {
                     let size = if on { x } else { self.edge_peak[i][st] };
                     let side = self.side;
-                    self.play(i, 0.0, size, 1.0, side, false);
+                    self.play(i, 0.0, size, 1.0, side, Play::Strike);
                 }
             }
         }
@@ -924,7 +921,7 @@ impl BankMixer {
             }
             let size = self.random() * (0.5 + 0.5 * e);
             let place = self.random() * 2.0 - 1.0;
-            self.play(i, 0.0, size, 1.0, place, false);
+            self.play(i, 0.0, size, 1.0, place, Play::Strike);
         }
     }
 
@@ -1017,7 +1014,7 @@ impl BankMixer {
         self.drones = [None; SOUNDS];
         self.gate = [false; SOUNDS];
         self.quiet = [0; SOUNDS];
-        self.edge_state = [[0; STATES]; SOUNDS];
+        self.edge_state = [[Edge::Unknown; STATES]; SOUNDS];
         self.smooth = [0.0; SynthMixer::LIVE];
         self.reverb.clear();
         self.cut_l.clear();
