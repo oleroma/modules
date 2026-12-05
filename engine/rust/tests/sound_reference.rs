@@ -2,7 +2,9 @@
 //! effects, and notes rendered offline) against what swipely's own Kotlin wrote for
 //! `engine/spec/sound/scenes.txt` (blocks.csv and offline.csv, from `spec/refgen`).
 
-use engine::sound::{curve, offline, trigger, Effect, Patch, Sound, SoundBank, SynthMixer};
+use engine::sound::{
+    curve, offline, Effect, Instrument, Patch, Sound, SoundBank, SynthMixer, Trigger,
+};
 use std::fs;
 use std::path::PathBuf;
 
@@ -60,10 +62,6 @@ const PARAMS: [&str; 7] = [
     "pan",
     "reverb",
 ];
-const STATES: [&str; 6] = ["shear", "eddies", "flow", "stir", "wobble", "fast"];
-const EVENTS: [&str; 9] = [
-    "pick", "open", "run", "snap", "landing", "rim", "flash", "wall", "bubble",
-];
 const INSTRUMENTS: [&str; 11] = [
     "ratchet", "sine", "triangle", "square", "saw", "noise", "pluck", "wood", "bell", "glass",
     "soft",
@@ -76,17 +74,8 @@ fn idx(list: &[&str], s: &str) -> i32 {
         .unwrap_or_else(|| panic!("unknown name {s}")) as i32
 }
 
-fn trigger_of(s: &str) -> i32 {
-    if let Some(st) = s.strip_suffix("_on") {
-        return trigger::ON + idx(&STATES, st);
-    }
-    if let Some(st) = s.strip_suffix("_off") {
-        return trigger::OFF + idx(&STATES, st);
-    }
-    if let Some(i) = STATES.iter().position(|x| *x == s) {
-        return trigger::SHEAR + i as i32;
-    }
-    idx(&EVENTS, s)
+fn trigger_of(s: &str) -> Trigger {
+    engine::bank::trigger_of(s).unwrap_or_else(|| panic!("unknown trigger {s}"))
 }
 
 fn effect(a: &[&str]) -> Effect {
@@ -107,7 +96,7 @@ fn patch(kvs: &[&str]) -> Patch {
         let x: f32 = v.parse().unwrap();
         let i = || v.parse::<i32>().unwrap();
         match k {
-            "instrument" => p.instrument = i(),
+            "instrument" => p.instrument = Instrument::of(i()),
             "hz" => p.hz = x,
             "level" => p.level = x,
             "pan" => p.pan = x,
@@ -149,8 +138,8 @@ fn patch(kvs: &[&str]) -> Patch {
 fn sound_of(a: &[&str]) -> Sound {
     let int = |i: usize| a[i].parse::<i32>().unwrap();
     Sound {
-        trigger: trigger_of(a[0]),
-        instrument: idx(&INSTRUMENTS, a[1]),
+        trigger: Some(trigger_of(a[0])),
+        instrument: Instrument::of(idx(&INSTRUMENTS, a[1])),
         hz: int(2),
         sharp_pct: int(3),
         ring_level: int(4),

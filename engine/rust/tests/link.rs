@@ -5,12 +5,12 @@
 
 use engine::blocks::push::shallows::{Floor, Marks, Placed};
 use engine::blocks::shape::Shape;
-use engine::fluid::{Domain, FluidCore, FluidInput, FluidOutput};
+use engine::fluid::{Domain, FluidCore, FluidInput, FluidOutput, SurfaceMotion};
 use engine::link::{self, Api, Fluid, Link, LinkedPushes, LinkedSlosh};
 use engine::material::LiquidPhysics;
 use engine::pack;
 use engine::pushes::{Feel, Finger, Pushes};
-use engine::slosh::{Grid, Slosh};
+use engine::slosh::{Grid, Slosh, SloshStep};
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -111,7 +111,7 @@ fn same(a: &FluidOutput, b: &FluidOutput, s: usize) {
 
 /// What the built-in liquid and slosh give each of 90 frames: the output, the sparkles' places,
 /// the slosh's energy and the motion.
-type Frames = Vec<(FluidOutput, Vec<f32>, f32, engine::fluid::SurfaceMotion)>;
+type Frames = Vec<(FluidOutput, Vec<f32>, f32, SurfaceMotion)>;
 
 fn built_in(lp: &LiquidPhysics) -> Frames {
     let mut core = FluidCore::new();
@@ -121,22 +121,7 @@ fn built_in(lp: &LiquidPhysics) -> Frames {
     for s in 0..90 {
         frame(&mut i, s);
         let m = lp.motion(0.4, 0.0);
-        slosh.step(
-            &m,
-            0.1,
-            0.0,
-            0.0,
-            0.0,
-            (s / 30) as i64,
-            16.7,
-            true,
-            Some(&Grid {
-                on: true,
-                ..Grid::default()
-            }),
-            0.0,
-            0.0,
-        );
+        slosh.step(&slosh_step(m, s));
         i.drift_x = slosh.drift_x;
         core.step(&i, &mut o);
         i.fresh = false;
@@ -162,22 +147,7 @@ fn through_the_link(lp: &LiquidPhysics, want: &Frames) -> (Fluid, FluidInput, Fl
         frame(&mut i, s);
         let m = fluid.motion(lp, 0.4, 0.0);
         assert_eq!(m, *wm);
-        ls.step(
-            &m,
-            0.1,
-            0.0,
-            0.0,
-            0.0,
-            (s / 30) as i64,
-            16.7,
-            true,
-            Some(&Grid {
-                on: true,
-                ..Grid::default()
-            }),
-            0.0,
-            0.0,
-        );
+        ls.step(&slosh_step(m, s));
         i.drift_x = ls.drift_x;
         fluid.step(&i, &mut o);
         i.fresh = false;
@@ -382,4 +352,24 @@ fn a_profile_comes_from_the_engine_in_use() {
     let built_in = engine::host::profile::values("oryx-win").unwrap();
     assert_eq!(engine::link::profile("oryx-win").unwrap(), built_in);
     assert!(engine::link::profile("nothing").is_none());
+}
+
+/// The slosh step both runs take at step `s`.
+fn slosh_step(m: SurfaceMotion, s: usize) -> SloshStep {
+    SloshStep {
+        motion: m,
+        body_vx: 0.1,
+        body_vy: 0.0,
+        finger_vx: 0.0,
+        finger_vy: 0.0,
+        switches: (s / 30) as i64,
+        dt_ms: 16.7,
+        with_noise: true,
+        grid: Some(Grid {
+            on: true,
+            ..Grid::default()
+        }),
+        flat: 0.0,
+        angle: 0.0,
+    }
 }

@@ -87,7 +87,7 @@ fn the_click_maker_matches_swipely() {
                 let (count, gap, fade) = t.pulses();
                 let got = [
                     n.to_string(),
-                    p.instrument.to_string(),
+                    p.instrument.id().to_string(),
                     f(p.hz),
                     f(p.level),
                     f(p.sharp),

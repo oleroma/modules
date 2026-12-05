@@ -7,7 +7,7 @@ use engine::bank::mixer::BankMixer;
 use engine::bank::*;
 use engine::body::GelBody;
 use engine::feedback::{event as ev, signal as sig};
-use engine::sound::{signal, trigger, Patch, SoundBank, SynthMixer, SR};
+use engine::sound::{signal, Instrument, Patch, SoundBank, State, SynthMixer, Trigger, SR};
 use std::path::PathBuf;
 
 fn spec(f: &str) -> String {
@@ -52,7 +52,7 @@ fn signals(b: &GelBody, t: f32) -> [f32; sig::N] {
 /// A click note as `engine::click` makes them, roughly.
 fn click_note(hz: f32) -> Patch {
     Patch {
-        instrument: 0,
+        instrument: Instrument::Ratchet,
         hz,
         level: 0.3,
         sharp: 0.65,
@@ -190,7 +190,7 @@ fn the_click_plays_only_on_its_moments() {
     assert!(b.click(&mut click_note(1000.0), 2).is_some());
 }
 
-fn source_sound(src: Source, strike: &[i32], hold: Option<Hold>) -> Sound {
+fn source_sound(src: Source, strike: &[Trigger], hold: Option<Hold>) -> Sound {
     let mut s = Sound::new("x", "x", src);
     s.level = 80;
     s.strike = strike.to_vec();
@@ -228,7 +228,7 @@ fn every_source_sounds() {
         (
             "modes",
             Source::Modes(Modes::default()),
-            vec![trigger::SNAP],
+            vec![Trigger::Snap],
             None,
         ),
         (
@@ -243,7 +243,7 @@ fn every_source_sounds() {
         (
             "liquid",
             Source::Liquid(Liquid::default()),
-            vec![trigger::SNAP],
+            vec![Trigger::Snap],
             None,
         ),
         (
@@ -258,13 +258,13 @@ fn every_source_sounds() {
         (
             "particles",
             Source::Particles(Particles::default()),
-            vec![trigger::FLASH],
+            vec![Trigger::Flash],
             None,
         ),
         (
             "synth",
             Source::Synth(Synth::default()),
-            vec![trigger::SNAP],
+            vec![Trigger::Snap],
             None,
         ),
     ] {
@@ -365,7 +365,7 @@ fn random_drive(r: &mut Rng) -> Drive {
 fn random_sound(r: &mut Rng, held: bool, k: i32) -> Sound {
     let src = match r.i(0, 3) {
         0 => Source::Synth(Synth {
-            instrument: r.i(0, 10),
+            notes: Notes::Instrument(Instrument::of(r.i(0, 10))),
             hz: r.i(60, 8_000),
             sharp: r.i(0, 100),
             ring: r.i(0, 100),
@@ -416,14 +416,14 @@ fn random_sound(r: &mut Rng, held: bool, k: i32) -> Sound {
         s.strike = (0..r.i(1, 3))
             .map(|_| {
                 [
-                    trigger::SNAP,
-                    trigger::LANDING,
-                    trigger::RIM,
-                    trigger::FLASH,
-                    trigger::WALL,
-                    trigger::BUBBLE,
-                    trigger::ON + 1,
-                    trigger::OFF + 3,
+                    Trigger::Snap,
+                    Trigger::Landing,
+                    Trigger::Rim,
+                    Trigger::Flash,
+                    Trigger::Wall,
+                    Trigger::Bubble,
+                    Trigger::Starts(State::Eddies),
+                    Trigger::Ends(State::Stir),
                 ][r.i(0, 7) as usize]
             })
             .collect();
@@ -635,7 +635,7 @@ fn particles_keep_to_their_density() {
             density: 20,
             noise: false,
         }),
-        &[trigger::FLASH],
+        &[Trigger::Flash],
         None,
     );
     s.env = Env::default();
