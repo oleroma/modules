@@ -3,7 +3,7 @@
 
 use crate::io::{free, new, obj, Io};
 use engine::fluid::SurfaceMotion;
-use engine::slosh::{Grid, Slosh};
+use engine::slosh::{Grid, Slosh, SloshStep};
 use jni::objects::{JByteBuffer, JClass};
 use jni::sys::{jboolean, jlong};
 use jni::JNIEnv;
@@ -75,20 +75,19 @@ pub fn slosh_step(h: jlong, switches: jlong) {
         spin: i[18],
         kinetic: i[19],
     };
-    let g = (i[15] != 0.0).then_some(&grid);
-    t.s.step(
-        &m,
-        i[9],
-        i[10],
-        i[11],
-        i[12],
+    t.s.step(&SloshStep {
+        motion: m,
+        body_vx: i[9],
+        body_vy: i[10],
+        finger_vx: i[11],
+        finger_vy: i[12],
         switches,
-        i[13],
-        i[14] != 0.0,
-        g,
-        i[20],
-        i[21],
-    );
+        dt_ms: i[13],
+        with_noise: i[14] != 0.0,
+        grid: (i[15] != 0.0).then_some(grid),
+        flat: i[20],
+        angle: i[21],
+    });
     t.publish();
 }
 

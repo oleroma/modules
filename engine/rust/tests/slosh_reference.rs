@@ -2,7 +2,7 @@
 //! `engine/spec/slosh/scenes.txt` (frames.csv, from `spec/refgen`).
 
 use engine::fluid::SurfaceMotion;
-use engine::slosh::{Grid, Slosh};
+use engine::slosh::{Grid, Slosh, SloshStep};
 use std::fs;
 use std::path::PathBuf;
 
@@ -143,19 +143,19 @@ fn slosh_matches_swipely() {
             "step" => {
                 let count: usize = w.get(2).map_or(1, |c| c.parse().unwrap());
                 for _ in 0..count {
-                    s.step(
-                        &m,
-                        bvx,
-                        bvy,
-                        fvx,
-                        fvy,
+                    s.step(&SloshStep {
+                        motion: m,
+                        body_vx: bvx,
+                        body_vy: bvy,
+                        finger_vx: fvx,
+                        finger_vy: fvy,
                         switches,
-                        x(0),
-                        noise,
-                        grid.as_ref(),
+                        dt_ms: x(0),
+                        with_noise: noise,
+                        grid,
                         flat,
                         angle,
-                    );
+                    });
                     n += 1;
                     let e = &rows[r];
                     r += 1;
