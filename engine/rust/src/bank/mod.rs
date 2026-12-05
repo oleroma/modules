@@ -15,7 +15,7 @@ pub mod mixer;
 pub mod presets;
 pub mod sources;
 
-use crate::sound::{signal, State, Trigger};
+use crate::sound::{signal, Instrument, State, Trigger};
 use json::Json;
 
 /// The slots a driver goes into (Strike and Hold are the sound's own fields).
@@ -215,11 +215,18 @@ pub struct Hold {
     pub at: i32,
 }
 
-/// The v1 instruments' wave as the Synth source plays it (`instrument` as `click::INSTRUMENTS`, or
-/// [`Synth::CLICK`]: the notes are the click's own, from the app's click settings).
+/// What a Synth source plays: the click's own notes (from the app's click settings), or one of
+/// the v1 instruments.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Notes {
+    Click,
+    Instrument(Instrument),
+}
+
+/// The v1 instruments' wave as the Synth source plays it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Synth {
-    pub instrument: i32,
+    pub notes: Notes,
     pub hz: i32,
     pub sharp: i32,
     pub ring: i32,
@@ -230,14 +237,10 @@ pub struct Synth {
     pub penta: bool,
 }
 
-impl Synth {
-    pub const CLICK: i32 = -1;
-}
-
 impl Default for Synth {
     fn default() -> Self {
         Self {
-            instrument: crate::sound::instrument::SINE,
+            notes: Notes::Instrument(Instrument::Sine),
             hz: 1_000,
             sharp: 50,
             ring: 20,
@@ -373,7 +376,7 @@ impl Sound {
 
     /// Whether this is the click (its notes come from the app's click settings).
     pub fn is_click(&self) -> bool {
-        matches!(self.source, Source::Synth(s) if s.instrument == Synth::CLICK)
+        matches!(self.source, Source::Synth(s) if s.notes == Notes::Click)
     }
 }
 
@@ -430,14 +433,10 @@ impl Bank {
     }
 }
 
-fn instrument_name(i: i32) -> &'static str {
-    if i == Synth::CLICK {
-        "click"
-    } else {
-        crate::click::INSTRUMENTS
-            .get(i.max(0) as usize)
-            .copied()
-            .unwrap_or("ratchet")
+fn notes_name(n: Notes) -> &'static str {
+    match n {
+        Notes::Click => "click",
+        Notes::Instrument(i) => crate::click::INSTRUMENTS[i.id() as usize],
     }
 }
 
@@ -482,12 +481,12 @@ fn read_source(j: Option<&Json>) -> Source {
             let d = Synth::default();
             let inst = j.str_or("instrument", "sine");
             Source::Synth(Synth {
-                instrument: if inst == "click" {
-                    Synth::CLICK
+                notes: if inst == "click" {
+                    Notes::Click
                 } else if crate::click::INSTRUMENTS.contains(&inst) {
-                    crate::click::instrument_of(inst)
+                    Notes::Instrument(crate::click::instrument_of(inst))
                 } else {
-                    d.instrument
+                    d.notes
                 },
                 hz: j.int_or("hz", d.hz, 60, 8_000),
                 sharp: j.int_or("sharp", d.sharp, 0, 100),
@@ -508,10 +507,7 @@ fn write_source(s: &Source) -> Json {
     Json::Obj(match s {
         Source::Synth(s) => vec![
             kv("kind", Json::Str("synth".into())),
-            kv(
-                "instrument",
-                Json::Str(instrument_name(s.instrument).into()),
-            ),
+            kv("instrument", Json::Str(notes_name(s.notes).into())),
             kv("hz", n(s.hz)),
             kv("sharp", n(s.sharp)),
             kv("ring", n(s.ring)),
@@ -717,7 +713,7 @@ mod tests {
         let mut b = Bank::default();
         for (k, src) in [
             Source::Synth(Synth {
-                instrument: Synth::CLICK,
+                notes: Notes::Click,
                 ..Synth::default()
             }),
             Source::Modes(Modes {

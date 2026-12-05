@@ -57,7 +57,7 @@ fn click() -> Sound {
         carry::CLICK_ID,
         "Click",
         Source::Synth(Synth {
-            instrument: Synth::CLICK,
+            notes: Notes::Click,
             ..Synth::default()
         }),
         100,

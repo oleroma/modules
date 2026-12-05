@@ -7,7 +7,7 @@ use engine::bank::mixer::BankMixer;
 use engine::bank::*;
 use engine::body::GelBody;
 use engine::feedback::{event as ev, signal as sig};
-use engine::sound::{signal, Patch, SoundBank, State, SynthMixer, Trigger, SR};
+use engine::sound::{signal, Instrument, Patch, SoundBank, State, SynthMixer, Trigger, SR};
 use std::path::PathBuf;
 
 fn spec(f: &str) -> String {
@@ -52,7 +52,7 @@ fn signals(b: &GelBody, t: f32) -> [f32; sig::N] {
 /// A click note as `engine::click` makes them, roughly.
 fn click_note(hz: f32) -> Patch {
     Patch {
-        instrument: 0,
+        instrument: Instrument::Ratchet,
         hz,
         level: 0.3,
         sharp: 0.65,
@@ -365,7 +365,7 @@ fn random_drive(r: &mut Rng) -> Drive {
 fn random_sound(r: &mut Rng, held: bool, k: i32) -> Sound {
     let src = match r.i(0, 3) {
         0 => Source::Synth(Synth {
-            instrument: r.i(0, 10),
+            notes: Notes::Instrument(Instrument::of(r.i(0, 10))),
             hz: r.i(60, 8_000),
             sharp: r.i(0, 100),
             ring: r.i(0, 100),

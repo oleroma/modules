@@ -5,7 +5,7 @@
 
 use crate::io::{free, new, obj, shared};
 use engine::feedback::signal;
-use engine::sound::{Effect, Patch, Sound, SoundBank, SynthMixer, Trigger};
+use engine::sound::{Effect, Instrument, Patch, Sound, SoundBank, SynthMixer, Trigger};
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray};
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
 use jni::JNIEnv;
@@ -158,7 +158,7 @@ fn int(x: f32) -> i32 {
 
 pub(crate) fn patch_of(i: &[f32]) -> Patch {
     Patch {
-        instrument: int(i[0]),
+        instrument: Instrument::of(int(i[0])),
         hz: i[1],
         level: i[2],
         pan: i[3],
@@ -342,7 +342,7 @@ fn bank_of(d: &[i32]) -> Option<SoundBank> {
         let mut s = Sound {
             on: next()? != 0,
             trigger: Trigger::of(next()?),
-            instrument: next()?,
+            instrument: Instrument::of(next()?),
             hz: next()?,
             sharp_pct: next()?,
             ring_level: next()?,

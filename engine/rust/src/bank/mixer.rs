@@ -510,7 +510,7 @@ impl BankMixer {
     /// strike-time drivers first; as v1's `SynthMixer::start`.
     fn start_synth(&mut self, p: &mut Patch, i: usize) -> Option<usize> {
         self.shape_strike(p, i);
-        if crate::sound::instrument::wave_of(p.instrument) > 0 {
+        if p.instrument.wave().is_some() {
             let from = if p.glide_from_hz > p.hz {
                 p.glide_from_hz / p.hz
             } else {
@@ -610,14 +610,14 @@ impl BankMixer {
 
     /// A sound as a synth voice (v1's): `p` filled from its settings, and its drone held.
     fn play_synth(&mut self, mut p: Patch, syn: Synth, s: &Start) -> bool {
-        if syn.instrument == Synth::CLICK {
+        let Notes::Instrument(instrument) = syn.notes else {
             return false;
-        }
+        };
         let env = s.env;
         let v1 = crate::sound::Sound {
             on: true,
             trigger: Some(Trigger::Pick),
-            instrument: syn.instrument,
+            instrument,
             hz: syn.hz,
             sharp_pct: syn.sharp,
             ring_level: syn.ring,
@@ -646,7 +646,7 @@ impl BankMixer {
         p.settle_ms = keep.settle_ms;
         p.level *= self.volume;
         if env.d > 0 {
-            p.ring_k = env.d as f32 / crate::sound::main_decay_ms(syn.instrument, syn.ring);
+            p.ring_k = env.d as f32 / crate::sound::main_decay_ms(instrument, syn.ring);
         }
         let held = s.how == Play::Hold;
         if held {

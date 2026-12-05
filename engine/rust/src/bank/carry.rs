@@ -69,7 +69,7 @@ pub fn read_v1(j: &Json) -> (SoundBank, Vec<Names>) {
             instrument: if crate::click::INSTRUMENTS.contains(&inst) {
                 crate::click::instrument_of(inst)
             } else {
-                sound::instrument::SINE
+                sound::Instrument::Sine
             },
             hz: o.int_or("hz", 1_000, 60, 8_000),
             sharp_pct: o.int_or("sharp", 50, 0, 100),
@@ -185,7 +185,7 @@ pub fn from_v1_bank(b: &SoundBank, names: &[Names], click_on: [bool; 3]) -> Bank
         CLICK_ID,
         "Click",
         Source::Synth(Synth {
-            instrument: Synth::CLICK,
+            notes: Notes::Click,
             ..Synth::default()
         }),
     );
@@ -209,7 +209,7 @@ pub fn from_v1_bank(b: &SoundBank, names: &[Names], click_on: [bool; 3]) -> Bank
             &n.id,
             &n.name,
             Source::Synth(Synth {
-                instrument: s.instrument,
+                notes: Notes::Instrument(s.instrument),
                 hz: s.hz,
                 sharp: s.sharp_pct,
                 ring: s.ring_level,

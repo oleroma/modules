@@ -202,7 +202,7 @@ pub struct Sound {
     pub on: bool,
     /// What plays it; `None` for a number swipely doesn't know.
     pub trigger: Option<Trigger>,
-    pub instrument: i32,
+    pub instrument: Instrument,
     pub hz: i32,
     pub sharp_pct: i32,
     pub ring_level: i32,
@@ -411,7 +411,7 @@ const GOO_PENTA: [i32; 8] = [0, 200, 400, 700, 900, 1200, 1400, 1600];
 
 /// `s`'s note into `p`, before its effects: `r` (0..1) picks its pentatonic note and seeds it.
 pub fn fill_patch(p: &mut Patch, s: &Sound, r: f32) {
-    p.instrument = s.instrument.max(0);
+    p.instrument = s.instrument;
     let note = if s.pentatonic {
         GOO_PENTA
             [((r * GOO_PENTA.len() as f32) as i32).clamp(0, GOO_PENTA.len() as i32 - 1) as usize]

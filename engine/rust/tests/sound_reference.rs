@@ -2,7 +2,9 @@
 //! effects, and notes rendered offline) against what swipely's own Kotlin wrote for
 //! `engine/spec/sound/scenes.txt` (blocks.csv and offline.csv, from `spec/refgen`).
 
-use engine::sound::{curve, offline, Effect, Patch, Sound, SoundBank, SynthMixer, Trigger};
+use engine::sound::{
+    curve, offline, Effect, Instrument, Patch, Sound, SoundBank, SynthMixer, Trigger,
+};
 use std::fs;
 use std::path::PathBuf;
 
@@ -94,7 +96,7 @@ fn patch(kvs: &[&str]) -> Patch {
         let x: f32 = v.parse().unwrap();
         let i = || v.parse::<i32>().unwrap();
         match k {
-            "instrument" => p.instrument = i(),
+            "instrument" => p.instrument = Instrument::of(i()),
             "hz" => p.hz = x,
             "level" => p.level = x,
             "pan" => p.pan = x,
@@ -137,7 +139,7 @@ fn sound_of(a: &[&str]) -> Sound {
     let int = |i: usize| a[i].parse::<i32>().unwrap();
     Sound {
         trigger: Some(trigger_of(a[0])),
-        instrument: idx(&INSTRUMENTS, a[1]),
+        instrument: Instrument::of(idx(&INSTRUMENTS, a[1])),
         hz: int(2),
         sharp_pct: int(3),
         ring_level: int(4),
