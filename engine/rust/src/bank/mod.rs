@@ -15,7 +15,7 @@ pub mod mixer;
 pub mod presets;
 pub mod sources;
 
-use crate::sound::{signal, trigger};
+use crate::sound::{signal, State, Trigger};
 use json::Json;
 
 /// The slots a driver goes into (Strike and Hold are the sound's own fields).
@@ -116,24 +116,33 @@ pub const TRIGGERS: [&str; 27] = [
     "fast_off",
 ];
 
-/// Event `name`'s number (a one-shot trigger: never a state itself), `None` for any other name.
-pub fn event_of(name: &str) -> Option<i32> {
+/// Trigger `name` ([`TRIGGERS`]), `None` for any other name.
+pub fn trigger_of(name: &str) -> Option<Trigger> {
     TRIGGERS
         .iter()
         .position(|n| *n == name)
-        .map(|i| i as i32)
-        .filter(|t| !trigger::continuous(*t))
+        .and_then(|i| Trigger::of(i as i32))
+}
+
+/// Trigger `t`'s name ([`TRIGGERS`]).
+pub fn trigger_name(t: Trigger) -> &'static str {
+    TRIGGERS[t.id() as usize]
+}
+
+/// Event `name` (a one-shot trigger: never a state itself), `None` for any other name.
+pub fn event_of(name: &str) -> Option<Trigger> {
+    trigger_of(name).filter(|t| !matches!(t, Trigger::While(_)))
 }
 
 /// The quantity a v1 state follows (`fast` is the finger).
-pub fn state_quantity(state: i32) -> i32 {
+pub fn state_quantity(state: State) -> i32 {
     match state {
-        trigger::SHEAR => signal::SHEAR,
-        trigger::EDDIES => signal::EDDIES,
-        trigger::FLOW => signal::FLOW,
-        trigger::STIR => signal::STIR,
-        trigger::WOBBLE => signal::WOBBLE,
-        _ => signal::FINGER,
+        State::Shear => signal::SHEAR,
+        State::Eddies => signal::EDDIES,
+        State::Flow => signal::FLOW,
+        State::Stir => signal::STIR,
+        State::Wobble => signal::WOBBLE,
+        State::Fast => signal::FINGER,
     }
 }
 
@@ -332,7 +341,7 @@ pub struct Sound {
     pub chance: i32,
     pub gap: i32,
     /// The events that strike it.
-    pub strike: Vec<i32>,
+    pub strike: Vec<Trigger>,
     /// For a state's start or stop in Strike: how far its quantity must be for it to count as on, %.
     pub edge_at: i32,
     pub hold: Option<Hold>,
@@ -636,7 +645,7 @@ fn write_sound(s: &Sound) -> Json {
             Json::Arr(
                 s.strike
                     .iter()
-                    .map(|t| Json::Str(TRIGGERS[*t as usize].into()))
+                    .map(|t| Json::Str(trigger_name(*t).into()))
                     .collect(),
             ),
         ),
@@ -697,7 +706,7 @@ mod tests {
           "slots":{"level":[{"d":"size","amt":100,"from":0,"to":100}],"pitch":[{"d":"size","amt":-25},{"d":"tension","amt":100}]}}]}"#;
         let b = Bank::from_json(t).unwrap();
         let s = &b.sounds[0];
-        assert_eq!(s.strike, vec![trigger::RIM]);
+        assert_eq!(s.strike, vec![Trigger::Rim]);
         assert_eq!(s.slots[slot::PITCH].len(), 2);
         assert_eq!(s.slots[slot::PITCH][1], Drive::new(signal::TENSION, 100));
         assert_eq!(Bank::from_json(&b.to_json()).unwrap(), b);
@@ -734,7 +743,7 @@ mod tests {
                 at: 20,
             });
             s.edge_at = 30;
-            s.strike = vec![trigger::FLASH, trigger::ON + 1];
+            s.strike = vec![Trigger::Flash, Trigger::Starts(State::Eddies)];
             s.slots[slot::BRIGHTNESS].push(Drive {
                 d: signal::SHEAR,
                 amt: -40,
@@ -780,7 +789,7 @@ mod tests {
         .unwrap();
         let s = &b.sounds[0];
         assert_eq!(s.level, 100);
-        assert_eq!(s.strike, vec![trigger::PICK]);
+        assert_eq!(s.strike, vec![Trigger::Pick]);
         assert_eq!(s.hold, None);
         assert_eq!(
             s.slots[slot::PITCH],

@@ -416,11 +416,11 @@ impl SynthMixer {
     /// One of the engine's events ([`crate::feedback::event`]).
     pub fn event(&mut self, kind: i32, delay_ms: f32, size: f32, way: f32) {
         let trig = match kind {
-            ev::SNAP => trigger::SNAP,
-            ev::LANDING => trigger::LANDING,
-            ev::RIM => trigger::RIM,
-            ev::GLINT => trigger::FLASH,
-            ev::WALL => trigger::WALL,
+            ev::SNAP => Trigger::Snap,
+            ev::LANDING => Trigger::Landing,
+            ev::RIM => Trigger::Rim,
+            ev::GLINT => Trigger::Flash,
+            ev::WALL => Trigger::Wall,
             _ => return,
         };
         let env = match kind {
@@ -441,8 +441,12 @@ impl SynthMixer {
                 if !v.active || !v.waiting() || v.source < 0 {
                     continue;
                 }
-                let t = self.bank.sounds.get(v.source as usize).map(|s| s.trigger);
-                if t == Some(trigger::LANDING) || t == Some(trigger::RIM) {
+                let t = self
+                    .bank
+                    .sounds
+                    .get(v.source as usize)
+                    .and_then(|s| s.trigger);
+                if matches!(t, Some(Trigger::Landing | Trigger::Rim)) {
                     v.stop();
                 }
             }
@@ -450,7 +454,7 @@ impl SynthMixer {
         let n = self.bank.sounds.len().min(Self::SOUNDS);
         for i in 0..n {
             let s = &self.bank.sounds[i];
-            if !s.on || s.trigger != trig {
+            if !s.on || s.trigger != Some(trig) {
                 continue;
             }
             self.play(
@@ -521,7 +525,7 @@ impl SynthMixer {
         let n = self.bank.sounds.len().min(Self::SOUNDS);
         for i in 0..n {
             let s = &self.bank.sounds[i];
-            if !s.on || s.trigger != trigger::BUBBLE {
+            if !s.on || s.trigger != Some(Trigger::Bubble) {
                 continue;
             }
             if self.random()
@@ -535,21 +539,21 @@ impl SynthMixer {
         }
     }
 
-    fn drone_value(&self, t: i32) -> f32 {
-        match t {
-            trigger::SHEAR => {
+    /// How far state `s` is, 0..1.
+    fn drone_value(&self, s: State) -> f32 {
+        match s {
+            State::Shear => {
                 if self.shear > 0.0 {
                     self.shear
                 } else {
                     self.stir
                 }
             }
-            trigger::EDDIES => self.eddies,
-            trigger::FLOW => self.flow,
-            trigger::STIR => self.stir,
-            trigger::WOBBLE => self.wobble_amount(),
-            trigger::FAST => self.finger,
-            _ => 0.0,
+            State::Eddies => self.eddies,
+            State::Flow => self.flow,
+            State::Stir => self.stir,
+            State::Wobble => self.wobble_amount(),
+            State::Fast => self.finger,
         }
     }
 
@@ -560,11 +564,14 @@ impl SynthMixer {
                 let s = &self.bank.sounds[i];
                 (s.on, s.trigger, s.gate_pct)
             };
-            let state = trigger::edge_of(trig);
-            if state < 0 || !on_ {
-                self.edge_state[i] = Edge::Unknown;
-                continue;
-            }
+            let (state, starts) = match trig {
+                Some(Trigger::Starts(st)) if on_ => (st, true),
+                Some(Trigger::Ends(st)) if on_ => (st, false),
+                _ => {
+                    self.edge_state[i] = Edge::Unknown;
+                    continue;
+                }
+            };
             let x = self.drone_value(state);
             let gate = gate_pct.clamp(1, 95) as f32 / 100.0;
             let was = self.edge_state[i];
@@ -584,7 +591,7 @@ impl SynthMixer {
             if was == Edge::Unknown || (was == Edge::On) == on {
                 continue;
             }
-            if trigger::starts(trig) == on {
+            if starts == on {
                 let size = if on { x } else { self.edge_peak[i] };
                 self.play(i, 0.0, size, 1.0, self.side, Play::Strike);
             }
@@ -606,10 +613,9 @@ impl SynthMixer {
                 let s = &self.bank.sounds[i];
                 (s.on, s.trigger, s.gate_pct)
             };
-            let x = if on_ && trigger::continuous(trig) {
-                self.drone_value(trig)
-            } else {
-                0.0
+            let x = match trig {
+                Some(Trigger::While(st)) if on_ => self.drone_value(st),
+                _ => 0.0,
             };
             if x >= gate_pct.clamp(1, 95) as f32 / 100.0 {
                 self.drone_quiet[i] = 0;
@@ -643,11 +649,14 @@ impl SynthMixer {
             }
         }
         if self.voices[vi].drone {
-            if let Some(t) = (source >= 0)
-                .then(|| self.bank.sounds.get(source as usize).map(|s| s.trigger))
+            if let Some(s) = (source >= 0)
+                .then(|| self.bank.sounds.get(source as usize))
                 .flatten()
             {
-                let x = self.drone_value(t);
+                let x = match s.trigger {
+                    Some(Trigger::While(st)) => self.drone_value(st),
+                    _ => 0.0,
+                };
                 mods[0] *= x * jm::sqrt(x);
             }
         }

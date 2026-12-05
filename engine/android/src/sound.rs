@@ -5,7 +5,7 @@
 
 use crate::io::{free, new, obj, shared};
 use engine::feedback::signal;
-use engine::sound::{Effect, Patch, Sound, SoundBank, SynthMixer};
+use engine::sound::{Effect, Patch, Sound, SoundBank, SynthMixer, Trigger};
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray};
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
 use jni::JNIEnv;
@@ -341,7 +341,7 @@ fn bank_of(d: &[i32]) -> Option<SoundBank> {
     for _ in 0..n {
         let mut s = Sound {
             on: next()? != 0,
-            trigger: next()?,
+            trigger: Trigger::of(next()?),
             instrument: next()?,
             hz: next()?,
             sharp_pct: next()?,

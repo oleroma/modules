@@ -12,14 +12,14 @@ use crate::body::GelBody;
 use crate::feedback::{event as ev, signal as sig};
 use crate::jm;
 use crate::sound::{
-    fill_patch, fx, param, Edge, LowCut, Patch, Play, Reverb, SynthMixer, Voice, WobbleFollower,
-    MAX_BLOCK, SR,
+    fill_patch, fx, param, Edge, LowCut, Patch, Play, Reverb, State, SynthMixer, Trigger, Voice,
+    WobbleFollower, MAX_BLOCK, SR,
 };
 
 const LOOK: usize = 48;
 const SOUNDS: usize = MAX_SOUNDS;
-/// The states whose start and stop can strike (`GooTrigger.STATES`' order).
-const STATES: usize = 6;
+/// The states whose start and stop can strike.
+const STATES: usize = State::ALL.len();
 
 /// v2 slot `k`'s v1 param.
 fn param_of(k: usize) -> i32 {
@@ -330,11 +330,11 @@ impl BankMixer {
     /// One of the engine's events ([`crate::feedback::event`]).
     pub fn event(&mut self, kind: i32, delay_ms: f32, size: f32, way: f32) {
         let trig = match kind {
-            ev::SNAP => trigger::SNAP,
-            ev::LANDING => trigger::LANDING,
-            ev::RIM => trigger::RIM,
-            ev::GLINT => trigger::FLASH,
-            ev::WALL => trigger::WALL,
+            ev::SNAP => Trigger::Snap,
+            ev::LANDING => Trigger::Landing,
+            ev::RIM => Trigger::Rim,
+            ev::GLINT => Trigger::Flash,
+            ev::WALL => Trigger::Wall,
             _ => return,
         };
         let snap = kind == ev::SNAP;
@@ -345,7 +345,7 @@ impl BankMixer {
                     continue;
                 }
                 if let Some(s) = self.bank.sounds.get(v.source as usize) {
-                    if s.strike.contains(&trigger::LANDING) || s.strike.contains(&trigger::RIM) {
+                    if s.strike.contains(&Trigger::Landing) || s.strike.contains(&Trigger::Rim) {
                         v.stop();
                     }
                 }
@@ -366,15 +366,15 @@ impl BankMixer {
     /// through [`Self::click`].
     pub fn menu(&mut self, kind: i32, size: f32, kick: f32, place: f32) {
         let trig = match kind {
-            0 => trigger::PICK,
-            1 => trigger::OPEN,
-            2 => trigger::RUN,
+            0 => Trigger::Pick,
+            1 => Trigger::Open,
+            2 => Trigger::Run,
             _ => return,
         };
         self.strike_all(trig, 0.0, size, kick, place);
     }
 
-    fn strike_all(&mut self, trig: i32, delay_ms: f32, size: f32, kick: f32, place: f32) {
+    fn strike_all(&mut self, trig: Trigger, delay_ms: f32, size: f32, kick: f32, place: f32) {
         let n = self.bank.sounds.len();
         for i in 0..n {
             let s = &self.bank.sounds[i];
@@ -390,9 +390,9 @@ impl BankMixer {
     /// click is off for that moment (or it has none).
     pub fn click(&mut self, p: &mut Patch, kind: i32) -> Option<usize> {
         let trig = match kind {
-            0 => trigger::PICK,
-            1 => trigger::OPEN,
-            2 => trigger::RUN,
+            0 => Trigger::Pick,
+            1 => Trigger::Open,
+            2 => Trigger::Run,
             _ => return None,
         };
         let i = self
@@ -616,7 +616,7 @@ impl BankMixer {
         let env = s.env;
         let v1 = crate::sound::Sound {
             on: true,
-            trigger: 0,
+            trigger: Some(Trigger::Pick),
             instrument: syn.instrument,
             hz: syn.hz,
             sharp_pct: syn.sharp,
@@ -844,14 +844,13 @@ impl BankMixer {
     fn edges(&mut self) {
         let n = self.bank.sounds.len();
         for i in 0..n {
-            for st in 0..STATES {
-                let state = trigger::SHEAR + st as i32;
+            for (st, state) in State::ALL.into_iter().enumerate() {
                 let (on_, starts, stops, at) = {
                     let s = &self.bank.sounds[i];
                     (
                         s.on,
-                        s.strike.contains(&(trigger::ON + st as i32)),
-                        s.strike.contains(&(trigger::OFF + st as i32)),
+                        s.strike.contains(&Trigger::Starts(state)),
+                        s.strike.contains(&Trigger::Ends(state)),
                         s.edge_at,
                     )
                 };
@@ -896,7 +895,7 @@ impl BankMixer {
         let n = self.bank.sounds.len();
         for i in 0..n {
             let s = &self.bank.sounds[i];
-            if !s.on || s.is_click() || !s.strike.contains(&trigger::BUBBLE) {
+            if !s.on || s.is_click() || !s.strike.contains(&Trigger::Bubble) {
                 continue;
             }
             if self.random()
