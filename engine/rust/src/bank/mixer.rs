@@ -12,7 +12,8 @@ use crate::body::GelBody;
 use crate::feedback::{event as ev, signal as sig};
 use crate::jm;
 use crate::sound::{
-    fill_patch, fx, param, LowCut, Patch, Reverb, SynthMixer, Voice, WobbleFollower, MAX_BLOCK, SR,
+    fill_patch, fx, param, Edge, LowCut, Patch, Play, Reverb, SynthMixer, Voice, WobbleFollower,
+    MAX_BLOCK, SR,
 };
 
 const LOOK: usize = 48;
@@ -33,27 +34,11 @@ fn param_of(k: usize) -> i32 {
     }
 }
 
-/// How a sound plays: struck once, or held as its hold's drone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Play {
-    Strike,
-    Hold,
-}
-
 /// A sound's drone: the voice or the tone that holds it, by its start order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Drone {
     Voice { v: usize, order: i64 },
     Tone { t: usize, order: i64 },
-}
-
-/// Where a state stands in a sound's Strike, as of the last block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Edge {
-    /// Not watched yet (or the sound doesn't listen to it).
-    Unknown,
-    Off,
-    On,
 }
 
 /// A sound `play` starts: which one, what of it plays, how loud, when, and how.

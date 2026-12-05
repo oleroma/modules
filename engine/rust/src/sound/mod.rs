@@ -20,7 +20,8 @@ mod voice;
 mod wobble;
 
 pub use goo_bank::{curve, fill_patch, fx, param, signal, trigger, Effect, Sound, SoundBank};
-pub use mixer::SynthMixer;
+pub(crate) use mixer::Edge;
+pub use mixer::{Play, SynthMixer};
 pub use room::{LowCut, Reverb};
 pub use voice::Voice;
 pub use wobble::WobbleFollower;

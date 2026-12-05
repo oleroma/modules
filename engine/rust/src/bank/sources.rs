@@ -4,9 +4,9 @@
 //! gate opens and closes over at least [`GATE_MS`], grains are Hann-windowed, and nothing reaches
 //! [`TOP_HZ`].
 
-use super::mixer::Play;
 use super::{Liquid, Modes, Particles};
 use crate::jm;
+use crate::sound::Play;
 
 const PI: f32 = std::f32::consts::PI;
 const SR: f32 = crate::sound::SR as f32;

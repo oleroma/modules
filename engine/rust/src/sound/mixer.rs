@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// How a sound plays: struck once, or held as its drone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Play {
+    Strike,
+    Hold,
+}
+
+/// Where a state a sound starts or stops on stands, as of the last block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Edge {
+    /// Not watched yet (or the sound doesn't listen to it).
+    Unknown,
+    Off,
+    On,
+}
+
 const LOOK: usize = 48;
 
 /// The live synth's mixer (swipely's `SynthMixer`).
@@ -56,7 +72,7 @@ pub struct SynthMixer {
     tight: f32,
     strike_patch: Patch,
     rng: i32,
-    edge_state: [i32; Self::SOUNDS],
+    edge_state: [Edge; Self::SOUNDS],
     edge_peak: [f32; Self::SOUNDS],
     sway_last: f32,
     dl: [f32; LOOK],
@@ -144,7 +160,7 @@ impl SynthMixer {
             tight: 1.0,
             strike_patch: Patch::default(),
             rng: 0x1B873593,
-            edge_state: [0; Self::SOUNDS],
+            edge_state: [Edge::Unknown; Self::SOUNDS],
             edge_peak: [0.0; Self::SOUNDS],
             sway_last: 0.0,
             dl: [0.0; LOOK],
@@ -177,7 +193,7 @@ impl SynthMixer {
         self.last_at = [i64::MIN / 2; Self::SOUNDS];
         self.drones = [None; Self::SOUNDS];
         self.drone_quiet = [0; Self::SOUNDS];
-        self.edge_state = [0; Self::SOUNDS];
+        self.edge_state = [Edge::Unknown; Self::SOUNDS];
     }
 
     fn effects_of(&self, s: i32) -> Option<&[Effect]> {
@@ -443,7 +459,7 @@ impl SynthMixer {
                 if snap { size / GelBody::MAX_GAIN } else { size },
                 if snap { size } else { 1.0 },
                 way,
-                false,
+                Play::Strike,
             );
         }
     }
@@ -453,6 +469,7 @@ impl SynthMixer {
         (((self.rng as u32) >> 8) & 0xFFFF) as f32 / 65_536.0
     }
 
+    /// Plays sound `i`, struck or held as its drone. Returns the voice it plays on.
     fn play(
         &mut self,
         i: usize,
@@ -460,11 +477,11 @@ impl SynthMixer {
         size: f32,
         kick: f32,
         place: f32,
-        held: bool,
+        how: Play,
     ) -> Option<usize> {
         let due = self.now_ms() + delay_ms as i64;
         let (gap, chance) = (self.bank.sounds[i].gap_ms, self.bank.sounds[i].chance_pct);
-        if !held {
+        if how == Play::Strike {
             if due - self.last_at[i] < gap as i64 {
                 return None;
             }
@@ -484,7 +501,7 @@ impl SynthMixer {
         p.viscosity = self.viscosity;
         p.settle_ms = self.settle_ms;
         p.level *= self.volume;
-        if held {
+        if how == Play::Hold {
             p.hold = 1.0;
             p.attack_ms = jm::max(p.attack_ms, Self::DRONE_ATTACK_MS);
             p.release_ms = jm::max(p.release_ms, Self::DRONE_ATTACK_MS);
@@ -492,7 +509,7 @@ impl SynthMixer {
         let v = self.start(&mut p);
         self.strike_patch = p;
         let v = v?;
-        self.voices[v].drone = held;
+        self.voices[v].drone = how == Play::Hold;
         Some(v)
     }
 
@@ -514,7 +531,7 @@ impl SynthMixer {
             }
             let size = self.random() * (0.5 + 0.5 * e);
             let place = self.random() * 2.0 - 1.0;
-            self.play(i, 0.0, size, 1.0, place, false);
+            self.play(i, 0.0, size, 1.0, place, Play::Strike);
         }
     }
 
@@ -545,31 +562,31 @@ impl SynthMixer {
             };
             let state = trigger::edge_of(trig);
             if state < 0 || !on_ {
-                self.edge_state[i] = 0;
+                self.edge_state[i] = Edge::Unknown;
                 continue;
             }
             let x = self.drone_value(state);
             let gate = gate_pct.clamp(1, 95) as f32 / 100.0;
             let was = self.edge_state[i];
-            let on = if was == 2 {
+            let on = if was == Edge::On {
                 x >= gate * Self::EDGE_BACK
             } else {
                 x >= gate
             };
             if on {
-                self.edge_peak[i] = if was == 2 {
+                self.edge_peak[i] = if was == Edge::On {
                     jm::max(self.edge_peak[i], x)
                 } else {
                     x
                 };
             }
-            self.edge_state[i] = if on { 2 } else { 1 };
-            if was == 0 || (was == 2) == on {
+            self.edge_state[i] = if on { Edge::On } else { Edge::Off };
+            if was == Edge::Unknown || (was == Edge::On) == on {
                 continue;
             }
             if trigger::starts(trig) == on {
                 let size = if on { x } else { self.edge_peak[i] };
-                self.play(i, 0.0, size, 1.0, self.side, false);
+                self.play(i, 0.0, size, 1.0, self.side, Play::Strike);
             }
         }
     }
@@ -598,7 +615,7 @@ impl SynthMixer {
                 self.drone_quiet[i] = 0;
                 if v.is_none() {
                     let side = self.side;
-                    if let Some(nv) = self.play(i, 0.0, x, 1.0, side, true) {
+                    if let Some(nv) = self.play(i, 0.0, x, 1.0, side, Play::Hold) {
                         self.drones[i] = Some(nv);
                         self.drone_order[i] = self.voices[nv].order;
                     }
@@ -686,7 +703,7 @@ impl SynthMixer {
         self.sway_last = 0.0;
         self.drones = [None; Self::SOUNDS];
         self.drone_quiet = [0; Self::SOUNDS];
-        self.edge_state = [0; Self::SOUNDS];
+        self.edge_state = [Edge::Unknown; Self::SOUNDS];
         self.smooth1 = [0.0; Self::LIVE];
         self.smooth2 = [0.0; Self::LIVE];
         self.env_at = [i64::MIN / 2; signal::ENVELOPES];
