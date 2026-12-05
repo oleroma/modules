@@ -15,6 +15,9 @@ pub struct Saved {
     /// The tab shown, and each app tab's settings (app, then setting name and value).
     pub tab: usize,
     pub apps: Vec<(String, Vec<(String, f32)>)>,
+    /// The scene shown (true: Gas) and the gas's settings (label and value).
+    pub gas_shown: bool,
+    pub gas: Vec<(String, f32)>,
 }
 
 fn path() -> Option<PathBuf> {
@@ -53,7 +56,9 @@ pub fn load() -> Saved {
         })
         .unwrap_or_default();
     let tab = v["tab"].as_u64().unwrap_or(0) as usize;
-    Saved { settings, knobs, text: v["text"].as_str().map(str::to_string), tab, apps }
+    let gas = v["gas"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), num(v)?))).collect()).unwrap_or_default();
+    let gas_shown = v["scene"].as_str() == Some("Gas");
+    Saved { settings, knobs, text: v["text"].as_str().map(str::to_string), tab, apps, gas_shown, gas }
 }
 
 pub fn store(s: &Saved) -> Result<(), String> {
@@ -68,7 +73,9 @@ pub fn store(s: &Saved) -> Result<(), String> {
         .iter()
         .map(|(app, vals)| (app.clone(), Value::Object(vals.iter().map(|(k, v)| (k.clone(), json!(v))).collect())))
         .collect();
-    let v = json!({ "settings": settings, "tune": tune, "text": s.text, "tab": s.tab, "apps": apps });
+    let gas: Map<String, Value> = s.gas.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+    let scene = if s.gas_shown { "Gas" } else { "Liquid" };
+    let v = json!({ "settings": settings, "tune": tune, "text": s.text, "tab": s.tab, "apps": apps, "scene": scene, "gas": gas });
     std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(&p, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())
 }

@@ -5,6 +5,7 @@
 //! mouse, and text typed in the panel sits in the shape, the water over it held shallow.
 
 mod apps;
+mod gas;
 mod gfx;
 mod saved;
 mod words;
@@ -26,6 +27,9 @@ use rune_kit::{Button, ButtonVariant, Collapsible, Kit, NumberField, NumberField
 /// What the window and the compositor share.
 pub struct Lab {
     pub goo: Mutex<Goo>,
+    /// The Gas scene, and whether it is shown in place of the liquid.
+    pub gas: Mutex<gas::GasScene>,
+    pub showing_gas: AtomicBool,
     /// The text in the shape.
     pub words: Mutex<String>,
     pub paused: AtomicBool,
@@ -45,6 +49,9 @@ pub struct Stats {
     /// The ripple the grid asks for, px: more than `ripple` when the shape caps it.
     pub asked: f32,
     pub grid: (i32, i32),
+    /// The gas's grid and steps (`engine::gpu::Fluid::status`), and why it didn't compile.
+    pub gas: String,
+    pub note: String,
 }
 
 /// The engine knobs on the panel: the liquid's and the look's (tune.json's other parts are sound
@@ -54,7 +61,7 @@ const SHAPES: [&str; 4] = ["Circle", "Square", "Pill", "Oryx"];
 /// Swipely's surface patterns, in the order its shader numbers them.
 const SURFACES: [&str; 8] = ["None", "Ripples", "Frosted", "Hammered", "Cells", "Caustics", "Flow", "Bubbles"];
 /// Groups open when the lab starts.
-const OPEN: [&str; 2] = ["Shape", "Text"];
+const OPEN: [&str; 5] = ["Shape", "Text", "Jets", "Gas", "Look"];
 
 pub struct State {
     lab: Arc<Lab>,
@@ -140,6 +147,19 @@ impl State {
         for (k, v) in KNOBS.iter().zip(&knobs) {
             fields.insert(format!("k-{}-{}", k.part, k.name), boxed(v.unwrap_or(k.default), knob_step(k.max - k.min), k.max - k.min));
         }
+        for (i, g) in gas::GAS.iter().enumerate() {
+            fields.insert(format!("g-{i}"), boxed(g.default, g.step, g.max - g.min));
+        }
+        {
+            let mut g = lab.gas.lock().unwrap();
+            for (i, d) in gas::GAS.iter().enumerate() {
+                if let Some((_, v)) = saved.gas.iter().find(|(n, _)| n == d.label) {
+                    g.vals[i] = v.clamp(d.min, d.max);
+                    fields.insert(format!("g-{i}"), boxed(g.vals[i], d.step, d.max - d.min));
+                }
+            }
+        }
+        lab.showing_gas.store(saved.gas_shown, Ordering::Relaxed);
         let tab = saved.tab.min(apps::TABS.len() - 1);
         let mut s = State {
             lab,
@@ -290,6 +310,8 @@ impl State {
                     (apps::app(t).unwrap().to_string(), set)
                 })
                 .collect(),
+            gas_shown: self.showing_gas(),
+            gas: gas::GAS.iter().zip(&self.lab.gas.lock().unwrap().vals).map(|(g, v)| (g.label.to_string(), *v)).collect(),
         }
     }
 
@@ -313,6 +335,17 @@ impl State {
     fn settings_json(&self) -> String {
         let rows: Vec<String> = SETTINGS.iter().zip(&self.vals).map(|(d, v)| format!("  \"{}\": {}", d.name, v)).collect();
         format!("{{\n{}\n}}", rows.join(",\n"))
+    }
+
+    fn set_gas(&mut self, i: usize, v: f32) {
+        self.lab.gas.lock().unwrap().vals[i] = v;
+        self.dirty = true;
+        let g = &gas::GAS[i];
+        self.show(format!("g-{i}"), v, g.step);
+    }
+
+    fn showing_gas(&self) -> bool {
+        self.lab.showing_gas.load(Ordering::Relaxed)
     }
 
     fn ink_end(&mut self) {
@@ -429,9 +462,105 @@ fn app_bar(kit: &Kit, s: &State, t: &tok::Theme) -> Vec<El> {
     ]
 }
 
+/// The scenes: the liquid on the processor, the gas on the graphics card.
+const SCENES: [&str; 2] = ["Liquid", "Gas"];
+
+fn scene_picker(kit: &Kit, s: &State) -> El {
+    SegmentedControl::new(&SCENES, Some(usize::from(s.showing_gas())))
+        .label("Scene")
+        .width(Some(278.0))
+        .on_pick(|s: &mut State, i, _| {
+            s.lab.showing_gas.store(i == 1, Ordering::Relaxed);
+            s.ink_end();
+            s.dirty = true;
+        })
+        .build(kit)
+}
+
+/// The Gas scene's panel: Vinyl's sliders.
+fn gas_panel(kit: &Kit, s: &State, t: &tok::Theme) -> El {
+    let vals = s.lab.gas.lock().unwrap().vals.clone();
+    let mut panel = col()
+        .w(310.0)
+        .min_w(310.0)
+        .h_full()
+        .gap(12.0)
+        .padding(16.0)
+        .fill(t.card)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(text("Goo lab").font(type_::TITLE).color(t.text))
+        .child(scene_picker(kit, s))
+        .child(
+            text("Wall's gas on the graphics card (engine::gpu), with Vinyl's jets round a disc. Left drag moves the disc.")
+                .font(type_::BODY)
+                .color(t.text_secondary)
+                .wrap()
+                .w(278.0),
+        );
+    let mut groups: Vec<&str> = Vec::new();
+    for g in &gas::GAS {
+        if !groups.contains(&g.group) {
+            groups.push(g.group);
+        }
+    }
+    for name in groups {
+        let rows = gas::GAS
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.group == name)
+            .map(|(i, g)| slider(kit, s, format!("g-{i}"), g.label, vals[i], (g.min, g.max, g.step), (vals[i] - g.default).abs() > 1e-6, move |s, v| s.set_gas(i, v)))
+            .collect::<Vec<El>>();
+        panel = panel.child(group(kit, s, name, rows));
+    }
+    panel.child(button(kit, "Defaults", |s, _| {
+        for (i, g) in gas::GAS.iter().enumerate() {
+            s.set_gas(i, g.default);
+        }
+        s.status = "Every gas setting back to Vinyl's default.".into();
+    }))
+    .child(text(s.status.clone()).font(type_::BODY).color(t.text_secondary).wrap().w(278.0))
+}
+
+/// The Gas scene's stage: left drag moves the disc.
+fn gas_stage(s: &State) -> El {
+    let _ = s;
+    rune::el().effect(gfx::SLOT).key("gas").w_full().grow(1.0).on_drag(|s: &mut State, d: &mut Drag, _: &mut Tx| {
+        if d.phase == Phase::Down {
+            s.dragged = (0.0, 0.0);
+            return;
+        }
+        let mut g = s.lab.gas.lock().unwrap();
+        g.offset.0 += d.dx - s.dragged.0;
+        g.offset.1 += d.dy - s.dragged.1;
+        s.dragged = (d.dx, d.dy);
+    })
+}
+
+fn gas_view(s: &State, kit: &Kit, t: &tok::Theme) -> El {
+    let paused = s.lab.paused.load(Ordering::Relaxed);
+    let bar = row()
+        .w_full()
+        .gap(8.0)
+        .padding(10.0)
+        .items_center()
+        .child(button(kit, if paused { "Play" } else { "Pause" }, |s, _| {
+            let p = !s.lab.paused.load(Ordering::Relaxed);
+            s.lab.paused.store(p, Ordering::Relaxed);
+        }))
+        .child(button(kit, "Reset gas", |s, _| s.lab.gas.lock().unwrap().reset = true))
+        .child(button(kit, "Centre disc", |s, _| s.lab.gas.lock().unwrap().offset = (0.0, 0.0)))
+        .child(rune::spacer())
+        .child(text(s.readout.clone()).font(type_::MONO_CAPTION).color(t.text_secondary).truncate());
+    let left = col().grow(1.0).min_w(0.0).h_full().child(bar).child(gas_stage(s));
+    root(row().w_full().h_full().fill(t.bg).child(left).child(gas_panel(kit, s, t)), Vec::new())
+}
+
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let t = tok::theme(true);
     let kit = Kit::neutral(true);
+    if s.showing_gas() {
+        return gas_view(s, &kit, &t);
+    }
     let mut layer = Vec::new();
     let mut panel = col()
         .w(310.0)
@@ -442,6 +571,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .fill(t.card)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(text("Goo lab").font(type_::TITLE).color(t.text))
+        .child(scene_picker(&kit, s))
         .child(
             SegmentedControl::new(&apps::TABS, Some(s.tab))
                 .label("Profile")
@@ -688,14 +818,20 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     );
     s.last = (now, st.frames, st.steps, st.busy);
     drop(st);
-    let per = if steps > 0 { format!(" · {:.2} ms a step", busy * 1000.0 / steps as f64) } else { String::new() };
-    s.readout = format!("{:.0} fps · {:.0} steps/s{per}", frames as f64 / secs, steps as f64 / secs) + &grid;
     if s.dirty {
         s.dirty = false;
         if let Err(e) = saved::store(&s.saved()) {
             s.status = format!("Couldn't save the settings: {e}");
         }
     }
+    if s.lab.showing_gas.load(Ordering::Relaxed) {
+        let st = s.lab.stats.lock().unwrap();
+        let note = if st.note.is_empty() { String::new() } else { format!(" · {}", st.note) };
+        s.readout = format!("{:.0} fps · {}{note}", frames as f64 / secs, st.gas);
+        return true;
+    }
+    let per = if steps > 0 { format!(" · {:.2} ms a step", busy * 1000.0 / steps as f64) } else { String::new() };
+    s.readout = format!("{:.0} fps · {:.0} steps/s{per}", frames as f64 / secs, steps as f64 / secs) + &grid;
     true
 }
 
@@ -705,6 +841,8 @@ fn lab() -> Arc<Lab> {
     LAB.get_or_init(|| {
         Arc::new(Lab {
             goo: Mutex::new(Goo::default()),
+            gas: Mutex::new(gas::GasScene::default()),
+            showing_gas: AtomicBool::new(false),
             words: Mutex::new(String::new()),
             paused: AtomicBool::new(false),
             stats: Mutex::new(Stats::default()),
