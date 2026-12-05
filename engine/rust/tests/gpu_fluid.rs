@@ -1,0 +1,125 @@
+//! The fluid on the graphics card (`engine::gpu`) on a real device: gas poured round a disc
+//! spreads out from it, and the grid stays finite. Run with `--features gpu-test` (on Linux
+//! without a graphics card, Mesa's lavapipe: `VK_ICD_FILENAMES=.../lvp_icd.json`).
+
+use engine::gpu::{Fluid, Step};
+
+/// The app's part: no uniforms of its own; gas and an outward push in a band round a disc of
+/// radius 20 at (50, 50), which is a wall.
+const SOURCE: &str = r#"
+struct App { unused: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let q = p - vec2<f32>(50.0, 50.0);
+    let r = length(q);
+    let solid = 1.0 - smoothstep(19.0, 20.0, r);
+    let band = exp(-max(r - 20.0, 0.0) / 2.0) * step(20.0, r);
+    return vec4<f32>(band * 5.0, q / max(r, 1e-4) * band * 400.0, solid);
+}
+"#;
+
+fn device() -> (wgpu::Device, wgpu::Queue) {
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter = pollster(instance.request_adapter(&Default::default()))
+        .expect("a graphics device (on Linux without one, Mesa's lavapipe)");
+    pollster(adapter.request_device(&Default::default())).expect("a device")
+}
+
+fn pollster<F: std::future::Future>(f: F) -> F::Output {
+    use std::task::{Context, Poll, Waker};
+    let mut f = std::pin::pin!(f);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(out) = f.as_mut().poll(&mut cx) {
+            return out;
+        }
+        std::thread::yield_now();
+    }
+}
+
+fn half(bits: u16) -> f32 {
+    let sign = if bits >> 15 == 1 { -1.0 } else { 1.0 };
+    let exp = i32::from((bits >> 10) & 0x1f);
+    let man = f32::from(bits & 0x3ff);
+    match exp {
+        0 => sign * man * 2f32.powi(-24),
+        31 if man == 0.0 => sign * f32::INFINITY,
+        31 => f32::NAN,
+        _ => sign * (1.0 + man / 1024.0) * 2f32.powi(exp - 15),
+    }
+}
+
+/// The read grid's density, row by row.
+fn densities(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) -> Vec<Vec<f32>> {
+    let (w, h) = (tex.width(), tex.height());
+    let row = (w * 8).div_ceil(256) * 256;
+    let buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(row * h),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        tex.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        },
+        tex.size(),
+    );
+    queue.submit([enc.finish()]);
+    buf.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buf.slice(..).get_mapped_range().expect("mapped");
+    (0..h)
+        .map(|y| {
+            (0..w)
+                .map(|x| {
+                    let at = (y * row + x * 8) as usize;
+                    half(u16::from_le_bytes([data[at], data[at + 1]]))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn gas_poured_round_a_disc_spreads_out_from_it() {
+    let (device, queue) = device();
+    let mut fluid = Fluid::new(&device);
+    let step = Step {
+        uniforms: vec![0; 16],
+        rect: [0.0, 0.0, 100.0, 100.0],
+        ring: Some([18.0, 50.0]),
+        cells: 128,
+        rate: 60.0,
+        swirl: 4.0,
+        fade: 0.3,
+        drag: 0.1,
+    };
+    let mut t = 0.0;
+    while t < 1.5 {
+        fluid
+            .step(&device, &queue, "test", SOURCE, &step, t)
+            .expect("the shader compiles");
+        t += 1.0 / 60.0;
+    }
+    let grid = densities(&device, &queue, fluid.read("test").expect("stepped"));
+    let rows = grid.len();
+    let band = |rs: std::ops::Range<usize>| {
+        let cells: Vec<f32> = grid[rs].iter().flatten().copied().collect();
+        cells.iter().sum::<f32>() / cells.len() as f32
+    };
+    assert!(grid.iter().flatten().all(|d| d.is_finite() && *d >= 0.0));
+    let near = band(rows / 8..rows / 4);
+    let middle = band(rows / 3..rows / 2);
+    assert!(near > 0.05, "gas by the rim: {near}");
+    assert!(middle > 0.001, "gas carried outward: {middle}");
+    assert!(fluid.status().contains("128×"), "{}", fluid.status());
+}
