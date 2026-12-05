@@ -4,6 +4,18 @@ use super::*;
 
 const NP: usize = 10;
 
+/// The slice of a block a note draws: samples `s0..frames`, its pitch bent from `bend0` to `bend`
+/// over `span` samples, holding still until `still` and decaying from there.
+#[derive(Clone, Copy)]
+struct Slice {
+    s0: usize,
+    frames: usize,
+    bend0: f32,
+    bend: f32,
+    still: usize,
+    span: i32,
+}
+
 /// One sounding note (swipely's `Voice`).
 #[derive(Clone, Debug)]
 pub struct Voice {
@@ -532,16 +544,24 @@ impl Voice {
         } else {
             jm::coerce(self.base_hold + self.liquid_hold, 0.0, fx::HOLD_K)
         };
+        let b = Slice {
+            s0,
+            frames,
+            bend0,
+            bend,
+            still,
+            span,
+        };
         if self.wave > 0 {
-            total += self.oscillate(s0, frames, bend0, bend, still, span);
+            total += self.oscillate(b);
         }
         for k in 0..self.parts {
-            total += self.ring(k, s0, frames, bend0, bend, still, span);
+            total += self.ring(k, b);
         }
         if self.snap_left > 0 {
             self.snap_noise(s0, frames);
         }
-        self.mix(l, r, rev, off, s0, frames, span);
+        self.mix(l, r, rev, off, b);
         self.glide =
             1.0 + (self.glide - 1.0) * (self.glide_mul as f64).powf((frames - s0) as f64) as f32;
         if self.snap_left <= 0
@@ -578,19 +598,17 @@ impl Voice {
         bend
     }
 
-    /// Partial `k` rung into `tmp` over `s0..frames`, its pitch bent from `bend0` to `bend` in
-    /// BEND_STEP steps; it decays from `still` on (to its hold, and swelling toward the
+    /// Partial `k` rung into `tmp` over the slice `b`; it decays from `b.still` on (to its hold, and swelling toward the
     /// liquid's). Its level at the end.
-    fn ring(
-        &mut self,
-        k: usize,
-        s0: usize,
-        frames: usize,
-        bend0: f32,
-        bend: f32,
-        still: usize,
-        span: i32,
-    ) -> f32 {
+    fn ring(&mut self, k: usize, b: Slice) -> f32 {
+        let Slice {
+            s0,
+            frames,
+            bend0,
+            bend,
+            still,
+            span,
+        } = b;
         let sr = self.sr;
         let moving = (bend - bend0).abs() > 1e-5;
         let swell = self.swell;
@@ -663,16 +681,10 @@ impl Voice {
 
     /// `tmp` filtered (a wave's two-pole, the partials' one-pole), shaped by the attack and
     /// release, its gain eased over the block, into `l`, `r` and `rev` from `off`.
-    fn mix(
-        &mut self,
-        l: &mut [f32],
-        r: &mut [f32],
-        rev: &mut [f32],
-        off: usize,
-        s0: usize,
-        frames: usize,
-        span: i32,
-    ) {
+    fn mix(&mut self, l: &mut [f32], r: &mut [f32], rev: &mut [f32], off: usize, b: Slice) {
+        let Slice {
+            s0, frames, span, ..
+        } = b;
         let sr = self.sr;
         let k = jm::min(self.lp_base * self.filter_k, 1.0);
         let g = self.gain * self.loud * self.mod_level;
@@ -714,15 +726,16 @@ impl Voice {
         }
     }
 
-    fn oscillate(
-        &mut self,
-        s0: usize,
-        frames: usize,
-        bend0: f32,
-        bend: f32,
-        still: usize,
-        span: i32,
-    ) -> f32 {
+    /// The plain wave (sine .. noise) into `tmp` over the slice `b`. Its level at the end.
+    fn oscillate(&mut self, b: Slice) -> f32 {
+        let Slice {
+            s0,
+            frames,
+            bend0,
+            bend,
+            still,
+            span,
+        } = b;
         use instrument::*;
         let sr = self.sr;
         let mut dt = jm::coerce(self.osc_hz * bend0 / sr, 1e-6, 0.45);
