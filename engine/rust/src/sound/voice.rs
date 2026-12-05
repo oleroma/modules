@@ -244,7 +244,9 @@ impl Voice {
         self.liquid_hold = 0.0;
         self.mod_level = 1.0;
         self.mod_cents = 0.0;
-        let m = model(p.instrument);
+        let built = (p.instrument == Instrument::Built).then(|| p.tone.built());
+        let built_model = built.as_ref().map(Built::model);
+        let m = built_model.as_ref().unwrap_or(model(p.instrument));
         let ratchet = p.instrument == Instrument::Ratchet;
         let r = p.ring.clamp(0, 100);
         let sharp = jm::coerce(p.sharp, 0.0, 1.0);
@@ -361,7 +363,9 @@ impl Voice {
             ),
         };
         let mut low_w = 0.0f32;
-        if low > 0.0 && low < below && (wv.is_none() || osc_hz0 > 0.0) {
+        // A built sound has the overtones it is given, and no others.
+        let own = p.instrument == Instrument::Built;
+        if !own && low > 0.0 && low < below && (wv.is_none() || osc_hz0 > 0.0) {
             let w = jm::coerce((below - low) / (below / 2.0), 0.0, 1.0);
             low_w = w;
             *bound -= a0_main * w * Self::LOW_SHARE;

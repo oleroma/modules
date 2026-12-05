@@ -14,8 +14,15 @@ speaker's own distortion), so on the speaker a note under 600 Hz gets a fuller s
 overtones (`Voice::SPEAKER_OVERTONES`, up to 1.6 kHz), which carries most of it where the speaker
 plays cleanly. `Output::FullRange`, the default, plays the mix as before, bit for bit.
 
-- Android: `GelMixer.output(FULL_RANGE | PHONE_SPEAKER)`. Engine API 4: an app built on 0.17
-  doesn't take a 0.18 engine file pushed to it, and the other way round.
+Sounds built from the ground up: `Instrument::Built` plays the partials a `Tone` on the
+`Patch` describes (how many, up to 8; tilt, from a near-pure tone to nearly flat; hollow, the
+even harmonics away; stretch, from in tune to a bar's or glass's; damping, the high ones dying
+first; and the strike's noise). It gets no overtones the voice would add (on any output), so it
+sounds as built. Every other instrument plays as before, bit for bit (`tests/built_tone.rs`).
+
+- Android: `GelMixer.output(FULL_RANGE | PHONE_SPEAKER)`, and a note's slots grow from 32 to 38
+  (`GelMixer.TONE_*`). Engine API 5: an app built on 0.17 doesn't take a 0.18 engine file pushed
+  to it, and the other way round.
 - Apps: swipely sets it from where its click stream is routed, and follows headphones coming and
   going. Oryx calls nothing that changed.
 

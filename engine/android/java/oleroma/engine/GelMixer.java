@@ -16,14 +16,16 @@ import java.nio.IntBuffer;
  */
 public final class GelMixer implements AutoCloseable {
     private static final boolean FAST = Engine.fastCalls();
-    private static final int IN = 32;
+    private static final int IN = 38;
 
     /** A struck note's slots ({@code Patch}'s fields); those marked int are written with {@link #putInt}. */
     public static final int INSTRUMENT = 0, HZ = 1, LEVEL = 2, PAN = 3, SHARP = 4, RING = 5, BODY = 6, DELAY_MS = 7,
         VARY = 8, SEED = 9, ATTACK_MS = 10, HOLD = 11, RELEASE_MS = 12, GLIDE_FROM_HZ = 13, GLIDE_MS = 14,
         WOB_DEPTH = 15, WOB_HZ = 16, WOB_SETTLE_MS = 17, WOB_OVERSHOOT = 18, WOB_SQUASH = 19, WOB_RING_MS = 20,
         WOB_ALONE = 21, REVERB = 22, RING_K = 23, BODY_K = 24, SOURCE = 25, KICK = 26, SIZE = 27, PLACE = 28,
-        VISCOSITY = 29, SETTLE_MS = 30, LIQUID_HOLD = 31;
+        VISCOSITY = 29, SETTLE_MS = 30, LIQUID_HOLD = 31,
+        /** A built sound's tone (instrument "built"): partials (int), tilt, hollow, stretch, damping, noise, 0..1. */
+        TONE_PARTIALS = 32, TONE_TILT = 33, TONE_HOLLOW = 34, TONE_STRETCH = 35, TONE_DAMPING = 36, TONE_NOISE = 37;
 
     /** The block's length, frames. */
     public final int block;
