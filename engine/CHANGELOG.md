@@ -1,5 +1,29 @@
 # engine changelog
 
+## 0.17.1
+
+Style pass (#16, `docs/style-pass.md`): choices are named, and values that travel together go
+as one bundle. No behaviour changes: every reference trace, and the sound bank's output over
+its whole test run, come out bit for bit as in 0.17.0. Apps need no change: the Android bridge
+and the link to engine.dll send the same numbers and names as before, and Oryx calls nothing
+that changed.
+
+- Sounds play as `Play::Strike` or `Play::Hold` instead of a true/false "held"; a drone is a voice
+  or a tone by name; a state's edge is `Unknown`, `Off` or `On` instead of 0, 1 and 2 (both
+  mixers).
+- The sound bank hands what it starts (which sound, its source, levels, envelope, delay, random
+  number, Strike or Hold) to its synth, grain and tone parts as one bundle instead of seven values.
+- A note draws each block's slice (samples, pitch bend, decay start) from one bundle.
+- `Slosh::step` and `LinkedSlosh::step` take one `SloshStep` instead of eleven values; the grid
+  is an `Option` instead of a has-grid flag.
+- Triggers are `Trigger` (Pick … Bubble, or a `State`'s `While`, `Starts`, `Ends`) instead of
+  numbers; `Sound::trigger` is `Option<Trigger>`, `bank::Sound::strike` a `Vec<Trigger>`. Stored
+  banks keep their trigger names; the app's trigger numbers read as before.
+- Instruments are `Instrument` (and a note's `Wave`) instead of numbers; a Synth source's
+  `notes` is `Notes::Click` or `Notes::Instrument` instead of the click being instrument -1.
+  An instrument number past the list (never sent by the apps) now plays the ratchet in full,
+  where it mixed the ratchet's partials with another instrument's decay.
+
 ## 0.17.0
 
 The engine plays sound on Android: `GelOut` plays a `GelMixer` through Android's real-time audio
