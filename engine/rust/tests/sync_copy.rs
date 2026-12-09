@@ -5,13 +5,18 @@
 use std::path::Path;
 use std::process::Command;
 
+/// A path as bash takes it on every computer: Windows' backslashes are escapes to Git Bash.
+fn for_bash(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
 #[test]
 fn the_apps_copy_of_the_engine_reads_as_a_crate() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dest = std::env::temp_dir().join(format!("engine-sync-copy-{}", std::process::id()));
     let synced = Command::new("bash")
-        .arg(here.join("../sync.sh"))
-        .arg(&dest)
+        .arg(for_bash(&here.join("../sync.sh")))
+        .arg(for_bash(&dest))
         .status()
         .expect("bash runs engine/sync.sh");
     assert!(synced.success(), "engine/sync.sh failed");
