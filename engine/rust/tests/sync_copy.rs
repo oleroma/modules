@@ -5,21 +5,19 @@
 use std::path::Path;
 use std::process::Command;
 
-/// A path as bash takes it on every computer: Windows' backslashes are escapes to Git Bash.
-fn for_bash(p: &Path) -> String {
-    p.to_string_lossy().replace('\\', "/")
-}
-
 #[test]
 fn the_apps_copy_of_the_engine_reads_as_a_crate() {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dest = std::env::temp_dir().join(format!("engine-sync-copy-{}", std::process::id()));
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    // Relative paths from engine/, so any bash takes them (Git Bash, or WSL's on Windows, which
+    // reads neither `D:\` nor `D:/`). Into the repo's build/ folder.
+    let copy = format!("../build/engine-sync-copy-{}", std::process::id());
     let synced = Command::new("bash")
-        .arg(for_bash(&here.join("../sync.sh")))
-        .arg(for_bash(&dest))
+        .current_dir(&engine)
+        .args(["sync.sh", &copy])
         .status()
         .expect("bash runs engine/sync.sh");
     assert!(synced.success(), "engine/sync.sh failed");
+    let dest = engine.join(&copy);
     // Checked as a build plans it (`cargo metadata` doesn't look for the targets it names), in a
     // folder of its own so it never waits on this test run's.
     let read = Command::new(env!("CARGO"))
