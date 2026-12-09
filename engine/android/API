@@ -1,3 +1,3 @@
 # engine/android/API: the number of the calls between the app's engine classes and the engine library, and their fingerprint.
 # A pushed engine file (engine/dev.sh) is taken only by an app built with the same number. The test in src/lib.rs keeps them true.
-3 f1000595c17b8a02
+5 7268b7b493a0c7ae

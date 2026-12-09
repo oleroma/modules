@@ -5,15 +5,15 @@
 
 use crate::io::{free, new, obj, shared};
 use engine::feedback::signal;
-use engine::sound::{Effect, Instrument, Patch, Sound, SoundBank, SynthMixer, Trigger};
+use engine::sound::{Effect, Instrument, Output, Patch, Sound, SoundBank, SynthMixer, Tone, Trigger};
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray};
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
 use jni::JNIEnv;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-/// The slots before the block: a patch's 32 fields, or the engine's 20 signals.
-pub const IN: usize = 32;
+/// The slots before the block: a patch's 38 fields, or the engine's 20 signals.
+pub const IN: usize = 38;
 
 /// What a call asks of the mixer. While a stream plays it ([`crate::out`]) calls wait in a queue
 /// that the stream's callback takes before each block, so the callback never waits for the app.
@@ -36,6 +36,7 @@ pub(crate) enum Cmd {
     Churn(f32, f32),
     ReleaseHeld,
     Reset,
+    Output(Output),
     Bank(Box<SoundBank>),
 }
 
@@ -69,6 +70,7 @@ impl Cmd {
             Cmd::Churn(eddies, shear) => m.churn(eddies, shear),
             Cmd::ReleaseHeld => m.release_held(),
             Cmd::Reset => m.reset(),
+            Cmd::Output(o) => m.output = o,
             Cmd::Bank(b) => m.set_bank(*b),
         }
         None
@@ -190,6 +192,14 @@ pub(crate) fn patch_of(i: &[f32]) -> Patch {
         viscosity: i[29],
         settle_ms: i[30],
         liquid_hold: i[31],
+        tone: Tone {
+            partials: int(i[32]),
+            tilt: i[33],
+            hollow: i[34],
+            stretch: i[35],
+            damping: i[36],
+            noise: i[37],
+        },
     }
 }
 
@@ -406,4 +416,13 @@ fn patch_from(env: &JNIEnv, a: &JFloatArray) -> Option<Patch> {
     }
     env.get_float_array_region(a, 0, &mut i).ok()?;
     Some(patch_of(&i))
+}
+
+/// Where the mix plays (`GelMixer.FULL_RANGE`, `PHONE_SPEAKER`); another number plays full range.
+pub fn mixer_output(h: jlong, output: jint) {
+    let o = match output {
+        1 => Output::PhoneSpeaker,
+        _ => Output::FullRange,
+    };
+    send(h, Cmd::Output(o));
 }

@@ -16,14 +16,16 @@ import java.nio.IntBuffer;
  */
 public final class GelMixer implements AutoCloseable {
     private static final boolean FAST = Engine.fastCalls();
-    private static final int IN = 32;
+    private static final int IN = 38;
 
     /** A struck note's slots ({@code Patch}'s fields); those marked int are written with {@link #putInt}. */
     public static final int INSTRUMENT = 0, HZ = 1, LEVEL = 2, PAN = 3, SHARP = 4, RING = 5, BODY = 6, DELAY_MS = 7,
         VARY = 8, SEED = 9, ATTACK_MS = 10, HOLD = 11, RELEASE_MS = 12, GLIDE_FROM_HZ = 13, GLIDE_MS = 14,
         WOB_DEPTH = 15, WOB_HZ = 16, WOB_SETTLE_MS = 17, WOB_OVERSHOOT = 18, WOB_SQUASH = 19, WOB_RING_MS = 20,
         WOB_ALONE = 21, REVERB = 22, RING_K = 23, BODY_K = 24, SOURCE = 25, KICK = 26, SIZE = 27, PLACE = 28,
-        VISCOSITY = 29, SETTLE_MS = 30, LIQUID_HOLD = 31;
+        VISCOSITY = 29, SETTLE_MS = 30, LIQUID_HOLD = 31,
+        /** A built sound's tone (instrument "built"): partials (int), tilt, hollow, stretch, damping, noise, 0..1. */
+        TONE_PARTIALS = 32, TONE_TILT = 33, TONE_HOLLOW = 34, TONE_STRETCH = 35, TONE_DAMPING = 36, TONE_NOISE = 37;
 
     /** The block's length, frames. */
     public final int block;
@@ -111,6 +113,14 @@ public final class GelMixer implements AutoCloseable {
         if (FAST) C.nReset(handle.h); else J.nReset(handle.h);
     }
 
+    /** Where the mix plays: headphones and other full-range outputs, or the phone's own speaker. */
+    public static final int FULL_RANGE = 0, PHONE_SPEAKER = 1;
+
+    /** Plays to {@code output} ({@link #FULL_RANGE} or {@link #PHONE_SPEAKER}): on the speaker what it can't play is cut. */
+    public void output(int output) {
+        if (FAST) C.nOutput(handle.h, output); else J.nOutput(handle.h, output);
+    }
+
     /**
      * A new bank: the click's effects (a count, then six numbers each: signal, param, amount, curve,
      * smooth, fade ms), then the sounds (a count, then each sound's 18: on, trigger, instrument, hz,
@@ -157,6 +167,7 @@ public final class GelMixer implements AutoCloseable {
         @CriticalNative static native void nChurn(long h, float eddies, float shear);
         @CriticalNative static native void nReleaseHeld(long h);
         @CriticalNative static native void nReset(long h);
+        @CriticalNative static native void nOutput(long h, int output);
     }
 
     static final class J {
@@ -177,5 +188,6 @@ public final class GelMixer implements AutoCloseable {
         static native void nChurn(long h, float eddies, float shear);
         static native void nReleaseHeld(long h);
         static native void nReset(long h);
+        static native void nOutput(long h, int output);
     }
 }
