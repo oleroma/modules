@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The first bash on the PATH. On Windows, `Command::new(bash())` looks in System32 first and
+/// The first bash on the PATH. On Windows, `Command::new("bash")` looks in System32 first and
 /// finds WSL's bash, which sees neither the PC's drives nor its git; the PATH's is Git Bash's.
 fn bash() -> PathBuf {
     let names = ["bash.exe", "bash"];
@@ -28,6 +28,10 @@ fn the_apps_copy_of_the_engine_reads_as_a_crate() {
         .expect("bash runs engine/sync.sh");
     assert!(synced.success(), "engine/sync.sh failed");
     let dest = engine.join(&copy);
+    // The engine's own lock file, as an app's lock pins the copy's crates: without one, an
+    // offline check picks from whatever crate versions the machine happens to have cached.
+    std::fs::copy(engine.join("rust/Cargo.lock"), dest.join("Cargo.lock"))
+        .expect("lock file copied");
     // Checked as a build plans it (`cargo metadata` doesn't look for the targets it names), in a
     // folder of its own so it never waits on this test run's.
     let read = Command::new(env!("CARGO"))
