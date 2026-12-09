@@ -14,6 +14,10 @@ for m in */; do
   echo "== $m"
   if [ -f "$m/rust/Cargo.toml" ]; then
     (cd "$m/rust" && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
+    # The fluid on the graphics card, on this computer's device (Linux without one: Mesa's lavapipe).
+    if grep -q '^gpu-test' "$m/rust/Cargo.toml"; then
+      (cd "$m/rust" && cargo clippy --locked --all-targets --features gpu-test -- -D warnings && cargo test --locked --features gpu-test --test gpu_fluid)
+    fi
   fi
   # The engine as a file of its own (engine.dll): it must build cleanly; engine/rust's tests run its table.
   if [ -f "$m/dll/Cargo.toml" ]; then (cd "$m/dll" && cargo fmt --check && cargo clippy --locked -- -D warnings); fi

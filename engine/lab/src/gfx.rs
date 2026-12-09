@@ -220,11 +220,13 @@ pub struct GooPaint {
     time: f64,
     /// What the text's cover picture was made for: text, size, shape and pixel density.
     words: Option<(String, [u32; 4])>,
+    /// The Gas scene, drawn in place of the liquid while it is picked.
+    gas: crate::gas::GasPaint,
 }
 
 impl GooPaint {
     pub fn new(lab: Arc<crate::Lab>) -> GooPaint {
-        GooPaint { lab, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0, words: None }
+        GooPaint { gas: crate::gas::GasPaint::new(lab.clone()), lab, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0, words: None }
     }
 
     /// The text's cover picture made again when the text, its size, the shape or the density changed.
@@ -251,6 +253,9 @@ impl<St: 'static> Compositor<St> for GooPaint {
         let Some(slot) = f.effect_slot(SLOT) else { return f.draw_ui() };
         let [_, _, sw, sh] = slot.rect;
         let scale = slot.scale.max(0.5);
+        if self.lab.showing_gas.load(Ordering::Relaxed) {
+            return self.gas.render(f, slot.rect, scale);
+        }
         let lab = self.lab.clone();
         let mut goo = lab.goo.lock().unwrap();
         let zoom = goo.get(S::ZOOM).round().max(1.0);
@@ -336,6 +341,7 @@ impl<St: 'static> Compositor<St> for GooPaint {
 
     fn release_gpu(&mut self) {
         self.card = None;
+        self.gas.release();
     }
 
     fn animating(&self) -> bool {

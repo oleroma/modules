@@ -4,7 +4,8 @@ name: Sync engine to apps
 # workflow on), send it to the apps with engine/send.sh as a PR in each, named "Engine <version>" on branch
 # engine-sync (opened, or updated while one is open):
 #   - oryx-win (Rust): the engine's source in engine/, built with the app as a path dependency;
-#   - swipely (Android): engine.aar (the engine, its JNI bridge and the Java classes) in app/libs/engine/.
+#   - swipely (Android): engine.aar (the engine, its JNI bridge and the Java classes) in app/libs/engine/;
+#   - Wall (Android, Rune): the engine's source in core/engine/, with feature gpu for its gas.
 # The apps never fetch this private repo, so their builds and CI need no access to it. Their main
 # changes only when Olex merges that PR, after the app's thread has built and he has tested it.
 # Like sync-to-grip.yml in the Blender add-ons, but a PR instead of a push to main.
@@ -31,6 +32,9 @@ jobs:
           - repo: oleroma/swipely
             kind: aar
             dest: app/libs/engine
+          - repo: oleroma/Wall
+            kind: source
+            dest: core/engine
     steps:
       - uses: actions/checkout@v4
 

@@ -15,6 +15,10 @@ UI. It runs at native engine speed, unlike the web page.
 - Settings, knobs and text are kept between runs in `%APPDATA%\Goo lab\settings.json`
   (`~/.config/goo-lab/` elsewhere).
 - Zoom blows up the picture's pixels without changing the sim.
+- **Scene: Gas** shows the engine's fluid on the graphics card (`engine::gpu`, #17 Fluid) as Wall's
+  Vinyl runs it: Vinyl's jets (`src/gas_jets.wgsl`, copied from Wall) burst from a disc's rim into a
+  ring grid round it, lit as Vinyl's corona with "Corona gas: Simulation". Vinyl's sliders, with its
+  defaults; left drag moves the disc. The scene and the gas's settings are kept with the rest.
 
 Headless frames on a software GPU (SwiftShader) are very slow in wall time: `--at 1.2` takes a few
 minutes, and the readout shows 0 fps there.

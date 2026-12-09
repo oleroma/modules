@@ -3,7 +3,7 @@
 # engine.aar), puts it in the app on branch engine-sync, pushes, and opens or updates that branch's
 # PR, named "Engine <version>". sync-engine.yml runs it in CI; with CI off, the PC runs the same.
 #   engine/send.sh [--tag] [--no-test] <app> [<app checkout>]
-#     <app>           oryx-win or swipely (its row in engine/apps.json gives the kind and folder)
+#     <app>           oryx-win, swipely or Wall (its row in engine/apps.json gives the kind and folder)
 #     <app checkout>  a clone of the app; default ../<app> next to this repo. It is only fetched:
 #                     the work happens in a worktree in its build/engine-sync, so the checkout's
 #                     own branch and changes are never touched.
@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-app="${1:?usage: engine/send.sh [--tag] [--no-test] <oryx-win|swipely> [<app checkout>]}"
+app="${1:?usage: engine/send.sh [--tag] [--no-test] <oryx-win|swipely|Wall> [<app checkout>]}"
 checkout="$(cd "${2:-$repo/../$app}" && pwd)"
 
 row="$(grep -o "\"repo\": *\"[^\"]*/$app\"[^}]*" "$here/apps.json" |

@@ -1,4 +1,5 @@
 [
   { "repo": "oleroma/oryx-win", "kind": "source", "dest": "engine" },
-  { "repo": "oleroma/swipely", "kind": "aar", "dest": "app/libs/engine" }
+  { "repo": "oleroma/swipely", "kind": "aar", "dest": "app/libs/engine" },
+  { "repo": "oleroma/Wall", "kind": "source", "dest": "core/engine" }
 ]

@@ -17,6 +17,7 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 | Surface liquid (the dot's slosh: drift, stir, spin, squash, the shader's pattern motion) | `rust/src/slosh.rs` (`Slosh`), `rust/src/jm.rs` (`StrictMath.log`, `Random.nextGaussian`) | `menu/SurfaceMotion.kt` (`Slosh`) | `spec/slosh/` | matches swipely bit for bit on all 7 scenes, in Rust and through the bridge (`GelSlosh`) |
 | Sound (struck notes, the wobble they bend with, room, low cut, mixer and limiter, the phone speaker's cut, the goo's sounds and effects) | `rust/src/sound/` (`Voice`, `WobbleFollower`, `Reverb`, `LowCut`, `SpeakerCut`, `SynthMixer`, `SoundBank`, `fx`, `offline`) | `gesture/Synth.kt`, `gesture/SynthMixer.kt`, `gesture/SoundBank.kt` | `spec/sound/` | matches swipely bit for bit on all 5 mixer scenes (413 blocks, every sample's CRC) and 4 offline notes, in Rust and through the bridge (`GelMixer`, its `renderOffline` and `lengthMs`) |
 | Frame's CPU parts (the Lamp, the skin glow's shell and flare, what animates it, the engine's sleep, animation quality) | `rust/src/frame.rs` (`lamp`, `glow`, `sleep`, `quality`) | `data/Lamp.kt`, `menu/InnerFx.kt` (`InnerFx`, `GlowMotion`), `menu/EngineSleep.kt`, `menu/AnimQuality.kt` | `spec/frame/` | matches swipely bit for bit on every row (51,245 values), in Rust and through the bridge (`GelFrame`); the goo shader (`goo.agsl`) stays on the GPU, fed by these |
+| Fluid on the graphics card (Wall's gas: ring grid round a shape, jets, fading gas; #17 Fluid) | `rust/src/gpu/` (`Fluid`, `Step`; feature `gpu`, wgpu) | none: from oleroma/Wall `core/wall/src/gas.rs` | `spec/blocks/FLUID.md`, `tests/gpu_fluid.rs` | moved as is: Vinyl's `wall shot` is byte-identical through it; not in swipely's library |
 
 The goo's look is one source, `shader/goo.look`, made by `shader/gen` into AGSL (swipely), HLSL
 (oryx-win), WGSL (WebGPU: the playground) and Rust (drawing on the processor, the tests).
@@ -45,6 +46,7 @@ added to it):
 |---|---|---|---|
 | oryx-win (Rust) | the engine's source (`engine/sync.sh`) | `engine/` | with the app, as a path dependency |
 | swipely (Android) | `engine.aar` (`engine/android/build-aar.sh`) | `app/libs/engine/` | here: the engine and its JNI bridge for arm64-v8a, and the Java classes `oleroma.engine.*` |
+| Wall (Android, Rune) | the engine's source (`engine/sync.sh`), with feature `gpu` for its gas | `core/engine/` | with the app, as a path dependency |
 
 Each copy carries `ENGINE_VERSION` (the modules commit); in the `.aar`, also `oleroma.engine.Version.COMMIT`.
 The app's `main` changes only when Olex merges that PR. Never edit the copy in an app: change the engine

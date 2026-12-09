@@ -1,5 +1,19 @@
 # engine changelog
 
+## 0.19.0
+
+#17 Fluid: the engine gets a fluid on the graphics card, `engine::gpu` (feature `gpu`, wgpu 30,
+the same as Rune's), moved as is from Wall's gas (oleroma/Wall `core/wall/src/gas.rs`): a
+stable-fluids solver in fragment passes over a rectangle or a ring grid round a shape, with the
+app's sources written in WGSL. Vinyl's `wall shot` pictures through it are byte-identical to
+Wall's own. Goo lab shows it as its Gas scene. `spec/blocks/FLUID.md`: liquid and gas are one
+simulation, Liquid and Gas its presets.
+
+- Additive: nothing that swipely or Oryx call changed, and the feature is off for them
+  (swipely's library leaves it out). Wall joins `engine/apps.json` (source, `core/engine`).
+- Wall must change (its first Engine PR): depend on `engine` with feature `gpu` and hand its gas to `engine::gpu::Fluid`,
+  giving Rune's uniform block as binding 0 (`engine::gpu::Step::uniforms`).
+
 ## 0.18.0
 
 No crackle on the phone's speaker. A phone speaker can't play below a few hundred Hz; low notes
