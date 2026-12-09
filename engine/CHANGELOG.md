@@ -1,5 +1,13 @@
 # engine changelog
 
+## 0.19.1
+
+Fix: the apps' copy of 0.19.0 didn't build. Its `Cargo.toml` named the graphics-card test
+(`tests/gpu_fluid.rs`), which the copy leaves out (`engine/sync.sh` copies `Cargo.toml` and
+`src/`), so Cargo refused the whole crate in Oryx and Wall. The test now gates itself on the
+`gpu-test` feature, and `tests/sync_copy.rs` checks that a fresh copy reads as a crate. No other
+change.
+
 ## 0.19.0
 
 #17 Fluid: the engine gets a fluid on the graphics card, `engine::gpu` (feature `gpu`, wgpu 30,

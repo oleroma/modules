@@ -1,6 +1,8 @@
 //! The fluid on the graphics card (`engine::gpu`) on a real device: gas poured round a disc
 //! spreads out from it, and the grid stays finite. Run with `--features gpu-test` (on Linux
-//! without a graphics card, Mesa's lavapipe: `VK_ICD_FILENAMES=.../lvp_icd.json`).
+//! without a graphics card, Mesa's lavapipe: `VK_ICD_FILENAMES=.../lvp_icd.json`). Gated here, not
+//! in Cargo.toml: the apps' copy of the engine (engine/sync.sh) has no tests/ folder.
+#![cfg(feature = "gpu-test")]
 
 use engine::gpu::{Fluid, Step};
 
