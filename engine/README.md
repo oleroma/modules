@@ -46,6 +46,7 @@ added to it):
 |---|---|---|---|
 | oryx-win (Rust) | the engine's source (`engine/sync.sh`) | `engine/` | with the app, as a path dependency |
 | swipely (Android) | `engine.aar` (`engine/android/build-aar.sh`) | `app/libs/engine/` | here: the engine and its JNI bridge for arm64-v8a, and the Java classes `oleroma.engine.*` |
+| Wall (Android, Rune) | the engine's source (`engine/sync.sh`), with feature `gpu` for its gas | `core/engine/` | with the app, as a path dependency |
 
 Each copy carries `ENGINE_VERSION` (the modules commit); in the `.aar`, also `oleroma.engine.Version.COMMIT`.
 The app's `main` changes only when Olex merges that PR. Never edit the copy in an app: change the engine
