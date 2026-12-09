@@ -2,16 +2,26 @@
 //! reads as a crate: 0.19.0's Cargo.toml named a test file the copy doesn't have, and Wall and
 //! Oryx couldn't build.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// The first bash on the PATH. On Windows, `Command::new(bash())` looks in System32 first and
+/// finds WSL's bash, which sees neither the PC's drives nor its git; the PATH's is Git Bash's.
+fn bash() -> PathBuf {
+    let names = ["bash.exe", "bash"];
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|dir| !dir.to_string_lossy().to_lowercase().contains("system32"))
+        .flat_map(|dir| names.map(|n| dir.join(n)))
+        .find(|p| p.is_file())
+        .expect("bash on the PATH")
+}
 
 #[test]
 fn the_apps_copy_of_the_engine_reads_as_a_crate() {
     let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    // Relative paths from engine/, so any bash takes them (Git Bash, or WSL's on Windows, which
-    // reads neither `D:\` nor `D:/`). Into the repo's build/ folder.
+    // Relative paths from engine/, which every bash reads the same. Into the repo's build/ folder.
     let copy = format!("../build/engine-sync-copy-{}", std::process::id());
-    let synced = Command::new("bash")
+    let synced = Command::new(bash())
         .current_dir(&engine)
         .args(["sync.sh", &copy])
         .status()
