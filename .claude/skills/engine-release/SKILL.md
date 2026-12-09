@@ -6,7 +6,7 @@ description: Send a new engine version to the apps. Use after a merge to main th
 
 Releases run on the PC (`.agents/docs/pc.md`), never from the cloud, unless Olex says "CI".
 
-1. Hand a PC Remote Control session in `D:\dev\modules`, with `main` checked out at `origin/main`, one command per app in `engine/apps.json` (today `oryx-win` and `swipely`):
+1. Hand a PC Remote Control session in `D:\dev\modules`, with `main` checked out at `origin/main`, one command per app in `engine/apps.json` (today `oryx-win`, `swipely` and `Wall`):
    ```
    bash engine/send.sh --tag <app>
    ```
