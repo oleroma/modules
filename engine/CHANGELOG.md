@@ -1,5 +1,31 @@
 # engine changelog
 
+## 0.18.0
+
+No crackle on the phone's speaker. A phone speaker can't play below a few hundred Hz; low notes
+(such as Soft at note 42, about 92 Hz) stacked by a rapid swipe only overdrove it, and it
+crackled, while headphones played them cleanly. `SynthMixer.output` says where the mix plays:
+on `Output::PhoneSpeaker` a plain fourth-order high-pass at 300 Hz (`SpeakerCut`) drops what the
+speaker can't play. Every note under 300 Hz already plays its own overtones (`Voice`), so the note
+is still heard at its pitch, and the speaker's cone moves about a third as far. The cut bends
+nothing, so it adds no tone of its own (`tests/speaker_crackle.rs` replays the rapid swipe and
+checks this). A near-pure tone under about 600 Hz still came out of the speaker grainy (the
+speaker's own distortion), so on the speaker a note under 600 Hz gets a fuller series of its own
+overtones (`Voice::SPEAKER_OVERTONES`, up to 1.6 kHz), which carries most of it where the speaker
+plays cleanly. `Output::FullRange`, the default, plays the mix as before, bit for bit.
+
+Sounds built from the ground up: `Instrument::Built` plays the partials a `Tone` on the
+`Patch` describes (how many, up to 8; tilt, from a near-pure tone to nearly flat; hollow, the
+even harmonics away; stretch, from in tune to a bar's or glass's; damping, the high ones dying
+first; and the strike's noise). It gets no overtones the voice would add (on any output), so it
+sounds as built. Every other instrument plays as before, bit for bit (`tests/built_tone.rs`).
+
+- Android: `GelMixer.output(FULL_RANGE | PHONE_SPEAKER)`, and a note's slots grow from 32 to 38
+  (`GelMixer.TONE_*`). Engine API 5: an app built on 0.17 doesn't take a 0.18 engine file pushed
+  to it, and the other way round.
+- Apps: swipely sets it from where its click stream is routed, and follows headphones coming and
+  going. Oryx calls nothing that changed.
+
 ## 0.17.1
 
 Style pass (#16, `docs/style-pass.md`): choices are named, and values that travel together go

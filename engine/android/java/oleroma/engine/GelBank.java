@@ -17,7 +17,7 @@ import java.nio.IntBuffer;
  */
 public final class GelBank implements AutoCloseable {
     private static final boolean FAST = Engine.fastCalls();
-    private static final int IN = 32;
+    private static final int IN = 38;
 
     /** Menu moments: an item picked, into an item, an action runs. */
     public static final int PICK = 0, OPEN = 1, RUN = 2;

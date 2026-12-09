@@ -62,9 +62,9 @@ const PARAMS: [&str; 7] = [
     "pan",
     "reverb",
 ];
-const INSTRUMENTS: [&str; 11] = [
+const INSTRUMENTS: [&str; 12] = [
     "ratchet", "sine", "triangle", "square", "saw", "noise", "pluck", "wood", "bell", "glass",
-    "soft",
+    "soft", "built",
 ];
 const CURVES: [&str; 4] = ["lin", "late", "early", "bell"];
 
