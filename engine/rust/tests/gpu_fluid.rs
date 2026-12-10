@@ -314,35 +314,104 @@ fn flow_at(grid: &[Vec<[f32; 4]>], corner: f32, x: f32, y: f32) -> [f32; 2] {
     [c[1], c[2]]
 }
 
+/// The grid's flow (cells a second) at its cell (x, y) in design units from its corner.
+fn flow_in(grid: &[Vec<[f32; 4]>], x: f32, y: f32) -> [f32; 2] {
+    flow_at(grid, 0.0, x, y)
+}
+
+/// The fastest flow in the grid, design units a second.
+fn fastest(grid: &[Vec<[f32; 4]>]) -> f32 {
+    grid.iter()
+        .flatten()
+        .fold(0f32, |a, c| a.max((c[1] * c[1] + c[2] * c[2]).sqrt()))
+}
+
 #[test]
-fn a_moving_solid_pushes_the_gas_aside() {
+fn a_solid_speeding_up_sloshes_the_gas_back_and_it_settles() {
     // Wall: the record slides between pages, and the gas round it rode along as if glued to it.
-    // Now the grid follows the record but the gas stays in the world, and the record shoves it.
+    // Then it was a wall sweeping through the gas at the swipe's full speed, many cells a step,
+    // and the gas waved without end. Now the gas feels the record speed up and slow down, as a
+    // liquid in a moving box: it lags, flows round the record, and settles.
     let (device, queue) = device();
     let mut fluid = Fluid::new(&device);
-    let e = Effects::default();
+    let e = Effects {
+        inertia: 1.0,
+        ..Effects::default()
+    };
     let dt = 1.0 / 60.0;
     let mut t = 0.0;
-    // Still for a moment, then sliding right at 30 units a second.
-    for i in 0..60 {
-        let x = if i < 10 { 0.0 } else { (i - 10) as f32 * 0.5 };
+    let mut x = 0.0f32;
+    let step = |fluid: &mut Fluid, x: f32, t: f64| {
+        let s = Step {
+            drag: 1.0,
+            ..disc_box(x)
+        };
         fluid
-            .step_with(&device, &queue, "slide", DISC, &disc_box(x), &e, t)
+            .step_with(&device, &queue, "slide", DISC, &s, &e, t)
             .unwrap();
+    };
+    for _ in 0..10 {
+        step(&mut fluid, x, t);
         t += dt;
     }
-    let corner = 25.0;
+    // Speeding up to 30 units a second over a sixth of a second.
+    for i in 1..=10 {
+        x += 30.0 * i as f32 / 10.0 * dt as f32;
+        step(&mut fluid, x, t);
+        t += dt;
+    }
+    let grid = cells(&device, &queue, fluid.read("slide").unwrap());
+    // Through the grid the gas lags back (−x), round the disc and far from it.
+    let far = flow_in(&grid, 50.0, 90.0);
+    assert!(far[0] < -5.0, "far {far:?}");
+    let pushed = fastest(&grid);
+    // Then sliding on steadily: no more push, and drag settles it.
+    for _ in 0..120 {
+        x += 30.0 * dt as f32;
+        step(&mut fluid, x, t);
+        t += dt;
+    }
     let grid = cells(&device, &queue, fluid.read("slide").unwrap());
     assert!(grid.iter().flatten().flatten().all(|v| v.is_finite()));
-    // The disc's middle is at 75: just ahead of it the gas is pushed on, behind it drawn after.
-    let ahead = flow_at(&grid, corner, 88.0, 50.0);
-    let behind = flow_at(&grid, corner, 62.0, 50.0);
-    let far = flow_at(&grid, corner, 75.0, 95.0);
-    assert!(ahead[0] > 5.0, "ahead {ahead:?}");
-    assert!(behind[0] > 5.0, "behind {behind:?}");
+    let left = fastest(&grid);
+    assert!(left < pushed / 3.0, "left {left}, pushed {pushed}");
+}
+
+#[test]
+fn a_swipe_far_faster_than_the_gas_can_follow_stays_calm() {
+    // A page swipe: the record crosses 20 boxes' widths in a third of a second and back.
+    let (device, queue) = device();
+    let mut fluid = Fluid::new(&device);
+    let e = Effects {
+        inertia: 1.0,
+        ..Effects::default()
+    };
+    let dt = 1.0 / 60.0;
+    let mut t = 0.0;
+    let mut swiped = 0.0;
+    for i in 0..160 {
+        let phase = (i as f32 * dt as f32 / 0.33).min(2.0);
+        let x = 2000.0 * (std::f32::consts::PI * phase).sin().abs();
+        let s = Step {
+            drag: 1.0,
+            ..disc_box(x)
+        };
+        fluid
+            .step_with(&device, &queue, "swipe", DISC, &s, &e, t)
+            .unwrap();
+        t += dt;
+        if i == 40 {
+            swiped = fastest(&cells(&device, &queue, fluid.read("swipe").unwrap()));
+        }
+    }
+    let grid = cells(&device, &queue, fluid.read("swipe").unwrap());
+    assert!(grid.iter().flatten().flatten().all(|v| v.is_finite()));
+    // Pushed at most half a cell a step faster each step, it sloshes, and then settles: two
+    // seconds of drag at 1 a second leave well under half.
+    let most = fastest(&grid);
     assert!(
-        far[0].abs() < ahead[0] / 3.0,
-        "far {far:?}, ahead {ahead:?}"
+        swiped > 0.0 && most < swiped / 2.0,
+        "fastest {most}, after the swipe {swiped}"
     );
 }
 

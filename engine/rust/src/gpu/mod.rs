@@ -128,6 +128,9 @@ pub struct Effects {
     /// How fast the solid spins round the grid's middle, radians a second (above 0 clockwise on
     /// a screen whose y runs down): it drags the gas along its edge by [`Effects::grip`].
     pub spin: f32,
+    /// How much the gas feels its grid (and the solid it is round) speed up, slow down and grow,
+    /// 0 (it rides along) to 1: it sloshes the other way and flows round the solid.
+    pub inertia: f32,
 }
 
 impl Default for Effects {
@@ -139,6 +142,7 @@ impl Default for Effects {
             lift: 0.0,
             spread: 0.0,
             spin: 0.0,
+            inertia: 0.0,
         }
     }
 }
@@ -258,14 +262,17 @@ struct Sim {
     /// When the grid was last stepped and where it was then ([`Step::place`]), to tell how it
     /// moves.
     was: Option<(f64, [f32; 3])>,
+    /// How it was moving then.
+    moving: Motion,
 }
 
-/// How the grid moves between frames, as the thing it is round moves and scales.
-#[derive(Default)]
+/// How the grid moves between frames, as the thing it is round moves and scales; or, a frame on,
+/// how that changed (its acceleration).
+#[derive(Clone, Copy, Default)]
 struct Motion {
-    /// Its middle's velocity, design units a second.
+    /// Its middle's velocity, design units a second (or its change, a second²).
     moving: [f32; 2],
-    /// How fast it grows: its scale's log, a second.
+    /// How fast it grows: its scale's log, a second (or its change, a second²).
     grow: f32,
 }
 
@@ -279,6 +286,24 @@ impl Motion {
                 Motion {
                     moving: [(now[0] - p[0]) / dt, (now[1] - p[1]) / dt],
                     grow: (now[2] / p[2].max(1e-6)).max(1e-6).ln() / dt,
+                }
+            }
+            _ => Motion::default(),
+        }
+    }
+
+    /// The push the gas feels, `inertia` (0 to 1) of the grid's change from moving `before` to
+    /// moving `self` over `span` seconds, the other way. None after a gap: it jumped.
+    fn felt(&self, before: &Motion, span: Option<f32>, inertia: f32) -> Motion {
+        match span {
+            Some(dt) if dt > 0.0 => {
+                let k = -inertia.clamp(0.0, 1.0) / dt;
+                Motion {
+                    moving: [
+                        k * (self.moving[0] - before.moving[0]),
+                        k * (self.moving[1] - before.moving[1]),
+                    ],
+                    grow: k * (self.grow - before.grow),
                 }
             }
             _ => Motion::default(),
@@ -424,8 +449,14 @@ impl Fluid {
         sim.last = Some(last);
         sim.steps += u64::from(steps);
         let place = s.place();
-        let motion = Motion::between(sim.was, t, place);
+        let moving = Motion::between(sim.was, t, place);
+        let span = match sim.was {
+            Some((then, _)) if t > then && t - then < GAP_S => Some((t - then) as f32),
+            _ => None,
+        };
+        let motion = moving.felt(&sim.moving, span, e.inertia);
         sim.was = Some((t, place));
+        sim.moving = moving;
 
         let mut bytes = vec![0u8; BUFFER_BYTES];
         let n = s.uniforms.len().min(APP_UNIFORMS_MAX);
@@ -520,6 +551,7 @@ impl Fluid {
             last: None,
             steps: 0,
             was: None,
+            moving: Motion::default(),
         })
     }
 

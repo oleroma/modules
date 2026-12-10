@@ -16,11 +16,12 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
   holds at any setting; gas packs where it crowds and thins where it spreads, by exactly what the
   pressure pushes back on; tests check both), Grip at walls, Lift (rise), Spread and Spin.
   `Fluid::step` steps with all of them off.
-- The grid can move and scale with what it is round (a record sliding between pages), and the gas
-  stays in the world: the engine tells how the grid moved from frame to frame, the gas drifts
-  through it, and the solid moves with it, so it shoves the gas aside. `Effects::spin` spins the
-  solid, its edge dragging the gas round by grip. Tests check both, and that a still solid stirs
-  nothing.
+- The grid moves and scales with what it is round (a record sliding between pages), and the gas
+  feels it speed up, slow down and grow, as a liquid sloshes in a moving box: the engine tells
+  the grid's acceleration from frame to frame, and `Effects::inertia` sets how much the gas lags
+  (eased into a soft ceiling, as the goo's slosh, so a swipe far faster than the gas can follow
+  still settles). `Effects::spin` spins the solid, its edge dragging the gas round by grip.
+  Tests check both, and that a still solid stirs nothing.
 - Lighter on the phone: the pressure settles in 10 sweeps (Gauss-Seidel needs half of Jacobi's
   20), and the pressure and gas grids hold only the channels they use.
 - Additive: `Step` and `Fluid::step` are unchanged. Wall needs no change to build; to offer the
