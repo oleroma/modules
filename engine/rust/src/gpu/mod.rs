@@ -2,10 +2,11 @@
 //! passes over full-float grids, for grids far bigger than the processor could step each frame.
 //!
 //! Each step slows the flow by drag, keeps eddies spinning with the energy smoothing and drag took
-//! (never more), adds the app's sources and forces, lets packed gas push back and gas rise, slows
-//! the flow along walls, carries the flow along itself (sharp, fast gas traced in short hops),
-//! makes it incompressible but for its [`Effects::squeeze`] (a pressure solve by over-relaxed
-//! Gauss-Seidel sweeps) and carries the gas along the flow, packing it where the flow is squeezed.
+//! (never more), adds the app's sources and forces, lets gas rise, slows the flow along walls,
+//! carries the flow along itself (sharp, fast gas traced in short hops), makes it incompressible
+//! or, with [`Effects::squeeze`], a gas whose pressure rises as it is crushed (one pressure solve
+//! by over-relaxed Gauss-Seidel sweeps, implicit so stable at any squeeze) and carries the gas
+//! along the flow, packing it where the flow is squeezed.
 //! Started as Wall's gas (oleroma/Wall `core/wall/src/gas.rs`). A grid is a rectangle or a ring round a shape (log-polar: fine near the
 //! inside, its cells growing outward, joined up round it).
 //!
@@ -23,14 +24,16 @@ const HEAD: &str = include_str!("head.wgsl");
 const SOLVER: &str = include_str!("solver.wgsl");
 
 /// The passes, in the order of [`Pass`].
-const PASSES: [&str; 8] = [
+const PASSES: [&str; 10] = [
     "sim_force",
     "sim_advect",
     "sim_div",
+    "sim_hold",
     "sim_red",
     "sim_black",
     "sim_project",
     "sim_dye",
+    "sim_pack",
     "sim_out",
 ];
 
@@ -40,10 +43,12 @@ enum Pass {
     Force,
     Advect,
     Div,
+    Hold,
     Red,
     Black,
     Project,
     Dye,
+    Pack,
     Out,
 }
 
@@ -105,10 +110,10 @@ fn plan(last: Option<f64>, t: f64, dt: f64) -> (u32, f64) {
 pub struct Effects {
     /// How much of the energy drag and the carry's smoothing took that swirl may put back, 0 to 1.
     pub share: f32,
-    /// How much the flow can be squeezed, 0 (never: the gas can't pile up) to 1 (freely).
+    /// How much the flow can be squeezed, 0 (never: the gas can't pile up) to 1 (as soft as it
+    /// goes: its pressure waves move two cells a step). Crushed gas pushes back, the
+    /// softer the slower.
     pub squeeze: f32,
-    /// How hard packed gas pushes back, design units² a second² for each unit of gas.
-    pub push: f32,
     /// How fast flow along a wall slows, a second.
     pub grip: f32,
     /// How fast gas rises along the grid's y (a ring: outward), design units a second² for each
@@ -123,12 +128,18 @@ impl Default for Effects {
         Effects {
             share: 1.0,
             squeeze: 0.0,
-            push: 0.0,
             grip: 0.0,
             lift: 0.0,
             spread: 0.0,
         }
     }
+}
+
+/// How soft the flow is to squeeze, 1 / (c dt)² with c its pressure waves' speed in cells a step:
+/// 0 at no squeeze, 1/4 at full (waves two cells a step).
+fn softness(squeeze: f32) -> f32 {
+    let s = squeeze.clamp(0.0, 1.0);
+    0.25 * s * s
 }
 
 /// One step's settings, from the app.
@@ -193,8 +204,8 @@ impl Step {
             ring_k[1],
             ring_k[2],
             ring_k[3],
-            e.squeeze.clamp(0.0, 1.0),
-            e.push.max(0.0),
+            softness(e.squeeze),
+            0.0,
             e.grip.max(0.0),
             e.lift,
             e.spread.max(0.0),
@@ -378,7 +389,7 @@ impl Fluid {
             encoder: device.create_command_encoder(&Default::default()),
         };
         for _ in 0..steps {
-            sim.step_once(&mut run);
+            sim.step_once(&mut run, softness(e.squeeze) > 0.0);
         }
         run.pass(sim, Pass::Out, D[sim.d], V[sim.v], READ);
         queue.submit([run.encoder.finish()]);
@@ -529,12 +540,14 @@ struct Run<'a> {
 
 impl Sim {
     /// One step: forces, the flow carried, divergence, the pressure solved, the flow made
-    /// incompressible, the gas carried.
-    fn step_once(&mut self, run: &mut Run) {
+    /// incompressible (or pushed by its pressure), the gas carried, and packed where squeezable.
+    fn step_once(&mut self, run: &mut Run, soft: bool) {
         let (v, d) = (self.v, self.d);
         run.pass(self, Pass::Force, V[v], AUX, V[1 - v]);
         run.pass(self, Pass::Advect, V[1 - v], AUX, V[v]);
         run.pass(self, Pass::Div, V[v], D[d], AUX);
+        run.pass(self, Pass::Hold, P[self.p], V[v], P[1 - self.p]);
+        self.p = 1 - self.p;
         for _ in 0..SWEEPS {
             let p = self.p;
             run.pass(self, Pass::Red, P[p], AUX, P[1 - p]);
@@ -543,7 +556,11 @@ impl Sim {
         run.pass(self, Pass::Project, V[v], P[self.p], V[1 - v]);
         self.v = 1 - v;
         run.pass(self, Pass::Dye, D[d], V[self.v], D[1 - d]);
-        self.d = 1 - d;
+        if soft {
+            run.pass(self, Pass::Pack, D[1 - d], P[self.p], D[d]);
+        } else {
+            self.d = 1 - d;
+        }
     }
 }
 

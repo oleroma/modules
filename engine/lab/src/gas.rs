@@ -26,7 +26,7 @@ pub struct GasSetting {
 }
 
 /// The settings, by index (`G`). Vinyl's sliders, with Vinyl's ranges and defaults.
-pub const GAS: [GasSetting; 18] = [
+pub const GAS: [GasSetting; 17] = [
     // Vinyl's Jets round the rim.
     GasSetting { group: "Jets", label: "Jets round the rim", min: 6.0, max: 120.0, step: 1.0, default: 90.0 },
     // Vinyl's Jet strength, %: how hard they shoot out.
@@ -55,8 +55,6 @@ pub const GAS: [GasSetting; 18] = [
     GasSetting { group: "Effects", label: "Swirl energy", min: 0.0, max: 100.0, step: 1.0, default: 100.0 },
     // How much the flow can be squeezed, %: 0 the gas never piles up, 100 it packs freely.
     GasSetting { group: "Effects", label: "Squeeze", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
-    // How hard packed gas pushes back, %.
-    GasSetting { group: "Effects", label: "Push back", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
     // How fast flow along the disc's edge slows, %.
     GasSetting { group: "Effects", label: "Grip", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
     // How fast gas rises outward, % (below 0 it sinks back to the disc).
@@ -82,7 +80,6 @@ pub enum G {
     Size,
     Share,
     Squeeze,
-    PushBack,
     Grip,
     Rise,
     Spread,
@@ -154,7 +151,6 @@ impl GasScene {
         Effects {
             share: pct(G::Share),
             squeeze: pct(G::Squeeze),
-            push: pct(G::PushBack) * 0.25 * d * d,
             grip: pct(G::Grip) * 20.0,
             lift: pct(G::Rise) * 2.0 * d,
             spread: pct(G::Spread) * 2e-4 * d * d,

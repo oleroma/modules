@@ -172,6 +172,15 @@ fn boxed(uniforms: Vec<u8>, swirl: f32) -> Step {
     }
 }
 
+/// The box with drag 1 a second, so the steady stir's energy stays bounded (without drag the stir
+/// draws gas in through the open edges ever faster).
+fn dragged(uniforms: Vec<u8>) -> Step {
+    Step {
+        drag: 1.0,
+        ..boxed(uniforms, 0.0)
+    }
+}
+
 /// The flow's energy: the sum of its speed squared.
 fn energy(grid: &[Vec<[f32; 4]>]) -> f64 {
     grid.iter()
@@ -226,8 +235,8 @@ fn a_squeezable_flow_packs_the_gas_where_it_converges() {
             ..Effects::default()
         };
         let mut t = 0.0;
-        while t < 1.0 {
-            let s = boxed(app(1.0, 0.0, 1.0), 0.0);
+        while t < 10.0 {
+            let s = dragged(app(1.0, 0.0, 1.0));
             fluid
                 .step_with(&device, &queue, "squeeze", STIR, &s, &e, t)
                 .unwrap();
@@ -239,5 +248,37 @@ fn a_squeezable_flow_packs_the_gas_where_it_converges() {
     };
     let stiff = peak(0.0);
     let soft = peak(1.0);
-    assert!(soft > stiff * 1.5, "packed {soft}, unsqueezable {stiff}");
+    assert!(soft > stiff * 1.05, "packed {soft}, unsqueezable {stiff}");
+}
+
+#[test]
+fn a_squeezed_gas_pushes_back_and_never_runs_away() {
+    // Build 41: squeezing let the gas pile up without end until its numbers ran out and it died.
+    // Then the gas was packed by the flow's divergence read across two cells, which misses a
+    // chequered packing the pressure can't see: it grew unresisted into a white blob. Now the gas
+    // packs by exactly what the pressure pushes back on.
+    let (device, queue) = device();
+    for squeeze in [0.3, 1.0] {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            squeeze,
+            ..Effects::default()
+        };
+        let mut t = 0.0;
+        while t < 30.0 {
+            let s = dragged(app(1.0, 0.0, 1.0));
+            fluid
+                .step_with(&device, &queue, "hold", STIR, &s, &e, t)
+                .unwrap();
+            t += 1.0 / 60.0;
+        }
+        let grid = cells(&device, &queue, fluid.read("hold").unwrap());
+        assert!(
+            grid.iter().flatten().flatten().all(|v| v.is_finite()),
+            "squeeze {squeeze}"
+        );
+        let most = grid.iter().flatten().fold(0f32, |a, c| a.max(c[0]));
+        // Gas comes in at 0.2 a second over 30 s (6 unpacked): unresisted it packs past any bound.
+        assert!(most < 50.0, "squeeze {squeeze}: gas packed to {most}");
+    }
 }

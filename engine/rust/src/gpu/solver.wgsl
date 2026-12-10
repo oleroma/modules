@@ -120,8 +120,8 @@ fn sim_wall(solid: texture_2d<f32>, c: vec2<i32>, ch: i32) -> f32 {
     );
 }
 
-// Drag, eddies kept spinning, the app's sources and forces, the gas pushing back where it is
-// packed and rising, and grip along walls. a: velocity, b: aux.
+// Drag, eddies kept spinning, the app's sources and forces, the gas rising, and grip along walls.
+// a: velocity, b: aux.
 //
 // Eddies are kept spinning (vorticity confinement) with at most `share` of the energy this cell
 // lost this step to drag and to the carry's smoothing: they last, and the gas never gains energy
@@ -155,14 +155,9 @@ fn sim_force(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 
     let src = gas_source(at.p);
     let force = vec2<f32>(dot(src.yz, at.ex), dot(src.yz, at.ey)) / at.size;
-    // Packed gas pushes outward (its pressure, `push` × gas), and gas rises along the grid's y.
-    let packed = vec2<f32>(
-        sim_ld(t_b, c + SIM_X).w - sim_ld(t_b, c - SIM_X).w,
-        sim_ld(t_b, c + SIM_Y).w - sim_ld(t_b, c - SIM_Y).w,
-    ) * 0.5;
-    let push = -u_sim.k2.y * packed / (at.size * at.size);
+    // Gas rises along the grid's y.
     let lift = vec2<f32>(0.0, u_sim.k2.w * aux.w / at.size);
-    v += dt * (force + push + lift);
+    v += dt * (force + lift);
     // Flow along a wall slows.
     v *= exp(-u_sim.k2.z * dt * sim_wall(t_b, c, 2));
     let solid = clamp(src.w, 0.0, 1.0);
@@ -230,19 +225,38 @@ fn sim_p(t: texture_2d<f32>, solid: texture_2d<f32>, c: vec2<i32>, own: f32, sol
     return mix(sim_ld(t, c).x, own, s);
 }
 
-// Half a sweep of the pressure, over-relaxed: the cells of one colour of a chessboard move past
-// what their neighbours ask by the over-relaxation, the others are kept. Red then black is one
-// Gauss-Seidel sweep, which settles far faster than Jacobi's. a: pressure, b: aux.
-fn sim_sweep(pos: vec4<f32>, colour: i32) -> vec4<f32> {
+// The pressure the step starts from, kept beside the one being solved: a squeezable gas's
+// pressure is how packed it is, so it rides the flow as the gas does. a: pressure, b: velocity.
+@fragment
+fn sim_hold(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let p = sim_ld(t_a, c).x;
+    let came = sim_back(t_b, pos.xy, sim_ld(t_b, c).xy, u_sim.grid.z);
+    return vec4<f32>(p, sim_at(t_a, came).x, 0.0, 0.0);
+}
+
+// Half a sweep of the pressure, over-relaxed: the cells of one colour of a chessboard move past
+// what their neighbours ask by the over-relaxation, the others are kept. Red then black is one
+// Gauss-Seidel sweep, which settles far faster than Jacobi's. a: pressure (and the step's
+// starting pressure), b: aux.
+//
+// The pressure q makes the flow v − ∇q. Unsqueezable, it takes all the divergence away:
+// ∇²q = div. Squeezable (`soft` = 1 / (c dt)² above 0), the flow is a gas whose pressure rises
+// as it is crushed, solved for the end of the step (implicitly, so stable at any softness):
+// ∇²q − soft q = div − soft q₀, q₀ the pressure the step started with. What is left squeezed,
+// div − ∇²q = −soft (q − q₀), is how fast the pressure rose: the gas packs by just that.
+fn sim_sweep(pos: vec4<f32>, colour: i32) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let here = sim_ld(t_a, c);
+    let p = here.x;
     if (((c.x + c.y) & 1) != colour) {
-        return vec4<f32>(p, 0.0, 0.0, 0.0);
+        return here;
     }
+    let soft = u_sim.k2.x;
     let sum = sim_p(t_a, t_b, c + SIM_X, p, 2) + sim_p(t_a, t_b, c - SIM_X, p, 2)
         + sim_p(t_a, t_b, c + SIM_Y, p, 2) + sim_p(t_a, t_b, c - SIM_Y, p, 2);
-    let settled = (sum - sim_ld(t_b, c).x) * 0.25;
-    return vec4<f32>(mix(p, settled, u_sim.k3.y), 0.0, 0.0, 0.0);
+    let settled = (sum - sim_ld(t_b, c).x + soft * here.y) / (4.0 + soft);
+    return vec4<f32>(mix(p, settled, u_sim.k3.y), here.y, 0.0, 0.0);
 }
 @fragment
 fn sim_red(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
@@ -253,7 +267,8 @@ fn sim_black(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return sim_sweep(pos, 1);
 }
 
-// The flow made incompressible, all but `squeeze` of it. a: velocity, b: pressure.
+// The flow made incompressible (or, squeezable, pushed by the gas's pressure). a: velocity,
+// b: pressure.
 @fragment
 fn sim_project(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
@@ -263,12 +278,11 @@ fn sim_project(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         sim_p(t_b, t_a, c + SIM_X, p, 2) - sim_p(t_b, t_a, c - SIM_X, p, 2),
         sim_p(t_b, t_a, c + SIM_Y, p, 2) - sim_p(t_b, t_a, c - SIM_Y, p, 2),
     ) * 0.5;
-    let v = here.xy - (1.0 - u_sim.k2.x) * grad;
+    let v = here.xy - grad;
     return vec4<f32>(v * (1.0 - here.z), here.z, here.w);
 }
 
-// The gas carried along the flow (sharp), packed where the flow is squeezed together and thinned
-// where it spreads apart, blurring by `spread`, fading, and what the sources add.
+// The gas carried along the flow (sharp), blurring by `spread`, fading, and what the sources add.
 // a: gas, b: velocity.
 @fragment
 fn sim_dye(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
@@ -278,14 +292,23 @@ fn sim_dye(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let v = sim_ld(t_b, c);
     let came = sim_back(t_b, pos.xy, v.xy, dt);
     var g = sim_sharp(t_a, came).x;
-    // Mass kept: a squeezed flow (divergence below 0) packs the gas, dg/dt = −g div.
-    g *= exp(-u_sim.k2.x * dt * sim_divergence(t_b, c));
     // Spread: the gas blurs, an explicit step kept within its stable reach (a quarter a step).
     let around = sim_ld(t_a, c + SIM_X).x + sim_ld(t_a, c - SIM_X).x + sim_ld(t_a, c + SIM_Y).x
         + sim_ld(t_a, c - SIM_Y).x - 4.0 * sim_ld(t_a, c).x;
     g += min(u_sim.k3.x * dt / (at.size * at.size), 0.24) * around;
     g = g * exp(-u_sim.k.y * dt) + dt * max(gas_source(at.p).x, 0.0);
     return vec4<f32>(max(g, 0.0) * (1.0 - v.z), 0.0, 0.0, 1.0);
+}
+// A squeezable gas packed where the flow was squeezed together and thinned where it spread
+// apart, dg/dt = −g div, by what the pressure solve left squeezed: the one measure the pressure
+// pushes back on, so no packing goes unresisted (the flow's own divergence, read across two
+// cells, misses a chequered packing that the pressure can't see). a: gas, b: pressure.
+@fragment
+fn sim_pack(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let here = sim_ld(t_a, c);
+    let p = sim_ld(t_b, c);
+    return vec4<f32>(here.x * exp(u_sim.grid.z * u_sim.k2.x * (p.x - p.y)), here.yzw);
 }
 // What shaders read. a: gas, b: velocity.
 @fragment

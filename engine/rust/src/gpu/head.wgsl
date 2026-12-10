@@ -10,7 +10,8 @@ struct FluidSim {
     k: vec4<f32>,
     // a ring: 1, inner and outer radius, log of their ratio
     ring: vec4<f32>,
-    // squeeze (0 the flow can't be crushed, 1 it can), push back, grip, lift
+    // how soft the flow is to squeeze (1 / (c dt)², c the speed of its pressure waves in cells a
+    // step; 0 it can't be crushed), unused, grip, lift
     k2: vec4<f32>,
     // spread, the pressure solve's over-relaxation, unused, unused
     k3: vec4<f32>,

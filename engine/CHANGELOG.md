@@ -12,8 +12,9 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
 - Sharper: the flow and the gas are carried with a cubic kept within its neighbours (less blur),
   and the pressure settles by over-relaxed Gauss-Seidel sweeps instead of Jacobi.
 - New `engine::gpu::Effects`, given to the new `Fluid::step_with`: Squeeze (the flow can be
-  crushed, so gas packs where it crowds and thins where it spreads; a test checks it), Push back,
-  Grip at walls, Lift (rise) and Spread. `Fluid::step` steps with all of them off.
+  crushed: its pressure rises as it packs and pushes back, solved for the end of the step, so it
+  holds at any setting; gas packs where it crowds and thins where it spreads, by exactly what the
+  pressure pushes back on; tests check both), Grip at walls, Lift (rise) and Spread. `Fluid::step` steps with all of them off.
 - Additive: `Step` and `Fluid::step` are unchanged. Wall needs no change to build; to offer the
   effects it calls `step_with` (its next Engine PR adds Vinyl's sliders). Vinyl looks much as
   before with the effects off (shots in the PR).
