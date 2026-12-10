@@ -11,11 +11,10 @@ struct FluidSim {
     // a ring: 1, inner and outer radius, log of their ratio
     ring: vec4<f32>,
     // how soft the flow is to squeeze (1 / (c dt)², c the speed of its pressure waves in cells a
-    // step; 0 it can't be crushed), the push felt as the grid grows (its scale's log a second²,
-    // the other way), grip, lift
+    // step; 0 it can't be crushed), how fast the grid grows (its scale's log a second), grip, lift
     k2: vec4<f32>,
-    // spread, the pressure solve's over-relaxation, the push felt as the grid moves (its
-    // acceleration the other way, design units a second²)
+    // spread, the pressure solve's over-relaxation, how fast the grid moves (design units a
+    // second)
     k3: vec4<f32>,
     // how fast the solid spins round the grid's middle (radians a second; y runs down, so above
     // 0 is clockwise on the screen), unused, unused, unused

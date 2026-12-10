@@ -1,6 +1,7 @@
-// The passes. Grids, in full floats: velocity (x, y in cells a second; solid; the energy the last
-// carry smoothed away), aux (divergence, spin, solid, gas), pressure, gas (density); and the one
-// shaders read, in half floats (density, flow in design units a second, spin).
+// The passes. Grids, in full floats: velocity (x, y in design units a second, the world's; solid;
+// the energy the last carry smoothed away), aux (divergence, spin, solid, gas), pressure, gas
+// (density); and the one shaders read, in half floats (density, flow in design units a second,
+// spin).
 fn sim_n() -> vec2<i32> {
     return vec2<i32>(u_sim.grid.xy);
 }
@@ -50,26 +51,36 @@ fn sim_place(g: vec2<f32>) -> SimPlace {
     }
     return out;
 }
+// The grid moves and grows with what it is round (a record sliding and scaling between pages):
+// the velocity, in design units a second, of the grid's own place at `p` in design units.
+fn sim_frame(p: vec2<f32>) -> vec2<f32> {
+    return u_sim.k3.zw + u_sim.k2.y * (p - u_sim.rect.xy);
+}
 // A velocity in design units a second at place `at`, in cells a second along the grid.
 fn sim_cells(at: SimPlace, w: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dot(w, at.ex), dot(w, at.ey)) / at.size;
 }
-// The solid's velocity at `g` (cells a second): it spins round the grid's middle, so its edge
-// drags the gas round by grip.
+// How fast gas flowing at `v` (design units a second, the world's) at `g` crosses the grid, in
+// cells a second: gas standing still in the world drifts the other way through a moving grid.
+fn sim_glide(g: vec2<f32>, v: vec2<f32>) -> vec2<f32> {
+    let at = sim_place(g);
+    return sim_cells(at, v - sim_frame(at.p));
+}
+// The solid's velocity at `g` (design units a second): it moves with the grid and spins round
+// the grid's middle, so a moving, growing or spinning solid pushes and drags the gas.
 fn sim_solid_v(g: vec2<f32>) -> vec2<f32> {
     let at = sim_place(g);
     let mid = select(u_sim.rect.xy + 0.5 * u_sim.rect.zw, u_sim.rect.xy, sim_is_ring());
     let d = at.p - mid;
-    return sim_cells(at, u_sim.k4.x * vec2<f32>(-d.y, d.x));
+    return sim_frame(at.p) + u_sim.k4.x * vec2<f32>(-d.y, d.x);
 }
-// The push the gas feels as its grid (and the solid it is round) speeds up, slows down or grows:
-// the grid's acceleration the other way (cells a second²), as a liquid sloshes in a moving box.
-// Eased into a soft ceiling, as the goo's slosh: a step's push never moves the gas more than
-// half a cell a step faster, which is as fast as the grid can carry a change.
-fn sim_felt(at: SimPlace, dt: f32) -> vec2<f32> {
-    let a = sim_cells(at, u_sim.k3.zw + u_sim.k2.y * (at.p - u_sim.rect.xy));
-    let s = length(a) * dt * dt / 0.5;
-    return a / sqrt(1.0 + s * s);
+// A flow `v` (design units a second) at cell `c`, along the grid's x and y there, each times the
+// cell's size: what crosses the cell's sides. A ring's cells grow outward, so the same speed
+// carries more across an outer cell; differences of these are the flow's true divergence and
+// spin at any radius.
+fn sim_flux(c: vec2<i32>, v: vec2<f32>) -> vec2<f32> {
+    let at = sim_place(vec2<f32>(c) + 0.5);
+    return vec2<f32>(dot(v, at.ex), dot(v, at.ey)) * at.size;
 }
 // A grid between its cells, straight-line (full-float grids can't be filtered everywhere, so read
 // by hand). `p` in pixels: cell (i, j)'s centre is (i + 0.5, j + 0.5).
@@ -115,9 +126,11 @@ fn sim_sharp(t: texture_2d<f32>, p: vec2<f32>) -> vec4<f32> {
     return clamp(sum, min(min(a, b), min(c, d)), max(max(a, b), max(c, d)));
 }
 // Where the flow at `p` came from `dt` ago, traced back in hops of at most a cell (fast gas takes
-// more hops, up to 8), so it never jumps over a wall or a swirl. `t`: the velocity.
+// more hops, up to 8), so it never jumps over a wall or a swirl. `t`: the velocity, `v` the
+// flow at `p` (design units a second, the world's): through a moving grid it travels at its
+// velocity less the grid's own.
 fn sim_back(t: texture_2d<f32>, p: vec2<f32>, v: vec2<f32>, dt: f32) -> vec2<f32> {
-    var w = v;
+    var w = sim_glide(p, v);
     let hops = clamp(ceil(length(w) * dt), 1.0, 8.0);
     let h = dt / hops;
     var at = p;
@@ -126,7 +139,7 @@ fn sim_back(t: texture_2d<f32>, p: vec2<f32>, v: vec2<f32>, dt: f32) -> vec2<f32
             break;
         }
         at -= h * w;
-        w = sim_at(t, at).xy;
+        w = sim_glide(at, sim_at(t, at).xy);
     }
     return at;
 }
@@ -144,9 +157,9 @@ fn sim_wall(solid: texture_2d<f32>, c: vec2<i32>, ch: i32) -> f32 {
 // Drag, eddies kept spinning, the app's sources and forces, the gas rising, and grip along walls.
 // a: velocity, b: aux.
 //
-// Eddies are kept spinning (vorticity confinement) with at most `share` of the energy this cell
-// lost this step to drag and to the carry's smoothing: they last, and the gas never gains energy
-// it wasn't given.
+// Eddies are kept spinning (vorticity confinement) with at most `share` of the energy the carry's
+// smoothing took from this cell: they last, and the gas never gains energy it wasn't given.
+// (Drag's is the gas's own friction, gone for good: a hard push dies away.)
 @fragment
 fn sim_force(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
@@ -155,14 +168,15 @@ fn sim_force(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let here = sim_ld(t_a, c);
     let aux = sim_ld(t_b, c);
     var v = here.xy * exp(-u_sim.k.z * dt);
-    let lost = here.w + max(dot(here.xy, here.xy) - dot(v, v), 0.0);
+    let lost = here.w;
 
     let grad = vec2<f32>(
         abs(sim_ld(t_b, c + SIM_X).y) - abs(sim_ld(t_b, c - SIM_X).y),
         abs(sim_ld(t_b, c + SIM_Y).y) - abs(sim_ld(t_b, c - SIM_Y).y),
     ) * 0.5;
     let n = grad / (length(grad) + 1e-5);
-    let dv = dt * u_sim.k.x * vec2<f32>(n.y, -n.x) * aux.y;
+    let turn = dt * u_sim.k.x * vec2<f32>(n.y, -n.x) * aux.y * at.size;
+    let dv = turn.x * at.ex + turn.y * at.ey;
     // The most of `dv` that keeps the energy gained within the allowance:
     // 2 v·dv s + |dv|² s² <= allowed.
     let allowed = u_sim.k.w * lost;
@@ -175,10 +189,9 @@ fn sim_force(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     v += dv * much;
 
     let src = gas_source(at.p);
-    let force = vec2<f32>(dot(src.yz, at.ex), dot(src.yz, at.ey)) / at.size;
     // Gas rises along the grid's y.
-    let lift = vec2<f32>(0.0, u_sim.k2.w * aux.w / at.size);
-    v += dt * (force + lift + sim_felt(at, dt));
+    let lift = u_sim.k2.w * aux.w * at.ey;
+    v += dt * (src.yz + lift);
     // Flow along a wall is held to the wall's own motion (a still wall slows it, a spinning one
     // drags it round).
     let wall_v = sim_solid_v(pos.xy);
@@ -210,9 +223,12 @@ fn sim_advect(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(moved, here.z, lost);
 }
+// A cell's energy in the gas: none in a solid, whose motion is the wall's, not the gas's (a
+// record sweeping by would else count its own speed as energy the carry lost, and swirl would put
+// it into the gas).
 fn sim_e(c: vec2<i32>) -> f32 {
-    let v = sim_ld(t_a, c).xy;
-    return dot(v, v);
+    let v = sim_ld(t_a, c);
+    return dot(v.xy, v.xy) * (1.0 - v.z);
 }
 
 // A neighbour's velocity: the wall's own in a wall, the cell's own past the edge (gas leaves
@@ -237,8 +253,13 @@ fn sim_div(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let l = sim_vel(t_a, c - SIM_X, here.xy);
     let u = sim_vel(t_a, c + SIM_Y, here.xy);
     let d = sim_vel(t_a, c - SIM_Y, here.xy);
-    let div = 0.5 * ((r.x - l.x) + (u.y - d.y));
-    let spin = 0.5 * ((r.y - l.y) - (u.x - d.x));
+    let fr = sim_flux(c + SIM_X, r);
+    let fl = sim_flux(c - SIM_X, l);
+    let fu = sim_flux(c + SIM_Y, u);
+    let fd = sim_flux(c - SIM_Y, d);
+    let div = 0.5 * ((fr.x - fl.x) + (fu.y - fd.y));
+    let size = sim_place(pos.xy).size;
+    let spin = 0.5 * ((fr.y - fl.y) - (fu.x - fd.x)) / (size * size);
     return vec4<f32>(div, spin, here.z, sim_ld(t_b, c).x);
 }
 
@@ -304,7 +325,8 @@ fn sim_project(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         sim_p(t_b, t_a, c + SIM_X, p, 2) - sim_p(t_b, t_a, c - SIM_X, p, 2),
         sim_p(t_b, t_a, c + SIM_Y, p, 2) - sim_p(t_b, t_a, c - SIM_Y, p, 2),
     ) * 0.5;
-    var v = here.xy - grad;
+    let at = sim_place(pos.xy);
+    var v = here.xy - (grad.x * at.ex + grad.y * at.ey) / at.size;
     if (here.z > 0.0) {
         v = mix(v, sim_solid_v(pos.xy), here.z);
     }
@@ -337,15 +359,18 @@ fn sim_pack(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let here = sim_ld(t_a, c);
     let p = sim_ld(t_b, c);
-    return vec4<f32>(here.x * exp(u_sim.grid.z * u_sim.k2.x * (p.x - p.y)), here.yzw);
+    let size = sim_place(pos.xy).size;
+    return vec4<f32>(here.x * exp(u_sim.grid.z * u_sim.k2.x * (p.x - p.y) / (size * size)), here.yzw);
 }
 // What shaders read. a: gas, b: velocity.
 @fragment
 fn sim_out(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let at = sim_place(pos.xy);
-    let v = sim_ld(t_b, c).xy;
-    let spin = 0.5 * ((sim_ld(t_b, c + SIM_X).y - sim_ld(t_b, c - SIM_X).y)
-        - (sim_ld(t_b, c + SIM_Y).x - sim_ld(t_b, c - SIM_Y).x));
-    return vec4<f32>(sim_ld(t_a, c).x, (v.x * at.ex + v.y * at.ey) * at.size, spin);
+    let fr = sim_flux(c + SIM_X, sim_ld(t_b, c + SIM_X).xy);
+    let fl = sim_flux(c - SIM_X, sim_ld(t_b, c - SIM_X).xy);
+    let fu = sim_flux(c + SIM_Y, sim_ld(t_b, c + SIM_Y).xy);
+    let fd = sim_flux(c - SIM_Y, sim_ld(t_b, c - SIM_Y).xy);
+    let spin = 0.5 * ((fr.y - fl.y) - (fu.x - fd.x)) / (at.size * at.size);
+    return vec4<f32>(sim_ld(t_a, c).x, sim_ld(t_b, c).xy, spin);
 }

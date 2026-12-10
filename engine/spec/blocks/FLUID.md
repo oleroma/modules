@@ -24,7 +24,7 @@ where it does.
 | `source` | the app's sources: amount added, force, solid (Wall's `gas_source`) | `poke`, `twirl`, `dab` between steps | ✓ (`sim_force`) |
 | `swirl` | keeps eddies spinning | ✓ energy-safe (within `share` of what `calm` took) | ✓ energy-safe per cell (within `share` of what drag and the carry's smoothing took) |
 | `calm` | the flow keeps e^(−rate·dt) of itself | ✓ (goo: rate grows with stirring) | ✓ as Drag (`k.z`) |
-| `grip` | flow along a wall is held to the wall's motion | ✓ | ✓ (`Effects::grip`; the solid spins by `Effects::spin` and drags the gas; the gas sloshes as its grid speeds up or grows, by `Effects::inertia`) |
+| `grip` | flow along a wall is held to the wall's motion | ✓ | ✓ (`Effects::grip`; the solid moves with its grid and spins by `Effects::spin`, so it shoves and drags the gas) |
 | `carry` | the flow carries itself | ✓ MacCormack, clamped to its neighbours | ✓ cubic, clamped to its neighbours, traced in hops of at most a cell |
 | `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | ✓ 10 over-relaxed red-black sweeps; `Effects::squeeze` lets it be crushed: ∇²q − soft q = div − soft q₀, q₀ the pressure carried along |
 | `carry_field` | a field rides the flow | ✓ | ✓ one field, the gas (`sim_dye`), its mass kept where the flow is squeezed (`sim_pack`, by what the solve left squeezed) |

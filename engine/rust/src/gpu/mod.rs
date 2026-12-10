@@ -72,6 +72,12 @@ const READ_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// its neighbours ask (1 is plain Gauss-Seidel; near 2 settles fastest on big grids).
 const SWEEPS: usize = 10;
 const OVER_RELAX: f32 = 1.7;
+/// How far a step lets the grid move through the gas, in cells: half of what a step traces back
+/// (8 hops of a cell), so the gas's own flow has the rest. A grid moving faster (a record swiped
+/// between pages) splits each step into as many as it needs, up to [`MAX_SPLIT`].
+const REACH: f32 = 4.0;
+/// The most a step is split: a frame never costs more than this many times its steps.
+const MAX_SPLIT: u32 = 8;
 /// At most this many steps a frame; a longer gap (the screen was off) skips ahead.
 const MAX_STEPS: u32 = 4;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
@@ -128,9 +134,6 @@ pub struct Effects {
     /// How fast the solid spins round the grid's middle, radians a second (above 0 clockwise on
     /// a screen whose y runs down): it drags the gas along its edge by [`Effects::grip`].
     pub spin: f32,
-    /// How much the gas feels its grid (and the solid it is round) speed up, slow down and grow,
-    /// 0 (it rides along) to 1: it sloshes the other way and flows round the solid.
-    pub inertia: f32,
 }
 
 impl Default for Effects {
@@ -142,7 +145,6 @@ impl Default for Effects {
             lift: 0.0,
             spread: 0.0,
             spin: 0.0,
-            inertia: 0.0,
         }
     }
 }
@@ -231,6 +233,24 @@ impl Step {
         ]
     }
 
+    /// How many parts each step takes so the grid moves at most [`REACH`] cells through the gas
+    /// in each: its fastest drift (its middle's speed over its finest cell, and its growth
+    /// at its far edge), in cells a step.
+    fn split(&self, m: &Motion, size: [u32; 2], dt: f32) -> u32 {
+        let speed = m.moving[0].hypot(m.moving[1]);
+        let n = size[0] as f32;
+        let cells = match self.ring() {
+            Some([a, _]) => {
+                speed / (a * std::f32::consts::TAU / n) + m.grow.abs() * n / std::f32::consts::TAU
+            }
+            None => {
+                let cell = self.rect[2].max(1e-3) / n;
+                speed / cell + m.grow.abs() * self.rect[2].max(self.rect[3]) / cell
+            }
+        };
+        ((cells * dt / REACH).ceil() as u32).clamp(1, MAX_SPLIT)
+    }
+
     /// Where the grid is: its middle (a ring's centre, else its corner) and its scale.
     fn place(&self) -> [f32; 3] {
         let r = self.rect;
@@ -262,17 +282,14 @@ struct Sim {
     /// When the grid was last stepped and where it was then ([`Step::place`]), to tell how it
     /// moves.
     was: Option<(f64, [f32; 3])>,
-    /// How it was moving then.
-    moving: Motion,
 }
 
-/// How the grid moves between frames, as the thing it is round moves and scales; or, a frame on,
-/// how that changed (its acceleration).
-#[derive(Clone, Copy, Default)]
+/// How the grid moves between frames, as the thing it is round moves and scales.
+#[derive(Default)]
 struct Motion {
-    /// Its middle's velocity, design units a second (or its change, a second²).
+    /// Its middle's velocity, design units a second.
     moving: [f32; 2],
-    /// How fast it grows: its scale's log, a second (or its change, a second²).
+    /// How fast it grows: its scale's log, a second.
     grow: f32,
 }
 
@@ -286,24 +303,6 @@ impl Motion {
                 Motion {
                     moving: [(now[0] - p[0]) / dt, (now[1] - p[1]) / dt],
                     grow: (now[2] / p[2].max(1e-6)).max(1e-6).ln() / dt,
-                }
-            }
-            _ => Motion::default(),
-        }
-    }
-
-    /// The push the gas feels, `inertia` (0 to 1) of the grid's change from moving `before` to
-    /// moving `self` over `span` seconds, the other way. None after a gap: it jumped.
-    fn felt(&self, before: &Motion, span: Option<f32>, inertia: f32) -> Motion {
-        match span {
-            Some(dt) if dt > 0.0 => {
-                let k = -inertia.clamp(0.0, 1.0) / dt;
-                Motion {
-                    moving: [
-                        k * (self.moving[0] - before.moving[0]),
-                        k * (self.moving[1] - before.moving[1]),
-                    ],
-                    grow: k * (self.grow - before.grow),
                 }
             }
             _ => Motion::default(),
@@ -449,14 +448,10 @@ impl Fluid {
         sim.last = Some(last);
         sim.steps += u64::from(steps);
         let place = s.place();
-        let moving = Motion::between(sim.was, t, place);
-        let span = match sim.was {
-            Some((then, _)) if t > then && t - then < GAP_S => Some((t - then) as f32),
-            _ => None,
-        };
-        let motion = moving.felt(&sim.moving, span, e.inertia);
+        let motion = Motion::between(sim.was, t, place);
         sim.was = Some((t, place));
-        sim.moving = moving;
+        let split = s.split(&motion, size, dt as f32);
+        let dt = dt / f64::from(split);
 
         let mut bytes = vec![0u8; BUFFER_BYTES];
         let n = s.uniforms.len().min(APP_UNIFORMS_MAX);
@@ -472,7 +467,7 @@ impl Fluid {
             layout: &self.layout,
             encoder: device.create_command_encoder(&Default::default()),
         };
-        for _ in 0..steps {
+        for _ in 0..steps * split {
             sim.step_once(&mut run, softness(e.squeeze) > 0.0);
         }
         run.pass(sim, Pass::Out, D[sim.d], V[sim.v], READ);
@@ -551,7 +546,6 @@ impl Fluid {
             last: None,
             steps: 0,
             was: None,
-            moving: Motion::default(),
         })
     }
 
