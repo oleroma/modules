@@ -60,20 +60,24 @@ const AUX: usize = 6;
 const READ: usize = 7;
 const GRIDS: usize = 8;
 
-/// The solver's grids: full floats, so nothing it holds overflows or drifts by rounding.
+/// The solver's grids: full floats, so nothing it holds overflows or drifts by rounding. The
+/// pressure (now and as the step started) and the gas take only the channels they use: the
+/// sweeps read and write the pressure many times a step.
 const GRID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+const PRESSURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
+const GAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 /// The grid shaders read: half floats, which every device filters.
 const READ_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Pressure sweeps a step (each a red and a black half), and how far each cell moves past what
 /// its neighbours ask (1 is plain Gauss-Seidel; near 2 settles fastest on big grids).
-const SWEEPS: usize = 20;
+const SWEEPS: usize = 10;
 const OVER_RELAX: f32 = 1.7;
 /// At most this many steps a frame; a longer gap (the screen was off) skips ahead.
 const MAX_STEPS: u32 = 4;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
 pub const APP_UNIFORMS_MAX: usize = 512;
-/// The grid's own uniforms: six `vec4<f32>`.
-const SIM_BYTES: usize = 96;
+/// The grid's own uniforms: seven `vec4<f32>`.
+const SIM_BYTES: usize = 112;
 const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
 /// Cells across, at least and at most; rows out, the same.
 const CELLS_MIN: u32 = 8;
@@ -121,6 +125,9 @@ pub struct Effects {
     pub lift: f32,
     /// How fast the gas blurs, design units² a second.
     pub spread: f32,
+    /// How fast the solid spins round the grid's middle, radians a second (above 0 clockwise on
+    /// a screen whose y runs down): it drags the gas along its edge by [`Effects::grip`].
+    pub spin: f32,
 }
 
 impl Default for Effects {
@@ -131,6 +138,7 @@ impl Default for Effects {
             grip: 0.0,
             lift: 0.0,
             spread: 0.0,
+            spin: 0.0,
         }
     }
 }
@@ -178,7 +186,7 @@ impl Step {
     }
 
     /// The grid's own uniforms for a grid `size` stepped every `dt` seconds.
-    fn sim_block(&self, e: &Effects, size: [u32; 2], dt: f32) -> [f32; 24] {
+    fn sim_block(&self, e: &Effects, m: &Motion, size: [u32; 2], dt: f32) -> [f32; 28] {
         let r = self.rect;
         let (corner, ring_k) = match self.ring() {
             Some([a, b]) => (
@@ -205,14 +213,27 @@ impl Step {
             ring_k[2],
             ring_k[3],
             softness(e.squeeze),
-            0.0,
+            m.grow,
             e.grip.max(0.0),
             e.lift,
             e.spread.max(0.0),
             OVER_RELAX,
+            m.moving[0],
+            m.moving[1],
+            e.spin,
+            0.0,
             0.0,
             0.0,
         ]
+    }
+
+    /// Where the grid is: its middle (a ring's centre, else its corner) and its scale.
+    fn place(&self) -> [f32; 3] {
+        let r = self.rect;
+        match self.ring() {
+            Some([a, _]) => [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, a],
+            None => [r[0], r[1], r[2].max(1e-3)],
+        }
     }
 }
 
@@ -234,6 +255,35 @@ struct Sim {
     last: Option<f64>,
     /// Steps taken, for the status.
     steps: u64,
+    /// When the grid was last stepped and where it was then ([`Step::place`]), to tell how it
+    /// moves.
+    was: Option<(f64, [f32; 3])>,
+}
+
+/// How the grid moves between frames, as the thing it is round moves and scales.
+#[derive(Default)]
+struct Motion {
+    /// Its middle's velocity, design units a second.
+    moving: [f32; 2],
+    /// How fast it grows: its scale's log, a second.
+    grow: f32,
+}
+
+impl Motion {
+    /// From where the grid was (`was`, at a time) to where it is (`now`, at `t`). A gap (the first
+    /// frame, the screen off) counts as still: the grid jumped, it didn't sweep through the gas.
+    fn between(was: Option<(f64, [f32; 3])>, t: f64, now: [f32; 3]) -> Motion {
+        match was {
+            Some((then, p)) if t > then && t - then < GAP_S => {
+                let dt = (t - then) as f32;
+                Motion {
+                    moving: [(now[0] - p[0]) / dt, (now[1] - p[1]) / dt],
+                    grow: (now[2] / p[2].max(1e-6)).max(1e-6).ln() / dt,
+                }
+            }
+            _ => Motion::default(),
+        }
+    }
 }
 
 /// A fluid made for a key: its grids, or why its WGSL didn't compile.
@@ -373,11 +423,14 @@ impl Fluid {
         }
         sim.last = Some(last);
         sim.steps += u64::from(steps);
+        let place = s.place();
+        let motion = Motion::between(sim.was, t, place);
+        sim.was = Some((t, place));
 
         let mut bytes = vec![0u8; BUFFER_BYTES];
         let n = s.uniforms.len().min(APP_UNIFORMS_MAX);
         bytes[..n].copy_from_slice(&s.uniforms[..n]);
-        for (i, v) in s.sim_block(e, size, dt as f32).iter().enumerate() {
+        for (i, v) in s.sim_block(e, &motion, size, dt as f32).iter().enumerate() {
             let at = APP_UNIFORMS_MAX + i * 4;
             bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
         }
@@ -414,10 +467,11 @@ impl Fluid {
         let pipelines: Vec<wgpu::RenderPipeline> = PASSES
             .iter()
             .map(|fs| {
-                let format = if *fs == "sim_out" {
-                    READ_FORMAT
-                } else {
-                    GRID_FORMAT
+                let format = match *fs {
+                    "sim_out" => READ_FORMAT,
+                    "sim_hold" | "sim_red" | "sim_black" => PRESSURE_FORMAT,
+                    "sim_dye" | "sim_pack" => GAS_FORMAT,
+                    _ => GRID_FORMAT,
                 };
                 self.pipeline(device, &module, fs, format)
             })
@@ -430,7 +484,12 @@ impl Fluid {
                 grid(
                     device,
                     size,
-                    if i == READ { READ_FORMAT } else { GRID_FORMAT },
+                    match i {
+                        READ => READ_FORMAT,
+                        _ if P.contains(&i) => PRESSURE_FORMAT,
+                        _ if D.contains(&i) => GAS_FORMAT,
+                        _ => GRID_FORMAT,
+                    },
                 )
             })
             .collect();
@@ -460,6 +519,7 @@ impl Fluid {
             p: 0,
             last: None,
             steps: 0,
+            was: None,
         })
     }
 

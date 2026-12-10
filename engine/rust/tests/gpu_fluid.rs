@@ -282,3 +282,118 @@ fn a_squeezed_gas_pushes_back_and_never_runs_away() {
         assert!(most < 50.0, "squeeze {squeeze}: gas packed to {most}");
     }
 }
+
+/// The app's part for the moving solid: a still solid disc of radius 10 at its uniform's (x, y),
+/// no gas, no push.
+const DISC: &str = r#"
+struct App { at: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let solid = 1.0 - smoothstep(9.0, 10.0, length(p - u_app.at.xy));
+    return vec4<f32>(0.0, 0.0, 0.0, solid);
+}
+"#;
+
+/// A 100 × 100 box with its corner at `x`, and the disc at its middle.
+fn disc_box(x: f32) -> Step {
+    let uniforms = [x + 50.0, 50.0, 0.0, 0.0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    Step {
+        rect: [x, 0.0, 100.0, 100.0],
+        ..boxed(uniforms, 0.0)
+    }
+}
+
+/// The flow (design units a second) in the read grid's cell at design point (x, y) of the box
+/// whose corner is at `corner`.
+fn flow_at(grid: &[Vec<[f32; 4]>], corner: f32, x: f32, y: f32) -> [f32; 2] {
+    let n = grid[0].len() as f32;
+    let c = grid[(y / 100.0 * n) as usize][((x - corner) / 100.0 * n) as usize];
+    [c[1], c[2]]
+}
+
+#[test]
+fn a_moving_solid_pushes_the_gas_aside() {
+    // Wall: the record slides between pages, and the gas round it rode along as if glued to it.
+    // Now the grid follows the record but the gas stays in the world, and the record shoves it.
+    let (device, queue) = device();
+    let mut fluid = Fluid::new(&device);
+    let e = Effects::default();
+    let dt = 1.0 / 60.0;
+    let mut t = 0.0;
+    // Still for a moment, then sliding right at 30 units a second.
+    for i in 0..60 {
+        let x = if i < 10 { 0.0 } else { (i - 10) as f32 * 0.5 };
+        fluid
+            .step_with(&device, &queue, "slide", DISC, &disc_box(x), &e, t)
+            .unwrap();
+        t += dt;
+    }
+    let corner = 25.0;
+    let grid = cells(&device, &queue, fluid.read("slide").unwrap());
+    assert!(grid.iter().flatten().flatten().all(|v| v.is_finite()));
+    // The disc's middle is at 75: just ahead of it the gas is pushed on, behind it drawn after.
+    let ahead = flow_at(&grid, corner, 88.0, 50.0);
+    let behind = flow_at(&grid, corner, 62.0, 50.0);
+    let far = flow_at(&grid, corner, 75.0, 95.0);
+    assert!(ahead[0] > 5.0, "ahead {ahead:?}");
+    assert!(behind[0] > 5.0, "behind {behind:?}");
+    assert!(
+        far[0].abs() < ahead[0] / 3.0,
+        "far {far:?}, ahead {ahead:?}"
+    );
+}
+
+#[test]
+fn a_still_grid_round_a_still_solid_stays_still() {
+    let (device, queue) = device();
+    let mut fluid = Fluid::new(&device);
+    let mut t = 0.0;
+    for _ in 0..30 {
+        fluid
+            .step_with(
+                &device,
+                &queue,
+                "still",
+                DISC,
+                &disc_box(0.0),
+                &Effects::default(),
+                t,
+            )
+            .unwrap();
+        t += 1.0 / 60.0;
+    }
+    let grid = cells(&device, &queue, fluid.read("still").unwrap());
+    assert!(grid
+        .iter()
+        .flatten()
+        .all(|c| c[1].abs() + c[2].abs() < 1e-3));
+}
+
+#[test]
+fn a_spinning_solid_drags_the_gas_round() {
+    // Wall: the record spins, and its rim now drags the gas round with it by grip.
+    let (device, queue) = device();
+    let mut fluid = Fluid::new(&device);
+    let e = Effects {
+        spin: 3.0,
+        grip: 20.0,
+        ..Effects::default()
+    };
+    let mut t = 0.0;
+    for _ in 0..60 {
+        fluid
+            .step_with(&device, &queue, "spin", DISC, &disc_box(0.0), &e, t)
+            .unwrap();
+        t += 1.0 / 60.0;
+    }
+    let grid = cells(&device, &queue, fluid.read("spin").unwrap());
+    // Clockwise on a screen whose y runs down: along the rim, right of the disc the gas moves down
+    // (+y), left of it up.
+    let right = flow_at(&grid, 0.0, 60.2, 50.0);
+    let left = flow_at(&grid, 0.0, 39.8, 50.0);
+    assert!(right[1] > 3.0, "right {right:?}");
+    assert!(left[1] < -3.0, "left {left:?}");
+}

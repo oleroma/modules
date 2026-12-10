@@ -19,7 +19,7 @@ UI. It runs at native engine speed, unlike the web page.
   Vinyl runs it: Vinyl's jets (`src/gas_jets.wgsl`, copied from Wall) burst from a disc's rim into a
   ring grid round it, lit as Vinyl's corona with "Corona gas: Simulation". Vinyl's sliders, with its
   defaults; left drag moves the disc. Effects (#19 Gas effects): Swirl energy, Squeeze (the gas
-  piles up where the flow crowds it, glows brighter there, and pushes back), Grip, Rise and Spread,
+  piles up where the flow crowds it, glows brighter there, and pushes back), Grip, Rise, Spread and Disc spin (its rim drags the gas round by Grip); moving the disc shoves the gas aside,
   all off but Swirl energy. The scene and the gas's settings are kept with the rest.
 
 Headless frames on a software GPU (SwiftShader) are very slow in wall time: `--at 1.2` takes a few

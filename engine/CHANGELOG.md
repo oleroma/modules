@@ -14,7 +14,15 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
 - New `engine::gpu::Effects`, given to the new `Fluid::step_with`: Squeeze (the flow can be
   crushed: its pressure rises as it packs and pushes back, solved for the end of the step, so it
   holds at any setting; gas packs where it crowds and thins where it spreads, by exactly what the
-  pressure pushes back on; tests check both), Grip at walls, Lift (rise) and Spread. `Fluid::step` steps with all of them off.
+  pressure pushes back on; tests check both), Grip at walls, Lift (rise), Spread and Spin.
+  `Fluid::step` steps with all of them off.
+- The grid can move and scale with what it is round (a record sliding between pages), and the gas
+  stays in the world: the engine tells how the grid moved from frame to frame, the gas drifts
+  through it, and the solid moves with it, so it shoves the gas aside. `Effects::spin` spins the
+  solid, its edge dragging the gas round by grip. Tests check both, and that a still solid stirs
+  nothing.
+- Lighter on the phone: the pressure settles in 10 sweeps (Gauss-Seidel needs half of Jacobi's
+  20), and the pressure and gas grids hold only the channels they use.
 - Additive: `Step` and `Fluid::step` are unchanged. Wall needs no change to build; to offer the
   effects it calls `step_with` (its next Engine PR adds Vinyl's sliders). Vinyl looks much as
   before with the effects off (shots in the PR).

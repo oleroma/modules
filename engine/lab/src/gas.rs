@@ -26,7 +26,7 @@ pub struct GasSetting {
 }
 
 /// The settings, by index (`G`). Vinyl's sliders, with Vinyl's ranges and defaults.
-pub const GAS: [GasSetting; 17] = [
+pub const GAS: [GasSetting; 18] = [
     // Vinyl's Jets round the rim.
     GasSetting { group: "Jets", label: "Jets round the rim", min: 6.0, max: 120.0, step: 1.0, default: 90.0 },
     // Vinyl's Jet strength, %: how hard they shoot out.
@@ -61,6 +61,8 @@ pub const GAS: [GasSetting; 17] = [
     GasSetting { group: "Effects", label: "Rise", min: -100.0, max: 100.0, step: 1.0, default: 0.0 },
     // How fast the gas blurs, %.
     GasSetting { group: "Effects", label: "Spread", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
+    // How fast the disc spins, turns a minute (clockwise): its rim drags the gas round by Grip.
+    GasSetting { group: "Effects", label: "Disc spin", min: -60.0, max: 60.0, step: 1.0, default: 0.0 },
 ];
 
 /// The settings by name.
@@ -83,6 +85,7 @@ pub enum G {
     Grip,
     Rise,
     Spread,
+    Spin,
 }
 
 /// What the window and the compositor share about the gas.
@@ -154,6 +157,7 @@ impl GasScene {
             grip: pct(G::Grip) * 20.0,
             lift: pct(G::Rise) * 2.0 * d,
             spread: pct(G::Spread) * 2e-4 * d * d,
+            spin: self.get(G::Spin) * std::f32::consts::TAU / 60.0,
         }
     }
 }
