@@ -4,9 +4,9 @@
 //! Each step slows the flow by drag, keeps eddies spinning with the energy smoothing and drag took
 //! (never more), adds the app's sources and forces, lets gas rise, slows the flow along walls,
 //! carries the flow along itself (sharp, fast gas traced in short hops), makes it incompressible
-//! or, with [`Effects::squeeze`], a gas whose pressure rises as it is crushed (one pressure solve
-//! by over-relaxed Gauss-Seidel sweeps, implicit so stable at any squeeze) and carries the gas
-//! along the flow, packing it where the flow is squeezed.
+//! or, with [`Effects::squeeze`], a gas whose pressure rises as it is crushed (one pressure solve,
+//! a multigrid cycle of Gauss-Seidel sweeps, implicit so stable at any squeeze) and carries the
+//! gas along the flow, packing it where the flow is squeezed.
 //! Started as Wall's gas (oleroma/Wall `core/wall/src/gas.rs`). A grid is a rectangle or a ring round a shape (log-polar: fine near the
 //! inside, its cells growing outward, joined up round it).
 //!
@@ -24,13 +24,18 @@ const HEAD: &str = include_str!("head.wgsl");
 const SOLVER: &str = include_str!("solver.wgsl");
 
 /// The passes, in the order of [`Pass`].
-const PASSES: [&str; 10] = [
+const PASSES: [&str; 15] = [
     "sim_force",
     "sim_advect",
     "sim_div",
     "sim_hold",
     "sim_red",
     "sim_black",
+    "sim_rest",
+    "sim_red2",
+    "sim_black2",
+    "sim_rest2",
+    "sim_lift",
     "sim_project",
     "sim_dye",
     "sim_pack",
@@ -46,6 +51,11 @@ enum Pass {
     Hold,
     Red,
     Black,
+    Rest,
+    Red2,
+    Black2,
+    Rest2,
+    Lift,
     Project,
     Dye,
     Pack,
@@ -68,10 +78,19 @@ const PRESSURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 const GAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 /// The grid shaders read: half floats, which every device filters.
 const READ_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-/// Pressure sweeps a step (each a red and a black half), and how far each cell moves past what
-/// its neighbours ask (1 is plain Gauss-Seidel; near 2 settles fastest on big grids).
-const SWEEPS: usize = 10;
-const OVER_RELAX: f32 = 1.7;
+/// The pressure solve, a multigrid cycle a step: sweeps (each a red and a black half) on each
+/// grid on the way down and on the way up, and on the coarsest.
+const SWEEPS: [usize; 2] = [1, 2];
+const BOTTOM_SWEEPS: usize = 6;
+/// How far each cell moves past what its neighbours ask: 1, plain Gauss-Seidel, smooths best (the
+/// coarser grids settle what spans more than a few cells). The coarsest grid has no coarser one
+/// for what spans it (a ring's pressure as a whole, held only by the gas far outside): there the
+/// sweeps over-relax.
+const OVER_RELAX: f32 = 1.0;
+const BOTTOM_OVER_RELAX: f32 = 1.5;
+/// A grid gets a coarser one of half the cells while it is at least this many cells across and
+/// rows out.
+const COARSEN_MIN: [u32; 2] = [8, 4];
 /// How far a step lets the grid move through the gas, in cells: half of what a step traces back
 /// (8 hops of a cell), so the gas's own flow has the rest. A grid moving faster (a record swiped
 /// between pages) splits each step into as many as it needs, up to [`MAX_SPLIT`].
@@ -227,8 +246,10 @@ impl Step {
             m.moving[0],
             m.moving[1],
             e.spin,
-            0.0,
-            0.0,
+            BOTTOM_OVER_RELAX,
+            coarser(size, self.ring().is_some())
+                .last()
+                .map_or(0.0, |s| s[0] as f32),
             0.0,
         ]
     }
@@ -282,6 +303,31 @@ struct Sim {
     /// When the grid was last stepped and where it was then ([`Step::place`]), to tell how it
     /// moves.
     was: Option<(f64, [f32; 3])>,
+    /// The pressure solve's coarser grids, finest first.
+    levels: Vec<Level>,
+}
+
+/// One of the pressure solve's coarser grids: its pressure (and a grid to sweep into) and its
+/// aux (what the finer grid left unsettled, and how solid), by index.
+#[derive(Clone, Copy)]
+struct Level {
+    p: [usize; 2],
+    aux: usize,
+}
+
+/// The sizes of the pressure solve's coarser grids for a grid of `size`, finest first: each half
+/// the one before, down to a few cells. An odd grid's last row or column (at an open edge, where
+/// the pressure is pinned and sweeps settle it at once) has no coarser cell: one that reached
+/// past the edge would take the edge for further off than it is and push too hard. A ring's
+/// cells join up round it, so its grids stop halving at an odd count across.
+fn coarser(size: [u32; 2], ring: bool) -> Vec<[u32; 2]> {
+    let mut out = Vec::new();
+    let mut s = size;
+    while s[0] >= COARSEN_MIN[0] && s[1] >= COARSEN_MIN[1] && !(ring && s[0] % 2 == 1) {
+        s = [s[0] / 2, s[1] / 2];
+        out.push(s);
+    }
+    out
 }
 
 /// How the grid moves between frames, as the thing it is round moves and scales.
@@ -294,17 +340,17 @@ struct Motion {
 }
 
 impl Motion {
-    /// From where the grid was (`was`, at a time) to where it is (`now`, at `t`). A gap (the first
+    /// From where the grid was (`was`, at a time) to where it is (`now`, at `t`), over `ran`
+    /// seconds of steps: the time the gas runs for, not the clock's, so the gas sees the grid move
+    /// exactly as far as it did (frames and steps don't line up: at 120 Hz a frame runs 0 or 1
+    /// steps, and the clock's gap over-or-under-sped the grid by up to half). A gap (the first
     /// frame, the screen off) counts as still: the grid jumped, it didn't sweep through the gas.
-    fn between(was: Option<(f64, [f32; 3])>, t: f64, now: [f32; 3]) -> Motion {
+    fn between(was: Option<(f64, [f32; 3])>, t: f64, now: [f32; 3], ran: f32) -> Motion {
         match was {
-            Some((then, p)) if t > then && t - then < GAP_S => {
-                let dt = (t - then) as f32;
-                Motion {
-                    moving: [(now[0] - p[0]) / dt, (now[1] - p[1]) / dt],
-                    grow: (now[2] / p[2].max(1e-6)).max(1e-6).ln() / dt,
-                }
-            }
+            Some((then, p)) if t > then && t - then < GAP_S && ran > 0.0 => Motion {
+                moving: [(now[0] - p[0]) / ran, (now[1] - p[1]) / ran],
+                grow: (now[2] / p[2].max(1e-6)).max(1e-6).ln() / ran,
+            },
             _ => Motion::default(),
         }
     }
@@ -448,7 +494,7 @@ impl Fluid {
         sim.last = Some(last);
         sim.steps += u64::from(steps);
         let place = s.place();
-        let motion = Motion::between(sim.was, t, place);
+        let motion = Motion::between(sim.was, t, place, (f64::from(steps) * dt) as f32);
         sim.was = Some((t, place));
         let split = s.split(&motion, size, dt as f32);
         let dt = dt / f64::from(split);
@@ -495,7 +541,8 @@ impl Fluid {
             .map(|fs| {
                 let format = match *fs {
                     "sim_out" => READ_FORMAT,
-                    "sim_hold" | "sim_red" | "sim_black" => PRESSURE_FORMAT,
+                    "sim_hold" | "sim_red" | "sim_black" | "sim_red2" | "sim_black2"
+                    | "sim_lift" => PRESSURE_FORMAT,
                     "sim_dye" | "sim_pack" => GAS_FORMAT,
                     _ => GRID_FORMAT,
                 };
@@ -505,7 +552,7 @@ impl Fluid {
         if let Some(e) = pollster_block_on(scope.pop()) {
             return Err(format!("fluid {key} didn't compile: {e}"));
         }
-        let grids: Vec<wgpu::Texture> = (0..GRIDS)
+        let mut grids: Vec<wgpu::Texture> = (0..GRIDS)
             .map(|i| {
                 grid(
                     device,
@@ -519,6 +566,17 @@ impl Fluid {
                 )
             })
             .collect();
+        let mut levels = Vec::new();
+        for s in coarser(size, ring) {
+            let at = grids.len();
+            grids.push(grid(device, s, PRESSURE_FORMAT));
+            grids.push(grid(device, s, PRESSURE_FORMAT));
+            grids.push(grid(device, s, GRID_FORMAT));
+            levels.push(Level {
+                p: [at, at + 1],
+                aux: at + 2,
+            });
+        }
         let views = grids
             .iter()
             .map(|g| g.create_view(&Default::default()))
@@ -546,6 +604,7 @@ impl Fluid {
             last: None,
             steps: 0,
             was: None,
+            levels,
         })
     }
 
@@ -634,11 +693,7 @@ impl Sim {
         run.pass(self, Pass::Div, V[v], D[d], AUX);
         run.pass(self, Pass::Hold, P[self.p], V[v], P[1 - self.p]);
         self.p = 1 - self.p;
-        for _ in 0..SWEEPS {
-            let p = self.p;
-            run.pass(self, Pass::Red, P[p], AUX, P[1 - p]);
-            run.pass(self, Pass::Black, P[1 - p], AUX, P[p]);
-        }
+        self.settle(run);
         run.pass(self, Pass::Project, V[v], P[self.p], V[1 - v]);
         self.v = 1 - v;
         run.pass(self, Pass::Dye, D[d], V[self.v], D[1 - d]);
@@ -650,7 +705,82 @@ impl Sim {
     }
 }
 
+impl Sim {
+    /// The pressure solved: one multigrid cycle. A sweep on the grid, what it left unsettled
+    /// handed to the next coarser grid and solved there the same way, down to the coarsest, and
+    /// each coarser answer added back and swept again. Sweeps alone settle only what spans a few
+    /// cells: a push that spans the grid (a record's) stayed in the pressure for a second and
+    /// more, and the gas rang with it.
+    fn settle(&mut self, run: &mut Run) {
+        let ([pre, post], bottom) = (SWEEPS, BOTTOM_SWEEPS);
+        let levels = self.levels.clone();
+        let p = self.p;
+        let fine = [Pass::Red, Pass::Black];
+        let coarse = [Pass::Red2, Pass::Black2];
+        self.sweeps(
+            run,
+            fine,
+            [P[p], P[1 - p], AUX],
+            if levels.is_empty() { bottom } else { pre },
+        );
+        // Down: each level's pressure ends in its first grid.
+        let (mut from, mut aux) = (P[p], AUX);
+        for (k, l) in levels.iter().enumerate() {
+            let rest = if k == 0 { Pass::Rest } else { Pass::Rest2 };
+            run.pass(self, rest, from, aux, l.aux);
+            run.clear(self, l.p[0]);
+            let n = if k + 1 == levels.len() { bottom } else { pre };
+            self.sweeps(run, coarse, [l.p[0], l.p[1], l.aux], n);
+            (from, aux) = (l.p[0], l.aux);
+        }
+        // Up: each level's pressure, with the coarser answer added, lands in its other grid.
+        let mut at = 0;
+        for k in (0..levels.len()).rev() {
+            let answer = levels[k].p[at];
+            let (passes, from, to, aux) = match k {
+                0 => (fine, P[p], P[1 - p], AUX),
+                _ => {
+                    let l = levels[k - 1];
+                    (coarse, l.p[0], l.p[1], l.aux)
+                }
+            };
+            run.pass(self, Pass::Lift, from, answer, to);
+            self.sweeps(run, passes, [to, from, aux], post);
+            at = 1;
+        }
+        if !levels.is_empty() {
+            self.p = 1 - p;
+        }
+    }
+
+    /// `n` sweeps (`passes`: the red half and the black) of the pressure in grid `g[0]`, with
+    /// `g[1]` to work in, for the aux grid `g[2]`.
+    fn sweeps(&mut self, run: &mut Run, passes: [Pass; 2], g: [usize; 3], n: usize) {
+        for _ in 0..n {
+            run.pass(self, passes[0], g[0], g[2], g[1]);
+            run.pass(self, passes[1], g[1], g[2], g[0]);
+        }
+    }
+}
+
 impl Run<'_> {
+    /// Grid `into` emptied.
+    fn clear(&mut self, sim: &Sim, into: usize) {
+        self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &sim.views[into],
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+    }
+
     /// Pass `which` from grids `a` and `b` into grid `into`.
     fn pass(&mut self, sim: &mut Sim, which: Pass, a: usize, b: usize, into: usize) {
         let (uniforms, views, app_bytes) = (&sim.uniforms, &sim.views, sim.app_bytes);
@@ -721,6 +851,26 @@ mod tests {
                 "after a gap, at {t} s"
             );
         }
+    }
+
+    #[test]
+    fn the_pressure_solve_gets_coarser_grids_down_to_a_few_cells() {
+        // Vinyl's ring, and the tests': an odd grid's last row has no coarser cell.
+        assert_eq!(
+            coarser([640, 81], true),
+            [[320, 40], [160, 20], [80, 10], [40, 5], [20, 2]]
+        );
+        assert_eq!(
+            coarser([256, 33], true),
+            [[128, 16], [64, 8], [32, 4], [16, 2]]
+        );
+        // A ring joins up round it: an odd count across can't be halved.
+        assert_eq!(coarser([100, 16], true), [[50, 8], [25, 4]]);
+        assert_eq!(
+            coarser([100, 100], false),
+            [[50, 50], [25, 25], [12, 12], [6, 6]]
+        );
+        assert!(coarser([8, 3], false).is_empty());
     }
 
     #[test]

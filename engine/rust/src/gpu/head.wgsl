@@ -17,7 +17,8 @@ struct FluidSim {
     // second)
     k3: vec4<f32>,
     // how fast the solid spins round the grid's middle (radians a second; y runs down, so above
-    // 0 is clockwise on the screen), unused, unused, unused
+    // 0 is clockwise on the screen), the over-relaxation on the pressure solve's coarsest grid,
+    // that grid's cells across (0: the grid has no coarser one), unused
     k4: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;

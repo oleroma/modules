@@ -26,7 +26,7 @@ where it does.
 | `calm` | the flow keeps e^(−rate·dt) of itself | ✓ (goo: rate grows with stirring) | ✓ as Drag (`k.z`) |
 | `grip` | flow along a wall is held to the wall's motion | ✓ | ✓ (`Effects::grip`; the solid moves with its grid and spins by `Effects::spin`, so it shoves and drags the gas) |
 | `carry` | the flow carries itself | ✓ MacCormack, clamped to its neighbours | ✓ cubic, clamped to its neighbours, traced in hops of at most a cell |
-| `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | ✓ 10 over-relaxed red-black sweeps; `Effects::squeeze` lets it be crushed: ∇²q − soft q = div − soft q₀, q₀ the pressure carried along |
+| `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | ✓ one multigrid V-cycle a step (red-black sweeps on coarser and coarser grids, walls kept on each), so grid-wide pressure settles every step; `Effects::squeeze` lets it be crushed: ∇²q − soft q = div − soft q₀, q₀ the pressure carried along |
 | `carry_field` | a field rides the flow | ✓ | ✓ one field, the gas (`sim_dye`), its mass kept where the flow is squeezed (`sim_pack`, by what the solve left squeezed) |
 | `fade` | a field drifts to `to` | ✓ | ✓ to 0 (`k.y`) |
 | `spread` | a field blurs | ✓ | ✓ (`Effects::spread`) |

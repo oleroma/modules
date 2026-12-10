@@ -527,3 +527,208 @@ fn the_record_swiped_between_pages_pushes_its_gas_and_dies_down() {
     assert!(swiped < 2.5 * 18_700.0, "swiped {swiped}, calm {calm}");
     assert!(after < swiped, "a second on {after}, swiped {swiped}");
 }
+
+/// The record held at centre (x, y) with diameter `d`, as a ring step.
+fn record_at(x: f32, y: f32, d: f32) -> Step {
+    let uniforms = [x, y, d, 0.0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    Step {
+        uniforms,
+        rect: [x - d, y - d, 2.0 * d, 2.0 * d],
+        ring: Some([d * 0.45, d]),
+        ..record(0.0)
+    }
+}
+
+/// How fast the gas flows in rows `rows` of a ring's read grid: the root of the mean square
+/// speed, design units a second.
+fn flowing(grid: &[Vec<[f32; 4]>], rows: std::ops::Range<usize>) -> f32 {
+    let cells = grid[rows].iter().flatten();
+    let n = cells.clone().count() as f32;
+    (cells.map(|c| c[1] * c[1] + c[2] * c[2]).sum::<f32>() / n).sqrt()
+}
+
+/// The first row of gas outside Vinyl's record (its rim is 0.5 of its diameter out, the ring
+/// starts at 0.45), with a row to spare.
+const RIM_ROW: usize = 6;
+
+#[test]
+fn a_record_that_shrinks_draws_the_gas_in_evenly_and_the_gas_stops_when_it_does() {
+    // Vinyl's record shrinking as between pages (2330 to 1112 units in 0.3 s) with its centre
+    // still. Gas that can't be squeezed flows in to fill the room, the same amount through every
+    // circle round the record: half as fast twice as far out. And it has nothing to coast on:
+    // when the record stops, so does the gas. Before, the pressure was swept ten times a step
+    // from the last step's (enough for what spans a few cells, not for the whole ring), so the
+    // gas far out lagged, then overshot, and the ring breathed in and out for a second.
+    let (device, queue) = device();
+    let mut fluid = Fluid::new(&device);
+    let e = Effects {
+        grip: 6.0,
+        spin: 0.1,
+        ..Effects::default()
+    };
+    let dt = 1.0 / 60.0;
+    let mut t = 0.0;
+    let mut run = |fluid: &mut Fluid, d: f32| {
+        fluid
+            .step_with(
+                &device,
+                &queue,
+                "record",
+                RECORD,
+                &record_at(636.0, 754.0, d),
+                &e,
+                t,
+            )
+            .unwrap();
+        t += dt;
+    };
+    for _ in 0..60 {
+        run(&mut fluid, 2330.0);
+    }
+    let mut shrinking = (0.0, 0.0);
+    for i in 0..=18 {
+        let f = i as f32 / 18.0;
+        run(
+            &mut fluid,
+            2330.0 - 1218.0 * (3.0 * f * f - 2.0 * f * f * f),
+        );
+        if i == 12 {
+            let grid = cells(&device, &queue, fluid.read("record").unwrap());
+            let rows = grid.len();
+            shrinking = (
+                flowing(&grid, RIM_ROW..RIM_ROW + 1),
+                flowing(&grid, rows - 2..rows - 1),
+            );
+        }
+    }
+    // The outer row is 1 / 0.45 of the inner radius out, the rim row about 0.52 / 0.45.
+    let (rim, edge) = shrinking;
+    assert!(
+        rim > 1500.0 && edge > 0.4 * rim && edge < 0.65 * rim,
+        "while it shrinks: {rim} by the rim, {edge} at the edge"
+    );
+    for _ in 0..30 {
+        run(&mut fluid, 1112.0);
+    }
+    let grid = cells(&device, &queue, fluid.read("record").unwrap());
+    let after = flowing(&grid, grid.len() / 2..grid.len());
+    assert!(
+        after < 0.03 * rim,
+        "half a second after it stopped the outer gas flows at {after}; it shrank at {rim}"
+    );
+}
+
+#[test]
+fn a_slippery_record_swiped_to_the_next_page_leaves_the_gas_all_but_still() {
+    // Vinyl's record swiped from page 0 to page 1 (it slides 690 units and shrinks to half in
+    // 0.3 s), with no grip and no swirl: gas that slips along the record and can't be squeezed
+    // moves only while the record does. Before, the gas beside the rim that drew back was read
+    // out of the record itself, so it was born with the record's speed; the ring's open edge
+    // held the pressure at none, a free surface that let the ring of gas keep the record's
+    // push and stream round it; and the pressure rang (the test above). A third of the swipe's
+    // flow was still there half a second on.
+    let (device, queue) = device();
+    let mut fluid = Fluid::new(&device);
+    let dt = 1.0 / 60.0;
+    let mut t = 0.0;
+    let mut run = |fluid: &mut Fluid, page: f32| {
+        let s = Step {
+            swirl: 0.0,
+            ..record(page)
+        };
+        fluid
+            .step_with(
+                &device,
+                &queue,
+                "record",
+                RECORD,
+                &s,
+                &Effects::default(),
+                t,
+            )
+            .unwrap();
+        t += dt;
+    };
+    for _ in 0..60 {
+        run(&mut fluid, 0.0);
+    }
+    let mut swiping = 0.0;
+    for i in 0..=18 {
+        let f = i as f32 / 18.0;
+        run(&mut fluid, 3.0 * f * f - 2.0 * f * f * f);
+        if i == 12 {
+            let grid = cells(&device, &queue, fluid.read("record").unwrap());
+            swiping = flowing(&grid, RIM_ROW..grid.len());
+        }
+    }
+    for _ in 0..30 {
+        run(&mut fluid, 1.0);
+    }
+    let grid = cells(&device, &queue, fluid.read("record").unwrap());
+    let after = flowing(&grid, RIM_ROW..grid.len());
+    assert!(
+        swiping > 1000.0 && after < 0.18 * swiping,
+        "half a second after the swipe the gas flows at {after}; in the swipe, at {swiping}"
+    );
+}
+
+/// The app's part for a haze: no solid, no push; gas poured evenly everywhere while its
+/// uniform's w is 1.
+const HAZE: &str = r#"
+struct App { at: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(u_app.at.w, 0.0, 0.0, 0.0);
+}
+"#;
+
+#[test]
+fn a_ring_moved_into_fresh_gas_takes_none_of_its_own_along() {
+    // A ring full of still gas is moved three of its radii in a fifth of a second, to where it
+    // never was. The gas is the world's: it stays where it was, and the ring ends up empty.
+    // Before, a cell the carry traced back past the ring's outer edge read the edge cell again,
+    // so the edge's gas (and flow) was smeared inward along the way the ring came: straight
+    // wedges of gas at the leading edge of Vinyl's ring after a swipe, and a flow through the
+    // ring that fed itself.
+    let (device, queue) = device();
+    let mut fluid = Fluid::new(&device);
+    let ring = |x: f32, on: f32| Step {
+        uniforms: [0.0, 0.0, 0.0, on]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect(),
+        rect: [x - 1000.0, -1000.0, 2000.0, 2000.0],
+        ring: Some([450.0, 1000.0]),
+        cells: 128,
+        rate: 60.0,
+        swirl: 0.0,
+        fade: 0.0,
+        drag: 0.1,
+    };
+    let dt = 1.0 / 60.0;
+    let mut t = 0.0;
+    let mut run = |fluid: &mut Fluid, x: f32, on: f32| {
+        fluid
+            .step(&device, &queue, "haze", HAZE, &ring(x, on), t)
+            .unwrap();
+        t += dt;
+    };
+    for _ in 0..30 {
+        run(&mut fluid, 0.0, 1.0);
+    }
+    let held = |grid: &[Vec<[f32; 4]>]| {
+        grid.iter().flatten().map(|c| c[0]).sum::<f32>() / (grid.len() * grid[0].len()) as f32
+    };
+    let before = held(&cells(&device, &queue, fluid.read("haze").unwrap()));
+    for i in 1..=12 {
+        run(&mut fluid, 3000.0 * i as f32 / 12.0, 0.0);
+    }
+    let moved = held(&cells(&device, &queue, fluid.read("haze").unwrap()));
+    assert!(
+        before > 0.4 && moved < 0.05 * before,
+        "gas in the ring: {before} before it moved, {moved} after"
+    );
+}

@@ -22,6 +22,14 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
   grid moves further than a step traces back. `Effects::spin` spins the solid, its edge dragging
   the gas round by grip. Tests check both, that a still solid stirs nothing, and that a record
   swiped between pages pushes its gas at most about twice its own speed and dies down.
+- No waving after the record moves: the pressure settles by a multigrid cycle each step (ten
+  sweeps left grid-wide pressure unsettled, so the ring breathed and rebounded); gas beside a
+  wall that draws back no longer takes the wall's speed; past a ring's outer edge the flow falls
+  off as in open air instead of the edge being a free surface (which kept a stream circling the
+  record); and gas entering at the edge comes in empty instead of re-reading the edge cell (which
+  smeared wedges inward). The grid's motion counts the time the gas ran, not the clock's. Tests
+  check a shrinking record draws gas in by 1/r and stops when it does, a slippery record swiped a
+  page leaves the gas all but still, and a ring moved into fresh gas takes none of its own along.
 - True speeds on a ring: the flow is kept in design units a second, and its divergence and spin
   count each cell's size, so gas no longer speeds up as it flows out to the ring's bigger cells
   (an outward jet now slows as it spreads, as a real one does). Swirl gives back only what the
