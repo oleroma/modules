@@ -21,12 +21,24 @@ fn gas_source(p: vec2<f32>) -> vec4<f32> {
 }
 "#;
 
-fn device() -> (wgpu::Device, wgpu::Queue) {
+/// One test on the graphics card at a time: each makes its own device and grids, and run side by
+/// side they ran a laptop card (8 GB) out of memory. Held for as long as the test runs.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn device() -> (
+    wgpu::Device,
+    wgpu::Queue,
+    std::sync::MutexGuard<'static, ()>,
+) {
+    let turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = pollster(instance.request_adapter(&Default::default()))
         .expect("a graphics device (on Linux without one, Mesa's lavapipe)");
-    pollster(adapter.request_device(&Default::default())).expect("a device")
+    let (device, queue) = pollster(adapter.request_device(&Default::default())).expect("a device");
+    (device, queue, turn)
 }
 
 fn pollster<F: std::future::Future>(f: F) -> F::Output {
@@ -103,7 +115,7 @@ fn cells(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) -> Vec
 
 #[test]
 fn gas_poured_round_a_disc_spreads_out_from_it() {
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
     let step = Step {
         uniforms: vec![0; 16],
@@ -193,7 +205,7 @@ fn energy(grid: &[Vec<[f32; 4]>]) -> f64 {
 fn swirl_never_adds_energy_the_gas_wasnt_given() {
     // Swirl far past what Wall ever asks: before, eddies fed themselves until the speed cap and
     // the healing caught them.
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
     let e = Effects::default();
     let mut t = 0.0;
@@ -227,7 +239,7 @@ fn swirl_never_adds_energy_the_gas_wasnt_given() {
 
 #[test]
 fn a_squeezable_flow_packs_the_gas_where_it_converges() {
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     let peak = |squeeze: f32| {
         let mut fluid = Fluid::new(&device);
         let e = Effects {
@@ -257,7 +269,7 @@ fn a_squeezed_gas_pushes_back_and_never_runs_away() {
     // Then the gas was packed by the flow's divergence read across two cells, which misses a
     // chequered packing the pressure can't see: it grew unresisted into a white blob. Now the gas
     // packs by exactly what the pressure pushes back on.
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     for squeeze in [0.3, 1.0] {
         let mut fluid = Fluid::new(&device);
         let e = Effects {
@@ -318,7 +330,7 @@ fn flow_at(grid: &[Vec<[f32; 4]>], corner: f32, x: f32, y: f32) -> [f32; 2] {
 fn a_moving_solid_pushes_the_gas_aside() {
     // Wall: the record slides between pages, and the gas round it rode along as if glued to it.
     // Now the grid follows the record but the gas stays in the world, and the record shoves it.
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
     let e = Effects::default();
     let dt = 1.0 / 60.0;
@@ -348,7 +360,7 @@ fn a_moving_solid_pushes_the_gas_aside() {
 
 #[test]
 fn a_still_grid_round_a_still_solid_stays_still() {
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
     let mut t = 0.0;
     for _ in 0..30 {
@@ -375,7 +387,7 @@ fn a_still_grid_round_a_still_solid_stays_still() {
 #[test]
 fn a_spinning_solid_drags_the_gas_round() {
     // Wall: the record spins, and its rim now drags the gas round with it by grip.
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
     let e = Effects {
         spin: 3.0,
@@ -410,7 +422,7 @@ fn a_swipe_far_faster_than_a_step_reaches_pushes_and_settles() {
     // Build 43: a page swipe slid the record many cells a step through the gas, further than a
     // step traces back, and the gas waved without end. Now the step is split while the grid
     // outruns it, so the record pushes the gas aside and it settles.
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
     let dt = 1.0 / 60.0;
     let mut t = 0.0;
@@ -480,7 +492,7 @@ fn record(page: f32) -> Step {
 
 #[test]
 fn the_record_swiped_between_pages_pushes_its_gas_and_dies_down() {
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
     let e = Effects {
         grip: 6.0,
@@ -562,7 +574,7 @@ fn a_record_that_shrinks_draws_the_gas_in_evenly_and_the_gas_stops_when_it_does(
     // when the record stops, so does the gas. Before, the pressure was swept ten times a step
     // from the last step's (enough for what spans a few cells, not for the whole ring), so the
     // gas far out lagged, then overshot, and the ring breathed in and out for a second.
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
     let e = Effects {
         grip: 6.0,
@@ -630,7 +642,7 @@ fn a_slippery_record_swiped_to_the_next_page_leaves_the_gas_all_but_still() {
     // held the pressure at none, a free surface that let the ring of gas keep the record's
     // push and stream round it; and the pressure rang (the test above). A third of the swipe's
     // flow was still there half a second on.
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
     let dt = 1.0 / 60.0;
     let mut t = 0.0;
@@ -693,7 +705,7 @@ fn a_ring_moved_into_fresh_gas_takes_none_of_its_own_along() {
     // so the edge's gas (and flow) was smeared inward along the way the ring came: straight
     // wedges of gas at the leading edge of Vinyl's ring after a swipe, and a flow through the
     // ring that fed itself.
-    let (device, queue) = device();
+    let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
     let ring = |x: f32, on: f32| Step {
         uniforms: [0.0, 0.0, 0.0, on]
