@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use engine::gpu::{Fluid, Step};
+use engine::gpu::{Effects, Fluid, Step};
 use rune::compose::{DeviceKey, Frame};
 
 /// The jets (Vinyl's `gas.wgsl`) and the lab's uniforms for them.
@@ -26,7 +26,7 @@ pub struct GasSetting {
 }
 
 /// The settings, by index (`G`). Vinyl's sliders, with Vinyl's ranges and defaults.
-pub const GAS: [GasSetting; 12] = [
+pub const GAS: [GasSetting; 18] = [
     // Vinyl's Jets round the rim.
     GasSetting { group: "Jets", label: "Jets round the rim", min: 6.0, max: 120.0, step: 1.0, default: 90.0 },
     // Vinyl's Jet strength, %: how hard they shoot out.
@@ -51,6 +51,18 @@ pub const GAS: [GasSetting; 12] = [
     GasSetting { group: "Look", label: "Brightness", min: 0.0, max: 100.0, step: 1.0, default: 70.0 },
     // The disc's diameter, % of the stage's smaller side.
     GasSetting { group: "Look", label: "Disc size", min: 10.0, max: 90.0, step: 1.0, default: 45.0 },
+    // How much of the energy drag and smoothing took the swirls may put back, %.
+    GasSetting { group: "Effects", label: "Swirl energy", min: 0.0, max: 100.0, step: 1.0, default: 100.0 },
+    // How much the flow can be squeezed, %: 0 the gas never piles up, 100 it packs freely.
+    GasSetting { group: "Effects", label: "Squeeze", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
+    // How hard packed gas pushes back, %.
+    GasSetting { group: "Effects", label: "Push back", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
+    // How fast flow along the disc's edge slows, %.
+    GasSetting { group: "Effects", label: "Grip", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
+    // How fast gas rises outward, % (below 0 it sinks back to the disc).
+    GasSetting { group: "Effects", label: "Rise", min: -100.0, max: 100.0, step: 1.0, default: 0.0 },
+    // How fast the gas blurs, %.
+    GasSetting { group: "Effects", label: "Spread", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
 ];
 
 /// The settings by name.
@@ -68,6 +80,12 @@ pub enum G {
     Rate,
     Brightness,
     Size,
+    Share,
+    Squeeze,
+    PushBack,
+    Grip,
+    Rise,
+    Spread,
 }
 
 /// What the window and the compositor share about the gas.
@@ -126,6 +144,20 @@ impl GasScene {
             swirl: 8.0 * self.get(G::Swirl) / 100.0,
             fade: 0.05 + 1.2 * (1.0 - self.get(G::Lifetime) / 100.0),
             drag: self.get(G::Drag),
+        }
+    }
+
+    /// The effects for the stage `size` big, scaled by the disc so they look the same at any size.
+    fn effects(&self, size: (f32, f32)) -> Effects {
+        let d = self.disc(size).2;
+        let pct = |g| self.get(g) / 100.0;
+        Effects {
+            share: pct(G::Share),
+            squeeze: pct(G::Squeeze),
+            push: pct(G::PushBack) * 0.25 * d * d,
+            grip: pct(G::Grip) * 20.0,
+            lift: pct(G::Rise) * 2.0 * d,
+            spread: pct(G::Spread) * 2e-4 * d * d,
         }
     }
 }
@@ -298,8 +330,9 @@ impl GasPaint {
             scene.t += f.dt;
         }
         let step = scene.step(stage);
+        let effects = scene.effects(stage);
         let t0 = Instant::now();
-        if let Err(e) = card.fluid.step(device, queue, KEY, JETS, &step, scene.t) {
+        if let Err(e) = card.fluid.step_with(device, queue, KEY, JETS, &step, &effects, scene.t) {
             lab.stats.lock().unwrap().note = e;
         }
         {

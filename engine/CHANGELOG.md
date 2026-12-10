@@ -1,5 +1,24 @@
 # engine changelog
 
+## 0.20.0
+
+#19 Gas effects: the fluid on the graphics card (`engine::gpu`) loses its safety nets and gains
+the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
+
+- Root fixes in place of the healing: swirl puts back at most the energy drag and the carry's
+  smoothing took (it fed itself before), fast gas is traced back in hops of at most a cell, and
+  the solver's grids are full floats (half floats overflowed). `sim_sane` and `sim_speed` are
+  gone. A test keeps swirl from adding energy.
+- Sharper: the flow and the gas are carried with a cubic kept within its neighbours (less blur),
+  and the pressure settles by over-relaxed Gauss-Seidel sweeps instead of Jacobi.
+- New `engine::gpu::Effects`, given to the new `Fluid::step_with`: Squeeze (the flow can be
+  crushed, so gas packs where it crowds and thins where it spreads; a test checks it), Push back,
+  Grip at walls, Lift (rise) and Spread. `Fluid::step` steps with all of them off.
+- Additive: `Step` and `Fluid::step` are unchanged. Wall needs no change to build; to offer the
+  effects it calls `step_with` (its next Engine PR adds Vinyl's sliders). Vinyl looks much as
+  before with the effects off (shots in the PR).
+- Goo lab's Gas scene gets an Effects group of sliders.
+
 ## 0.19.1
 
 Fix: the apps' copy of 0.19.0 didn't build. Its `Cargo.toml` named the graphics-card test

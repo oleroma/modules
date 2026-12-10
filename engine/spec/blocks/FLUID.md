@@ -22,29 +22,29 @@ where it does.
 | Block | Does | Processor | Graphics card |
 |---|---|---|---|
 | `source` | the app's sources: amount added, force, solid (Wall's `gas_source`) | `poke`, `twirl`, `dab` between steps | ✓ (`sim_force`) |
-| `swirl` | keeps eddies spinning | ✓ energy-safe (within `share` of what `calm` took) | unbounded (`k.x`): to replace |
+| `swirl` | keeps eddies spinning | ✓ energy-safe (within `share` of what `calm` took) | ✓ energy-safe per cell (within `share` of what drag and the carry's smoothing took) |
 | `calm` | the flow keeps e^(−rate·dt) of itself | ✓ (goo: rate grows with stirring) | ✓ as Drag (`k.z`) |
-| `grip` | flow along a wall slows | ✓ | – |
-| `carry` | the flow carries itself | ✓ MacCormack, clamped to its neighbours | plain one-way (`sim_advect`) |
-| `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | 20 Jacobi passes |
-| `carry_field` | a field rides the flow | ✓ | ✓ one field, the gas (`sim_dye`) |
+| `grip` | flow along a wall slows | ✓ | ✓ (`Effects::grip`) |
+| `carry` | the flow carries itself | ✓ MacCormack, clamped to its neighbours | ✓ cubic, clamped to its neighbours, traced in hops of at most a cell |
+| `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | ✓ 20 over-relaxed red-black sweeps; `Effects::squeeze` lets it be crushed, `push` pushes packed gas back |
+| `carry_field` | a field rides the flow | ✓ | ✓ one field, the gas (`sim_dye`), its mass kept where the flow is squeezed |
 | `fade` | a field drifts to `to` | ✓ | ✓ to 0 (`k.y`) |
-| `spread` | a field blurs | ✓ | – |
-| `buoyancy` | a field lifts the flow | ✓ | – |
+| `spread` | a field blurs | ✓ | ✓ (`Effects::spread`) |
+| `buoyancy` | a field lifts the flow | ✓ | ✓ along the grid's y, a ring's outward (`Effects::lift`) |
 | depth, shallows, surface, sparkles, ink | the goo's liquid surface and what rides it (`engine::fluid`) | ✓ | – |
 
 Grids: the processor has a box or circle (any shape as a signed distance in `engine::fluid`), walls
 all round; the graphics card has a rectangle, or a ring round a shape (log-polar, joined up round
 it), with open edges where gas leaves freely. Each side gets the other's grids (plan steps 4 and 5).
 
-## Safety nets to remove
+## Safety nets removed
 
-The graphics card's passes zero a value that is not finite or past a limit (`sim_sane`) and cap
-the flow's speed (`sim_speed`). Those hide three causes, each fixed at its root in plan step 4:
-the unbounded `swirl` (energy-safe swirl instead), a step too long for fast gas (shorter steps when
-the flow is fast, by the CFL rule), and half floats overflowing in the pressure (full floats for
-the flow and pressure). Then both go. Until then, Vinyl's look is the reference: `wall shot` of
-Vinyl through the engine is byte-identical to Wall's own gas.
+The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)
+and cap the flow's speed (`sim_speed`). Engine 0.20.0 fixed their three causes at the root and
+removed both: swirl is energy-safe, fast gas is traced in hops of at most a cell, and the solver's
+grids are full floats (the grid shaders read stays half floats, which every device filters).
+`tests/gpu_fluid.rs` checks that swirl never adds energy. Vinyl's look is no longer byte-identical
+to Wall's old gas: Olex (2026-12-10) wants only the baseline shared, and Wall's look may change.
 
 ## Presets
 

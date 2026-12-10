@@ -1,10 +1,11 @@
 //! The fluid on the graphics card (`engine::gpu`) on a real device: gas poured round a disc
-//! spreads out from it, and the grid stays finite. Run with `--features gpu-test` (on Linux
+//! spreads out from it, the grid stays finite, swirl never adds energy, and a squeezable flow
+//! packs the gas. Run with `--features gpu-test` (on Linux
 //! without a graphics card, Mesa's lavapipe: `VK_ICD_FILENAMES=.../lvp_icd.json`). Gated here, not
 //! in Cargo.toml: the apps' copy of the engine (engine/sync.sh) has no tests/ folder.
 #![cfg(feature = "gpu-test")]
 
-use engine::gpu::{Fluid, Step};
+use engine::gpu::{Effects, Fluid, Step};
 
 /// The app's part: no uniforms of its own; gas and an outward push in a band round a disc of
 /// radius 20 at (50, 50), which is a wall.
@@ -54,6 +55,14 @@ fn half(bits: u16) -> f32 {
 
 /// The read grid's density, row by row.
 fn densities(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) -> Vec<Vec<f32>> {
+    cells(device, queue, tex)
+        .into_iter()
+        .map(|row| row.into_iter().map(|c| c[0]).collect())
+        .collect()
+}
+
+/// The read grid's cells (density, flow x and y, spin), row by row.
+fn cells(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) -> Vec<Vec<[f32; 4]>> {
     let (w, h) = (tex.width(), tex.height());
     let row = (w * 8).div_ceil(256) * 256;
     let buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -84,7 +93,8 @@ fn densities(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) ->
             (0..w)
                 .map(|x| {
                     let at = (y * row + x * 8) as usize;
-                    half(u16::from_le_bytes([data[at], data[at + 1]]))
+                    [0, 1, 2, 3]
+                        .map(|k| half(u16::from_le_bytes([data[at + 2 * k], data[at + 2 * k + 1]])))
                 })
                 .collect()
         })
@@ -124,4 +134,110 @@ fn gas_poured_round_a_disc_spreads_out_from_it() {
     assert!(near > 0.05, "gas by the rim: {near}");
     assert!(middle > 0.001, "gas carried outward: {middle}");
     assert!(fluid.status().contains("128×"), "{}", fluid.status());
+}
+
+/// The app's part for the next tests: its uniform's x turns the push on (1) or off (0). Gas
+/// everywhere, a little; and a push round in circles (`y` 1) or in to the middle (`y` 0) of a
+/// 100 × 100 box.
+const STIR: &str = r#"
+struct App { on: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let q = p - vec2<f32>(50.0, 50.0);
+    let r = max(length(q), 1e-4);
+    let round = vec2<f32>(-q.y, q.x) / r;
+    let inward = -q / r * smoothstep(5.0, 15.0, r);
+    let push = mix(inward, round, u_app.on.y) * 300.0 * u_app.on.x * exp(-r / 30.0);
+    return vec4<f32>(0.2 * u_app.on.z, push, 0.0);
+}
+"#;
+
+fn app(on: f32, round: f32, gas: f32) -> Vec<u8> {
+    [on, round, gas, 0.0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect()
+}
+
+fn boxed(uniforms: Vec<u8>, swirl: f32) -> Step {
+    Step {
+        uniforms,
+        rect: [0.0, 0.0, 100.0, 100.0],
+        ring: None,
+        cells: 64,
+        rate: 60.0,
+        swirl,
+        fade: 0.0,
+        drag: 0.0,
+    }
+}
+
+/// The flow's energy: the sum of its speed squared.
+fn energy(grid: &[Vec<[f32; 4]>]) -> f64 {
+    grid.iter()
+        .flatten()
+        .map(|c| f64::from(c[1] * c[1] + c[2] * c[2]))
+        .sum()
+}
+
+#[test]
+fn swirl_never_adds_energy_the_gas_wasnt_given() {
+    // Swirl far past what Wall ever asks: before, eddies fed themselves until the speed cap and
+    // the healing caught them.
+    let (device, queue) = device();
+    let mut fluid = Fluid::new(&device);
+    let e = Effects::default();
+    let mut t = 0.0;
+    let dt = 1.0 / 60.0;
+    while t < 0.5 {
+        let s = boxed(app(1.0, 1.0, 0.0), 200.0);
+        fluid
+            .step_with(&device, &queue, "swirl", STIR, &s, &e, t)
+            .unwrap();
+        t += dt;
+    }
+    let mut last = f64::INFINITY;
+    for i in 0..120 {
+        let s = boxed(app(0.0, 1.0, 0.0), 200.0);
+        fluid
+            .step_with(&device, &queue, "swirl", STIR, &s, &e, t)
+            .unwrap();
+        t += dt;
+        let grid = cells(&device, &queue, fluid.read("swirl").unwrap());
+        assert!(grid.iter().flatten().flatten().all(|v| v.is_finite()));
+        let now = energy(&grid);
+        assert!(now > 0.0, "the stir left the flow moving");
+        // Half floats round each cell's speed to about a part in a thousand.
+        assert!(
+            now <= last * 1.005,
+            "step {i}: energy grew from {last} to {now}"
+        );
+        last = now;
+    }
+}
+
+#[test]
+fn a_squeezable_flow_packs_the_gas_where_it_converges() {
+    let (device, queue) = device();
+    let peak = |squeeze: f32| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            squeeze,
+            ..Effects::default()
+        };
+        let mut t = 0.0;
+        while t < 1.0 {
+            let s = boxed(app(1.0, 0.0, 1.0), 0.0);
+            fluid
+                .step_with(&device, &queue, "squeeze", STIR, &s, &e, t)
+                .unwrap();
+            t += 1.0 / 60.0;
+        }
+        let grid = densities(&device, &queue, fluid.read("squeeze").unwrap());
+        assert!(grid.iter().flatten().all(|d| d.is_finite() && *d >= 0.0));
+        grid.iter().flatten().fold(0f32, |a, b| a.max(*b))
+    };
+    let stiff = peak(0.0);
+    let soft = peak(1.0);
+    assert!(soft > stiff * 1.5, "packed {soft}, unsqueezable {stiff}");
 }

@@ -1,19 +1,22 @@
-// The fluid on the graphics card: the grid's own uniforms, the two grids a pass reads and their
-// sampler, and the full-grid triangle. The app's WGSL adds binding 0 (its own uniforms) and
+// The fluid on the graphics card: the grid's own uniforms, the two grids a pass reads, and the
+// full-grid triangle. The app's WGSL adds binding 0 (its own uniforms) and
 // `fn gas_source(p: vec2<f32>) -> vec4<f32>`. Made with engine/rust/src/gpu/mod.rs.
 struct FluidSim {
     // cells across and down, the step in seconds, a cell's size in design units
     grid: vec4<f32>,
     // the grid's rectangle in design units (a ring: its centre)
     rect: vec4<f32>,
-    // swirl, fade, drag
+    // swirl, fade, drag, the share of the energy smoothing and drag took that swirl puts back
     k: vec4<f32>,
     // a ring: 1, inner and outer radius, log of their ratio
     ring: vec4<f32>,
+    // squeeze (0 the flow can't be crushed, 1 it can), push back, grip, lift
+    k2: vec4<f32>,
+    // spread, the pressure solve's over-relaxation, unused, unused
+    k3: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;
 @group(0) @binding(2) var t_a: texture_2d<f32>;
-@group(0) @binding(3) var s_lin: sampler;
 @group(0) @binding(4) var t_b: texture_2d<f32>;
 
 @vertex

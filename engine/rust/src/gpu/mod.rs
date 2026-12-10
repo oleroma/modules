@@ -1,10 +1,12 @@
 //! The fluid on the graphics card (feature `gpu`): a stable-fluids solver (Stam) as small fragment
-//! passes over `Rgba16Float` grids, for grids far bigger than the processor could step each frame.
+//! passes over full-float grids, for grids far bigger than the processor could step each frame.
 //!
-//! Moved as is from Wall's gas (oleroma/Wall `core/wall/src/gas.rs`): each step adds the app's
-//! sources and forces, keeps eddies spinning (vorticity confinement), carries the flow along
-//! itself, makes it incompressible (a pressure solve by Jacobi iterations) and carries the gas
-//! along the flow. A grid is a rectangle or a ring round a shape (log-polar: fine near the
+//! Each step slows the flow by drag, keeps eddies spinning with the energy smoothing and drag took
+//! (never more), adds the app's sources and forces, lets packed gas push back and gas rise, slows
+//! the flow along walls, carries the flow along itself (sharp, fast gas traced in short hops),
+//! makes it incompressible but for its [`Effects::squeeze`] (a pressure solve by over-relaxed
+//! Gauss-Seidel sweeps) and carries the gas along the flow, packing it where the flow is squeezed.
+//! Started as Wall's gas (oleroma/Wall `core/wall/src/gas.rs`). A grid is a rectangle or a ring round a shape (log-polar: fine near the
 //! inside, its cells growing outward, joined up round it).
 //!
 //! The app gives each fluid its WGSL: binding 0 (its own uniforms, whose bytes it hands over in
@@ -21,11 +23,12 @@ const HEAD: &str = include_str!("head.wgsl");
 const SOLVER: &str = include_str!("solver.wgsl");
 
 /// The passes, in the order of [`Pass`].
-const PASSES: [&str; 7] = [
+const PASSES: [&str; 8] = [
     "sim_force",
     "sim_advect",
     "sim_div",
-    "sim_jacobi",
+    "sim_red",
+    "sim_black",
     "sim_project",
     "sim_dye",
     "sim_out",
@@ -37,7 +40,8 @@ enum Pass {
     Force,
     Advect,
     Div,
-    Jacobi,
+    Red,
+    Black,
     Project,
     Dye,
     Out,
@@ -51,15 +55,20 @@ const AUX: usize = 6;
 const READ: usize = 7;
 const GRIDS: usize = 8;
 
-const GRID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-/// Pressure iterations a step.
-const ITERATIONS: usize = 20;
+/// The solver's grids: full floats, so nothing it holds overflows or drifts by rounding.
+const GRID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+/// The grid shaders read: half floats, which every device filters.
+const READ_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Pressure sweeps a step (each a red and a black half), and how far each cell moves past what
+/// its neighbours ask (1 is plain Gauss-Seidel; near 2 settles fastest on big grids).
+const SWEEPS: usize = 20;
+const OVER_RELAX: f32 = 1.7;
 /// At most this many steps a frame; a longer gap (the screen was off) skips ahead.
 const MAX_STEPS: u32 = 4;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
 pub const APP_UNIFORMS_MAX: usize = 512;
-/// The grid's own uniforms: four `vec4<f32>`.
-const SIM_BYTES: usize = 64;
+/// The grid's own uniforms: six `vec4<f32>`.
+const SIM_BYTES: usize = 96;
 const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
 /// Cells across, at least and at most; rows out, the same.
 const CELLS_MIN: u32 = 8;
@@ -87,6 +96,38 @@ fn plan(last: Option<f64>, t: f64, dt: f64) -> (u32, f64) {
             }
         }
         _ => (1, t),
+    }
+}
+
+/// What the gas does besides flowing: each 0 is off. [`Fluid::step`] steps with these all off but
+/// [`Effects::share`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Effects {
+    /// How much of the energy drag and the carry's smoothing took that swirl may put back, 0 to 1.
+    pub share: f32,
+    /// How much the flow can be squeezed, 0 (never: the gas can't pile up) to 1 (freely).
+    pub squeeze: f32,
+    /// How hard packed gas pushes back, design units² a second² for each unit of gas.
+    pub push: f32,
+    /// How fast flow along a wall slows, a second.
+    pub grip: f32,
+    /// How fast gas rises along the grid's y (a ring: outward), design units a second² for each
+    /// unit of gas.
+    pub lift: f32,
+    /// How fast the gas blurs, design units² a second.
+    pub spread: f32,
+}
+
+impl Default for Effects {
+    fn default() -> Effects {
+        Effects {
+            share: 1.0,
+            squeeze: 0.0,
+            push: 0.0,
+            grip: 0.0,
+            lift: 0.0,
+            spread: 0.0,
+        }
     }
 }
 
@@ -126,7 +167,7 @@ impl Step {
     }
 
     /// The grid's own uniforms for a grid `size` stepped every `dt` seconds.
-    fn sim_block(&self, size: [u32; 2], dt: f32) -> [f32; 16] {
+    fn sim_block(&self, e: &Effects, size: [u32; 2], dt: f32) -> [f32; 24] {
         let r = self.rect;
         let (corner, ring_k) = match self.ring() {
             Some([a, b]) => (
@@ -147,11 +188,19 @@ impl Step {
             self.swirl.max(0.0),
             self.fade.max(0.0),
             self.drag.max(0.0),
-            0.0,
+            e.share.clamp(0.0, 1.0),
             ring_k[0],
             ring_k[1],
             ring_k[2],
             ring_k[3],
+            e.squeeze.clamp(0.0, 1.0),
+            e.push.max(0.0),
+            e.grip.max(0.0),
+            e.lift,
+            e.spread.max(0.0),
+            OVER_RELAX,
+            0.0,
+            0.0,
         ]
     }
 }
@@ -183,9 +232,6 @@ type Made = Result<Sim, String>;
 pub struct Fluid {
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
-    sampler: wgpu::Sampler,
-    /// For rings: across joins up.
-    wrap: wgpu::Sampler,
     sims: HashMap<String, Made>,
 }
 
@@ -207,7 +253,7 @@ fn grid_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
             view_dimension: wgpu::TextureViewDimension::D2,
             multisampled: false,
         },
@@ -223,12 +269,6 @@ impl Fluid {
                 uniform_entry(0),
                 uniform_entry(1),
                 grid_entry(2),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
                 grid_entry(4),
             ],
         });
@@ -237,24 +277,9 @@ impl Fluid {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("fluid"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        let wrap = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("fluid ring"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            address_mode_u: wgpu::AddressMode::Repeat,
-            ..Default::default()
-        });
         Fluid {
             layout,
             pipeline_layout,
-            sampler,
-            wrap,
             sims: HashMap::new(),
         }
     }
@@ -289,8 +314,8 @@ impl Fluid {
         sim.last.map(|_| &sim.grids[READ])
     }
 
-    /// Steps fluid `key` up to time `t` (seconds). `wgsl` is the app's part of its shader. The
-    /// error, the first time its shader doesn't compile.
+    /// Steps fluid `key` up to time `t` (seconds) with no [`Effects`] but swirl's. `wgsl` is the
+    /// app's part of its shader. The error, the first time its shader doesn't compile.
     pub fn step(
         &mut self,
         device: &wgpu::Device,
@@ -298,6 +323,21 @@ impl Fluid {
         key: &str,
         wgsl: &str,
         s: &Step,
+        t: f64,
+    ) -> Result<(), String> {
+        self.step_with(device, queue, key, wgsl, s, &Effects::default(), t)
+    }
+
+    /// [`Fluid::step`] with effects `e`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &str,
+        wgsl: &str,
+        s: &Step,
+        e: &Effects,
         t: f64,
     ) -> Result<(), String> {
         let size = s.size();
@@ -326,17 +366,15 @@ impl Fluid {
         let mut bytes = vec![0u8; BUFFER_BYTES];
         let n = s.uniforms.len().min(APP_UNIFORMS_MAX);
         bytes[..n].copy_from_slice(&s.uniforms[..n]);
-        for (i, v) in s.sim_block(size, dt as f32).iter().enumerate() {
+        for (i, v) in s.sim_block(e, size, dt as f32).iter().enumerate() {
             let at = APP_UNIFORMS_MAX + i * 4;
             bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
         }
         queue.write_buffer(&sim.uniforms, 0, &bytes);
 
-        let sampler = if sim.ring { &self.wrap } else { &self.sampler };
         let mut run = Run {
             device,
             layout: &self.layout,
-            sampler,
             encoder: device.create_command_encoder(&Default::default()),
         };
         for _ in 0..steps {
@@ -364,12 +402,27 @@ impl Fluid {
         });
         let pipelines: Vec<wgpu::RenderPipeline> = PASSES
             .iter()
-            .map(|fs| self.pipeline(device, &module, fs))
+            .map(|fs| {
+                let format = if *fs == "sim_out" {
+                    READ_FORMAT
+                } else {
+                    GRID_FORMAT
+                };
+                self.pipeline(device, &module, fs, format)
+            })
             .collect();
         if let Some(e) = pollster_block_on(scope.pop()) {
             return Err(format!("fluid {key} didn't compile: {e}"));
         }
-        let grids: Vec<wgpu::Texture> = (0..GRIDS).map(|_| grid(device, size)).collect();
+        let grids: Vec<wgpu::Texture> = (0..GRIDS)
+            .map(|i| {
+                grid(
+                    device,
+                    size,
+                    if i == READ { READ_FORMAT } else { GRID_FORMAT },
+                )
+            })
+            .collect();
         let views = grids
             .iter()
             .map(|g| g.create_view(&Default::default()))
@@ -404,6 +457,7 @@ impl Fluid {
         device: &wgpu::Device,
         module: &wgpu::ShaderModule,
         fs: &str,
+        format: wgpu::TextureFormat,
     ) -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(fs),
@@ -422,7 +476,7 @@ impl Fluid {
                 entry_point: Some(fs),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: GRID_FORMAT,
+                    format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -433,7 +487,7 @@ impl Fluid {
     }
 }
 
-fn grid(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+fn grid(device: &wgpu::Device, size: [u32; 2], format: wgpu::TextureFormat) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("fluid grid"),
         size: wgpu::Extent3d {
@@ -444,7 +498,7 @@ fn grid(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: GRID_FORMAT,
+        format,
         // Copied out too: tests read the grid back.
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
@@ -470,7 +524,6 @@ fn pollster_block_on<F: std::future::Future>(f: F) -> F::Output {
 struct Run<'a> {
     device: &'a wgpu::Device,
     layout: &'a wgpu::BindGroupLayout,
-    sampler: &'a wgpu::Sampler,
     encoder: wgpu::CommandEncoder,
 }
 
@@ -481,11 +534,11 @@ impl Sim {
         let (v, d) = (self.v, self.d);
         run.pass(self, Pass::Force, V[v], AUX, V[1 - v]);
         run.pass(self, Pass::Advect, V[1 - v], AUX, V[v]);
-        run.pass(self, Pass::Div, V[v], P[self.p], AUX);
-        for _ in 0..ITERATIONS {
+        run.pass(self, Pass::Div, V[v], D[d], AUX);
+        for _ in 0..SWEEPS {
             let p = self.p;
-            run.pass(self, Pass::Jacobi, P[p], AUX, P[1 - p]);
-            self.p = 1 - p;
+            run.pass(self, Pass::Red, P[p], AUX, P[1 - p]);
+            run.pass(self, Pass::Black, P[1 - p], AUX, P[p]);
         }
         run.pass(self, Pass::Project, V[v], P[self.p], V[1 - v]);
         self.v = 1 - v;
@@ -498,7 +551,7 @@ impl Run<'_> {
     /// Pass `which` from grids `a` and `b` into grid `into`.
     fn pass(&mut self, sim: &mut Sim, which: Pass, a: usize, b: usize, into: usize) {
         let (uniforms, views, app_bytes) = (&sim.uniforms, &sim.views, sim.app_bytes);
-        let (device, layout, sampler) = (self.device, self.layout, self.sampler);
+        let (device, layout) = (self.device, self.layout);
         let bind = sim.binds.entry((a, b)).or_insert_with(|| {
             let block = |offset, size| {
                 wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -522,10 +575,6 @@ impl Run<'_> {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: wgpu::BindingResource::TextureView(&views[a]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::Sampler(sampler),
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
