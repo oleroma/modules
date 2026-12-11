@@ -11,15 +11,18 @@ struct FluidSim {
     // a ring: 1, inner and outer radius, log of their ratio
     ring: vec4<f32>,
     // how soft the flow is to squeeze (1 / (c dt)², c the speed of its pressure waves in cells a
-    // step; 0 it can't be crushed), how fast the grid grows (its scale's log a second), grip, lift
+    // step; 0 it can't be crushed), how fast the body grows (its radius's log a second), grip,
+    // lift
     k2: vec4<f32>,
-    // spread, the pressure solve's over-relaxation, how fast the grid moves (design units a
+    // spread, the pressure solve's over-relaxation, how fast the body moves (design units a
     // second)
     k3: vec4<f32>,
-    // how fast the solid spins round the grid's middle (radians a second; y runs down, so above
-    // 0 is clockwise on the screen), the over-relaxation on the pressure solve's coarsest grid,
-    // that grid's cells across (0: the grid has no coarser one), unused
+    // how fast the body spins round its centre (radians a second; y runs down, so above 0 is
+    // clockwise on the screen), the over-relaxation on the pressure solve's coarsest grid, that
+    // grid's cells across (0: the grid has no coarser one), unused
     k4: vec4<f32>,
+    // the body's centre (design units), unused
+    k5: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;
 @group(0) @binding(2) var t_a: texture_2d<f32>;

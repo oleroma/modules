@@ -91,18 +91,12 @@ const BOTTOM_OVER_RELAX: f32 = 1.5;
 /// A grid gets a coarser one of half the cells while it is at least this many cells across and
 /// rows out.
 const COARSEN_MIN: [u32; 2] = [8, 4];
-/// How far a step lets the grid move through the gas, in cells: half of what a step traces back
-/// (8 hops of a cell), so the gas's own flow has the rest. A grid moving faster (a record swiped
-/// between pages) splits each step into as many as it needs, up to [`MAX_SPLIT`].
-const REACH: f32 = 4.0;
-/// The most a step is split: a frame never costs more than this many times its steps.
-const MAX_SPLIT: u32 = 8;
 /// At most this many steps a frame; a longer gap (the screen was off) skips ahead.
 const MAX_STEPS: u32 = 4;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
 pub const APP_UNIFORMS_MAX: usize = 512;
 /// The grid's own uniforms: seven `vec4<f32>`.
-const SIM_BYTES: usize = 112;
+const SIM_BYTES: usize = 128;
 const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
 /// Cells across, at least and at most; rows out, the same.
 const CELLS_MIN: u32 = 8;
@@ -188,6 +182,11 @@ pub struct Step {
     pub swirl: f32,
     pub fade: f32,
     pub drag: f32,
+    /// The solid body in the gas, if it moves: its centre and radius in design units, frame by
+    /// frame. The grid stays where it is, like the air; the engine tells from frame to frame how
+    /// the body slides and grows, and its edge pushes the gas by that (and spins by
+    /// [`Effects::spin`]). Where it is solid is the app's to say, in `gas_source`.
+    pub body: Option<[f32; 3]>,
 }
 
 impl Step {
@@ -211,7 +210,7 @@ impl Step {
     }
 
     /// The grid's own uniforms for a grid `size` stepped every `dt` seconds.
-    fn sim_block(&self, e: &Effects, m: &Motion, size: [u32; 2], dt: f32) -> [f32; 28] {
+    fn sim_block(&self, e: &Effects, m: &Motion, size: [u32; 2], dt: f32) -> [f32; 32] {
         let r = self.rect;
         let (corner, ring_k) = match self.ring() {
             Some([a, b]) => (
@@ -251,34 +250,11 @@ impl Step {
                 .last()
                 .map_or(0.0, |s| s[0] as f32),
             0.0,
+            m.centre[0],
+            m.centre[1],
+            0.0,
+            0.0,
         ]
-    }
-
-    /// How many parts each step takes so the grid moves at most [`REACH`] cells through the gas
-    /// in each: its fastest drift (its middle's speed over its finest cell, and its growth
-    /// at its far edge), in cells a step.
-    fn split(&self, m: &Motion, size: [u32; 2], dt: f32) -> u32 {
-        let speed = m.moving[0].hypot(m.moving[1]);
-        let n = size[0] as f32;
-        let cells = match self.ring() {
-            Some([a, _]) => {
-                speed / (a * std::f32::consts::TAU / n) + m.grow.abs() * n / std::f32::consts::TAU
-            }
-            None => {
-                let cell = self.rect[2].max(1e-3) / n;
-                speed / cell + m.grow.abs() * self.rect[2].max(self.rect[3]) / cell
-            }
-        };
-        ((cells * dt / REACH).ceil() as u32).clamp(1, MAX_SPLIT)
-    }
-
-    /// Where the grid is: its middle (a ring's centre, else its corner) and its scale.
-    fn place(&self) -> [f32; 3] {
-        let r = self.rect;
-        match self.ring() {
-            Some([a, _]) => [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, a],
-            None => [r[0], r[1], r[2].max(1e-3)],
-        }
     }
 }
 
@@ -300,8 +276,8 @@ struct Sim {
     last: Option<f64>,
     /// Steps taken, for the status.
     steps: u64,
-    /// When the grid was last stepped and where it was then ([`Step::place`]), to tell how it
-    /// moves.
+    /// When the fluid last stepped and where its body was then ([`Step::body`]), to tell how
+    /// the body moves.
     was: Option<(f64, [f32; 3])>,
     /// The pressure solve's coarser grids, finest first.
     levels: Vec<Level>,
@@ -330,28 +306,35 @@ fn coarser(size: [u32; 2], ring: bool) -> Vec<[u32; 2]> {
     out
 }
 
-/// How the grid moves between frames, as the thing it is round moves and scales.
+/// How the body in the gas moves between frames.
 #[derive(Default)]
 struct Motion {
-    /// Its middle's velocity, design units a second.
+    /// Its centre now, design units.
+    centre: [f32; 2],
+    /// Its centre's velocity, design units a second.
     moving: [f32; 2],
-    /// How fast it grows: its scale's log, a second.
+    /// How fast it grows: its radius's log, a second.
     grow: f32,
 }
 
 impl Motion {
-    /// From where the grid was (`was`, at a time) to where it is (`now`, at `t`), over `ran`
-    /// seconds of steps: the time the gas runs for, not the clock's, so the gas sees the grid move
-    /// exactly as far as it did (frames and steps don't line up: at 120 Hz a frame runs 0 or 1
-    /// steps, and the clock's gap over-or-under-sped the grid by up to half). A gap (the first
-    /// frame, the screen off) counts as still: the grid jumped, it didn't sweep through the gas.
+    /// From where the body was (`was`, at a time) to where it is (`now`, at `t`), over `ran`
+    /// seconds of steps: the time the gas runs for, not the clock's, so the gas feels the body
+    /// move exactly as far as it did (frames and steps don't line up: at 120 Hz a frame runs 0 or
+    /// 1 steps). A gap (the first frame, the screen off) counts as still: the body jumped, it
+    /// didn't sweep through the gas.
     fn between(was: Option<(f64, [f32; 3])>, t: f64, now: [f32; 3], ran: f32) -> Motion {
+        let centre = [now[0], now[1]];
         match was {
             Some((then, p)) if t > then && t - then < GAP_S && ran > 0.0 => Motion {
+                centre,
                 moving: [(now[0] - p[0]) / ran, (now[1] - p[1]) / ran],
                 grow: (now[2] / p[2].max(1e-6)).max(1e-6).ln() / ran,
             },
-            _ => Motion::default(),
+            _ => Motion {
+                centre,
+                ..Motion::default()
+            },
         }
     }
 }
@@ -493,11 +476,22 @@ impl Fluid {
         }
         sim.last = Some(last);
         sim.steps += u64::from(steps);
-        let place = s.place();
-        let motion = Motion::between(sim.was, t, place, (f64::from(steps) * dt) as f32);
-        sim.was = Some((t, place));
-        let split = s.split(&motion, size, dt as f32);
-        let dt = dt / f64::from(split);
+        let motion = match s.body {
+            Some(body) => {
+                let m = Motion::between(sim.was, t, body, (f64::from(steps) * dt) as f32);
+                sim.was = Some((t, body));
+                m
+            }
+            None => {
+                // No body: a solid the app draws stays put, and spins round the grid's middle.
+                sim.was = None;
+                let r = s.rect;
+                Motion {
+                    centre: [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0],
+                    ..Motion::default()
+                }
+            }
+        };
 
         let mut bytes = vec![0u8; BUFFER_BYTES];
         let n = s.uniforms.len().min(APP_UNIFORMS_MAX);
@@ -513,7 +507,7 @@ impl Fluid {
             layout: &self.layout,
             encoder: device.create_command_encoder(&Default::default()),
         };
-        for _ in 0..steps * split {
+        for _ in 0..steps {
             sim.step_once(&mut run, softness(e.squeeze) > 0.0);
         }
         run.pass(sim, Pass::Out, D[sim.d], V[sim.v], READ);

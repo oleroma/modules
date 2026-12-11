@@ -36,9 +36,8 @@ fn sim_fall(power: f32) -> f32 {
     return exp(-power * u_sim.ring.w / u_sim.grid.y);
 }
 // A cell the carry reads. Past an open edge it is the world's gas: past a ring's outer edge the
-// edge cell's, times `keep` for each cell further out (`sim_fall`; 0: nothing, as the gas itself,
-// which a moving grid leaves behind and never takes in again); past a box's edges, still and
-// empty. A ring's inner edge is inside what it is round: there, the edge cell.
+// edge cell's, times `keep` for each cell further out (`sim_fall`; 0: nothing, as the gas itself);
+// past a box's edges, still and empty. A ring's inner edge is inside what it is round: there, the edge cell.
 fn sim_far(t: texture_2d<f32>, c: vec2<i32>, keep: f32) -> vec4<f32> {
     let n = sim_n();
     if (!sim_is_ring() && (c.y < 0 || c.y >= n.y || c.x < 0 || c.x >= n.x)) {
@@ -76,28 +75,21 @@ fn sim_place(g: vec2<f32>) -> SimPlace {
     }
     return out;
 }
-// The grid moves and grows with what it is round (a record sliding and scaling between pages):
-// the velocity, in design units a second, of the grid's own place at `p` in design units.
-fn sim_frame(p: vec2<f32>) -> vec2<f32> {
-    return u_sim.k3.zw + u_sim.k2.y * (p - u_sim.rect.xy);
-}
 // A velocity in design units a second at place `at`, in cells a second along the grid.
 fn sim_cells(at: SimPlace, w: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dot(w, at.ex), dot(w, at.ey)) / at.size;
 }
-// How fast gas flowing at `v` (design units a second, the world's) at `g` crosses the grid, in
-// cells a second: gas standing still in the world drifts the other way through a moving grid.
+// How fast gas flowing at `v` (design units a second) at `g` crosses the grid, in cells a second.
+// The grid stays put, like the air.
 fn sim_glide(g: vec2<f32>, v: vec2<f32>) -> vec2<f32> {
-    let at = sim_place(g);
-    return sim_cells(at, v - sim_frame(at.p));
+    return sim_cells(sim_place(g), v);
 }
-// The solid's velocity at `g` (design units a second): it moves with the grid and spins round
-// the grid's middle, so a moving, growing or spinning solid pushes and drags the gas.
+// The solid's velocity at `g` (design units a second): the body slides, grows and spins round its
+// centre, so its edge pushes and drags the gas.
 fn sim_solid_v(g: vec2<f32>) -> vec2<f32> {
     let at = sim_place(g);
-    let mid = select(u_sim.rect.xy + 0.5 * u_sim.rect.zw, u_sim.rect.xy, sim_is_ring());
-    let d = at.p - mid;
-    return sim_frame(at.p) + u_sim.k4.x * vec2<f32>(-d.y, d.x);
+    let d = at.p - u_sim.k5.xy;
+    return u_sim.k3.zw + u_sim.k2.y * d + u_sim.k4.x * vec2<f32>(-d.y, d.x);
 }
 // A flow `v` (design units a second) at cell `c`, along the grid's x and y there, each times the
 // cell's size: what crosses the cell's sides. A ring's cells grow outward, so the same speed
@@ -188,8 +180,7 @@ fn sim_near(open: vec4<f32>, f: vec2<f32>) -> vec4<f32> {
 }
 // Where the flow at `p` came from `dt` ago, traced back in hops of at most a cell (fast gas takes
 // more hops, up to 8), so it never jumps over a wall or a swirl. `t`: the velocity, `v` the
-// flow at `p` (design units a second, the world's): through a moving grid it travels at its
-// velocity less the grid's own.
+// flow at `p` (design units a second).
 fn sim_back(t: texture_2d<f32>, p: vec2<f32>, v: vec2<f32>, dt: f32) -> vec2<f32> {
     var w = sim_glide(p, v);
     let hops = clamp(ceil(length(w) * dt), 1.0, 8.0);

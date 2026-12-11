@@ -1,7 +1,8 @@
 //! The Gas scene: the engine's fluid on the graphics card (`engine::gpu`), as Wall's Vinyl runs it.
-//! Vinyl's jets burst from the rim of a disc (the record) into a ring grid round it, and the gas
+//! Vinyl's jets burst from the rim of a disc (the record) into the stage's still air, and the gas
 //! glows where it is dense, as Vinyl's corona does with "Corona gas: Simulation". Left drag moves
-//! the disc; the grid moves with it, as it moves with the record.
+//! the disc through the air, as the record slides between pages: it pushes the gas aside and
+//! leaves its gas behind.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -43,8 +44,8 @@ pub const GAS: [GasSetting; 18] = [
     GasSetting { group: "Gas", label: "Gas lifetime", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
     // How fast the flow slows, a share a second (Vinyl: 0.1).
     GasSetting { group: "Gas", label: "Drag", min: 0.0, max: 2.0, step: 0.01, default: 0.1 },
-    // Cells round the ring (Vinyl: Low 384, Medium 640, High 1024).
-    GasSetting { group: "Gas", label: "Detail (cells round)", min: 128.0, max: 1024.0, step: 32.0, default: 640.0 },
+    // Cells across the stage (Vinyl: Low 128, Medium 192, High 288).
+    GasSetting { group: "Gas", label: "Detail (cells across)", min: 64.0, max: 512.0, step: 16.0, default: 192.0 },
     // The solver's steps a second (Vinyl: 60).
     GasSetting { group: "Gas", label: "Steps a second", min: 30.0, max: 120.0, step: 1.0, default: 60.0 },
     // How bright the gas glows, % (Vinyl's Corona brightness).
@@ -116,8 +117,8 @@ impl GasScene {
         (size.0 / 2.0 + self.offset.0, size.1 / 2.0 + self.offset.1, d)
     }
 
-    /// The step for the stage `size` big, as Vinyl's scene makes it from its sliders: a ring from
-    /// just inside the disc's edge out to its diameter.
+    /// The step for the stage `size` big, as Vinyl's scene makes it from its sliders: the stage's
+    /// still air, the disc a body moving through it.
     fn step(&self, size: (f32, f32)) -> Step {
         let (cx, cy, d) = self.disc(size);
         let lab = [
@@ -134,11 +135,11 @@ impl GasScene {
             0.0,
             0.0,
         ];
-        let rect = [cx - d, cy - d, 2.0 * d, 2.0 * d];
         Step {
             uniforms: bytemuck::cast_slice(&lab).to_vec(),
-            rect,
-            ring: Some([d * 0.45, d]),
+            rect: [0.0, 0.0, size.0, size.1],
+            ring: None,
+            body: Some([cx, cy, d / 2.0]),
             cells: self.get(G::Cells).round() as u32,
             rate: self.get(G::Rate),
             swirl: 8.0 * self.get(G::Swirl) / 100.0,
@@ -162,7 +163,7 @@ impl GasScene {
     }
 }
 
-/// The gas's glow at the stage: reads the ring grid between its cells (a cubic B-spline, as Wall's
+/// The gas's glow at the stage: reads the stage's grid between its cells (a cubic B-spline, as Wall's
 /// `wall_gas` does) and lights it as Vinyl's corona does with the simulation alone.
 const SHOW: &str = r#"
 struct Show {
@@ -175,8 +176,8 @@ struct Show {
     stage: vec2<f32>,
     pad: vec2<f32>,
     disc: vec4<f32>,
-    // the ring's centre, inner and outer radius
-    ring: vec4<f32>,
+    // unused
+    pad2: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> show: Show;
 @group(0) @binding(1) var gas: texture_2d<f32>;
@@ -191,18 +192,14 @@ fn vs(@builtin(vertex_index) i: u32) -> Out {
 }
 
 fn cell(c: vec2<i32>, n: vec2<i32>) -> vec4<f32> {
-    let x = ((c.x % n.x) + n.x) % n.x;
-    return textureLoad(gas, vec2<i32>(x, clamp(c.y, 0, n.y - 1)), 0);
+    if (c.x < 0 || c.y < 0 || c.x >= n.x || c.y >= n.y) {
+        return vec4<f32>(0.0);
+    }
+    return textureLoad(gas, c, 0);
 }
 
 fn gas_at(p: vec2<f32>) -> vec4<f32> {
-    let r = show.ring;
-    let d = p - r.xy;
-    let dist = max(length(d), 1e-4);
-    let uv = vec2<f32>(atan2(d.y, d.x) / 6.2831853 + 0.5, log(dist / r.z) / log(r.w / r.z));
-    if (uv.y < 0.0 || uv.y > 1.0) {
-        return vec4<f32>(0.0);
-    }
+    let uv = p / show.stage;
     let n = vec2<i32>(textureDimensions(gas));
     let c = uv * vec2<f32>(n) - 0.5;
     let i = vec2<i32>(floor(c));
@@ -223,8 +220,7 @@ fn gas_at(p: vec2<f32>) -> vec4<f32> {
         }
         sum += row * w[y].y;
     }
-    let edge = min(uv.y, 1.0 - uv.y);
-    return sum * smoothstep(0.0, 0.08, edge);
+    return sum;
 }
 
 @fragment
@@ -354,7 +350,6 @@ impl GasPaint {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
             ],
         });
-        let ring = step.ring.unwrap_or([1.0, 2.0]);
         let clear = f.rt.clear_color();
         f.ui.set_fade_stops(f.rt.fade_stops());
         f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, f.size);
@@ -368,7 +363,7 @@ impl GasPaint {
                 site.size[0] as f32, site.size[1] as f32, if site.srgb_blend { 1.0 } else { 0.0 }, brightness,
                 stage.0, stage.1, 0.0, 0.0,
                 cx, cy, d, 0.0,
-                cx, cy, ring[0], ring[1],
+                0.0, 0.0, 0.0, 0.0,
                 0.0, 0.0, 0.0, 0.0,
             ];
             queue.write_buffer(&card.show_buf, 0, bytemuck::cast_slice(&show));

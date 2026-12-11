@@ -16,31 +16,28 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
   holds at any setting; gas packs where it crowds and thins where it spreads, by exactly what the
   pressure pushes back on; tests check both), Grip at walls, Lift (rise), Spread and Spin.
   `Fluid::step` steps with all of them off.
-- The grid can move and scale with what it is round (a record sliding between pages), and the gas
-  stays in the world: the engine tells how the grid moved from frame to frame, the gas drifts
-  through it, and the solid moves with it, so it shoves the gas aside. A step is split while the
-  grid moves further than a step traces back. `Effects::spin` spins the solid, its edge dragging
-  the gas round by grip. Tests check both, that a still solid stirs nothing, and that a record
-  swiped between pages pushes its gas at most about twice its own speed and dies down.
-- No waving after the record moves: the pressure settles by a multigrid cycle each step (ten
-  sweeps left grid-wide pressure unsettled, so the ring breathed and rebounded); gas beside a
-  wall that draws back no longer takes the wall's speed; past a ring's outer edge the flow falls
-  off as in open air instead of the edge being a free surface (which kept a stream circling the
-  record); and gas entering at the edge comes in empty instead of re-reading the edge cell (which
-  smeared wedges inward). The grid's motion counts the time the gas ran, not the clock's. Tests
-  check a shrinking record draws gas in by 1/r and stops when it does, a slippery record swiped a
-  page leaves the gas all but still, and a ring moved into fresh gas takes none of its own along.
+- The grid is the still air: it no longer moves or stretches with what it is round. A solid body
+  (`Step::body`: centre and radius, frame by frame) moves through it, pushing the gas aside as it
+  slides and grows and dragging it as it spins; the gas it leaves behind stays where it was. The
+  step splitting and the grid's own motion are gone (a moving ring smeared, sheared and lost its
+  gas, and split steps cost up to 8 times as much while it moved). A test swipes Vinyl's record
+  between pages on a still screen grid: its old gas stays put and fades, and the flow settles;
+  others check a still solid stirs nothing, a moving one shoves the gas aside, and a spinning one
+  drags it round by grip.
+- The pressure settles by a multigrid cycle each step (ten sweeps left grid-wide pressure
+  unsettled, so the gas breathed and rebounded), gas beside a wall that draws back no longer
+  takes the wall's speed, past a ring's outer edge the flow falls off as in open air, and gas
+  entering at an open edge comes in empty instead of re-reading the edge cell.
 - True speeds on a ring: the flow is kept in design units a second, and its divergence and spin
   count each cell's size, so gas no longer speeds up as it flows out to the ring's bigger cells
   (an outward jet now slows as it spreads, as a real one does). Swirl gives back only what the
   carry's smoothing took, not drag's (the gas's own friction), and never counts a moving solid's
   speed as the gas's.
-- Lighter on the phone: the pressure settles in 10 sweeps (Gauss-Seidel needs half of Jacobi's
-  20), and the pressure and gas grids hold only the channels they use.
-- Additive: `Step` and `Fluid::step` are unchanged. Wall needs no change to build; to offer the
-  effects it calls `step_with` (its next Engine PR adds Vinyl's sliders). Vinyl looks much as
-  before with the effects off (shots in the PR).
-- Goo lab's Gas scene gets an Effects group of sliders.
+- Lighter on the phone: the pressure and gas grids hold only the channels they use.
+- `Step` gains `body` (`None` keeps a still solid as before): Wall sets it for Vinyl's record,
+  whose gas moves to a still screen grid. To offer the effects Wall calls `step_with`.
+- Goo lab's Gas scene gets an Effects group of sliders, and its disc moves through the stage's
+  still air.
 
 ## 0.19.1
 
