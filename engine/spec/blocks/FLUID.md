@@ -29,7 +29,7 @@ where it does.
 | `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | ✓ one multigrid V-cycle a step (red-black sweeps on coarser and coarser grids, walls kept on each), so grid-wide pressure settles every step; `Effects::squeeze` lets it be crushed: ∇²q − soft q = div − soft q₀, q₀ the pressure carried along by the flow that carried the gas, read only from cells that held gas (a wall has no pressure) |
 | `carry_field` | a field rides the flow | ✓ | ✓ one field, the gas (`sim_dye`), squeezable, as thick as its pressure packs it (`sim_pack`: the gas carried times exp(soft·dt·q / cell²), read from the pressure each step, never added up step by step, so it stays bounded and lets go when the push ends) |
 | `fade` | a field drifts to `to` | ✓ | ✓ to 0 (`k.y`) |
-| `spread` | a field blurs | ✓ | ✓ (`Effects::spread`) |
+| `spread` | a field blurs | ✓ | ✓ (`Effects::spread`, the gas as carried: blurred where it came from) |
 | `buoyancy` | a field lifts the flow | ✓ | ✓ along the grid's y, a ring's outward (`Effects::lift`) |
 | depth, shallows, surface, sparkles, ink | the goo's liquid surface and what rides it (`engine::fluid`) | ✓ | – |
 

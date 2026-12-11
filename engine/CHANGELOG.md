@@ -39,6 +39,13 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
   coarser grids down to about 8 across, the carried pressure only for a squeezable gas), and a
   late frame runs at most 2 steps instead of 4, so it doesn't make the next one later. The gas's
   status shows the passes a step.
+- Every frame steps, its steps spanning exactly the time since the last frame (`Step::rate` is
+  now the fewest steps a second): at 120 Hz the gas ran 0 or 1 steps a frame, standing still one
+  frame and jumping the next while the record moved every frame. Squeeze stays the same at any
+  frame rate. A test checks gas stirred and swiped at no squeeze never packs anywhere.
+- Fix: Spread blurred the gas where each cell is but added it to the gas carried in from
+  elsewhere, so the more blur, the more gas, into checkered white blobs. It now blurs the gas
+  being carried; a test checks blurred gas never grows.
 - `Step` gains `body` (`None` keeps a still solid as before): Wall sets it for Vinyl's record,
   whose gas moves to a still screen grid. To offer the effects Wall calls `step_with`.
 - Goo lab's Gas scene gets an Effects group of sliders, and its disc moves through the stage's

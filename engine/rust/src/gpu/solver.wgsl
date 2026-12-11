@@ -641,9 +641,16 @@ fn sim_dye(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let v = sim_ld(t_b, c);
     let came = sim_back(t_b, pos.xy, v.xy, dt);
     var g = sim_sharp(t_a, t_b, came, 0.0).x;
-    // Spread: the gas blurs, an explicit step kept within its stable reach (a quarter a step).
-    let around = sim_ld(t_a, c + SIM_X).x + sim_ld(t_a, c - SIM_X).x + sim_ld(t_a, c + SIM_Y).x
-        + sim_ld(t_a, c - SIM_Y).x - 4.0 * sim_ld(t_a, c).x;
+    // Spread: the gas blurs, an explicit step kept within its stable reach (a quarter a step),
+    // where the gas came from, so it blurs the gas being carried. (Blurred where the cell is, the
+    // step added the blur of gas that had already moved on: where a puff had been it took away
+    // gas the cell no longer held, and the cut-off below the 0 made it up, so the more blur, the
+    // more gas, into checkered white blobs.)
+    let x = vec2<f32>(1.0, 0.0);
+    let y = vec2<f32>(0.0, 1.0);
+    let around = sim_at(t_a, came + x, 0.0).x + sim_at(t_a, came - x, 0.0).x
+        + sim_at(t_a, came + y, 0.0).x + sim_at(t_a, came - y, 0.0).x
+        - 4.0 * sim_at(t_a, came, 0.0).x;
     g += min(u_sim.k3.x * dt / (at.size * at.size), 0.24) * around;
     g = g * exp(-u_sim.k.y * dt) + dt * max(gas_source(at.p).x, 0.0);
     return vec4<f32>(max(g, 0.0) * (1.0 - v.z), 0.0, 0.0, 1.0);

@@ -615,3 +615,93 @@ fn squeezable_gas_shot_from_a_record_stays_as_thick_as_its_pressure_packs_it() {
         );
     }
 }
+
+/// Vinyl's record, gas made evenly everywhere (1 a second), and jets pushing out of its rim.
+const EVEN: &str = r#"
+struct App { at: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let q = p - u_app.at.xy;
+    let r = length(q);
+    let rim = u_app.at.z * 0.5;
+    let solid = 1.0 - smoothstep(rim - 2.0, rim, r);
+    let band = exp(-max(r - rim, 0.0) / 20.0) * step(rim, r);
+    let jet = pow(max(sin(atan2(q.y, q.x) * 12.0), 0.0), 4.0);
+    return vec4<f32>(1.0, q / max(r, 1e-4) * band * jet * 3000.0, solid);
+}
+"#;
+
+#[test]
+fn unsqueezable_gas_stirred_and_swiped_never_packs_anywhere() {
+    // Olex on build 49: at no squeeze the gas still looked squeezed. Gas made evenly everywhere
+    // and fading 1 a second is at most 1 thick unsqueezed (1 − e^−t): stirred by the jets and the
+    // record swiped through it, no cell may grow thicker than that.
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    let e = Effects {
+        grip: 2.0,
+        ..Effects::default()
+    };
+    for k in 0..200 {
+        let page = if k < 160 {
+            1.0
+        } else {
+            1.0 - ((k - 160) as f32 / 20.0).min(1.0)
+        };
+        let s = Step {
+            cells: 192,
+            fade: 1.0,
+            ..record(page)
+        };
+        fluid
+            .step_with(&device, &queue, "even", EVEN, &s, &e, f64::from(k) / 60.0)
+            .unwrap();
+    }
+    let grid = densities(&device, &queue, fluid.read("even").unwrap());
+    let (most, _) = most_and_all(&grid);
+    let full = 1.0 - (-200.0f32 / 60.0).exp();
+    assert!(most < full * 1.01, "{most}, unsqueezed at most {full}");
+}
+
+#[test]
+fn blurred_gas_only_spreads_and_never_grows() {
+    // Vinyl's "Gas blur" at full made gas out of nothing: the blur was worked out where each
+    // cell is, but added to the gas just carried in from elsewhere, so where a puff had moved on
+    // it took gas away the cell no longer held, and the cut-off at 0 made it up: checkered white
+    // blobs, the gas growing threefold in 4 s. Now the blur is of the gas being carried.
+    let (device, queue, _turn) = device();
+    let film = |spread: f32| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            grip: 2.0,
+            spread,
+            ..Effects::default()
+        };
+        let s = Step {
+            cells: 192,
+            fade: 0.65,
+            ..record(1.0)
+        };
+        for i in 0..240 {
+            fluid
+                .step_with(&device, &queue, "jets", JETS, &s, &e, f64::from(i) / 60.0)
+                .unwrap();
+        }
+        most_and_all(&densities(&device, &queue, fluid.read("jets").unwrap()))
+    };
+    let sharp = film(0.0);
+    // Vinyl's full blur: 0.0002 × the small record's diameter (1112) squared.
+    let blurred = film(247.0);
+    assert!(
+        blurred.0 <= sharp.0,
+        "thickest {} blurred, {} sharp",
+        blurred.0,
+        sharp.0
+    );
+    assert!(
+        blurred.1 <= sharp.1 * 1.02,
+        "all {} blurred, {} sharp",
+        blurred.1,
+        sharp.1
+    );
+}
