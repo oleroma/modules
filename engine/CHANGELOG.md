@@ -13,8 +13,9 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
   and the pressure settles by over-relaxed Gauss-Seidel sweeps instead of Jacobi.
 - New `engine::gpu::Effects`, given to the new `Fluid::step_with`: Squeeze (the flow can be
   crushed: its pressure rises as it packs and pushes back, solved for the end of the step, so it
-  holds at any setting; gas packs where it crowds and thins where it spreads, by exactly what the
-  pressure pushes back on; tests check both), Grip at walls, Lift (rise), Spread and Spin.
+  holds at any setting; the gas is as thick as its pressure packs it, read from the pressure
+  every step and never added up step by step, so it stays bounded and lets go when the push ends;
+  tests check it packs, holds, and stays bounded where a record's jets meet), Grip at walls, Lift (rise), Spread and Spin.
   `Fluid::step` steps with all of them off.
 - The grid is the still air: it no longer moves or stretches with what it is round. A solid body
   (`Step::body`: centre and radius, frame by frame) moves through it, pushing the gas aside as it

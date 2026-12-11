@@ -6,7 +6,7 @@
 //! carries the flow along itself (sharp, fast gas traced in short hops), makes it incompressible
 //! or, with [`Effects::squeeze`], a gas whose pressure rises as it is crushed (one pressure solve,
 //! a multigrid cycle of Gauss-Seidel sweeps, implicit so stable at any squeeze) and carries the
-//! gas along the flow, packing it where the flow is squeezed.
+//! gas along the flow; a squeezable gas is as thick as its pressure packs it.
 //! Started as Wall's gas (oleroma/Wall `core/wall/src/gas.rs`). A grid is a rectangle or a ring round a shape (log-polar: fine near the
 //! inside, its cells growing outward, joined up round it).
 //!
@@ -515,11 +515,12 @@ impl Fluid {
             encoder: device.create_command_encoder(&Default::default()),
             passes: 0,
         };
+        let soft = softness(e.squeeze) > 0.0;
         for _ in 0..steps {
-            sim.step_once(&mut run, softness(e.squeeze) > 0.0);
+            sim.step_once(&mut run, soft);
         }
         sim.passes = run.passes / steps;
-        run.pass(sim, Pass::Out, D[sim.d], V[sim.v], READ);
+        run.pass(sim, Pass::Out, sim.gas(soft), V[sim.v], READ);
         queue.submit([run.encoder.finish()]);
         Ok(())
     }
@@ -692,26 +693,37 @@ struct Run<'a> {
 
 impl Sim {
     /// One step: forces, the flow carried, divergence, the pressure solved, the flow made
-    /// incompressible (or pushed by its pressure), the gas carried, and packed where squeezable.
+    /// incompressible (or pushed by its pressure), the gas carried, and (squeezable) made as
+    /// thick as its pressure packs it.
     fn step_once(&mut self, run: &mut Run, soft: bool) {
         let (v, d) = (self.v, self.d);
-        run.pass(self, Pass::Force, V[v], AUX, V[1 - v]);
-        run.pass(self, Pass::Advect, V[1 - v], AUX, V[v]);
-        run.pass(self, Pass::Div, V[v], D[d], AUX);
-        // The pressure the step starts with, carried along, is only for a gas that can be
-        // squeezed.
+        // The pressure the step starts with, carried along by the flow the last step ended
+        // with (the one that carried the gas), is only for a gas that can be squeezed.
         if soft {
             run.pass(self, Pass::Hold, P[self.p], V[v], P[1 - self.p]);
             self.p = 1 - self.p;
         }
+        run.pass(self, Pass::Force, V[v], AUX, V[1 - v]);
+        run.pass(self, Pass::Advect, V[1 - v], AUX, V[v]);
+        run.pass(self, Pass::Div, V[v], self.gas(soft), AUX);
         self.settle(run);
         run.pass(self, Pass::Project, V[v], P[self.p], V[1 - v]);
         self.v = 1 - v;
         run.pass(self, Pass::Dye, D[d], V[self.v], D[1 - d]);
+        self.d = 1 - d;
         if soft {
-            run.pass(self, Pass::Pack, D[1 - d], P[self.p], D[d]);
+            run.pass(self, Pass::Pack, D[self.d], P[self.p], D[d]);
+        }
+    }
+
+    /// The grid of the gas as thick as it is: the gas carried, or (`soft`, squeezable) that
+    /// packed by its pressure, which the last step left in the gas's other grid (the next
+    /// step's carry writes over it).
+    fn gas(&self, soft: bool) -> usize {
+        if soft {
+            D[1 - self.d]
         } else {
-            self.d = 1 - d;
+            D[self.d]
         }
     }
 }

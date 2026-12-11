@@ -359,13 +359,30 @@ fn sim_round(c: vec2<i32>, p: f32) -> f32 {
 }
 
 // The pressure the step starts from, kept beside the one being solved: a squeezable gas's
-// pressure is how packed it is, so it rides the flow as the gas does. a: pressure, b: velocity.
+// pressure is how packed it is, so it rides the flow as the gas does: by the flow that carried
+// the gas last step, and read only from cells that held gas then (as `sim_sharp` beside a wall).
+// A wall's cells hold no gas and so no pressure: what the sweeps leave in them is never read,
+// and a cell a wall has just left starts as the open air, at no pressure. a: pressure, b: the
+// velocity the last step ended with (and its walls).
 @fragment
 fn sim_hold(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
-    let p = sim_ld(t_a, c).x;
-    let came = sim_back(t_b, pos.xy, sim_ld(t_b, c).xy, u_sim.grid.z);
-    return vec4<f32>(p, sim_at(t_a, came, sim_fall(1.0)).x, 0.0, 0.0);
+    let v = sim_ld(t_b, c);
+    let came = sim_back(t_b, pos.xy, v.xy, u_sim.grid.z);
+    let q = came - 0.5;
+    let i = vec2<i32>(floor(q));
+    let f = q - floor(q);
+    let w = sim_shares(f) * sim_open(t_b, i, f);
+    let all = w.x + w.y + w.z + w.w;
+    let keep = sim_fall(1.0);
+    var held = 0.0;
+    if (all >= 1e-4) {
+        held = (w.x * sim_far(t_a, i, keep).x + w.y * sim_far(t_a, i + SIM_X, keep).x
+            + w.z * sim_far(t_a, i + SIM_Y, keep).x
+            + w.w * sim_far(t_a, i + vec2<i32>(1, 1), keep).x) / all;
+    }
+    // The sweeps start from the cell's last pressure; where it was wall, from what was carried in.
+    return vec4<f32>(mix(sim_ld(t_a, c).x, held, v.z), held, 0.0, 0.0);
 }
 
 // Half a sweep of the pressure: the cells of one colour of a chessboard take what their
@@ -375,8 +392,8 @@ fn sim_hold(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 // The pressure q makes the flow v − ∇q. Unsqueezable, it takes all the divergence away:
 // ∇²q = div. Squeezable (`soft` = 1 / (c dt)² above 0), the flow is a gas whose pressure rises
 // as it is crushed, solved for the end of the step (implicitly, so stable at any softness):
-// ∇²q − soft q = div − soft q₀, q₀ the pressure the step started with. What is left squeezed,
-// div − ∇²q = −soft (q − q₀), is how fast the pressure rose: the gas packs by just that.
+// ∇²q − soft q = div − soft q₀, q₀ the pressure the step started with (`sim_hold`). The
+// pressure is then how packed the gas is, and nothing else is (`sim_pack`).
 //
 // Sweeps settle only what spans a few cells; what spans the grid (a record's whole push) they
 // leave, and a pressure left unsettled from step to step is a gas that rings like a bell. So
@@ -631,17 +648,21 @@ fn sim_dye(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     g = g * exp(-u_sim.k.y * dt) + dt * max(gas_source(at.p).x, 0.0);
     return vec4<f32>(max(g, 0.0) * (1.0 - v.z), 0.0, 0.0, 1.0);
 }
-// A squeezable gas packed where the flow was squeezed together and thinned where it spread
-// apart, dg/dt = −g div, by what the pressure solve left squeezed: the one measure the pressure
-// pushes back on, so no packing goes unresisted (the flow's own divergence, read across two
-// cells, misses a chequered packing that the pressure can't see). a: gas, b: pressure.
+// A squeezable gas, as thick as its pressure packs it. The gas grid holds how much gas the air
+// carries (what the sources add, carried along and fading); squeezed, the air is denser by
+// exp(q / (c dt)²), q the pressure in cells² (a gas's pressure and density go together, and the
+// flow's divergence is that density's rate along the flow: −soft (q − q₀) a step), and the gas
+// in it with it. The packing is read from the pressure every step, never added up step by
+// step: the pressure pushes back on itself, so it stays bounded and falls away when the push
+// ends, and the gas's thickness with it. (Added up, exp(soft (q − q₀)) a step, every error in
+// carrying q₀ was kept for good: where jets met, the gas grew by a third a step into white
+// blobs while its pressure stood still.) a: gas, b: pressure.
 @fragment
 fn sim_pack(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
-    let here = sim_ld(t_a, c);
-    let p = sim_ld(t_b, c);
     let size = sim_place(pos.xy).size;
-    return vec4<f32>(here.x * exp(u_sim.grid.z * u_sim.k2.x * (p.x - p.y) / (size * size)), here.yzw);
+    let packed = exp(u_sim.grid.z * u_sim.k2.x * sim_ld(t_b, c).x / (size * size));
+    return vec4<f32>(sim_ld(t_a, c).x * packed, 0.0, 0.0, 1.0);
 }
 // What shaders read. a: gas, b: velocity.
 @fragment

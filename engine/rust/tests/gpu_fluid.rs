@@ -1,6 +1,6 @@
 //! The fluid on the graphics card (`engine::gpu`) on a real device: gas poured round a disc
 //! spreads out from it, the grid stays finite, swirl never adds energy, and a squeezable flow
-//! packs the gas. Run with `--features gpu-test` (on Linux
+//! packs the gas and keeps it bounded. Run with `--features gpu-test` (on Linux
 //! without a graphics card, Mesa's lavapipe: `VK_ICD_FILENAMES=.../lvp_icd.json`). Gated here, not
 //! in Cargo.toml: the apps' copy of the engine (engine/sync.sh) has no tests/ folder.
 #![cfg(feature = "gpu-test")]
@@ -270,7 +270,7 @@ fn a_squeezed_gas_pushes_back_and_never_runs_away() {
     // Build 41: squeezing let the gas pile up without end until its numbers ran out and it died.
     // Then the gas was packed by the flow's divergence read across two cells, which misses a
     // chequered packing the pressure can't see: it grew unresisted into a white blob. Now the gas
-    // packs by exactly what the pressure pushes back on.
+    // is as thick as its pressure packs it, and the pressure pushes back on itself.
     let (device, queue, _turn) = device();
     for squeeze in [0.3, 1.0] {
         let mut fluid = Fluid::new(&device);
@@ -542,4 +542,76 @@ fn the_record_swiped_between_pages_leaves_its_gas_behind_and_it_settles() {
         settled.windows(2).all(|w| w[1] <= w[0] * 1.05) && settled[3] < swiped / 3.0,
         "swiped {swiped}, then {settled:?}, calm {calm}"
     );
+}
+
+/// Vinyl's record at rest on page 0 (the big one), shooting gas out of its rim in narrow jets.
+const JETS: &str = r#"
+struct App { at: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let radius = u_app.at.z * 0.5;
+    let q = (p - u_app.at.xy) / radius;
+    let r = length(q);
+    let solid = 1.0 - smoothstep(0.97, 0.995, r);
+    let dir = q / max(r, 1e-4);
+    let jet = pow(max(sin(atan2(dir.y, dir.x) * 40.0), 0.0), 4.0);
+    let band = exp(-max(r - 1.0, 0.0) / 0.035) * smoothstep(0.985, 1.0, r);
+    return vec4<f32>(band * (0.05 + jet) * 7.0, dir * band * jet * radius * 40.0, solid);
+}
+"#;
+
+/// The most gas in any cell, and all of it.
+fn most_and_all(grid: &[Vec<f32>]) -> (f32, f32) {
+    let most = grid.iter().flatten().fold(0f32, |a, b| a.max(*b));
+    (most, grid.iter().flatten().sum())
+}
+
+#[test]
+fn squeezable_gas_shot_from_a_record_stays_as_thick_as_its_pressure_packs_it() {
+    let (device, queue, _turn) = device();
+    let film = |squeeze: f32| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            squeeze,
+            grip: 2.0,
+            ..Effects::default()
+        };
+        let s = Step {
+            cells: 192,
+            fade: 0.65,
+            ..record(0.0)
+        };
+        let mut out = Vec::new();
+        for i in 0..360 {
+            fluid
+                .step_with(&device, &queue, "jets", JETS, &s, &e, f64::from(i) / 60.0)
+                .unwrap();
+            if i % 30 == 29 {
+                let grid = densities(&device, &queue, fluid.read("jets").unwrap());
+                assert!(grid.iter().flatten().all(|d| d.is_finite() && *d >= 0.0));
+                out.push(most_and_all(&grid));
+            }
+        }
+        out
+    };
+    // The gas was packed step by step, by how far each step's pressure stood above the pressure
+    // carried along. Every error in the carrying was kept for good: where jets met, the gas grew
+    // by a third a step into white blobs ten times as thick as the unsqueezable gas, while its
+    // pressure (which alone pushes back) stood still. Now the gas is as thick as its pressure
+    // packs it: the jets' pressure packs it by half at most.
+    let stiff = film(0.0);
+    let soft = film(1.0);
+    let thickest = stiff.iter().fold(0f32, |a, b| a.max(b.0));
+    for (k, (most, all)) in soft.iter().enumerate() {
+        assert!(
+            *most < 2.0 * thickest,
+            "at {} s the squeezed gas is {most} thick, unsqueezable {thickest}",
+            (k + 1) as f32 / 2.0
+        );
+        assert!(
+            *all > 0.3 * stiff[k].1,
+            "gas {all}, unsqueezable {}",
+            stiff[k].1
+        );
+    }
 }
