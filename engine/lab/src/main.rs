@@ -491,19 +491,13 @@ fn gas_panel(kit: &Kit, s: &State, t: &tok::Theme) -> El {
         .child(text("Goo lab").font(type_::TITLE).color(t.text))
         .child(scene_picker(kit, s))
         .child(
-            text("Wall's gas on the graphics card (engine::gpu), with Vinyl's jets round a disc. Left drag moves the disc.")
+            text("Wall's gas on the graphics card (engine::gpu), with Vinyl's jets round a disc. Left drag moves the disc, the scroll wheel scales it.")
                 .font(type_::BODY)
                 .color(t.text_secondary)
                 .wrap()
                 .w(278.0),
         );
-    let mut groups: Vec<&str> = Vec::new();
-    for g in &gas::GAS {
-        if !groups.contains(&g.group) {
-            groups.push(g.group);
-        }
-    }
-    for name in groups {
+    for name in gas::GROUPS {
         let rows = gas::GAS
             .iter()
             .enumerate()
@@ -521,10 +515,17 @@ fn gas_panel(kit: &Kit, s: &State, t: &tok::Theme) -> El {
     .child(text(s.status.clone()).font(type_::BODY).color(t.text_secondary).wrap().w(278.0))
 }
 
-/// The Gas scene's stage: left drag moves the disc.
+/// The Gas scene's stage: left drag moves the disc, the scroll wheel scales it.
 fn gas_stage(s: &State) -> El {
     let _ = s;
-    rune::el().effect(gfx::SLOT).key("gas").w_full().grow(1.0).on_drag(|s: &mut State, d: &mut Drag, _: &mut Tx| {
+    rune::el().effect(gfx::SLOT).key("gas").w_full().grow(1.0).on_wheel(|s: &mut State, w: rune::WheelEvent, _: &mut Tx| {
+        // A notch up (about 100 points) grows the disc by a tenth, down shrinks it.
+        let i = gas::G::Size as usize;
+        let g = &gas::GAS[i];
+        let now = s.lab.gas.lock().unwrap().vals[i];
+        s.set_gas(i, (now * (w.dy / 1000.0).exp()).clamp(g.min, g.max));
+        true
+    }).on_drag(|s: &mut State, d: &mut Drag, _: &mut Tx| {
         if d.phase == Phase::Down {
             s.dragged = (0.0, 0.0);
             return;

@@ -1,13 +1,15 @@
 //! The Gas scene: the engine's fluid on the graphics card (`engine::gpu`), as Wall's Vinyl runs it.
-//! Vinyl's jets burst from the rim of a disc (the record) into a ring grid round it, and the gas
+//! Vinyl's jets burst from the rim of a disc (the record) into the stage's still air, and the gas
 //! glows where it is dense, as Vinyl's corona does with "Corona gas: Simulation". Left drag moves
-//! the disc; the grid moves with it, as it moves with the record.
+//! the disc through the air, as the record slides between pages: it pushes the gas aside and
+//! leaves its gas behind. The scroll wheel scales it, as the record grows and shrinks between
+//! pages.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use engine::gpu::{Fluid, Step};
+use engine::gpu::{Effects, Fluid, Step};
 use rune::compose::{DeviceKey, Frame};
 
 /// The jets (Vinyl's `gas.wgsl`) and the lab's uniforms for them.
@@ -25,49 +27,89 @@ pub struct GasSetting {
     pub default: f32,
 }
 
+/// The groups the panel shows, in order, as Vinyl's sections. The names the gas shares with the
+/// liquid (Cell size, Most cells, Swirl size, Steps a second, Viscosity, Eddies, Slip, Squeeze,
+/// Spread) mean the same in both; Gas holds what only a gas has.
+pub const GROUPS: [&str; 6] = ["Jets", "Grid", "Flow", "Gas", "Disc", "Look"];
+
+const fn s(group: &'static str, label: &'static str, min: f32, max: f32, step: f32, default: f32) -> GasSetting {
+    GasSetting { group, label, min, max, step, default }
+}
+
 /// The settings, by index (`G`). Vinyl's sliders, with Vinyl's ranges and defaults.
-pub const GAS: [GasSetting; 12] = [
-    // Vinyl's Jets round the rim.
-    GasSetting { group: "Jets", label: "Jets round the rim", min: 6.0, max: 120.0, step: 1.0, default: 90.0 },
-    // Vinyl's Jet strength, %: how hard they shoot out.
-    GasSetting { group: "Jets", label: "Jet strength", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
-    // Vinyl's Jet flicker, %: how fast they flare and die.
-    GasSetting { group: "Jets", label: "Jet flicker", min: 0.0, max: 300.0, step: 5.0, default: 100.0 },
-    // Vinyl's Turbulence, %: how much they wobble sideways.
-    GasSetting { group: "Jets", label: "Turbulence", min: 0.0, max: 100.0, step: 1.0, default: 40.0 },
-    // Vinyl's Gas amount, %: how much gas the jets carry.
-    GasSetting { group: "Jets", label: "Gas amount", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
-    // Vinyl's Swirls, %: how hard eddies are kept spinning (8 × this at 100 %).
-    GasSetting { group: "Gas", label: "Swirls", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
-    // Vinyl's Gas lifetime, %: how slowly the gas fades.
-    GasSetting { group: "Gas", label: "Gas lifetime", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
-    // How fast the flow slows, a share a second (Vinyl: 0.1).
-    GasSetting { group: "Gas", label: "Drag", min: 0.0, max: 2.0, step: 0.01, default: 0.1 },
-    // Cells round the ring (Vinyl: Low 384, Medium 640, High 1024).
-    GasSetting { group: "Gas", label: "Detail (cells round)", min: 128.0, max: 1024.0, step: 32.0, default: 640.0 },
-    // The solver's steps a second (Vinyl: 60).
-    GasSetting { group: "Gas", label: "Steps a second", min: 30.0, max: 120.0, step: 1.0, default: 60.0 },
-    // How bright the gas glows, % (Vinyl's Corona brightness).
-    GasSetting { group: "Look", label: "Brightness", min: 0.0, max: 100.0, step: 1.0, default: 70.0 },
+pub const GAS: [GasSetting; 22] = [
+    // How many jets round the rim.
+    s("Jets", "Jets round the rim", 6.0, 120.0, 1.0, 90.0),
+    // How hard they shoot out, %.
+    s("Jets", "Jet strength", 0.0, 100.0, 1.0, 50.0),
+    // How wide each jet is, %: 0 thin needles, 100 broad plumes that nearly touch.
+    s("Jets", "Jet thickness", 0.0, 100.0, 1.0, 50.0),
+    // How fast they flare and die, %.
+    s("Jets", "Jet flicker", 0.0, 300.0, 5.0, 100.0),
+    // How much they wobble sideways, %.
+    s("Jets", "Turbulence", 0.0, 100.0, 1.0, 40.0),
+    // How much gas they carry, %.
+    s("Jets", "Gas amount", 0.0, 100.0, 1.0, 50.0),
+    // One cell's size, px, as the liquid's (Vinyl's 6.6: 192 across its screen).
+    s("Grid", "Cell size", 2.0, 40.0, 0.1, 6.6),
+    // The cost limit, as the liquid's: the grid never has more cells (a bigger stage gets bigger
+    // cells).
+    s("Grid", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
+    // How wide the eddies kept spinning are, cells, as the liquid's.
+    s("Grid", "Swirl size", 1.0, 16.0, 0.5, 1.0),
+    // How many times a second the gas moves on, at least (a faster screen steps every frame).
+    s("Flow", "Steps a second", 30.0, 120.0, 1.0, 60.0),
+    // How thick the flow is, %: it drags on itself, so fine swirls smooth out first.
+    s("Flow", "Viscosity", 0.0, 100.0, 1.0, 0.0),
+    // How hard eddies are kept spinning, % (8 × this at 100 %).
+    s("Flow", "Eddies", 0.0, 100.0, 1.0, 50.0),
+    // How much of the energy the carry's smoothing took the eddies may put back, %.
+    s("Flow", "Swirl energy", 0.0, 100.0, 1.0, 100.0),
+    // How freely it slides along the disc's edge, %, as the liquid's (100 % freely).
+    s("Flow", "Slip", 0.0, 100.0, 1.0, 90.0),
+    // How much the flow can be squeezed, %: 0 the gas never piles up, 100 it packs freely.
+    s("Flow", "Squeeze", 0.0, 100.0, 1.0, 0.0),
+    // How fast the gas blurs into the air, %.
+    s("Flow", "Spread", 0.0, 100.0, 1.0, 50.0),
+    // How fast the flow slows, a share a second.
+    s("Gas", "Drag", 0.0, 2.0, 0.01, 0.1),
+    // How fast gas rises outward, % (below 0 it sinks back to the disc).
+    s("Gas", "Rise", -100.0, 100.0, 1.0, 0.0),
+    // How slowly the gas fades, %.
+    s("Gas", "Gas lifetime", 0.0, 100.0, 1.0, 50.0),
     // The disc's diameter, % of the stage's smaller side.
-    GasSetting { group: "Look", label: "Disc size", min: 10.0, max: 90.0, step: 1.0, default: 45.0 },
+    s("Disc", "Disc size", 10.0, 90.0, 1.0, 45.0),
+    // How fast the disc spins, turns a minute (clockwise): its rim drags the gas round.
+    s("Disc", "Disc spin", -60.0, 60.0, 1.0, 1.0),
+    // How bright the gas glows, %.
+    s("Look", "Brightness", 0.0, 100.0, 1.0, 70.0),
 ];
 
-/// The settings by name.
+/// The settings by name, in [`GAS`]'s order.
 #[derive(Clone, Copy)]
 pub enum G {
     Bursts,
     Push,
+    Thickness,
     Flicker,
     Stir,
     Amount,
-    Swirl,
-    Lifetime,
-    Drag,
-    Cells,
+    Cell,
+    MostCells,
+    SwirlSize,
     Rate,
-    Brightness,
+    Viscosity,
+    Eddies,
+    Share,
+    Slip,
+    Squeeze,
+    Spread,
+    Drag,
+    Rise,
+    Lifetime,
     Size,
+    Spin,
+    Brightness,
 }
 
 /// What the window and the compositor share about the gas.
@@ -98,8 +140,8 @@ impl GasScene {
         (size.0 / 2.0 + self.offset.0, size.1 / 2.0 + self.offset.1, d)
     }
 
-    /// The step for the stage `size` big, as Vinyl's scene makes it from its sliders: a ring from
-    /// just inside the disc's edge out to its diameter.
+    /// The step for the stage `size` big, as Vinyl's scene makes it from its sliders: the stage's
+    /// still air, the disc a body moving through it.
     fn step(&self, size: (f32, f32)) -> Step {
         let (cx, cy, d) = self.disc(size);
         let lab = [
@@ -113,24 +155,40 @@ impl GasScene {
             self.get(G::Flicker) / 100.0,
             self.get(G::Stir) / 100.0,
             self.t as f32,
-            0.0,
+            self.get(G::Thickness) / 100.0,
             0.0,
         ];
-        let rect = [cx - d, cy - d, 2.0 * d, 2.0 * d];
         Step {
             uniforms: bytemuck::cast_slice(&lab).to_vec(),
-            rect,
-            ring: Some([d * 0.45, d]),
-            cells: self.get(G::Cells).round() as u32,
+            rect: [0.0, 0.0, size.0, size.1],
+            ring: None,
+            body: Some([cx, cy, d / 2.0]),
+            cells: engine::gpu::cells_across(size.0, size.1, self.get(G::Cell), self.get(G::MostCells)),
             rate: self.get(G::Rate),
-            swirl: 8.0 * self.get(G::Swirl) / 100.0,
+            swirl: 8.0 * self.get(G::Eddies) / 100.0,
             fade: 0.05 + 1.2 * (1.0 - self.get(G::Lifetime) / 100.0),
             drag: self.get(G::Drag),
         }
     }
+
+    /// The effects for the stage `size` big, scaled by the disc so they look the same at any size.
+    fn effects(&self, size: (f32, f32)) -> Effects {
+        let d = self.disc(size).2;
+        let pct = |g| self.get(g) / 100.0;
+        Effects {
+            share: pct(G::Share),
+            squeeze: pct(G::Squeeze),
+            grip: (1.0 - pct(G::Slip)) * 20.0,
+            lift: pct(G::Rise) * 2.0 * d,
+            spread: pct(G::Spread) * 2e-4 * d * d,
+            spin: self.get(G::Spin) * std::f32::consts::TAU / 60.0,
+            viscosity: pct(G::Viscosity) * 2e-4 * d * d,
+            swirl_size: self.get(G::SwirlSize),
+        }
+    }
 }
 
-/// The gas's glow at the stage: reads the ring grid between its cells (a cubic B-spline, as Wall's
+/// The gas's glow at the stage: reads the stage's grid between its cells (a cubic B-spline, as Wall's
 /// `wall_gas` does) and lights it as Vinyl's corona does with the simulation alone.
 const SHOW: &str = r#"
 struct Show {
@@ -143,8 +201,8 @@ struct Show {
     stage: vec2<f32>,
     pad: vec2<f32>,
     disc: vec4<f32>,
-    // the ring's centre, inner and outer radius
-    ring: vec4<f32>,
+    // unused
+    pad2: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> show: Show;
 @group(0) @binding(1) var gas: texture_2d<f32>;
@@ -159,18 +217,14 @@ fn vs(@builtin(vertex_index) i: u32) -> Out {
 }
 
 fn cell(c: vec2<i32>, n: vec2<i32>) -> vec4<f32> {
-    let x = ((c.x % n.x) + n.x) % n.x;
-    return textureLoad(gas, vec2<i32>(x, clamp(c.y, 0, n.y - 1)), 0);
+    if (c.x < 0 || c.y < 0 || c.x >= n.x || c.y >= n.y) {
+        return vec4<f32>(0.0);
+    }
+    return textureLoad(gas, c, 0);
 }
 
 fn gas_at(p: vec2<f32>) -> vec4<f32> {
-    let r = show.ring;
-    let d = p - r.xy;
-    let dist = max(length(d), 1e-4);
-    let uv = vec2<f32>(atan2(d.y, d.x) / 6.2831853 + 0.5, log(dist / r.z) / log(r.w / r.z));
-    if (uv.y < 0.0 || uv.y > 1.0) {
-        return vec4<f32>(0.0);
-    }
+    let uv = p / show.stage;
     let n = vec2<i32>(textureDimensions(gas));
     let c = uv * vec2<f32>(n) - 0.5;
     let i = vec2<i32>(floor(c));
@@ -191,8 +245,7 @@ fn gas_at(p: vec2<f32>) -> vec4<f32> {
         }
         sum += row * w[y].y;
     }
-    let edge = min(uv.y, 1.0 - uv.y);
-    return sum * smoothstep(0.0, 0.08, edge);
+    return sum;
 }
 
 @fragment
@@ -298,8 +351,9 @@ impl GasPaint {
             scene.t += f.dt;
         }
         let step = scene.step(stage);
+        let effects = scene.effects(stage);
         let t0 = Instant::now();
-        if let Err(e) = card.fluid.step(device, queue, KEY, JETS, &step, scene.t) {
+        if let Err(e) = card.fluid.step_with(device, queue, KEY, JETS, &step, &effects, scene.t) {
             lab.stats.lock().unwrap().note = e;
         }
         {
@@ -321,7 +375,6 @@ impl GasPaint {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
             ],
         });
-        let ring = step.ring.unwrap_or([1.0, 2.0]);
         let clear = f.rt.clear_color();
         f.ui.set_fade_stops(f.rt.fade_stops());
         f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, f.size);
@@ -335,7 +388,7 @@ impl GasPaint {
                 site.size[0] as f32, site.size[1] as f32, if site.srgb_blend { 1.0 } else { 0.0 }, brightness,
                 stage.0, stage.1, 0.0, 0.0,
                 cx, cy, d, 0.0,
-                cx, cy, ring[0], ring[1],
+                0.0, 0.0, 0.0, 0.0,
                 0.0, 0.0, 0.0, 0.0,
             ];
             queue.write_buffer(&card.show_buf, 0, bytemuck::cast_slice(&show));
@@ -343,5 +396,17 @@ impl GasPaint {
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..4, 0..1);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_gas_setting_shows_in_one_of_the_panel_groups() {
+        for g in &GAS {
+            assert!(GROUPS.contains(&g.group), "{} is in no shown group ({})", g.label, g.group);
+        }
     }
 }

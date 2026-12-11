@@ -22,29 +22,30 @@ where it does.
 | Block | Does | Processor | Graphics card |
 |---|---|---|---|
 | `source` | the app's sources: amount added, force, solid (Wall's `gas_source`) | `poke`, `twirl`, `dab` between steps | ✓ (`sim_force`) |
-| `swirl` | keeps eddies spinning | ✓ energy-safe (within `share` of what `calm` took) | unbounded (`k.x`): to replace |
+| `swirl` | keeps eddies spinning | ✓ energy-safe (within `share` of what `calm` took) | ✓ energy-safe per cell (within `share` of what drag and the carry's smoothing took), on whirls `Effects::swirl_size` cells wide (the spin averaged over that width) |
+| `viscosity` | the flow drags on itself (neighbours alike) | ✓ (the liquid's Viscosity) | ✓ (`Effects::viscosity`, the flow as carried: where it came from; never put back as swirl) |
 | `calm` | the flow keeps e^(−rate·dt) of itself | ✓ (goo: rate grows with stirring) | ✓ as Drag (`k.z`) |
-| `grip` | flow along a wall slows | ✓ | – |
-| `carry` | the flow carries itself | ✓ MacCormack, clamped to its neighbours | plain one-way (`sim_advect`) |
-| `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | 20 Jacobi passes |
-| `carry_field` | a field rides the flow | ✓ | ✓ one field, the gas (`sim_dye`) |
+| `grip` | flow along a wall is held to the wall's motion | ✓ | ✓ (`Effects::grip`; the grid stays put like the air; a body (`Step::body`) moves, grows and spins by `Effects::spin` through it, so it shoves and drags the gas) |
+| `carry` | the flow carries itself | ✓ MacCormack, clamped to its neighbours | ✓ cubic, clamped to its neighbours, traced in hops of at most a cell |
+| `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | ✓ one multigrid V-cycle a step (red-black sweeps on coarser and coarser grids, walls kept on each), so grid-wide pressure settles every step; `Effects::squeeze` lets it be crushed: ∇²q − soft q = div − soft q₀, q₀ the pressure carried along by the flow that carried the gas, read only from cells that held gas (a wall has no pressure) |
+| `carry_field` | a field rides the flow | ✓ | ✓ one field, the gas (`sim_dye`), squeezable, as thick as its pressure packs it (`sim_pack`: the gas carried times exp(soft·dt·q / cell²), read from the pressure each step, never added up step by step, so it stays bounded and lets go when the push ends) |
 | `fade` | a field drifts to `to` | ✓ | ✓ to 0 (`k.y`) |
-| `spread` | a field blurs | ✓ | – |
-| `buoyancy` | a field lifts the flow | ✓ | – |
+| `spread` | a field blurs | ✓ | ✓ (`Effects::spread`, the gas as carried: blurred where it came from) |
+| `buoyancy` | a field lifts the flow | ✓ | ✓ along the grid's y, a ring's outward (`Effects::lift`) |
 | depth, shallows, surface, sparkles, ink | the goo's liquid surface and what rides it (`engine::fluid`) | ✓ | – |
 
 Grids: the processor has a box or circle (any shape as a signed distance in `engine::fluid`), walls
 all round; the graphics card has a rectangle, or a ring round a shape (log-polar, joined up round
 it), with open edges where gas leaves freely. Each side gets the other's grids (plan steps 4 and 5).
 
-## Safety nets to remove
+## Safety nets removed
 
-The graphics card's passes zero a value that is not finite or past a limit (`sim_sane`) and cap
-the flow's speed (`sim_speed`). Those hide three causes, each fixed at its root in plan step 4:
-the unbounded `swirl` (energy-safe swirl instead), a step too long for fast gas (shorter steps when
-the flow is fast, by the CFL rule), and half floats overflowing in the pressure (full floats for
-the flow and pressure). Then both go. Until then, Vinyl's look is the reference: `wall shot` of
-Vinyl through the engine is byte-identical to Wall's own gas.
+The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)
+and cap the flow's speed (`sim_speed`). Engine 0.20.0 fixed their three causes at the root and
+removed both: swirl is energy-safe, fast gas is traced in hops of at most a cell, and the solver's
+grids are full floats (the grid shaders read stays half floats, which every device filters).
+`tests/gpu_fluid.rs` checks that swirl never adds energy. Vinyl's look is no longer byte-identical
+to Wall's old gas: Olex (2026-12-10) wants only the baseline shared, and Wall's look may change.
 
 ## Presets
 
@@ -69,7 +70,7 @@ Gas (Wall's gas, as Vinyl runs it: swirl 8 × eddies, fade 0.05 to 1.25 /s, drag
   {"block": "swirl", "strength": 4},
   {"block": "calm", "rate": 0.1},
   {"block": "carry"},
-  {"block": "squeeze", "sweeps": 20},
+  {"block": "squeeze", "sweeps": 10},
   {"block": "carry_field", "field": "gas"},
   {"block": "fade", "field": "gas", "rate": 0.6}
 ]}

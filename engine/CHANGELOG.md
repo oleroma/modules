@@ -1,5 +1,75 @@
 # engine changelog
 
+## 0.20.0
+
+#19 Gas effects: the fluid on the graphics card (`engine::gpu`) loses its safety nets and gains
+the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
+
+- Root fixes in place of the healing: swirl puts back at most the energy drag and the carry's
+  smoothing took (it fed itself before), fast gas is traced back in hops of at most a cell, and
+  the solver's grids are full floats (half floats overflowed). `sim_sane` and `sim_speed` are
+  gone. A test keeps swirl from adding energy.
+- Sharper: the flow and the gas are carried with a cubic kept within its neighbours (less blur),
+  and the pressure settles by over-relaxed Gauss-Seidel sweeps instead of Jacobi.
+- New `engine::gpu::Effects`, given to the new `Fluid::step_with`: Squeeze (the flow can be
+  crushed: its pressure rises as it packs and pushes back, solved for the end of the step, so it
+  holds at any setting; the gas is as thick as its pressure packs it, read from the pressure
+  every step and never added up step by step, so it stays bounded and lets go when the push ends;
+  tests check it packs, holds, and stays bounded where a record's jets meet), Grip at walls, Lift (rise), Spread and Spin.
+  `Fluid::step` steps with all of them off.
+- The grid is the still air: it no longer moves or stretches with what it is round. A solid body
+  (`Step::body`: centre and radius, frame by frame) moves through it, pushing the gas aside as it
+  slides and grows and dragging it as it spins; the gas it leaves behind stays where it was. The
+  step splitting and the grid's own motion are gone (a moving ring smeared, sheared and lost its
+  gas, and split steps cost up to 8 times as much while it moved). A test swipes Vinyl's record
+  between pages on a still screen grid: its old gas stays put and fades, and the flow settles;
+  others check a still solid stirs nothing, a moving one shoves the gas aside, and a spinning one
+  drags it round by grip.
+- The pressure settles by a multigrid cycle each step (ten sweeps left grid-wide pressure
+  unsettled, so the gas breathed and rebounded), gas beside a wall that draws back no longer
+  takes the wall's speed, past a ring's outer edge the flow falls off as in open air, and gas
+  entering at an open edge comes in empty instead of re-reading the edge cell.
+- True speeds on a ring: the flow is kept in design units a second, and its divergence and spin
+  count each cell's size, so gas no longer speeds up as it flows out to the ring's bigger cells
+  (an outward jet now slows as it spreads, as a real one does). Swirl gives back only what the
+  carry's smoothing took, not drag's (the gas's own friction), and never counts a moving solid's
+  speed as the gas's.
+- Lighter on the phone: the pressure and gas grids hold only the channels they use; a step on
+  Vinyl's screen takes 45 graphics-card passes, not 62 (one sweep each way in the pressure cycle,
+  coarser grids down to about 8 across, the carried pressure only for a squeezable gas), and a
+  late frame runs at most 2 steps instead of 4, so it doesn't make the next one later. The gas's
+  status shows the passes a step.
+- Every frame steps, its steps spanning exactly the time since the last frame (`Step::rate` is
+  now the fewest steps a second): at 120 Hz the gas ran 0 or 1 steps a frame, standing still one
+  frame and jumping the next while the record moved every frame. Squeeze stays the same at any
+  frame rate. A test checks gas stirred and swiped at no squeeze never packs anywhere.
+- A squeezable gas's pressure, held from step to step as a push over a step, is scaled to each
+  step's length: with frames coming unevenly (a swipe draws at once), a short step read it many
+  times too big and the gas packed without bound and vanished (build 50). A test drives frames
+  0.2 ms to 25 ms apart at every squeeze.
+- The grid shaders read gives how fast the gas swirls either way round, over each cell and the four
+  beside it, in place of its spin: a cell's spin falls to nothing in a thin line wherever the
+  swirl turns the other way, and Vinyl's "Glow where fast" drew thin dark lines through the gas.
+- Fix: a grid too tall for its rows (at most 1024) kept its cells across and squashed them, so its
+  gas no longer lined up with its solid (Goo lab at its finest detail). It now gets fewer cells
+  across, square.
+- Fix: Spread blurred the gas where each cell is but added it to the gas carried in from
+  elsewhere, so the more blur, the more gas, into checkered white blobs. It now blurs the gas
+  being carried; a test checks blurred gas never grows.
+- `Step` gains `body` (`None` keeps a still solid as before): Wall sets it for Vinyl's record,
+  whose gas moves to a still screen grid. To offer the effects Wall calls `step_with`.
+- `Effects` gains Viscosity (the flow drags on itself, carried where it came from as Spread is;
+  its friction is never put back as swirl) and Swirl size (the eddies swirl keeps spinning are
+  this many cells wide, from the spin averaged over that width). New `gpu::cells_across`: the
+  liquid's grid rule (cells this big unless that is more than the most cells) for the gas. Tests
+  check a thick flow calms sooner without gaining energy, and wider swirls roll the gas into
+  bigger whirls.
+- Goo lab's Gas scene gets the gas's sliders (with Vinyl's defaults) in Vinyl's sections, named as
+  the liquid's where they mean the same (Cell size, Most cells, Swirl size, Steps a second,
+  Viscosity, Eddies, Slip, Squeeze, Spread), plus Jet thickness; its disc moves through the
+  stage's still air: dragged, and scaled with the scroll wheel. The liquid's Ripple is now named
+  Swirl size.
+
 ## 0.19.1
 
 Fix: the apps' copy of 0.19.0 didn't build. Its `Cargo.toml` named the graphics-card test

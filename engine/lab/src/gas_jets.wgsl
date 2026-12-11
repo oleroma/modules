@@ -5,7 +5,7 @@ struct LabGas {
     disc: vec4<f32>,
     // amount, push, bursts, flicker
     jets: vec4<f32>,
-    // stir, the gas's clock (seconds)
+    // stir, the gas's clock (seconds), jet thickness 0..1
     more: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u_lab: LabGas;
@@ -19,17 +19,17 @@ fn u_bursts() -> f32 { return u_lab.jets.z; }
 fn u_flicker() -> f32 { return u_lab.jets.w; }
 fn u_stir() -> f32 { return u_lab.more.x; }
 fn wall_t() -> f32 { return u_lab.more.y; }
+fn u_thick() -> f32 { return u_lab.more.z; }
 
-// Where the corona's gas comes from and what moves it, for the gas simulated round the record
-// (a ring grid: fine near the record, its cells growing outward, so swirls spread as they rise).
-// The record is a wall. Gas bursts out of the rim in many narrow jets that flare and die away on
+// Where the corona's gas comes from and what moves it, for the gas simulated over the screen's
+// still air. The record is a solid body moving through it. Gas bursts out of the rim in many narrow jets that flare and die away on
 // their own clocks, all round it; each is pushed straight out and wobbles a little sideways, so
 // the jets roll up into curls at their edges and thin out as they spread, like flares on the sun.
 //
 // u_cx/cy/d() the record's centre and diameter in design units · u_live() 0 at rest to 1 playing
 // u_amount() how much gas the jets carry, 0 to about 2 · u_push() how hard they shoot out, 0 to 1
 // u_bursts() how many jets round the rim · u_flicker() how fast they flare and die, a second
-// u_stir() how much they wobble sideways, 0 to 1
+// u_stir() how much they wobble sideways, 0 to 1 · u_thick() how wide each jet is, 0 to 1
 
 fn gas_hash(c: vec2<i32>) -> f32 {
     var v = vec2<u32>(bitcast<u32>(c.x), bitcast<u32>(c.y)) * 1664525u + 1013904223u;
@@ -72,7 +72,9 @@ fn gas_source(p: vec2<f32>) -> vec4<f32> {
     // shoot, which come and go over time (a second, finer noise splits jets into strands).
     let flare = gas_noise(around, t, n);
     let fine = gas_noise(around * 3.0 + 17.0, t * 1.7 + 50.0, n * 3);
-    let jet = smoothstep(0.3, 0.85, flare) * (0.4 + 0.6 * fine);
+    // Thicker jets let more of the noise's hump through: at 0.5 the peaks above 0.3.
+    let low = 0.6 * (1.0 - clamp(u_thick(), 0.0, 1.0));
+    let jet = smoothstep(low, min(low + 0.55, 0.95), flare) * (0.4 + 0.6 * fine);
     let wobble = gas_noise(around * 2.0 + 5.0, t * 2.3 + 90.0, n * 2) - 0.5;
     // Just outside the rim.
     let band = exp(-max(r - 1.0, 0.0) / 0.035) * smoothstep(0.985, 1.0, r);
