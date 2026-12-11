@@ -16,11 +16,15 @@ UI. It runs at native engine speed, unlike the web page.
   (`~/.config/goo-lab/` elsewhere).
 - Zoom blows up the picture's pixels without changing the sim.
 - **Scene: Gas** shows the engine's fluid on the graphics card (`engine::gpu`, #17 Fluid) as Wall's
-  Vinyl runs it: Vinyl's jets (`src/gas_jets.wgsl`, copied from Wall) burst from a disc's rim into a
-  stage's still air (the disc a body moving through it), lit as Vinyl's corona with "Corona gas: Simulation". Vinyl's sliders, with its
-  defaults; left drag moves the disc. Effects (#19 Gas effects): Swirl energy, Squeeze (the gas
-  piles up where the flow crowds it, glows brighter there, and pushes back), Grip, Rise, Spread and Disc spin (its rim drags the gas round by Grip); moving the disc shoves the gas aside,
-  all off but Swirl energy. The scene and the gas's settings are kept with the rest.
+  Vinyl runs it: Vinyl's jets (`src/gas_jets.wgsl`, copied from Wall) burst from the record's rim
+  into the still air (the record a body moving through it), lit as Vinyl's corona with "Corona gas:
+  Simulation". Vinyl's sliders, with its defaults. **Phone** (the default) is Vinyl as on the
+  phone: its screen, the record where Vinyl puts it on the home screen's two pages, a left drag
+  left or right (or Swipe) swipes between them, and Play/Pause music runs the jets or lets the gas
+  fade and rest; the engine steps every frame, as Wall's does. **Free**: the disc on the stage,
+  left drag moves it anywhere. Effects (#19 Gas effects): Swirl energy, Squeeze (the gas piles up
+  where the flow crowds it, glows brighter there, and pushes back), Grip, Rise, Spread and Disc
+  spin (its rim drags the gas round by Grip), with Vinyl's defaults. The scene and the gas's settings are kept with the rest.
 
 Headless frames on a software GPU (SwiftShader) are very slow in wall time: `--at 1.2` takes a few
 minutes, and the readout shows 0 fps there.

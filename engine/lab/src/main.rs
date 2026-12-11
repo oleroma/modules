@@ -491,7 +491,7 @@ fn gas_panel(kit: &Kit, s: &State, t: &tok::Theme) -> El {
         .child(text("Goo lab").font(type_::TITLE).color(t.text))
         .child(scene_picker(kit, s))
         .child(
-            text("Wall's gas on the graphics card (engine::gpu), with Vinyl's jets round a disc. Left drag moves the disc.")
+            text("Wall's gas on the graphics card (engine::gpu), with Vinyl's jets round the record. Phone: Vinyl's screen as on the phone; left drag left or right swipes between the home screen's pages, and Music plays or pauses. Free: left drag moves the disc anywhere.")
                 .font(type_::BODY)
                 .color(t.text_secondary)
                 .wrap()
@@ -521,15 +521,35 @@ fn gas_panel(kit: &Kit, s: &State, t: &tok::Theme) -> El {
     .child(text(s.status.clone()).font(type_::BODY).color(t.text_secondary).wrap().w(278.0))
 }
 
-/// The Gas scene's stage: left drag moves the disc.
+/// The Gas scene's stage: as on the phone, left drag swipes between the home screen's pages;
+/// free, it moves the disc.
 fn gas_stage(s: &State) -> El {
     let _ = s;
     rune::el().effect(gfx::SLOT).key("gas").w_full().grow(1.0).on_drag(|s: &mut State, d: &mut Drag, _: &mut Tx| {
+        let mut g = s.lab.gas.lock().unwrap();
+        if g.phone {
+            match d.phase {
+                Phase::Down => g.swiping = Some(g.page),
+                Phase::Move => {
+                    if let Some(from) = g.swiping {
+                        // A screen's width of drag is a page, as on the home screen.
+                        g.page = (from - d.dx / g.fit[2].max(1.0)).clamp(-0.1, 1.1);
+                    }
+                }
+                Phase::Up => {
+                    if let Some(from) = g.swiping.take() {
+                        // A flick past an eighth of the screen turns the page.
+                        let moved = g.page - from;
+                        g.target = if moved.abs() > 0.125 { (from + moved.signum()).round() } else { from.round() }.clamp(0.0, 1.0);
+                    }
+                }
+            }
+            return;
+        }
         if d.phase == Phase::Down {
             s.dragged = (0.0, 0.0);
             return;
         }
-        let mut g = s.lab.gas.lock().unwrap();
         g.offset.0 += d.dx - s.dragged.0;
         g.offset.1 += d.dy - s.dragged.1;
         s.dragged = (d.dx, d.dy);
@@ -538,6 +558,10 @@ fn gas_stage(s: &State) -> El {
 
 fn gas_view(s: &State, kit: &Kit, t: &tok::Theme) -> El {
     let paused = s.lab.paused.load(Ordering::Relaxed);
+    let (phone, playing) = {
+        let g = s.lab.gas.lock().unwrap();
+        (g.phone, g.playing)
+    };
     let bar = row()
         .w_full()
         .gap(8.0)
@@ -548,7 +572,24 @@ fn gas_view(s: &State, kit: &Kit, t: &tok::Theme) -> El {
             s.lab.paused.store(p, Ordering::Relaxed);
         }))
         .child(button(kit, "Reset gas", |s, _| s.lab.gas.lock().unwrap().reset = true))
-        .child(button(kit, "Centre disc", |s, _| s.lab.gas.lock().unwrap().offset = (0.0, 0.0)))
+        .child(button(kit, if phone { "Free" } else { "Phone" }, |s, _| {
+            let mut g = s.lab.gas.lock().unwrap();
+            g.phone = !g.phone;
+            g.reset = true;
+        }));
+    let bar = if phone {
+        bar.child(button(kit, if playing { "Pause music" } else { "Play music" }, |s, _| {
+            let mut g = s.lab.gas.lock().unwrap();
+            g.playing = !g.playing;
+        }))
+        .child(button(kit, "Swipe", |s, _| {
+            let mut g = s.lab.gas.lock().unwrap();
+            g.target = 1.0 - g.target.round();
+        }))
+    } else {
+        bar.child(button(kit, "Centre disc", |s, _| s.lab.gas.lock().unwrap().offset = (0.0, 0.0)))
+    };
+    let bar = bar
         .child(rune::spacer())
         .child(text(s.readout.clone()).font(type_::MONO_CAPTION).color(t.text_secondary).truncate());
     let left = col().grow(1.0).min_w(0.0).h_full().child(bar).child(gas_stage(s));

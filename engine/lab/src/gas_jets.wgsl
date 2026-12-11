@@ -20,9 +20,8 @@ fn u_flicker() -> f32 { return u_lab.jets.w; }
 fn u_stir() -> f32 { return u_lab.more.x; }
 fn wall_t() -> f32 { return u_lab.more.y; }
 
-// Where the corona's gas comes from and what moves it, for the gas simulated round the record
-// (a ring grid: fine near the record, its cells growing outward, so swirls spread as they rise).
-// The record is a wall. Gas bursts out of the rim in many narrow jets that flare and die away on
+// Where the corona's gas comes from and what moves it, for the gas simulated over the screen's
+// still air. The record is a solid body moving through it. Gas bursts out of the rim in many narrow jets that flare and die away on
 // their own clocks, all round it; each is pushed straight out and wobbles a little sideways, so
 // the jets roll up into curls at their edges and thin out as they spread, like flares on the sun.
 //

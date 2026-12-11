@@ -1,8 +1,13 @@
 //! The Gas scene: the engine's fluid on the graphics card (`engine::gpu`), as Wall's Vinyl runs it.
 //! Vinyl's jets burst from the rim of a disc (the record) into the stage's still air, and the gas
-//! glows where it is dense, as Vinyl's corona does with "Corona gas: Simulation". Left drag moves
-//! the disc through the air, as the record slides between pages: it pushes the gas aside and
-//! leaves its gas behind.
+//! glows where it is dense, as Vinyl's corona does with "Corona gas: Simulation".
+//!
+//! As on the phone (the default): the stage is Vinyl's phone screen (1272 × 2800 design units),
+//! the record sits where Vinyl puts it on the launcher's first page (big, off the top left) and
+//! second (small, centred), a left drag swipes between the pages as on the home screen, and the
+//! music plays or pauses: the jets run while it plays and the gas fades and rests after, as
+//! Vinyl's do. The engine steps as Wall's does, every frame. Free: the disc sits on the stage and
+//! a left drag moves it anywhere.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -57,13 +62,14 @@ pub const GAS: [GasSetting; 18] = [
     // How much the flow can be squeezed, %: 0 the gas never piles up, 100 it packs freely.
     GasSetting { group: "Effects", label: "Squeeze", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
     // How fast flow along the disc's edge slows, %.
-    GasSetting { group: "Effects", label: "Grip", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
+    GasSetting { group: "Effects", label: "Grip", min: 0.0, max: 100.0, step: 1.0, default: 10.0 },
     // How fast gas rises outward, % (below 0 it sinks back to the disc).
     GasSetting { group: "Effects", label: "Rise", min: -100.0, max: 100.0, step: 1.0, default: 0.0 },
     // How fast the gas blurs, %.
-    GasSetting { group: "Effects", label: "Spread", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
-    // How fast the disc spins, turns a minute (clockwise): its rim drags the gas round by Grip.
-    GasSetting { group: "Effects", label: "Disc spin", min: -60.0, max: 60.0, step: 1.0, default: 0.0 },
+    GasSetting { group: "Effects", label: "Spread", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
+    // How fast the disc spins, turns a minute (clockwise): its rim drags the gas round by Grip
+    // (Vinyl's "Spin speed": 1, while the music plays).
+    GasSetting { group: "Effects", label: "Disc spin", min: -60.0, max: 60.0, step: 1.0, default: 1.0 },
 ];
 
 /// The settings by name.
@@ -89,21 +95,63 @@ pub enum G {
     Spin,
 }
 
+/// Vinyl's phone screen, design units.
+pub const PHONE: (f32, f32) = (1272.0, 2800.0);
+/// Vinyl's record on the first page (big) and the second (small): centre and diameter.
+const BIG: (f32, f32, f32) = (76.0, 354.0, 2330.0);
+const SMALL: (f32, f32, f32) = (636.0, 754.0, 1112.0);
+
 /// What the window and the compositor share about the gas.
 pub struct GasScene {
     pub vals: Vec<f32>,
-    /// The disc's offset from the stage's middle, design units.
+    /// The disc's offset from the stage's middle, design units (free stage).
     pub offset: (f32, f32),
     /// The gas's clock, seconds.
     pub t: f64,
     /// Start the gas afresh on the next frame.
     pub reset: bool,
+    /// As on the phone: Vinyl's screen, pages and music.
+    pub phone: bool,
+    /// The launcher's page, 0 (first) to 1 (second), and the one it settles on.
+    pub page: f32,
+    pub target: f32,
+    /// A swipe in progress: the page where it started.
+    pub swiping: Option<f32>,
+    /// Whether the music plays.
+    pub playing: bool,
+    /// Vinyl's `live` (the record on, following the music in about 0.6 s) and `lingering` (the gas
+    /// still showing after the music stops).
+    live: f32,
+    lingering: f32,
+    /// The jets' clock (Vinyl's `gasT`): runs while the record is live.
+    jets_t: f64,
+    /// Where the phone's screen is drawn in the stage's slot, logical pixels: x, y, width, height.
+    pub fit: [f32; 4],
 }
 
 impl Default for GasScene {
     fn default() -> Self {
-        GasScene { vals: GAS.iter().map(|g| g.default).collect(), offset: (0.0, 0.0), t: 0.0, reset: false }
+        GasScene {
+            vals: GAS.iter().map(|g| g.default).collect(),
+            offset: (0.0, 0.0),
+            t: 0.0,
+            reset: false,
+            phone: true,
+            page: 1.0,
+            target: 1.0,
+            swiping: None,
+            playing: true,
+            live: 1.0,
+            lingering: 1.0,
+            jets_t: 0.0,
+            fit: [0.0, 0.0, 1.0, 1.0],
+        }
     }
+}
+
+/// Eases `now` towards `to`, closing about two thirds of the gap each `secs` (Wall's `follow`).
+fn follow(now: f32, to: f32, secs: f32, dt: f32) -> f32 {
+    to + (now - to) * (-dt / secs.max(1e-3)).exp()
 }
 
 impl GasScene {
@@ -111,10 +159,48 @@ impl GasScene {
         self.vals[g as usize]
     }
 
+    /// The stage, design units: the phone's screen, or the slot `slot` (logical pixels) free.
+    fn stage(&self, slot: (f32, f32)) -> (f32, f32) {
+        if self.phone { PHONE } else { slot }
+    }
+
     /// The disc's centre and diameter on a stage `size` design units big.
     fn disc(&self, size: (f32, f32)) -> (f32, f32, f32) {
+        if self.phone {
+            // Vinyl's: between the pages it slides and grows (`big`, `cx`, `cy`, `d`).
+            let big = 1.0 - self.page.clamp(0.0, 1.0);
+            let mix = |a: f32, b: f32| a + (b - a) * big;
+            return (mix(SMALL.0, BIG.0), mix(SMALL.1, BIG.1), mix(SMALL.2, BIG.2));
+        }
         let d = size.0.min(size.1) * self.get(G::Size) / 100.0;
         (size.0 / 2.0 + self.offset.0, size.1 / 2.0 + self.offset.1, d)
+    }
+
+    /// How fast the gas fades, a share a second (Vinyl's `gasFade`).
+    fn fade(&self) -> f32 {
+        0.05 + 1.2 * (1.0 - self.get(G::Lifetime) / 100.0)
+    }
+
+    /// One frame `dt` seconds on: the page settles after a swipe, the music's followers ease, and
+    /// the jets' clock runs. False when the gas rests (the phone's gas after the music has stopped
+    /// and it has faded).
+    fn tick(&mut self, dt: f32) -> bool {
+        if !self.phone {
+            self.live = 1.0;
+            self.lingering = 1.0;
+            self.jets_t = self.t;
+            return true;
+        }
+        if self.swiping.is_none() {
+            // The launcher's page snap, about a quarter of a second.
+            self.page = follow(self.page, self.target, 0.08, dt);
+        }
+        let on = if self.playing { 1.0 } else { 0.0 };
+        self.live = follow(self.live, on, 0.6, dt);
+        self.lingering = follow(self.lingering, on, 1.5 / self.fade(), dt);
+        let fuel = (self.get(G::Amount) - 50.0) / 40.0;
+        self.jets_t += f64::from(dt * self.live * (1.0 + 0.8 * fuel.max(0.0)));
+        self.lingering > 0.01
     }
 
     /// The step for the stage `size` big, as Vinyl's scene makes it from its sliders: the stage's
@@ -125,13 +211,13 @@ impl GasScene {
             cx,
             cy,
             d,
-            1.0,
+            self.live,
             (1.0 + (self.get(G::Amount) - 50.0) / 40.0).max(0.1),
             self.get(G::Push) / 50.0,
             self.get(G::Bursts),
             self.get(G::Flicker) / 100.0,
             self.get(G::Stir) / 100.0,
-            self.t as f32,
+            self.jets_t as f32,
             0.0,
             0.0,
         ];
@@ -143,7 +229,7 @@ impl GasScene {
             cells: self.get(G::Cells).round() as u32,
             rate: self.get(G::Rate),
             swirl: 8.0 * self.get(G::Swirl) / 100.0,
-            fade: 0.05 + 1.2 * (1.0 - self.get(G::Lifetime) / 100.0),
+            fade: self.fade(),
             drag: self.get(G::Drag),
         }
     }
@@ -158,7 +244,7 @@ impl GasScene {
             grip: pct(G::Grip) * 20.0,
             lift: pct(G::Rise) * 2.0 * d,
             spread: pct(G::Spread) * 2e-4 * d * d,
-            spin: self.get(G::Spin) * std::f32::consts::TAU / 60.0,
+            spin: self.get(G::Spin) * std::f32::consts::TAU / 60.0 * self.live,
         }
     }
 }
@@ -321,14 +407,28 @@ impl GasPaint {
             scene.t = 0.0;
         }
         let card = self.card.as_mut().unwrap();
-        let stage = (slot_rect[2] / scale, slot_rect[3] / scale);
+        let slot = (slot_rect[2] / scale, slot_rect[3] / scale);
+        let stage = scene.stage(slot);
+        // The phone's screen, as big as fits in the slot, centred.
+        let fit = if scene.phone {
+            let k = (slot.0 / stage.0).min(slot.1 / stage.1);
+            let (w, h) = (stage.0 * k, stage.1 * k);
+            [(slot.0 - w) / 2.0, (slot.1 - h) / 2.0, w, h]
+        } else {
+            [0.0, 0.0, slot.0, slot.1]
+        };
+        scene.fit = fit;
+        let mut running = true;
         if !lab.paused.load(Ordering::Relaxed) {
             scene.t += f.dt;
+            running = scene.tick(f.dt as f32);
         }
         let step = scene.step(stage);
         let effects = scene.effects(stage);
         let t0 = Instant::now();
-        if let Err(e) = card.fluid.step_with(device, queue, KEY, JETS, &step, &effects, scene.t) {
+        if running
+            && let Err(e) = card.fluid.step_with(device, queue, KEY, JETS, &step, &effects, scene.t)
+        {
             lab.stats.lock().unwrap().note = e;
         }
         {
@@ -357,7 +457,10 @@ impl GasPaint {
             if site.mark != crate::gfx::SLOT {
                 return;
             }
-            let [x, y, w, h] = site.instance.rect;
+            let [x, y, w, _] = site.instance.rect;
+            // The phone's screen within the slot (the slot's logical size is `slot`).
+            let k = w / slot.0.max(1.0);
+            let (x, y, w, h) = (x + fit[0] * k, y + fit[1] * k, fit[2] * k, fit[3] * k);
             let show: [f32; 24] = [
                 x - site.origin[0], y - site.origin[1], w, h,
                 site.size[0] as f32, site.size[1] as f32, if site.srgb_blend { 1.0 } else { 0.0 }, brightness,
