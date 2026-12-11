@@ -879,10 +879,7 @@ mod tests {
         );
         // A ring joins up round it: an odd count across can't be halved.
         assert_eq!(coarser([100, 16], true), [[50, 8], [25, 4]]);
-        assert_eq!(
-            coarser([100, 100], false),
-            [[50, 50], [25, 25], [12, 12]]
-        );
+        assert_eq!(coarser([100, 100], false), [[50, 50], [25, 25], [12, 12]]);
         // Vinyl's screen at Medium: four coarser grids, not five (a pass each costs as much on a
         // phone as a big one, and a 6 × 13 grid settles nothing a 12 × 26 one doesn't).
         assert_eq!(
