@@ -21,7 +21,7 @@ struct FluidSim {
     // clockwise on the screen), the over-relaxation on the pressure solve's coarsest grid, that
     // grid's cells across (0: the grid has no coarser one), unused
     k4: vec4<f32>,
-    // the body's centre (design units), unused
+    // the body's centre (design units), this step's length over the last's, unused
     k5: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;

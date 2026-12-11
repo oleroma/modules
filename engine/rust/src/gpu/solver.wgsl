@@ -381,8 +381,12 @@ fn sim_hold(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             + w.z * sim_far(t_a, i + SIM_Y, keep).x
             + w.w * sim_far(t_a, i + vec2<i32>(1, 1), keep).x) / all;
     }
-    // The sweeps start from the cell's last pressure; where it was wall, from what was carried in.
-    return vec4<f32>(mix(sim_ld(t_a, c).x, held, v.z), held, 0.0, 0.0);
+    // The pressure is a push over a step: a step of another length (frames come unevenly) reads
+    // it scaled to its own. (Read as it was, a step a tenth as long took a push ten times too
+    // big, and the gas packed without bound and vanished.) The sweeps start from the cell's last
+    // pressure; where it was wall, from what was carried in.
+    let r = u_sim.k5.z;
+    return vec4<f32>(mix(sim_ld(t_a, c).x, held, v.z) * r, held * r, 0.0, 0.0);
 }
 
 // Half a sweep of the pressure: the cells of one colour of a chessboard take what their

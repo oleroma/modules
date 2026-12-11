@@ -705,3 +705,54 @@ fn blurred_gas_only_spreads_and_never_grows() {
         sharp.1
     );
 }
+
+#[test]
+fn gas_squeezed_or_not_survives_frames_that_come_unevenly() {
+    // Build 50 stepped every frame, each step as long as the frame. On the phone frames come
+    // unevenly (a swipe draws at once, between screen refreshes), and a squeezable gas's pressure,
+    // held from step to step as a push over a step, was read by a step a tenth as long as ten
+    // times too big: the gas packed without bound and vanished. Frames here come 0.2 ms to 25 ms
+    // apart, the record swiped meanwhile.
+    let (device, queue, _turn) = device();
+    let gaps = [0.0083, 0.0005, 0.0078, 0.001, 0.016, 0.0002, 0.025, 0.0083];
+    let film = |squeeze: f32| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            grip: 2.0,
+            squeeze,
+            spread: 120.0,
+            ..Effects::default()
+        };
+        let mut t = 0.0f64;
+        for k in 0.. {
+            if t >= 4.0 {
+                break;
+            }
+            let page = if t < 2.0 {
+                1.0
+            } else {
+                (1.0 - (t - 2.0) / 0.3).clamp(0.0, 1.0) as f32
+            };
+            let s = Step {
+                cells: 192,
+                fade: 0.65,
+                ..record(page)
+            };
+            fluid
+                .step_with(&device, &queue, "jets", JETS, &s, &e, t)
+                .unwrap();
+            t += gaps[k % gaps.len()];
+        }
+        densities(&device, &queue, fluid.read("jets").unwrap())
+    };
+    let (stiff_most, stiff_all) = most_and_all(&film(0.0));
+    for squeeze in [0.3, 1.0] {
+        let grid = film(squeeze);
+        assert!(grid.iter().flatten().all(|d| d.is_finite() && *d >= 0.0));
+        let (most, all) = most_and_all(&grid);
+        assert!(
+            most < 2.0 * stiff_most && all > 0.5 * stiff_all && all < 2.0 * stiff_all,
+            "squeeze {squeeze}: thickest {most}, all {all}; unsqueezable {stiff_most}, {stiff_all}"
+        );
+    }
+}

@@ -43,6 +43,10 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
   now the fewest steps a second): at 120 Hz the gas ran 0 or 1 steps a frame, standing still one
   frame and jumping the next while the record moved every frame. Squeeze stays the same at any
   frame rate. A test checks gas stirred and swiped at no squeeze never packs anywhere.
+- A squeezable gas's pressure, held from step to step as a push over a step, is scaled to each
+  step's length: with frames coming unevenly (a swipe draws at once), a short step read it many
+  times too big and the gas packed without bound and vanished (build 50). A test drives frames
+  0.2 ms to 25 ms apart at every squeeze.
 - Fix: Spread blurred the gas where each cell is but added it to the gas carried in from
   elsewhere, so the more blur, the more gas, into checkered white blobs. It now blurs the gas
   being carried; a test checks blurred gas never grows.

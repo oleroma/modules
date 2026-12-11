@@ -102,6 +102,8 @@ pub const APP_UNIFORMS_MAX: usize = 512;
 /// The grid's own uniforms: seven `vec4<f32>`.
 const SIM_BYTES: usize = 128;
 const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
+/// Where in the buffer the step's length over the last step's goes (`k5.z`).
+const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
 /// Cells across, at least and at most; rows out, the same.
 const CELLS_MIN: u32 = 8;
 const CELLS_MAX: u32 = 2048;
@@ -286,6 +288,8 @@ struct Sim {
     p: usize,
     /// The time of the last step, seconds.
     last: Option<f64>,
+    /// How long the last step was, seconds.
+    dt: Option<f64>,
     /// Steps taken, for the status.
     steps: u64,
     /// When the fluid last stepped and where its body was then ([`Step::body`]), to tell how
@@ -490,6 +494,10 @@ impl Fluid {
             return Ok(());
         }
         sim.last = Some(t);
+        // A squeezable gas's pressure is held from step to step in the step's own units (its push
+        // over a step): a step of another length reads it scaled to its own.
+        let rescale = sim.dt.map_or(1.0, |was| dt / was) as f32;
+        sim.dt = Some(dt);
         sim.steps += u64::from(steps);
         let motion = match s.body {
             Some(body) => {
@@ -519,6 +527,7 @@ impl Fluid {
             let at = APP_UNIFORMS_MAX + i * 4;
             bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
         }
+        bytes[RESCALE..RESCALE + 4].copy_from_slice(&rescale.to_le_bytes());
         queue.write_buffer(&sim.uniforms, 0, &bytes);
 
         let mut run = Run {
@@ -528,7 +537,17 @@ impl Fluid {
             passes: 0,
         };
         let soft = e.squeeze > 0.0;
-        for _ in 0..steps {
+        for i in 0..steps {
+            if i == 1 && rescale != 1.0 {
+                // The steps after the first are as long as it: they read the pressure as it is.
+                let done = std::mem::replace(
+                    &mut run.encoder,
+                    device.create_command_encoder(&Default::default()),
+                );
+                queue.submit([done.finish()]);
+                bytes[RESCALE..RESCALE + 4].copy_from_slice(&1f32.to_le_bytes());
+                queue.write_buffer(&sim.uniforms, 0, &bytes);
+            }
             sim.step_once(&mut run, soft);
         }
         sim.passes = run.passes / steps;
@@ -618,6 +637,7 @@ impl Fluid {
             d: 0,
             p: 0,
             last: None,
+            dt: None,
             steps: 0,
             was: None,
             levels,
