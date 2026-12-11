@@ -73,8 +73,8 @@ fn gas_source(p: vec2<f32>) -> vec4<f32> {
     let flare = gas_noise(around, t, n);
     let fine = gas_noise(around * 3.0 + 17.0, t * 1.7 + 50.0, n * 3);
     // Thicker jets let more of the noise's hump through: at 0.5 the peaks above 0.3.
-    let from = 0.6 * (1.0 - clamp(u_thick(), 0.0, 1.0));
-    let jet = smoothstep(from, min(from + 0.55, 0.95), flare) * (0.4 + 0.6 * fine);
+    let low = 0.6 * (1.0 - clamp(u_thick(), 0.0, 1.0));
+    let jet = smoothstep(low, min(low + 0.55, 0.95), flare) * (0.4 + 0.6 * fine);
     let wobble = gas_noise(around * 2.0 + 5.0, t * 2.3 + 90.0, n * 2) - 0.5;
     // Just outside the rim.
     let band = exp(-max(r - 1.0, 0.0) / 0.035) * smoothstep(0.985, 1.0, r);
