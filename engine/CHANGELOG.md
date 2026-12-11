@@ -33,7 +33,11 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
   (an outward jet now slows as it spreads, as a real one does). Swirl gives back only what the
   carry's smoothing took, not drag's (the gas's own friction), and never counts a moving solid's
   speed as the gas's.
-- Lighter on the phone: the pressure and gas grids hold only the channels they use.
+- Lighter on the phone: the pressure and gas grids hold only the channels they use; a step on
+  Vinyl's screen takes 45 graphics-card passes, not 62 (one sweep each way in the pressure cycle,
+  coarser grids down to about 8 across, the carried pressure only for a squeezable gas), and a
+  late frame runs at most 2 steps instead of 4, so it doesn't make the next one later. The gas's
+  status shows the passes a step.
 - `Step` gains `body` (`None` keeps a still solid as before): Wall sets it for Vinyl's record,
   whose gas moves to a still screen grid. To offer the effects Wall calls `step_with`.
 - Goo lab's Gas scene gets an Effects group of sliders, and its disc moves through the stage's

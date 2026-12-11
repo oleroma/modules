@@ -79,8 +79,9 @@ const GAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 /// The grid shaders read: half floats, which every device filters.
 const READ_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The pressure solve, a multigrid cycle a step: sweeps (each a red and a black half) on each
-/// grid on the way down and on the way up, and on the coarsest.
-const SWEEPS: [usize; 2] = [1, 2];
+/// grid on the way down and on the way up, and on the coarsest. One each way is enough with a
+/// cycle every step (the last step's pressure is where it starts), and each pass costs.
+const SWEEPS: [usize; 2] = [1, 1];
 const BOTTOM_SWEEPS: usize = 6;
 /// How far each cell moves past what its neighbours ask: 1, plain Gauss-Seidel, smooths best (the
 /// coarser grids settle what spans more than a few cells). The coarsest grid has no coarser one
@@ -89,10 +90,13 @@ const BOTTOM_SWEEPS: usize = 6;
 const OVER_RELAX: f32 = 1.0;
 const BOTTOM_OVER_RELAX: f32 = 1.5;
 /// A grid gets a coarser one of half the cells while it is at least this many cells across and
-/// rows out.
-const COARSEN_MIN: [u32; 2] = [8, 4];
-/// At most this many steps a frame; a longer gap (the screen was off) skips ahead.
-const MAX_STEPS: u32 = 4;
+/// rows out: the coarsest is about 8 across, where a few sweeps settle it.
+const COARSEN_MIN: [u32; 2] = [16, 4];
+/// At most this many steps a frame (a screen drawn at half the gas's rate still keeps up); a
+/// longer gap skips ahead. A frame that came late doesn't catch up: with up to 4, each late frame
+/// ran more steps and came later still, and transitions (when the launcher is busy too) stuttered.
+/// Skipped, the gas just runs a touch slower for that moment.
+const MAX_STEPS: u32 = 2;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
 pub const APP_UNIFORMS_MAX: usize = 512;
 /// The grid's own uniforms: seven `vec4<f32>`.
@@ -281,6 +285,8 @@ struct Sim {
     was: Option<(f64, [f32; 3])>,
     /// The pressure solve's coarser grids, finest first.
     levels: Vec<Level>,
+    /// Render passes in its last step (see [`Run::passes`]).
+    passes: u32,
 }
 
 /// One of the pressure solve's coarser grids: its pressure (and a grid to sweep into) and its
@@ -407,11 +413,12 @@ impl Fluid {
                 let name = key.split('|').next().unwrap_or(key);
                 match sim {
                     Ok(s) => format!(
-                        "Gas {name}: {}×{} cells{}, {} steps, at {:.1} s",
+                        "Gas {name}: {}×{} cells{}, {} steps of {} passes, at {:.1} s",
                         s.size[0],
                         s.size[1],
                         if s.ring { " (ring)" } else { "" },
                         s.steps,
+                        s.passes,
                         s.last.unwrap_or(0.0)
                     ),
                     Err(_) => format!("Gas {name}: didn't compile"),
@@ -506,10 +513,12 @@ impl Fluid {
             device,
             layout: &self.layout,
             encoder: device.create_command_encoder(&Default::default()),
+            passes: 0,
         };
         for _ in 0..steps {
             sim.step_once(&mut run, softness(e.squeeze) > 0.0);
         }
+        sim.passes = run.passes / steps;
         run.pass(sim, Pass::Out, D[sim.d], V[sim.v], READ);
         queue.submit([run.encoder.finish()]);
         Ok(())
@@ -599,6 +608,7 @@ impl Fluid {
             steps: 0,
             was: None,
             levels,
+            passes: 0,
         })
     }
 
@@ -675,6 +685,9 @@ struct Run<'a> {
     device: &'a wgpu::Device,
     layout: &'a wgpu::BindGroupLayout,
     encoder: wgpu::CommandEncoder,
+    /// Render passes encoded so far: each costs the graphics card a start and a finish of its
+    /// own, whatever its size, so a step's count is its cost on a phone as much as its cells.
+    passes: u32,
 }
 
 impl Sim {
@@ -685,8 +698,12 @@ impl Sim {
         run.pass(self, Pass::Force, V[v], AUX, V[1 - v]);
         run.pass(self, Pass::Advect, V[1 - v], AUX, V[v]);
         run.pass(self, Pass::Div, V[v], D[d], AUX);
-        run.pass(self, Pass::Hold, P[self.p], V[v], P[1 - self.p]);
-        self.p = 1 - self.p;
+        // The pressure the step starts with, carried along, is only for a gas that can be
+        // squeezed.
+        if soft {
+            run.pass(self, Pass::Hold, P[self.p], V[v], P[1 - self.p]);
+            self.p = 1 - self.p;
+        }
         self.settle(run);
         run.pass(self, Pass::Project, V[v], P[self.p], V[1 - v]);
         self.v = 1 - v;
@@ -760,6 +777,7 @@ impl Sim {
 impl Run<'_> {
     /// Grid `into` emptied.
     fn clear(&mut self, sim: &Sim, into: usize) {
+        self.passes += 1;
         self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("clear"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -777,6 +795,7 @@ impl Run<'_> {
 
     /// Pass `which` from grids `a` and `b` into grid `into`.
     fn pass(&mut self, sim: &mut Sim, which: Pass, a: usize, b: usize, into: usize) {
+        self.passes += 1;
         let (uniforms, views, app_bytes) = (&sim.uniforms, &sim.views, sim.app_bytes);
         let (device, layout) = (self.device, self.layout);
         let bind = sim.binds.entry((a, b)).or_insert_with(|| {
@@ -862,9 +881,15 @@ mod tests {
         assert_eq!(coarser([100, 16], true), [[50, 8], [25, 4]]);
         assert_eq!(
             coarser([100, 100], false),
-            [[50, 50], [25, 25], [12, 12], [6, 6]]
+            [[50, 50], [25, 25], [12, 12]]
         );
-        assert!(coarser([8, 3], false).is_empty());
+        // Vinyl's screen at Medium: four coarser grids, not five (a pass each costs as much on a
+        // phone as a big one, and a 6 × 13 grid settles nothing a 12 × 26 one doesn't).
+        assert_eq!(
+            coarser([192, 418], false),
+            [[96, 209], [48, 104], [24, 52], [12, 26]]
+        );
+        assert!(coarser([15, 30], false).is_empty());
     }
 
     #[test]
