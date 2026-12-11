@@ -47,6 +47,9 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
   step's length: with frames coming unevenly (a swipe draws at once), a short step read it many
   times too big and the gas packed without bound and vanished (build 50). A test drives frames
   0.2 ms to 25 ms apart at every squeeze.
+- The grid shaders read gives how fast the gas swirls either way round, over each cell and the four
+  beside it, in place of its spin: a cell's spin falls to nothing in a thin line wherever the
+  swirl turns the other way, and Vinyl's "Glow where fast" drew thin dark lines through the gas.
 - Fix: a grid too tall for its rows (at most 1024) kept its cells across and squashed them, so its
   gas no longer lined up with its solid (Goo lab at its finest detail). It now gets fewer cells
   across, square.

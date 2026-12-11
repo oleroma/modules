@@ -446,7 +446,8 @@ impl Fluid {
         out.join("\n")
     }
 
-    /// The grid shaders read for fluid `key` (density, flow, spin), once it has stepped.
+    /// The grid shaders read for fluid `key` (density, flow, and how fast it swirls either way
+    /// round, over each cell and the four beside it), once it has stepped.
     pub fn read(&self, key: &str) -> Option<&wgpu::Texture> {
         let sim = self.sims.get(key)?.as_ref().ok()?;
         sim.last.map(|_| &sim.grids[READ])

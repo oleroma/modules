@@ -675,15 +675,26 @@ fn sim_pack(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let packed = exp(u_sim.grid.z * u_sim.k2.x * sim_ld(t_b, c).x / (size * size));
     return vec4<f32>(sim_ld(t_a, c).x * packed, 0.0, 0.0, 1.0);
 }
-// What shaders read. a: gas, b: velocity.
-@fragment
-fn sim_out(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let c = vec2<i32>(floor(pos.xy));
-    let at = sim_place(pos.xy);
+// How fast the flow at cell `c` spins (radians a second, either way round). b: velocity.
+fn sim_spin(c: vec2<i32>) -> f32 {
+    let size = sim_place(vec2<f32>(c) + 0.5).size;
     let fr = sim_flux(c + SIM_X, sim_ld(t_b, c + SIM_X).xy);
     let fl = sim_flux(c - SIM_X, sim_ld(t_b, c - SIM_X).xy);
     let fu = sim_flux(c + SIM_Y, sim_ld(t_b, c + SIM_Y).xy);
     let fd = sim_flux(c - SIM_Y, sim_ld(t_b, c - SIM_Y).xy);
-    let spin = 0.5 * ((fr.y - fl.y) - (fu.x - fd.x)) / (at.size * at.size);
-    return vec4<f32>(sim_ld(t_a, c).x, sim_ld(t_b, c).xy, spin);
+    return 0.5 * ((fr.y - fl.y) - (fu.x - fd.x)) / (size * size);
+}
+// What shaders read: the gas, its flow, and how fast it swirls, either way round, over the cell
+// and the four beside it (a cell's own spin falls to nothing in a thin line wherever the swirl
+// turns the other way, and a glow lit by it was scored with dark lines). a: gas, b: velocity.
+@fragment
+fn sim_out(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let s0 = sim_spin(c);
+    let s1 = sim_spin(c + SIM_X);
+    let s2 = sim_spin(c - SIM_X);
+    let s3 = sim_spin(c + SIM_Y);
+    let s4 = sim_spin(c - SIM_Y);
+    let swirl = sqrt((s0 * s0 + s1 * s1 + s2 * s2 + s3 * s3 + s4 * s4) / 5.0);
+    return vec4<f32>(sim_ld(t_a, c).x, sim_ld(t_b, c).xy, swirl);
 }
