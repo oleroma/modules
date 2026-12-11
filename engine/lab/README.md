@@ -18,9 +18,10 @@ UI. It runs at native engine speed, unlike the web page.
 - **Scene: Gas** shows the engine's fluid on the graphics card (`engine::gpu`, #17 Fluid) as Wall's
   Vinyl runs it: Vinyl's jets (`src/gas_jets.wgsl`, copied from Wall) burst from a disc's rim into a
   stage's still air (the disc a body moving through it), lit as Vinyl's corona with "Corona gas: Simulation". Vinyl's sliders, with its
-  defaults; left drag moves the disc, the scroll wheel scales it. Effects (#19 Gas effects): Swirl energy, Squeeze (the gas
-  piles up where the flow crowds it, glows brighter there, and pushes back), Grip, Rise, Spread and Disc spin (its rim drags the gas round by Grip); moving the disc shoves the gas aside,
-  all off but Swirl energy. The scene and the gas's settings are kept with the rest.
+  defaults, in Vinyl's sections: Jets, Flow (Swirls, Swirl energy, Drag, Gas lifetime), Effects
+  (#19 Gas effects: Squeeze, Grip, Rise, Spread), Detail, Disc (size, spin) and Look. Left drag
+  moves the disc, the scroll wheel scales it; moving the disc shoves the gas aside. The effects are
+  off but Grip and Spread. The scene and the gas's settings are kept with the rest.
 
 Headless frames on a software GPU (SwiftShader) are very slow in wall time: `--at 1.2` takes a few
 minutes, and the readout shows 0 fps there.

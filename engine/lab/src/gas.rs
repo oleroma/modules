@@ -27,6 +27,10 @@ pub struct GasSetting {
     pub default: f32,
 }
 
+/// The groups the panel shows, in order, as Vinyl's sections: the gas (where it comes from, how it
+/// flows, what else it does, how fine it is), then the disc, then the light.
+pub const GROUPS: [&str; 6] = ["Jets", "Flow", "Effects", "Detail", "Disc", "Look"];
+
 /// The settings, by index (`G`). Vinyl's sliders, with Vinyl's ranges and defaults.
 pub const GAS: [GasSetting; 18] = [
     // Vinyl's Jets round the rim.
@@ -40,21 +44,21 @@ pub const GAS: [GasSetting; 18] = [
     // Vinyl's Gas amount, %: how much gas the jets carry.
     GasSetting { group: "Jets", label: "Gas amount", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
     // Vinyl's Swirls, %: how hard eddies are kept spinning (8 × this at 100 %).
-    GasSetting { group: "Gas", label: "Swirls", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
+    GasSetting { group: "Flow", label: "Swirls", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
     // Vinyl's Gas lifetime, %: how slowly the gas fades.
-    GasSetting { group: "Gas", label: "Gas lifetime", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
+    GasSetting { group: "Flow", label: "Gas lifetime", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
     // How fast the flow slows, a share a second (Vinyl: 0.1).
-    GasSetting { group: "Gas", label: "Drag", min: 0.0, max: 2.0, step: 0.01, default: 0.1 },
+    GasSetting { group: "Flow", label: "Drag", min: 0.0, max: 2.0, step: 0.01, default: 0.1 },
     // Cells across the stage (Vinyl: Low 128, Medium 192, High 288).
-    GasSetting { group: "Gas", label: "Detail (cells across)", min: 64.0, max: 512.0, step: 16.0, default: 192.0 },
+    GasSetting { group: "Detail", label: "Detail (cells across)", min: 64.0, max: 512.0, step: 16.0, default: 192.0 },
     // The solver's steps a second (Vinyl: 60).
-    GasSetting { group: "Gas", label: "Steps a second", min: 30.0, max: 120.0, step: 1.0, default: 60.0 },
+    GasSetting { group: "Detail", label: "Steps a second", min: 30.0, max: 120.0, step: 1.0, default: 60.0 },
     // How bright the gas glows, % (Vinyl's Corona brightness).
     GasSetting { group: "Look", label: "Brightness", min: 0.0, max: 100.0, step: 1.0, default: 70.0 },
     // The disc's diameter, % of the stage's smaller side.
-    GasSetting { group: "Look", label: "Disc size", min: 10.0, max: 90.0, step: 1.0, default: 45.0 },
+    GasSetting { group: "Disc", label: "Disc size", min: 10.0, max: 90.0, step: 1.0, default: 45.0 },
     // How much of the energy drag and smoothing took the swirls may put back, %.
-    GasSetting { group: "Effects", label: "Swirl energy", min: 0.0, max: 100.0, step: 1.0, default: 100.0 },
+    GasSetting { group: "Flow", label: "Swirl energy", min: 0.0, max: 100.0, step: 1.0, default: 100.0 },
     // How much the flow can be squeezed, %: 0 the gas never piles up, 100 it packs freely.
     GasSetting { group: "Effects", label: "Squeeze", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
     // How fast flow along the disc's edge slows, %.
@@ -65,7 +69,7 @@ pub const GAS: [GasSetting; 18] = [
     GasSetting { group: "Effects", label: "Spread", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
     // How fast the disc spins, turns a minute (clockwise): its rim drags the gas round by Grip
     // (Vinyl's "Spin speed": 1).
-    GasSetting { group: "Effects", label: "Disc spin", min: -60.0, max: 60.0, step: 1.0, default: 1.0 },
+    GasSetting { group: "Disc", label: "Disc spin", min: -60.0, max: 60.0, step: 1.0, default: 1.0 },
 ];
 
 /// The settings by name.
@@ -373,5 +377,17 @@ impl GasPaint {
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..4, 0..1);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_gas_setting_shows_in_one_of_the_panel_groups() {
+        for g in &GAS {
+            assert!(GROUPS.contains(&g.group), "{} is in no shown group ({})", g.label, g.group);
+        }
     }
 }

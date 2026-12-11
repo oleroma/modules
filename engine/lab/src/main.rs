@@ -497,13 +497,7 @@ fn gas_panel(kit: &Kit, s: &State, t: &tok::Theme) -> El {
                 .wrap()
                 .w(278.0),
         );
-    let mut groups: Vec<&str> = Vec::new();
-    for g in &gas::GAS {
-        if !groups.contains(&g.group) {
-            groups.push(g.group);
-        }
-    }
-    for name in groups {
+    for name in gas::GROUPS {
         let rows = gas::GAS
             .iter()
             .enumerate()
