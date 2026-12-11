@@ -27,72 +27,89 @@ pub struct GasSetting {
     pub default: f32,
 }
 
-/// The groups the panel shows, in order, as Vinyl's sections: the gas (where it comes from, how it
-/// flows, what else it does, how fine it is), then the disc, then the light.
-pub const GROUPS: [&str; 6] = ["Jets", "Flow", "Effects", "Detail", "Disc", "Look"];
+/// The groups the panel shows, in order, as Vinyl's sections. The names the gas shares with the
+/// liquid (Cell size, Most cells, Swirl size, Steps a second, Viscosity, Eddies, Slip, Squeeze,
+/// Spread) mean the same in both; Gas holds what only a gas has.
+pub const GROUPS: [&str; 6] = ["Jets", "Grid", "Flow", "Gas", "Disc", "Look"];
+
+const fn s(group: &'static str, label: &'static str, min: f32, max: f32, step: f32, default: f32) -> GasSetting {
+    GasSetting { group, label, min, max, step, default }
+}
 
 /// The settings, by index (`G`). Vinyl's sliders, with Vinyl's ranges and defaults.
-pub const GAS: [GasSetting; 18] = [
-    // Vinyl's Jets round the rim.
-    GasSetting { group: "Jets", label: "Jets round the rim", min: 6.0, max: 120.0, step: 1.0, default: 90.0 },
-    // Vinyl's Jet strength, %: how hard they shoot out.
-    GasSetting { group: "Jets", label: "Jet strength", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
-    // Vinyl's Jet flicker, %: how fast they flare and die.
-    GasSetting { group: "Jets", label: "Jet flicker", min: 0.0, max: 300.0, step: 5.0, default: 100.0 },
-    // Vinyl's Turbulence, %: how much they wobble sideways.
-    GasSetting { group: "Jets", label: "Turbulence", min: 0.0, max: 100.0, step: 1.0, default: 40.0 },
-    // Vinyl's Gas amount, %: how much gas the jets carry.
-    GasSetting { group: "Jets", label: "Gas amount", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
-    // Vinyl's Swirls, %: how hard eddies are kept spinning (8 × this at 100 %).
-    GasSetting { group: "Flow", label: "Swirls", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
-    // Vinyl's Gas lifetime, %: how slowly the gas fades.
-    GasSetting { group: "Flow", label: "Gas lifetime", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
-    // How fast the flow slows, a share a second (Vinyl: 0.1).
-    GasSetting { group: "Flow", label: "Drag", min: 0.0, max: 2.0, step: 0.01, default: 0.1 },
-    // Cells across the stage (Vinyl: Low 128, Medium 192, High 288).
-    GasSetting { group: "Detail", label: "Detail (cells across)", min: 64.0, max: 512.0, step: 16.0, default: 192.0 },
-    // The solver's steps a second (Vinyl: 60).
-    GasSetting { group: "Detail", label: "Steps a second", min: 30.0, max: 120.0, step: 1.0, default: 60.0 },
-    // How bright the gas glows, % (Vinyl's Corona brightness).
-    GasSetting { group: "Look", label: "Brightness", min: 0.0, max: 100.0, step: 1.0, default: 70.0 },
-    // The disc's diameter, % of the stage's smaller side.
-    GasSetting { group: "Disc", label: "Disc size", min: 10.0, max: 90.0, step: 1.0, default: 45.0 },
-    // How much of the energy drag and smoothing took the swirls may put back, %.
-    GasSetting { group: "Flow", label: "Swirl energy", min: 0.0, max: 100.0, step: 1.0, default: 100.0 },
+pub const GAS: [GasSetting; 22] = [
+    // How many jets round the rim.
+    s("Jets", "Jets round the rim", 6.0, 120.0, 1.0, 90.0),
+    // How hard they shoot out, %.
+    s("Jets", "Jet strength", 0.0, 100.0, 1.0, 50.0),
+    // How wide each jet is, %: 0 thin needles, 100 broad plumes that nearly touch.
+    s("Jets", "Jet thickness", 0.0, 100.0, 1.0, 50.0),
+    // How fast they flare and die, %.
+    s("Jets", "Jet flicker", 0.0, 300.0, 5.0, 100.0),
+    // How much they wobble sideways, %.
+    s("Jets", "Turbulence", 0.0, 100.0, 1.0, 40.0),
+    // How much gas they carry, %.
+    s("Jets", "Gas amount", 0.0, 100.0, 1.0, 50.0),
+    // One cell's size, px, as the liquid's (Vinyl's 6.6: 192 across its screen).
+    s("Grid", "Cell size", 2.0, 40.0, 0.1, 6.6),
+    // The cost limit, as the liquid's: the grid never has more cells (a bigger stage gets bigger
+    // cells).
+    s("Grid", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
+    // How wide the eddies kept spinning are, cells, as the liquid's.
+    s("Grid", "Swirl size", 1.0, 16.0, 0.5, 1.0),
+    // How many times a second the gas moves on, at least (a faster screen steps every frame).
+    s("Flow", "Steps a second", 30.0, 120.0, 1.0, 60.0),
+    // How thick the flow is, %: it drags on itself, so fine swirls smooth out first.
+    s("Flow", "Viscosity", 0.0, 100.0, 1.0, 0.0),
+    // How hard eddies are kept spinning, % (8 × this at 100 %).
+    s("Flow", "Eddies", 0.0, 100.0, 1.0, 50.0),
+    // How much of the energy the carry's smoothing took the eddies may put back, %.
+    s("Flow", "Swirl energy", 0.0, 100.0, 1.0, 100.0),
+    // How freely it slides along the disc's edge, %, as the liquid's (100 % freely).
+    s("Flow", "Slip", 0.0, 100.0, 1.0, 90.0),
     // How much the flow can be squeezed, %: 0 the gas never piles up, 100 it packs freely.
-    GasSetting { group: "Effects", label: "Squeeze", min: 0.0, max: 100.0, step: 1.0, default: 0.0 },
-    // How fast flow along the disc's edge slows, %.
-    GasSetting { group: "Effects", label: "Grip", min: 0.0, max: 100.0, step: 1.0, default: 10.0 },
+    s("Flow", "Squeeze", 0.0, 100.0, 1.0, 0.0),
+    // How fast the gas blurs into the air, %.
+    s("Flow", "Spread", 0.0, 100.0, 1.0, 50.0),
+    // How fast the flow slows, a share a second.
+    s("Gas", "Drag", 0.0, 2.0, 0.01, 0.1),
     // How fast gas rises outward, % (below 0 it sinks back to the disc).
-    GasSetting { group: "Effects", label: "Rise", min: -100.0, max: 100.0, step: 1.0, default: 0.0 },
-    // How fast the gas blurs, % (Vinyl's "Gas blur").
-    GasSetting { group: "Effects", label: "Spread", min: 0.0, max: 100.0, step: 1.0, default: 50.0 },
-    // How fast the disc spins, turns a minute (clockwise): its rim drags the gas round by Grip
-    // (Vinyl's "Spin speed": 1).
-    GasSetting { group: "Disc", label: "Disc spin", min: -60.0, max: 60.0, step: 1.0, default: 1.0 },
+    s("Gas", "Rise", -100.0, 100.0, 1.0, 0.0),
+    // How slowly the gas fades, %.
+    s("Gas", "Gas lifetime", 0.0, 100.0, 1.0, 50.0),
+    // The disc's diameter, % of the stage's smaller side.
+    s("Disc", "Disc size", 10.0, 90.0, 1.0, 45.0),
+    // How fast the disc spins, turns a minute (clockwise): its rim drags the gas round.
+    s("Disc", "Disc spin", -60.0, 60.0, 1.0, 1.0),
+    // How bright the gas glows, %.
+    s("Look", "Brightness", 0.0, 100.0, 1.0, 70.0),
 ];
 
-/// The settings by name.
+/// The settings by name, in [`GAS`]'s order.
 #[derive(Clone, Copy)]
 pub enum G {
     Bursts,
     Push,
+    Thickness,
     Flicker,
     Stir,
     Amount,
-    Swirl,
-    Lifetime,
-    Drag,
-    Cells,
+    Cell,
+    MostCells,
+    SwirlSize,
     Rate,
-    Brightness,
-    Size,
+    Viscosity,
+    Eddies,
     Share,
+    Slip,
     Squeeze,
-    Grip,
-    Rise,
     Spread,
+    Drag,
+    Rise,
+    Lifetime,
+    Size,
     Spin,
+    Brightness,
 }
 
 /// What the window and the compositor share about the gas.
@@ -138,7 +155,7 @@ impl GasScene {
             self.get(G::Flicker) / 100.0,
             self.get(G::Stir) / 100.0,
             self.t as f32,
-            0.0,
+            self.get(G::Thickness) / 100.0,
             0.0,
         ];
         Step {
@@ -146,9 +163,9 @@ impl GasScene {
             rect: [0.0, 0.0, size.0, size.1],
             ring: None,
             body: Some([cx, cy, d / 2.0]),
-            cells: self.get(G::Cells).round() as u32,
+            cells: engine::gpu::cells_across(size.0, size.1, self.get(G::Cell), self.get(G::MostCells)),
             rate: self.get(G::Rate),
-            swirl: 8.0 * self.get(G::Swirl) / 100.0,
+            swirl: 8.0 * self.get(G::Eddies) / 100.0,
             fade: 0.05 + 1.2 * (1.0 - self.get(G::Lifetime) / 100.0),
             drag: self.get(G::Drag),
         }
@@ -161,10 +178,12 @@ impl GasScene {
         Effects {
             share: pct(G::Share),
             squeeze: pct(G::Squeeze),
-            grip: pct(G::Grip) * 20.0,
+            grip: (1.0 - pct(G::Slip)) * 20.0,
             lift: pct(G::Rise) * 2.0 * d,
             spread: pct(G::Spread) * 2e-4 * d * d,
             spin: self.get(G::Spin) * std::f32::consts::TAU / 60.0,
+            viscosity: pct(G::Viscosity) * 2e-4 * d * d,
+            swirl_size: self.get(G::SwirlSize),
         }
     }
 }

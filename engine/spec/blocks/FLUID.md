@@ -22,7 +22,8 @@ where it does.
 | Block | Does | Processor | Graphics card |
 |---|---|---|---|
 | `source` | the app's sources: amount added, force, solid (Wall's `gas_source`) | `poke`, `twirl`, `dab` between steps | ✓ (`sim_force`) |
-| `swirl` | keeps eddies spinning | ✓ energy-safe (within `share` of what `calm` took) | ✓ energy-safe per cell (within `share` of what drag and the carry's smoothing took) |
+| `swirl` | keeps eddies spinning | ✓ energy-safe (within `share` of what `calm` took) | ✓ energy-safe per cell (within `share` of what drag and the carry's smoothing took), on whirls `Effects::swirl_size` cells wide (the spin averaged over that width) |
+| `viscosity` | the flow drags on itself (neighbours alike) | ✓ (the liquid's Viscosity) | ✓ (`Effects::viscosity`, the flow as carried: where it came from; never put back as swirl) |
 | `calm` | the flow keeps e^(−rate·dt) of itself | ✓ (goo: rate grows with stirring) | ✓ as Drag (`k.z`) |
 | `grip` | flow along a wall is held to the wall's motion | ✓ | ✓ (`Effects::grip`; the grid stays put like the air; a body (`Step::body`) moves, grows and spins by `Effects::spin` through it, so it shoves and drags the gas) |
 | `carry` | the flow carries itself | ✓ MacCormack, clamped to its neighbours | ✓ cubic, clamped to its neighbours, traced in hops of at most a cell |

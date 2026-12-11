@@ -206,6 +206,17 @@ fn sim_wall(solid: texture_2d<f32>, c: vec2<i32>, ch: i32) -> f32 {
     );
 }
 
+// The spin (aux's y) at point `p`, averaged over a whirl `2 h` cells wide (0: the cell's own).
+fn sim_whirl(p: vec2<f32>, h: f32) -> f32 {
+    if (h <= 0.0) {
+        return sim_ld(t_b, vec2<i32>(floor(p))).y;
+    }
+    let x = vec2<f32>(h, 0.0);
+    let y = vec2<f32>(0.0, h);
+    return (sim_at(t_b, p, 0.0).y + sim_at(t_b, p + x, 0.0).y + sim_at(t_b, p - x, 0.0).y
+        + sim_at(t_b, p + y, 0.0).y + sim_at(t_b, p - y, 0.0).y) / 5.0;
+}
+
 // Drag, eddies kept spinning, the app's sources and forces, the gas rising, and grip along walls.
 // a: velocity, b: aux.
 //
@@ -222,12 +233,19 @@ fn sim_force(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var v = here.xy * exp(-u_sim.k.z * dt);
     let lost = here.w;
 
+    // Which way the spin grows, and how fast it spins, over whirls `k5.w` cells wide: the spin
+    // averaged over that width (each cell's own at 1, the finest).
+    let h = 0.5 * max(u_sim.k5.w - 1.0, 0.0);
+    let p = pos.xy;
+    let dx = vec2<f32>(max(h, 1.0), 0.0);
+    let dy = vec2<f32>(0.0, max(h, 1.0));
     let grad = vec2<f32>(
-        abs(sim_ld(t_b, c + SIM_X).y) - abs(sim_ld(t_b, c - SIM_X).y),
-        abs(sim_ld(t_b, c + SIM_Y).y) - abs(sim_ld(t_b, c - SIM_Y).y),
+        abs(sim_whirl(p + dx, h)) - abs(sim_whirl(p - dx, h)),
+        abs(sim_whirl(p + dy, h)) - abs(sim_whirl(p - dy, h)),
     ) * 0.5;
+    let spin = sim_whirl(p, h);
     let n = grad / (length(grad) + 1e-5);
-    let turn = dt * u_sim.k.x * vec2<f32>(n.y, -n.x) * aux.y * at.size;
+    let turn = dt * u_sim.k.x * vec2<f32>(n.y, -n.x) * spin * at.size;
     let dv = turn.x * at.ex + turn.y * at.ey;
     // The most of `dv` that keeps the energy gained within the allowance:
     // 2 v·dv s + |dv|² s² <= allowed.
@@ -268,9 +286,19 @@ fn sim_advect(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let e = w.x * sim_e(i) + w.y * sim_e(i + SIM_X) + w.z * sim_e(i + SIM_Y)
         + w.w * sim_e(i + vec2<i32>(1, 1));
     let lost = max(e - dot(v, v), 0.0);
-    var moved = v;
+    // Viscosity: the flow carried in drags on its neighbours' alike, an explicit step kept
+    // within its stable reach (a quarter a step), where it came from as the gas's spread is. Its
+    // loss is friction, gone for good: swirl never puts it back.
+    let x = vec2<f32>(1.0, 0.0);
+    let y = vec2<f32>(0.0, 1.0);
+    let keep = sim_fall(2.0);
+    let around = sim_at(t_a, came + x, keep).xy + sim_at(t_a, came - x, keep).xy
+        + sim_at(t_a, came + y, keep).xy + sim_at(t_a, came - y, keep).xy
+        - 4.0 * sim_at(t_a, came, keep).xy;
+    let size = sim_place(came).size;
+    var moved = v + min(u_sim.k4.w * u_sim.grid.z / (size * size), 0.24) * around;
     if (here.z > 0.0) {
-        moved = mix(v, sim_solid_v(pos.xy), here.z);
+        moved = mix(moved, sim_solid_v(pos.xy), here.z);
     }
     return vec4<f32>(moved, here.z, lost);
 }

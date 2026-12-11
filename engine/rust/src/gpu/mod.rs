@@ -105,6 +105,8 @@ const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
 /// Where in the buffer the step's length over the last step's goes (`k5.z`).
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
 /// Cells across, at least and at most; rows out, the same.
+/// The widest eddies [`Effects::swirl_size`] keeps, cells.
+const SWIRL_SIZE_MAX: f32 = 16.0;
 const CELLS_MIN: u32 = 8;
 const CELLS_MAX: u32 = 2048;
 const ROWS_MAX: f32 = 1024.0;
@@ -158,6 +160,12 @@ pub struct Effects {
     /// How fast the solid spins round the grid's middle, radians a second (above 0 clockwise on
     /// a screen whose y runs down): it drags the gas along its edge by [`Effects::grip`].
     pub spin: f32,
+    /// How thick the flow is, design units² a second: neighbouring flow drags itself alike, so
+    /// fine swirls smooth out first (0 none).
+    pub viscosity: f32,
+    /// How wide the eddies kept spinning are, cells (1 the finest the grid holds): swirl turns
+    /// the flow round whirls this wide, so the gas curls in bigger rolls.
+    pub swirl_size: f32,
 }
 
 impl Default for Effects {
@@ -169,6 +177,8 @@ impl Default for Effects {
             lift: 0.0,
             spread: 0.0,
             spin: 0.0,
+            viscosity: 0.0,
+            swirl_size: 1.0,
         }
     }
 }
@@ -180,6 +190,14 @@ fn softness(squeeze: f32, dt: f32, most: f32) -> f32 {
     let s = squeeze.clamp(0.0, 1.0);
     let r = most / dt.max(1e-6);
     0.25 * s * s * r * r
+}
+
+/// Cells across a grid `w` by `h` design units with cells `cell` big, at most `most` cells in
+/// all: the liquid's grid rule (too many, and the cells grow). For [`Step::cells`].
+pub fn cells_across(w: f32, h: f32, cell: f32, most: f32) -> u32 {
+    let wanted = w / cell.max(0.1);
+    let fit = (most.max(1.0) * w / h.max(1.0)).sqrt();
+    wanted.min(fit).round().max(1.0) as u32
 }
 
 /// One step's settings, from the app.
@@ -268,11 +286,11 @@ impl Step {
             coarser(size, self.ring().is_some())
                 .last()
                 .map_or(0.0, |s| s[0] as f32),
-            0.0,
+            e.viscosity.max(0.0),
             m.centre[0],
             m.centre[1],
             0.0,
-            0.0,
+            e.swirl_size.clamp(1.0, SWIRL_SIZE_MAX),
         ]
     }
 }
@@ -901,6 +919,13 @@ impl Run<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_grid_is_cells_of_the_size_asked_unless_too_many() {
+        assert_eq!(cells_across(1272.0, 2800.0, 6.6, 100_000.0), 193);
+        // 400 × 880 would be 352 000 cells: fewer, bigger ones.
+        assert_eq!(cells_across(1272.0, 2800.0, 3.18, 100_000.0), 213);
+    }
 
     #[test]
     fn the_gas_starts_whenever_it_is_first_stepped() {

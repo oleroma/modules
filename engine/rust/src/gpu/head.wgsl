@@ -19,9 +19,10 @@ struct FluidSim {
     k3: vec4<f32>,
     // how fast the body spins round its centre (radians a second; y runs down, so above 0 is
     // clockwise on the screen), the over-relaxation on the pressure solve's coarsest grid, that
-    // grid's cells across (0: the grid has no coarser one), unused
+    // grid's cells across (0: the grid has no coarser one), viscosity (design units² a second)
     k4: vec4<f32>,
-    // the body's centre (design units), this step's length over the last's, unused
+    // the body's centre (design units), this step's length over the last's, how wide the eddies
+    // kept spinning are (cells)
     k5: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;

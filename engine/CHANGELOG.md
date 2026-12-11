@@ -58,8 +58,17 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
   being carried; a test checks blurred gas never grows.
 - `Step` gains `body` (`None` keeps a still solid as before): Wall sets it for Vinyl's record,
   whose gas moves to a still screen grid. To offer the effects Wall calls `step_with`.
-- Goo lab's Gas scene gets an Effects group of sliders (with Vinyl's defaults), and its disc moves
-  through the stage's still air: dragged, and scaled with the scroll wheel.
+- `Effects` gains Viscosity (the flow drags on itself, carried where it came from as Spread is;
+  its friction is never put back as swirl) and Swirl size (the eddies swirl keeps spinning are
+  this many cells wide, from the spin averaged over that width). New `gpu::cells_across`: the
+  liquid's grid rule (cells this big unless that is more than the most cells) for the gas. Tests
+  check a thick flow calms sooner without gaining energy, and wider swirls roll the gas into
+  bigger whirls.
+- Goo lab's Gas scene gets the gas's sliders (with Vinyl's defaults) in Vinyl's sections, named as
+  the liquid's where they mean the same (Cell size, Most cells, Swirl size, Steps a second,
+  Viscosity, Eddies, Slip, Squeeze, Spread), plus Jet thickness; its disc moves through the
+  stage's still air: dragged, and scaled with the scroll wheel. The liquid's Ripple is now named
+  Swirl size.
 
 ## 0.19.1
 

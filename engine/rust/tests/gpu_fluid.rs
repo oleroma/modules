@@ -756,3 +756,101 @@ fn gas_squeezed_or_not_survives_frames_that_come_unevenly() {
         );
     }
 }
+
+#[test]
+fn a_thick_flow_calms_sooner_and_never_gains_energy() {
+    // Viscosity, as the liquid has it: the flow drags on itself, so a stirred gas comes to rest
+    // sooner, and its friction is never handed back as swirl.
+    let (device, queue, _turn) = device();
+    let film = |viscosity: f32| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            viscosity,
+            ..Effects::default()
+        };
+        let dt = 1.0 / 60.0;
+        let mut t = 0.0;
+        while t < 0.5 {
+            let s = boxed(app(1.0, 1.0, 0.0), 8.0);
+            fluid
+                .step_with(&device, &queue, "thick", STIR, &s, &e, t)
+                .unwrap();
+            t += dt;
+        }
+        let mut energies = Vec::new();
+        for _ in 0..60 {
+            let s = boxed(app(0.0, 1.0, 0.0), 8.0);
+            fluid
+                .step_with(&device, &queue, "thick", STIR, &s, &e, t)
+                .unwrap();
+            t += dt;
+            energies.push(energy(&cells(
+                &device,
+                &queue,
+                fluid.read("thick").unwrap(),
+            )));
+        }
+        energies
+    };
+    let thin = film(0.0);
+    let thick = film(30.0);
+    assert!(
+        thick.windows(2).all(|w| w[1] <= w[0] * 1.005),
+        "thick flow's energy grew: {thick:?}"
+    );
+    assert!(
+        thick[59] < 0.85 * thin[59],
+        "after 1 s: thick {}, thin {}",
+        thick[59],
+        thin[59]
+    );
+}
+
+/// How fine the flow is: its change from cell to cell against its speed (bigger for smaller
+/// whirls), over the cells that move.
+fn fineness(grid: &[Vec<[f32; 4]>]) -> f64 {
+    let (mut change, mut speed) = (0.0f64, 0.0f64);
+    for y in 0..grid.len() - 1 {
+        for x in 0..grid[y].len() - 1 {
+            let [_, u, v, _] = grid[y][x];
+            let [_, ux, vx, _] = grid[y][x + 1];
+            let [_, uy, vy, _] = grid[y + 1][x];
+            change += f64::from(
+                (ux - u).powi(2) + (vx - v).powi(2) + (uy - u).powi(2) + (vy - v).powi(2),
+            );
+            speed += f64::from(u * u + v * v);
+        }
+    }
+    change / speed.max(1e-9)
+}
+
+#[test]
+fn a_wider_swirl_size_rolls_the_gas_into_bigger_whirls() {
+    // Swirl size, as the liquid's: the eddies swirl keeps spinning are this many cells wide, so
+    // the jets curl up in bigger rolls, and the flow changes less from cell to cell.
+    let (device, queue, _turn) = device();
+    let film = |swirl_size: f32, swirl: f32| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            grip: 2.0,
+            swirl_size,
+            ..Effects::default()
+        };
+        let s = Step {
+            cells: 128,
+            swirl,
+            ..record(1.0)
+        };
+        for i in 0..180 {
+            fluid
+                .step_with(&device, &queue, "rolls", JETS, &s, &e, f64::from(i) / 60.0)
+                .unwrap();
+        }
+        let grid = cells(&device, &queue, fluid.read("rolls").unwrap());
+        assert!(grid.iter().flatten().flatten().all(|v| v.is_finite()));
+        fineness(&grid)
+    };
+    let fine = film(1.0, 8.0);
+    let wide = film(6.0, 8.0);
+    assert!(wide < 0.8 * fine, "fineness {wide} at 6 cells, {fine} at 1");
+}
