@@ -47,13 +47,16 @@ the goo's effects. Only Wall's gas changes; swipely and Oryx don't use it.
   step's length: with frames coming unevenly (a swipe draws at once), a short step read it many
   times too big and the gas packed without bound and vanished (build 50). A test drives frames
   0.2 ms to 25 ms apart at every squeeze.
+- Fix: a grid too tall for its rows (at most 1024) kept its cells across and squashed them, so its
+  gas no longer lined up with its solid (Goo lab at its finest detail). It now gets fewer cells
+  across, square.
 - Fix: Spread blurred the gas where each cell is but added it to the gas carried in from
   elsewhere, so the more blur, the more gas, into checkered white blobs. It now blurs the gas
   being carried; a test checks blurred gas never grows.
 - `Step` gains `body` (`None` keeps a still solid as before): Wall sets it for Vinyl's record,
   whose gas moves to a still screen grid. To offer the effects Wall calls `step_with`.
-- Goo lab's Gas scene gets an Effects group of sliders, and its disc moves through the stage's
-  still air.
+- Goo lab's Gas scene gets an Effects group of sliders (with Vinyl's defaults), and its disc moves
+  through the stage's still air: dragged, and scaled with the scroll wheel.
 
 ## 0.19.1
 

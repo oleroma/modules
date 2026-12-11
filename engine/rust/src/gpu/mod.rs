@@ -214,12 +214,17 @@ impl Step {
 
     /// Cells across and rows out. A ring's cells are square: as many rows as a cell's width fits
     /// in the log of the radii's ratio.
+    /// The cells stay square: a grid too tall for [`ROWS_MAX`] rows gets fewer cells across. (Its
+    /// rows cut short, the cells were squashed: the gas no longer lined up with what it is round,
+    /// a tall stage's at its bottom by a sixth at Goo lab's finest detail.)
     fn size(&self) -> [u32; 2] {
-        let cells = self.cells.clamp(CELLS_MIN, CELLS_MAX);
-        let rows = match self.ring() {
-            Some([a, b]) => (b / a).ln() / std::f32::consts::TAU * cells as f32,
-            None => self.rect[3] / self.rect[2].max(1e-3) * cells as f32,
+        let tall = match self.ring() {
+            Some([a, b]) => (b / a).ln() / std::f32::consts::TAU,
+            None => self.rect[3] / self.rect[2].max(1e-3),
         };
+        let most = (ROWS_MAX / tall.max(1e-6)).floor().max(CELLS_MIN as f32) as u32;
+        let cells = self.cells.clamp(CELLS_MIN, CELLS_MAX).min(most);
+        let rows = tall * cells as f32;
         [cells, rows.round().clamp(CELLS_MIN as f32, ROWS_MAX) as u32]
     }
 
@@ -931,6 +936,30 @@ mod tests {
             [[96, 209], [48, 104], [24, 52], [12, 26]]
         );
         assert!(coarser([15, 30], false).is_empty());
+    }
+
+    #[test]
+    fn a_grid_too_tall_for_its_rows_keeps_square_cells() {
+        // Goo lab's phone screen at its finest detail, 512 across: 1127 rows asked, 1024 at most.
+        let s = Step {
+            uniforms: Vec::new(),
+            rect: [0.0, 0.0, 1272.0, 2800.0],
+            ring: None,
+            cells: 512,
+            rate: 60.0,
+            swirl: 0.0,
+            fade: 0.0,
+            drag: 0.0,
+            body: None,
+        };
+        let [w, h] = s.size();
+        let (cell_w, cell_h) = (1272.0 / w as f32, 2800.0 / h as f32);
+        assert!(
+            h <= ROWS_MAX as u32 && (cell_w / cell_h - 1.0).abs() < 0.01,
+            "{w} × {h}"
+        );
+        // Vinyl's High (288 across) fits as asked.
+        assert_eq!(Step { cells: 288, ..s }.size(), [288, 634]);
     }
 
     #[test]
