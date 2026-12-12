@@ -1,4 +1,5 @@
-//! The fluid on the graphics card (`engine::gpu`) on a real device: gas poured round a disc
+//! The fluid on the graphics card (`engine::gpu`) on a real device, and the liquid on it
+//! (`engine::gpu::liquid`, at the end): gas poured round a disc
 //! spreads out from it, the grid stays finite, swirl never adds energy, and a squeezable flow
 //! packs the gas and keeps it bounded. Run with `--features gpu-test` (on Linux
 //! without a graphics card, Mesa's lavapipe: `VK_ICD_FILENAMES=.../lvp_icd.json`). Gated here, not
@@ -35,7 +36,12 @@ fn device() -> (
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = pollster(instance.request_adapter(&Default::default()))
+    // WGPU_POWER_PREF=low or high picks a laptop's built-in or its own graphics card.
+    let options = wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::from_env().unwrap_or_default(),
+        ..Default::default()
+    };
+    let adapter = pollster(instance.request_adapter(&options))
         .expect("a graphics device (on Linux without one, Mesa's lavapipe)");
     let (device, queue) = pollster(adapter.request_device(&Default::default())).expect("a device");
     (device, queue, turn)
@@ -122,7 +128,6 @@ fn gas_poured_round_a_disc_spreads_out_from_it() {
         rect: [0.0, 0.0, 100.0, 100.0],
         ring: Some([18.0, 50.0]),
         cells: 128,
-        rate: 60.0,
         swirl: 4.0,
         fade: 0.3,
         drag: 0.1,
@@ -178,7 +183,6 @@ fn boxed(uniforms: Vec<u8>, swirl: f32) -> Step {
         rect: [0.0, 0.0, 100.0, 100.0],
         ring: None,
         cells: 64,
-        rate: 60.0,
         swirl,
         fade: 0.0,
         drag: 0.0,
@@ -459,7 +463,6 @@ fn record(page: f32) -> Step {
         rect: [0.0, 0.0, SCREEN[0], SCREEN[1]],
         ring: None,
         cells: 96,
-        rate: 60.0,
         swirl: 4.0,
         fade: 0.6,
         drag: 0.1,
@@ -853,4 +856,499 @@ fn a_wider_swirl_size_rolls_the_gas_into_bigger_whirls() {
     let fine = film(1.0, 8.0);
     let wide = film(6.0, 8.0);
     assert!(wide < 0.8 * fine, "fineness {wide} at 6 cells, {fine} at 1");
+}
+
+/// The app's part for the next test: a puff of gas poured at the middle of a 100 × 100 box.
+const PUFF: &str = r#"
+struct App { unused: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let q = p - vec2<f32>(50.0, 50.0);
+    return vec4<f32>(20.0 * exp(-dot(q, q) / 50.0), 0.0, 0.0, 0.0);
+}
+"#;
+
+/// Where the gas is, on average (design units).
+fn middle_of(grid: &[Vec<f32>]) -> [f32; 2] {
+    let n = grid.len() as f32;
+    let (mut sum, mut x, mut y) = (0f32, 0f32, 0f32);
+    for (j, row) in grid.iter().enumerate() {
+        for (i, d) in row.iter().enumerate() {
+            sum += d;
+            x += d * (i as f32 + 0.5) * 100.0 / n;
+            y += d * (j as f32 + 0.5) * 100.0 / n;
+        }
+    }
+    [x / sum, y / sum]
+}
+
+#[test]
+fn gas_rises_the_way_the_app_says_or_along_the_grid() {
+    let (device, queue, _turn) = device();
+    let rise = |way: Option<[f32; 2]>| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            lift: 400.0,
+            lift_way: way,
+            ..Effects::default()
+        };
+        let mut t = 0.0;
+        while t < 1.0 {
+            fluid
+                .step_with(
+                    &device,
+                    &queue,
+                    "rise",
+                    PUFF,
+                    &dragged(app(0.0, 0.0, 0.0)),
+                    &e,
+                    t,
+                )
+                .unwrap();
+            t += 1.0 / 60.0;
+        }
+        middle_of(&densities(&device, &queue, fluid.read("rise").unwrap()))
+    };
+    let along_y = rise(None);
+    assert!(
+        along_y[1] > 53.0 && (along_y[0] - 50.0).abs() < 1.0,
+        "{along_y:?}"
+    );
+    let sideways = rise(Some([-1.0, 0.0]));
+    assert!(
+        sideways[0] < 47.0 && (sideways[1] - 50.0).abs() < 1.0,
+        "{sideways:?}"
+    );
+    let flat = rise(Some([0.0, 0.0]));
+    assert!(
+        (flat[0] - 50.0).abs() < 0.5 && (flat[1] - 50.0).abs() < 0.5,
+        "{flat:?}"
+    );
+}
+
+/// The app's part for the colour tests: gas poured along the box's left and right edges, pushed
+/// in toward the middle, coloured as the picture is where it is poured (the picture spans the
+/// box). Uniform x: how much of the gas is coloured.
+const TWO_COLOURS: &str = r#"
+struct App { share: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let left = 1.0 - smoothstep(8.0, 12.0, p.x);
+    let right = smoothstep(88.0, 92.0, p.x);
+    let mid = 1.0 - smoothstep(10.0, 20.0, abs(p.y - 50.0));
+    return vec4<f32>((left + right) * mid * 4.0, vec2<f32>(left - right, 0.0) * mid * 300.0, 0.0);
+}
+fn gas_colour(p: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(sim_picture(p / 100.0).rgb, u_app.share.x);
+}
+"#;
+
+/// Two pixels side by side, red and blue: the picture the colour tests pour from.
+const RED_BLUE: [u8; 8] = [255, 0, 0, 255, 0, 0, 255, 255];
+
+fn coloured(fluid: &mut Fluid, device: &wgpu::Device, queue: &wgpu::Queue, share: f32, e: Effects) {
+    let mut step = boxed(app(share, 0.0, 0.0), 0.0);
+    step.fade = 0.2;
+    step.drag = 1.0;
+    let mut t = 0.0;
+    while t < 2.0 {
+        fluid
+            .step_with(device, queue, "colour", TWO_COLOURS, &step, &e, t)
+            .expect("the shader compiles");
+        t += 1.0 / 60.0;
+    }
+}
+
+/// The colour grid's cell at (x, y) of 64 × 64 over the 100 × 100 box.
+fn hue_at(grid: &[Vec<[f32; 4]>], x: f32, y: f32) -> [f32; 4] {
+    grid[(y / 100.0 * 64.0) as usize][(x / 100.0 * 64.0) as usize]
+}
+
+#[test]
+fn gas_carries_the_colour_of_the_picture_where_it_was_poured() {
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    fluid.picture(&device, &queue, "colour", Some(([2, 1], &RED_BLUE)));
+    let e = Effects {
+        colour: Some(0.0),
+        ..Effects::default()
+    };
+    coloured(&mut fluid, &device, &queue, 1.0, e);
+    let grid = cells(&device, &queue, fluid.colour("colour").expect("coloured"));
+    assert!(grid
+        .iter()
+        .flatten()
+        .all(|c| c.iter().all(|v| v.is_finite() && *v >= 0.0)));
+    let left = hue_at(&grid, 20.0, 50.0);
+    let right = hue_at(&grid, 80.0, 50.0);
+    assert!(
+        left[0] > 0.8 && left[2] < 0.2 && left[3] > 0.9,
+        "left: {left:?}"
+    );
+    assert!(
+        right[2] > 0.8 && right[0] < 0.2 && right[3] > 0.9,
+        "right: {right:?}"
+    );
+}
+
+#[test]
+fn gas_poured_partly_coloured_is_that_much_coloured_and_no_colour_costs_nothing() {
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    fluid.picture(&device, &queue, "colour", Some(([2, 1], &RED_BLUE)));
+    coloured(&mut fluid, &device, &queue, 0.4, Effects::default());
+    assert!(fluid.colour("colour").is_none(), "no colour asked");
+    let e = Effects {
+        colour: Some(0.0),
+        ..Effects::default()
+    };
+    coloured(&mut fluid, &device, &queue, 0.4, e);
+    let grid = cells(&device, &queue, fluid.colour("colour").expect("coloured"));
+    let left = hue_at(&grid, 20.0, 50.0);
+    assert!((left[3] - 0.4).abs() < 0.08, "share coloured: {left:?}");
+    assert!(left[0] > 0.8, "still red: {left:?}");
+    // The two streams meet head on in the middle and turn aside: their colours meet there. Mixing
+    // faster blends them over more of the cells round where they meet (purple: red and blue).
+    let mixed = |mix: f32| {
+        let mut fluid = Fluid::new(&device);
+        fluid.picture(&device, &queue, "colour", Some(([2, 1], &RED_BLUE)));
+        let e = Effects {
+            colour: Some(mix),
+            ..Effects::default()
+        };
+        coloured(&mut fluid, &device, &queue, 1.0, e);
+        let grid = cells(&device, &queue, fluid.colour("colour").expect("coloured"));
+        grid.iter()
+            .flatten()
+            .filter(|c| c[3] > 0.5 && c[0] > 0.2 && c[2] > 0.2)
+            .count()
+    };
+    let (still, fast) = (mixed(0.0), mixed(100.0));
+    assert!(
+        fast > still * 2 + 4,
+        "purple cells: {still} unmixed, {fast} mixed"
+    );
+}
+
+/// Goo lab's Gas scene: Vinyl's jets round a disc (engine/lab/src/gas_jets.wgsl).
+const LAB_JETS: &str = include_str!("../../lab/src/gas_jets.wgsl");
+
+/// Goo lab's Gas scene at Olex's settings (2026-12-12: Cell size 2, Drag 2, Spread 0, 51 jets) on
+/// its 890 × 676 stage, stepped `gap` seconds a frame: how much gas there is, and whether all of it
+/// is a number. (On his PC the gas vanished at Cell size 2.)
+fn lab_gas(device: &wgpu::Device, queue: &wgpu::Queue, cell: f32, gap: f64) -> (f64, bool) {
+    let (w, h) = (890.0f32, 676.0f32);
+    let d = w.min(h) * 0.46;
+    let mut fluid = Fluid::new(device);
+    let mut t = 0.0;
+    for _ in 0..40 {
+        t += gap;
+        let lab: [f32; 12] = [
+            w / 2.0,
+            h / 2.0,
+            d,
+            1.0,
+            1.1,
+            1.0,
+            51.0,
+            1.0,
+            0.4,
+            t as f32,
+            0.5,
+            0.0,
+        ];
+        let step = Step {
+            uniforms: lab.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            rect: [0.0, 0.0, w, h],
+            ring: None,
+            body: Some([w / 2.0, h / 2.0, d / 2.0]),
+            cells: engine::gpu::cells_across(w, h, cell, 280_000.0),
+            swirl: 4.0,
+            fade: 0.65,
+            drag: 2.0,
+        };
+        let e = Effects {
+            grip: 2.0,
+            spin: std::f32::consts::TAU / 60.0,
+            ..Effects::default()
+        };
+        fluid
+            .step_with(device, queue, "lab", LAB_JETS, &step, &e, t)
+            .unwrap();
+    }
+    let grid = densities(device, queue, fluid.read("lab").unwrap());
+    let all = grid.iter().flatten();
+    let finite = all.clone().all(|d| d.is_finite());
+    (all.map(|d| f64::from(*d)).sum(), finite)
+}
+
+#[test]
+fn goo_labs_jets_keep_their_gas_on_a_fine_grid_and_at_a_slow_frame_rate() {
+    let (device, queue, _turn) = device();
+    for (cell, gap) in [(6.6, 1.0 / 60.0), (2.0, 1.0 / 60.0), (2.0, 0.25)] {
+        let (gas, finite) = lab_gas(&device, &queue, cell, gap);
+        eprintln!("cell {cell}, a frame {gap} s: gas {gas:.1}, all numbers {finite}");
+        assert!(
+            finite,
+            "cell {cell}, a frame {gap} s: not a number somewhere"
+        );
+        assert!(gas > 100.0, "cell {cell}, a frame {gap} s: gas {gas}");
+    }
+}
+
+/// The app's part for the cling tests: a still disc of radius 20 at the box's middle, which is a
+/// wall, and a puff of gas poured a little way out from it, at radius 32 to 36, with no push.
+const PUFF_ROUND_A_DISC: &str = r#"
+struct App { unused: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let r = length(p - vec2<f32>(50.0, 50.0));
+    let solid = 1.0 - smoothstep(19.0, 20.0, r);
+    let puff = smoothstep(31.0, 32.0, r) * (1.0 - smoothstep(36.0, 37.0, r));
+    return vec4<f32>(puff * 3.0, 0.0, 0.0, solid);
+}
+"#;
+
+/// How far from the disc's centre the gas is, on average (design units), and how much gas there
+/// is in all, after 2 s with `cling`.
+fn gas_radius(cling: f32) -> (f64, f64) {
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    let mut step = boxed(vec![0; 16], 0.0);
+    step.cells = 100;
+    step.body = Some([50.0, 50.0, 20.0]);
+    step.drag = 1.0;
+    let e = Effects {
+        cling,
+        ..Effects::default()
+    };
+    let mut t = 0.0;
+    while t < 2.0 {
+        fluid
+            .step_with(&device, &queue, "cling", PUFF_ROUND_A_DISC, &step, &e, t)
+            .expect("the shader compiles");
+        t += 1.0 / 60.0;
+    }
+    let grid = densities(&device, &queue, fluid.read("cling").expect("stepped"));
+    assert!(grid.iter().flatten().all(|d| d.is_finite() && *d >= 0.0));
+    let (mut sum, mut all) = (0.0, 0.0);
+    for (y, row) in grid.iter().enumerate() {
+        for (x, d) in row.iter().enumerate() {
+            let r = ((x as f64 + 0.5 - 50.0).powi(2) + (y as f64 + 0.5 - 50.0).powi(2)).sqrt();
+            sum += r * f64::from(*d);
+            all += f64::from(*d);
+        }
+    }
+    (sum / all.max(1e-9), all)
+}
+
+#[test]
+fn a_body_that_clings_draws_its_gas_in_round_its_edge() {
+    let (free, free_all) = gas_radius(0.0);
+    assert!((free - 34.0).abs() < 3.0, "free: {free}");
+    // Even settling as fast as it goes (it is held to a fifth of a cell a step).
+    for cling in [10.0, 1e5] {
+        let (clung, all) = gas_radius(cling);
+        // Without cling the puff stays where it was poured (about 34 out); with it, the gas
+        // settles toward the disc's edge (20), never inside it, and is only moved: no more of it.
+        assert!(
+            clung < free - 3.0 && clung > 20.0,
+            "clinging {cling}: {clung}, free: {free}"
+        );
+        assert!(
+            all < free_all * 1.05,
+            "gas: {all} clinging {cling}, {free_all} free"
+        );
+    }
+}
+
+/// The liquid on the graphics card (`engine::gpu::liquid`), fed by the host as Goo lab feeds it:
+/// it fills its shape and rests, a finger stirs it, ink pours where it's poured, and squeezed it
+/// piles up.
+mod liquid {
+    use super::device;
+    use engine::gpu::liquid::Liquid;
+    use engine::host::{Host, Shape};
+    use engine::pushes::Finger;
+
+    /// A map's texels (RGBA, 0..255), row by row.
+    fn texels(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tex: &wgpu::Texture,
+    ) -> Vec<Vec<[u8; 4]>> {
+        let (w, h) = (tex.width(), tex.height());
+        let row = (w * 4).div_ceil(256) * 256;
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: None,
+                },
+            },
+            tex.size(),
+        );
+        queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = buf.slice(..).get_mapped_range().unwrap();
+        (0..h as usize)
+            .map(|j| {
+                (0..w as usize)
+                    .map(|i| {
+                        let k = j * row as usize + i * 4;
+                        [data[k], data[k + 1], data[k + 2], data[k + 3]]
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// A pill 240 × 120 px.
+    const SHAPE: Shape = Shape {
+        cx: 200.0,
+        cy: 200.0,
+        hx: 120.0,
+        hy: 60.0,
+        rc: 60.0,
+    };
+
+    /// The host and the liquid, stepped `secs` at 60 a second, the finger as `finger` has it at each
+    /// time.
+    struct Run {
+        host: Host,
+        liquid: Liquid,
+    }
+
+    impl Run {
+        fn new(device: &wgpu::Device, compress: f32) -> Run {
+            let mut host = Host::default();
+            host.gpu = true;
+            host.set("compress", compress);
+            Run {
+                host,
+                liquid: Liquid::new(device),
+            }
+        }
+
+        fn go(
+            &mut self,
+            device: &wgpu::Device,
+            queue: &wgpu::Queue,
+            secs: f32,
+            finger: impl Fn(f32) -> Option<Finger>,
+        ) {
+            let n = (secs * 60.0) as usize;
+            for k in 0..n {
+                let f = finger(k as f32 / 60.0).map(|f| (f, (0.0, 0.0)));
+                self.host.step(1.0 / 60.0, &SHAPE, f);
+                for i in self.host.take_fed() {
+                    self.liquid.step(device, queue, &i).unwrap();
+                }
+            }
+        }
+
+        fn map(&self, device: &wgpu::Device, queue: &wgpu::Queue, k: usize) -> Vec<Vec<[u8; 4]>> {
+            texels(device, queue, self.liquid.maps().unwrap()[k])
+        }
+    }
+
+    /// A finger swept to and fro across the middle.
+    fn sweep(t: f32) -> Option<Finger> {
+        let w = 6.0;
+        Some(Finger {
+            x: 90.0 * (w * t).sin(),
+            y: 0.0,
+            vx: 90.0 * w * (w * t).cos(),
+            vy: 0.0,
+        })
+    }
+
+    #[test]
+    fn the_liquid_fills_its_shape_and_rests_when_nothing_moves_it() {
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, 1.0);
+        run.go(&device, &queue, 1.0, |_| None);
+        let [_, _, nx, ny] = run.liquid.grid();
+        let flow = run.map(&device, &queue, 0);
+        assert_eq!(flow.len(), ny as usize + 2);
+        assert_eq!(flow[0].len(), nx as usize + 2);
+        for row in &flow {
+            for t in row {
+                assert!(
+                    t[0].abs_diff(128) <= 1 && t[1].abs_diff(128) <= 1,
+                    "still: {t:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_finger_stirs_the_flow() {
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, 1.0);
+        run.go(&device, &queue, 1.0, sweep);
+        let flow = run.map(&device, &queue, 0);
+        let most = flow
+            .iter()
+            .flatten()
+            .map(|t| t[0].abs_diff(128).max(t[1].abs_diff(128)))
+            .max()
+            .unwrap();
+        assert!(most > 10, "stirred: {most}");
+    }
+
+    #[test]
+    fn ink_pours_where_it_is_poured() {
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, 1.0);
+        run.go(&device, &queue, 0.1, |_| None);
+        run.host.pour(&SHAPE, (-80.0, 0.0), 0xFFFF_2020_u32 as i32);
+        run.go(&device, &queue, 1.0, |_| None);
+        let ink = run.map(&device, &queue, 1);
+        let [rx, _, nx, ny] = run.liquid.grid();
+        let r = run.host.ripple(&SHAPE);
+        // The texel at `x` px from the middle, on the middle row.
+        let at = |x: f32| {
+            let i = ((x / r + rx) / (2.0 * rx) * nx + 1.0) as usize;
+            ink[ny as usize / 2 + 1][i]
+        };
+        let red = |t: [u8; 4]| i32::from(t[0]) - i32::from(t[2]);
+        let (poured, far) = (at(-80.0), at(90.0));
+        assert!(
+            red(poured) > red(far) + 20,
+            "poured {poured:?}, far {far:?}"
+        );
+    }
+
+    #[test]
+    fn squeezed_liquid_piles_up_where_it_is_pushed() {
+        let (device, queue, _turn) = device();
+        let spread = |compress: f32| {
+            let mut run = Run::new(&device, compress);
+            run.go(&device, &queue, 1.0, sweep);
+            let height = run.map(&device, &queue, 2);
+            let deep: Vec<u8> = height
+                .iter()
+                .flatten()
+                .map(|t| t[2])
+                .filter(|b| *b > 0)
+                .collect();
+            deep.iter().max().unwrap() - deep.iter().min().unwrap()
+        };
+        let stiff = spread(0.0);
+        let soft = spread(1.0);
+        assert!(stiff <= 1, "unsqueezable stays level: {stiff}");
+        assert!(soft >= 4, "squeezed piles up: {soft}");
+    }
 }

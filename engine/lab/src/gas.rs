@@ -28,7 +28,7 @@ pub struct GasSetting {
 }
 
 /// The groups the panel shows, in order, as Vinyl's sections. The names the gas shares with the
-/// liquid (Cell size, Most cells, Swirl size, Steps a second, Viscosity, Eddies, Slip, Squeeze,
+/// liquid (Cell size, Most cells, Swirl size, Viscosity, Eddies, Slip, Squeeze,
 /// Spread) mean the same in both; Gas holds what only a gas has.
 pub const GROUPS: [&str; 6] = ["Jets", "Grid", "Flow", "Gas", "Disc", "Look"];
 
@@ -37,7 +37,7 @@ const fn s(group: &'static str, label: &'static str, min: f32, max: f32, step: f
 }
 
 /// The settings, by index (`G`). Vinyl's sliders, with Vinyl's ranges and defaults.
-pub const GAS: [GasSetting; 22] = [
+pub const GAS: [GasSetting; 21] = [
     // How many jets round the rim.
     s("Jets", "Jets round the rim", 6.0, 120.0, 1.0, 90.0),
     // How hard they shoot out, %.
@@ -56,9 +56,7 @@ pub const GAS: [GasSetting; 22] = [
     // cells).
     s("Grid", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
     // How wide the eddies kept spinning are, cells, as the liquid's.
-    s("Grid", "Swirl size", 1.0, 16.0, 0.5, 1.0),
-    // How many times a second the gas moves on, at least (a faster screen steps every frame).
-    s("Flow", "Steps a second", 30.0, 120.0, 1.0, 60.0),
+    s("Grid", "Swirl size", 1.0, 128.0, 0.5, 1.0),
     // How thick the flow is, %: it drags on itself, so fine swirls smooth out first.
     s("Flow", "Viscosity", 0.0, 100.0, 1.0, 0.0),
     // How hard eddies are kept spinning, % (8 × this at 100 %).
@@ -97,7 +95,6 @@ pub enum G {
     Cell,
     MostCells,
     SwirlSize,
-    Rate,
     Viscosity,
     Eddies,
     Share,
@@ -164,7 +161,6 @@ impl GasScene {
             ring: None,
             body: Some([cx, cy, d / 2.0]),
             cells: engine::gpu::cells_across(size.0, size.1, self.get(G::Cell), self.get(G::MostCells)),
-            rate: self.get(G::Rate),
             swirl: 8.0 * self.get(G::Eddies) / 100.0,
             fade: 0.05 + 1.2 * (1.0 - self.get(G::Lifetime) / 100.0),
             drag: self.get(G::Drag),
@@ -184,6 +180,9 @@ impl GasScene {
             spin: self.get(G::Spin) * std::f32::consts::TAU / 60.0,
             viscosity: pct(G::Viscosity) * 2e-4 * d * d,
             swirl_size: self.get(G::SwirlSize),
+            lift_way: None,
+            colour: None,
+            cling: 0.0,
         }
     }
 }

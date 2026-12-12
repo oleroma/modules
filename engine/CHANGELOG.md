@@ -1,5 +1,102 @@
 # engine changelog
 
+## 0.25.2
+
+- `Effects::cling` settles the gas (and its colour) in passes of their own after the carry. Worked
+  out from the gas before it was carried, it moved gas that had already gone and made bright blobs
+  and stripes in Vinyl's jets.
+
+## 0.25.1
+
+- `Effects::cling` moves the gas across cell sides, taking it from the side it leaves, so gas is
+  only moved, never made: in 0.25.0 the gas gathering at the body's edge grew without bound at a
+  strong cling (Vinyl's gas vanished at 100 %). A side is crossed at most a fifth of a cell a step.
+
+## 0.25.0
+
+#21 Cover colour, Cling: gas can settle round the body and cling to its edge.
+
+- `Effects::cling`: the gas settles toward the body (`Step::body`) through the air, as fog
+  settles, fastest at its edge and slower as 1 / r² further out, and comes to rest against the
+  edge, gathering there in a layer. The gas and its colour settle alike. 0 (the default): none.
+- Apps that build `Effects` field by field add `cling: 0.0`.
+
+## 0.24.0
+
+#21 Cover colour: the gas on the graphics chip can carry colour.
+
+- `Effects::colour`: `Some(mix)` carries the colour each source pours, written by the app's new
+  optional `fn gas_colour(p) -> vec4<f32>` (linear colour, and how much of the gas poured there
+  is coloured). Colours ride the flow with the gas, fade with it, and mix where gases meet, and
+  `mix` (design units² a second) blends them faster than the gas spreads. `None` (the default):
+  no colour, and no cost.
+- `Fluid::colour(key)`: the colour shaders read (red, green, blue, and the share of the gas that
+  is coloured).
+- `Fluid::picture(key, ...)`: a picture the app hands over (sRGB bytes), which the source reads
+  with `sim_picture(uv)`: a record's cover, say.
+- Apps that build `Effects` field by field add `colour: None`.
+
+## 0.23.0
+
+#20 One engine, step 2 begins: the goo's liquid runs on the graphics chip too.
+
+- `engine::gpu::liquid::Liquid`: the liquid from the same input as the processor's
+  (`FluidInput`), drawn into the same maps the look reads (flow, ink, height; glints empty for
+  now), so the look's shader takes it unchanged. Its flow and depth are `Fluid`'s (the depth is the
+  squeezed gas); the ink and surface are its own passes. Not yet: sparkles, shallows under text,
+  readings for sound.
+- `FluidCore::feed`: a step's input worked out on the processor (the grid fitted to the shape, its
+  walls, what pushes the liquid), without moving the liquid.
+- `Host::gpu` and `Host::take_fed`: the host works out each step's input for the graphics chip and
+  leaves its own liquid still. `Fluid::fed`: what a fluid was fed, on the card.
+- Goo lab: "Liquid runs on: Processor / Graphics chip".
+- Apps change nothing.
+
+## 0.22.0
+
+#20 One engine: the gas can rise any way on the screen, and apps can feed the fluid cell by cell.
+
+- `Effects::lift_way`: which way the gas rises instead of the grid's y (x right, y down), its
+  length the share of the lift that way, so an app can hand it gravity from the phone's tilt
+  sensor (held up: all of it; lying flat: none). `None` keeps the grid's y.
+- `Fluid::feed`: four floats a cell for the next step, read in the app's WGSL with `sim_feed(p)`
+  (the liquid on the graphics chip will feed its walls and pushes this way). Apps that feed
+  nothing read 0.
+- Breaking: `Effects` has a new field. Apps that build it field by field add `lift_way: None` (or
+  `..Effects::default()`).
+
+## 0.21.1
+
+#20 One engine: a wide Swirl size makes bigger rolls. The whirl's way round and where it grows come
+from the spin averaged over its width, its strength from the cell's own spin: the average alone was
+weak wherever swirls of both ways shared the width, so a wide size only weakened the push. Swirl
+size goes up to 128 cells. At 1 nothing changes. Apps change nothing (Wall's Vinyl and Goo lab
+widen their sliders).
+
+## 0.21.0
+
+#20 One engine: the gas on the graphics card (`engine::gpu`) costs every frame the same, and its
+eddies can be wide.
+
+- One step a frame, as long as the time since the last frame (at most 1/20 s). Before, a set rate
+  asked for one or two steps a frame; a chip that couldn't keep up ran one on a frame and two on
+  the next, and the frame rate waved (Vinyl at High on the phone).
+- Breaking: `Step::rate` is gone. Wall drops its gas node's `rate` (and Vinyl its "Steps a
+  second"); Goo lab drops its "Steps a second" slider. Nothing else changes for the apps.
+- Eddies are kept spinning over whirls up to 64 cells wide (was 16): the spin is averaged once a
+  step across x and down y (two small passes), where the force pass read it again round every point
+  it looked at (about a hundred reads a cell). At Swirl size 1 nothing changes.
+
+## 0.20.1
+
+#20 One engine: the fluid on the graphics card (`engine::gpu`) runs its passes as compute
+dispatches in one compute pass a frame, in place of about 45 render passes a step. On the phone each
+render pass cost the processor 25 to 45 ms a frame in all while the graphics chip needed about 5, so
+Vinyl stuttered at High. The results are the same to the byte (Vinyl's shots after 1 and 4 seconds
+match 0.20.0's), and the API is unchanged. The grids are now storage textures too: the device must
+write `Rgba32Float`, `Rg32Float`, `R32Float` and `Rgba16Float` from compute shaders, as WebGPU's
+core does. Apps change nothing.
+
 ## 0.20.0
 
 #19 Gas effects: the fluid on the graphics card (`engine::gpu`) loses its safety nets and gains
