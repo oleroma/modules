@@ -152,6 +152,8 @@ impl Out {
 
 /// The first binding a pass writes its grid through ([`Out`] picks which).
 const OUT_BINDING: u32 = 5;
+/// The binding of what the app feeds the fluid cell by cell ([`Fluid::feed`]).
+const FEED_BINDING: u32 = 9;
 /// A dispatch's group of cells, square.
 const GROUP: u32 = 8;
 
@@ -225,7 +227,7 @@ const LONGEST_STEP: f64 = 1.0 / 20.0;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
 pub const APP_UNIFORMS_MAX: usize = 512;
 /// The grid's own uniforms: seven `vec4<f32>`.
-const SIM_BYTES: usize = 128;
+const SIM_BYTES: usize = 144;
 const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
 /// Where in the buffer the step's length over the last step's goes (`k5.z`).
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
@@ -270,8 +272,12 @@ pub struct Effects {
     /// How fast flow along a wall slows, a second.
     pub grip: f32,
     /// How fast gas rises along the grid's y (a ring: outward), design units a second² for each
-    /// unit of gas.
+    /// unit of gas, or along [`Effects::lift_way`].
     pub lift: f32,
+    /// Which way the gas rises on the screen instead of the grid's y (x right, y down): the way
+    /// gravity pulls, say, its length the share of [`Effects::lift`] that way (gravity along the
+    /// screen: a phone held up 1, lying flat 0). `None`: the grid's y.
+    pub lift_way: Option<[f32; 2]>,
     /// How fast the gas blurs, design units² a second.
     pub spread: f32,
     /// How fast the solid spins round the grid's middle, radians a second (above 0 clockwise on
@@ -292,6 +298,7 @@ impl Default for Effects {
             squeeze: 0.0,
             grip: 0.0,
             lift: 0.0,
+            lift_way: None,
             spread: 0.0,
             spin: 0.0,
             viscosity: 0.0,
@@ -362,7 +369,7 @@ impl Step {
     }
 
     /// The grid's own uniforms for a grid `size` stepped `dt` seconds, its steps at most `most`.
-    fn sim_block(&self, e: &Effects, m: &Motion, size: [u32; 2], dt: f32) -> [f32; 32] {
+    fn sim_block(&self, e: &Effects, m: &Motion, size: [u32; 2], dt: f32) -> [f32; 36] {
         let r = self.rect;
         let (corner, ring_k) = match self.ring() {
             Some([a, b]) => (
@@ -406,6 +413,10 @@ impl Step {
             m.centre[1],
             0.0,
             e.swirl_size.clamp(1.0, SWIRL_SIZE_MAX),
+            e.lift_way.map_or(0.0, |w| w[0]),
+            e.lift_way.map_or(0.0, |w| w[1]),
+            if e.lift_way.is_some() { 1.0 } else { 0.0 },
+            0.0,
         ]
     }
 }
@@ -438,6 +449,9 @@ struct Sim {
     levels: Vec<Level>,
     /// Passes in its last step (see [`Run::passes`]).
     passes: u32,
+    /// What the app fed it ([`Fluid::feed`]): one texel a cell, or one empty texel.
+    feed: wgpu::Texture,
+    feed_view: wgpu::TextureView,
 }
 
 /// One of the pressure solve's coarser grids: its pressure (and a grid to sweep into) and its
@@ -504,6 +518,9 @@ pub struct Fluid {
     /// The bindings and pipeline layout of the passes that write each kind of grid, by [`Out`].
     layouts: Vec<(wgpu::BindGroupLayout, wgpu::PipelineLayout)>,
     sims: HashMap<String, Made>,
+    /// What each fluid is fed next step ([`Fluid::feed`]): the grid's size and its cells' four
+    /// floats, row by row.
+    feeds: HashMap<String, ([u32; 2], Vec<f32>)>,
 }
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -559,6 +576,7 @@ impl Fluid {
                         grid_entry(3),
                         grid_entry(4),
                         out_entry(o),
+                        grid_entry(FEED_BINDING),
                     ],
                 });
                 let pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -572,6 +590,7 @@ impl Fluid {
         Fluid {
             layouts,
             sims: HashMap::new(),
+            feeds: HashMap::new(),
         }
     }
 
@@ -605,6 +624,13 @@ impl Fluid {
     pub fn read(&self, key: &str) -> Option<&wgpu::Texture> {
         let sim = self.sims.get(key)?.as_ref().ok()?;
         sim.last.map(|_| &sim.grids[READ])
+    }
+
+    /// Feeds fluid `key` for its next step: four floats a cell (`size` its grid's cells across and
+    /// down, row by row), read in its WGSL by `sim_feed` (what pushes it, where it is solid, ...:
+    /// the app's to say). Kept until fed again; a grid of another size reads nothing.
+    pub fn feed(&mut self, key: &str, size: [u32; 2], cells: Vec<f32>) {
+        self.feeds.insert(key.to_owned(), (size, cells));
     }
 
     /// Steps fluid `key` up to time `t` (seconds) with no [`Effects`] but swirl's. `wgsl` is the
@@ -648,6 +674,9 @@ impl Fluid {
         let Some(Ok(sim)) = self.sims.get_mut(key) else {
             return Ok(());
         };
+        if let Some((at, cells)) = self.feeds.remove(key) {
+            sim.take_feed(device, queue, at, &cells);
+        }
         let Some(dt) = plan(sim.last, t) else {
             return Ok(());
         };
@@ -744,6 +773,8 @@ impl Fluid {
             .iter()
             .map(|g| g.create_view(&Default::default()))
             .collect();
+        let feed = grid(device, [1, 1], GRID_FORMAT);
+        let feed_view = feed.create_view(&Default::default());
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("fluid"),
             size: BUFFER_BYTES as u64,
@@ -770,6 +801,8 @@ impl Fluid {
             was: None,
             levels,
             passes: 0,
+            feed,
+            feed_view,
         })
     }
 
@@ -805,9 +838,15 @@ fn grid(device: &wgpu::Device, size: [u32; 2], format: wgpu::TextureFormat) -> w
         // Copied out too: tests read the grid back.
         usage: wgpu::TextureUsages::STORAGE_BINDING
             | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
+}
+
+/// Floats as their bytes, little-endian as the card reads them.
+fn f32_bytes(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
 /// Waits for a future that is ready at once (wgpu's error scopes on native).
@@ -836,6 +875,50 @@ struct Run<'a> {
 }
 
 impl Sim {
+    /// What the app fed ([`Fluid::feed`]) onto the card: a grid of another size than the fluid's
+    /// is left out (one empty texel).
+    fn take_feed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        at: [u32; 2],
+        cells: &[f32],
+    ) {
+        let fits = at == self.size && cells.len() >= (at[0] * at[1] * 4) as usize;
+        let size = if fits { at } else { [1, 1] };
+        let had = self.feed.size();
+        if had.width != size[0] || had.height != size[1] {
+            self.feed = grid(device, size, GRID_FORMAT);
+            self.feed_view = self.feed.create_view(&Default::default());
+            self.binds.clear();
+        }
+        let zero = [0f32; 4];
+        let data: &[f32] = if fits {
+            &cells[..(at[0] * at[1] * 4) as usize]
+        } else {
+            &zero
+        };
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.feed,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &f32_bytes(data),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size[0] * 16),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
     /// One step: forces, the flow carried, divergence, the pressure solved, the flow made
     /// incompressible (or pushed by its pressure), the gas carried, and (squeezable) made as
     /// thick as its pressure packs it.
@@ -973,6 +1056,7 @@ impl<'a> Run<'a> {
     fn pass_with(&mut self, sim: &mut Sim, which: Pass, reads: [usize; 3], into: usize) {
         self.passes += 1;
         let (uniforms, views, app_bytes) = (&sim.uniforms, &sim.views, sim.app_bytes);
+        let feed = &sim.feed_view;
         let (device, out) = (self.device, which.writes());
         let layout = &self.layouts[out as usize].0;
         let [a, b, c] = reads;
@@ -1011,6 +1095,10 @@ impl<'a> Run<'a> {
                     wgpu::BindGroupEntry {
                         binding: out.binding(),
                         resource: wgpu::BindingResource::TextureView(&views[into]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: FEED_BINDING,
+                        resource: wgpu::BindingResource::TextureView(feed),
                     },
                 ],
             })

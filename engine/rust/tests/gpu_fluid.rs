@@ -851,3 +851,71 @@ fn a_wider_swirl_size_rolls_the_gas_into_bigger_whirls() {
     let wide = film(6.0, 8.0);
     assert!(wide < 0.8 * fine, "fineness {wide} at 6 cells, {fine} at 1");
 }
+
+/// The app's part for the next test: a puff of gas poured at the middle of a 100 × 100 box.
+const PUFF: &str = r#"
+struct App { unused: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let q = p - vec2<f32>(50.0, 50.0);
+    return vec4<f32>(20.0 * exp(-dot(q, q) / 50.0), 0.0, 0.0, 0.0);
+}
+"#;
+
+/// Where the gas is, on average (design units).
+fn middle_of(grid: &[Vec<f32>]) -> [f32; 2] {
+    let n = grid.len() as f32;
+    let (mut sum, mut x, mut y) = (0f32, 0f32, 0f32);
+    for (j, row) in grid.iter().enumerate() {
+        for (i, d) in row.iter().enumerate() {
+            sum += d;
+            x += d * (i as f32 + 0.5) * 100.0 / n;
+            y += d * (j as f32 + 0.5) * 100.0 / n;
+        }
+    }
+    [x / sum, y / sum]
+}
+
+#[test]
+fn gas_rises_the_way_the_app_says_or_along_the_grid() {
+    let (device, queue, _turn) = device();
+    let rise = |way: Option<[f32; 2]>| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            lift: 400.0,
+            lift_way: way,
+            ..Effects::default()
+        };
+        let mut t = 0.0;
+        while t < 1.0 {
+            fluid
+                .step_with(
+                    &device,
+                    &queue,
+                    "rise",
+                    PUFF,
+                    &dragged(app(0.0, 0.0, 0.0)),
+                    &e,
+                    t,
+                )
+                .unwrap();
+            t += 1.0 / 60.0;
+        }
+        middle_of(&densities(&device, &queue, fluid.read("rise").unwrap()))
+    };
+    let along_y = rise(None);
+    assert!(
+        along_y[1] > 53.0 && (along_y[0] - 50.0).abs() < 1.0,
+        "{along_y:?}"
+    );
+    let sideways = rise(Some([-1.0, 0.0]));
+    assert!(
+        sideways[0] < 47.0 && (sideways[1] - 50.0).abs() < 1.0,
+        "{sideways:?}"
+    );
+    let flat = rise(Some([0.0, 0.0]));
+    assert!(
+        (flat[0] - 50.0).abs() < 0.5 && (flat[1] - 50.0).abs() < 0.5,
+        "{flat:?}"
+    );
+}

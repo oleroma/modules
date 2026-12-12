@@ -1,5 +1,18 @@
 # engine changelog
 
+## 0.22.0
+
+#20 One engine: the gas can rise any way on the screen, and apps can feed the fluid cell by cell.
+
+- `Effects::lift_way`: which way the gas rises instead of the grid's y (x right, y down), its
+  length the share of the lift that way, so an app can hand it gravity from the phone's tilt
+  sensor (held up: all of it; lying flat: none). `None` keeps the grid's y.
+- `Fluid::feed`: four floats a cell for the next step, read in the app's WGSL with `sim_feed(p)`
+  (the liquid on the graphics chip will feed its walls and pushes this way). Apps that feed
+  nothing read 0.
+- Breaking: `Effects` has a new field. Apps that build it field by field add `lift_way: None` (or
+  `..Effects::default()`).
+
 ## 0.21.1
 
 #20 One engine: a wide Swirl size makes bigger rolls. The whirl's way round and where it grows come

@@ -180,6 +180,7 @@ impl GasScene {
             spin: self.get(G::Spin) * std::f32::consts::TAU / 60.0,
             viscosity: pct(G::Viscosity) * 2e-4 * d * d,
             swirl_size: self.get(G::SwirlSize),
+            lift_way: None,
         }
     }
 }

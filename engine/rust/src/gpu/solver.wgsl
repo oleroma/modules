@@ -290,8 +290,9 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     v += dv * much;
 
     let src = gas_source(at.p);
-    // Gas rises along the grid's y.
-    let lift = u_sim.k2.w * aux.w * at.ey;
+    // Gas rises along the grid's y, or the way the app says (gravity's).
+    let way = select(at.ey, u_sim.k6.xy, u_sim.k6.z > 0.5);
+    let lift = u_sim.k2.w * aux.w * way;
     v += dt * (src.yz + lift);
     // Flow along a wall is held to the wall's own motion (a still wall slows it, a spinning one
     // drags it round).
