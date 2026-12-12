@@ -30,6 +30,8 @@ pub struct Lab {
     /// The Gas scene, and whether it is shown in place of the liquid.
     pub gas: Mutex<gas::GasScene>,
     pub showing_gas: AtomicBool,
+    /// The liquid runs on the graphics chip (engine::gpu::liquid) instead of the processor.
+    pub gpu_liquid: AtomicBool,
     /// The text in the shape.
     pub words: Mutex<String>,
     pub paused: AtomicBool,
@@ -160,6 +162,7 @@ impl State {
             }
         }
         lab.showing_gas.store(saved.gas_shown, Ordering::Relaxed);
+        lab.gpu_liquid.store(saved.gpu_liquid, Ordering::Relaxed);
         let tab = saved.tab.min(apps::TABS.len() - 1);
         let mut s = State {
             lab,
@@ -311,6 +314,7 @@ impl State {
                 })
                 .collect(),
             gas_shown: self.showing_gas(),
+            gpu_liquid: self.lab.gpu_liquid.load(Ordering::Relaxed),
             gas: gas::GAS.iter().zip(&self.lab.gas.lock().unwrap().vals).map(|(g, v)| (g.label.to_string(), *v)).collect(),
         }
     }
@@ -462,8 +466,24 @@ fn app_bar(kit: &Kit, s: &State, t: &tok::Theme) -> Vec<El> {
     ]
 }
 
-/// The scenes: the liquid on the processor, the gas on the graphics card.
+/// The scenes: the liquid, the gas on the graphics card.
 const SCENES: [&str; 2] = ["Liquid", "Gas"];
+/// Where the liquid runs: the processor (bit for bit swipely's) or the graphics chip (the one
+/// engine every app moves onto).
+const LIQUID_ON: [&str; 2] = ["Processor", "Graphics chip"];
+
+fn liquid_on_picker(kit: &Kit, s: &State) -> El {
+    let on = usize::from(s.lab.gpu_liquid.load(Ordering::Relaxed));
+    SegmentedControl::new(&LIQUID_ON, Some(on))
+        .label("Liquid runs on")
+        .width(Some(278.0))
+        .on_pick(|s: &mut State, i, _| {
+            s.lab.gpu_liquid.store(i == 1, Ordering::Relaxed);
+            s.lab.goo.lock().unwrap().reset();
+            s.dirty = true;
+        })
+        .build(kit)
+}
 
 fn scene_picker(kit: &Kit, s: &State) -> El {
     SegmentedControl::new(&SCENES, Some(usize::from(s.showing_gas())))
@@ -573,6 +593,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(text("Goo lab").font(type_::TITLE).color(t.text))
         .child(scene_picker(&kit, s))
+        .child(liquid_on_picker(&kit, s))
         .child(
             SegmentedControl::new(&apps::TABS, Some(s.tab))
                 .label("Profile")
@@ -844,6 +865,7 @@ fn lab() -> Arc<Lab> {
             goo: Mutex::new(Goo::default()),
             gas: Mutex::new(gas::GasScene::default()),
             showing_gas: AtomicBool::new(false),
+            gpu_liquid: AtomicBool::new(false),
             words: Mutex::new(String::new()),
             paused: AtomicBool::new(false),
             stats: Mutex::new(Stats::default()),

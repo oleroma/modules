@@ -1,5 +1,21 @@
 # engine changelog
 
+## 0.23.0
+
+#20 One engine, step 2 begins: the goo's liquid runs on the graphics chip too.
+
+- `engine::gpu::liquid::Liquid`: the liquid from the same input as the processor's
+  (`FluidInput`), drawn into the same maps the look reads (flow, ink, height; glints empty for
+  now), so the look's shader takes it unchanged. Its flow and depth are `Fluid`'s (the depth is the
+  squeezed gas); the ink and surface are its own passes. Not yet: sparkles, shallows under text,
+  readings for sound.
+- `FluidCore::feed`: a step's input worked out on the processor (the grid fitted to the shape, its
+  walls, what pushes the liquid), without moving the liquid.
+- `Host::gpu` and `Host::take_fed`: the host works out each step's input for the graphics chip and
+  leaves its own liquid still. `Fluid::fed`: what a fluid was fed, on the card.
+- Goo lab: "Liquid runs on: Processor / Graphics chip".
+- Apps change nothing.
+
 ## 0.22.0
 
 #20 One engine: the gas can rise any way on the screen, and apps can feed the fluid cell by cell.

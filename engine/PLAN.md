@@ -12,7 +12,9 @@ Olex: [plan doc](https://claude.ai/artifact/LSvyVd2FSKrfKWcyiTno6D).
 1. Rules and docs; the gas's passes become dispatches in one compute pass (Vinyl stuttered at High:
    about 45 render passes a step cost the phone's processor 25 to 45 ms a frame).
 2. The liquid's effects on the graphics chip (depth, shallows, skin, sparkles, ink), with a switch in
-   Goo lab between the processor liquid and the graphics-chip one.
+   Goo lab between the processor liquid and the graphics-chip one. Started (engine 0.23.0,
+   `gpu::liquid`): flow, depth, surface and ink; left: sparkles, shallows under text, readings
+   for sound.
 3. Oryx (Rune) draws the engine's liquid from the graphics chip; GPUI Oryx and its goo code go.
 4. A Swipely proof build: the goo dot drawn by the engine on a graphics-chip surface in the overlay,
    measured by the recorder against today's build.

@@ -18,6 +18,8 @@ pub struct Saved {
     /// The scene shown (true: Gas) and the gas's settings (label and value).
     pub gas_shown: bool,
     pub gas: Vec<(String, f32)>,
+    /// The liquid runs on the graphics chip (engine::gpu::liquid), not the processor.
+    pub gpu_liquid: bool,
 }
 
 fn path() -> Option<PathBuf> {
@@ -58,7 +60,8 @@ pub fn load() -> Saved {
     let tab = v["tab"].as_u64().unwrap_or(0) as usize;
     let gas = v["gas"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), num(v)?))).collect()).unwrap_or_default();
     let gas_shown = v["scene"].as_str() == Some("Gas");
-    Saved { settings, knobs, text: v["text"].as_str().map(str::to_string), tab, apps, gas_shown, gas }
+    let gpu_liquid = v["liquid_on"].as_str() == Some("gpu");
+    Saved { settings, knobs, text: v["text"].as_str().map(str::to_string), tab, apps, gas_shown, gas, gpu_liquid }
 }
 
 pub fn store(s: &Saved) -> Result<(), String> {
@@ -75,7 +78,8 @@ pub fn store(s: &Saved) -> Result<(), String> {
         .collect();
     let gas: Map<String, Value> = s.gas.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
     let scene = if s.gas_shown { "Gas" } else { "Liquid" };
-    let v = json!({ "settings": settings, "tune": tune, "text": s.text, "tab": s.tab, "apps": apps, "scene": scene, "gas": gas });
+    let liquid_on = if s.gpu_liquid { "gpu" } else { "cpu" };
+    let v = json!({ "settings": settings, "tune": tune, "text": s.text, "tab": s.tab, "apps": apps, "scene": scene, "gas": gas, "liquid_on": liquid_on });
     std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(&p, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())
 }

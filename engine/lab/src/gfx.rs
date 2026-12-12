@@ -181,6 +181,22 @@ impl Card {
         }
     }
 
+    /// The look's group with the liquid on the graphics chip's maps (and the text's cover).
+    fn gpu_group(&self, device: &wgpu::Device, maps: [&wgpu::Texture; 4]) -> wgpu::BindGroup {
+        let views: Vec<wgpu::TextureView> = maps.iter().map(|t| t.create_view(&Default::default())).collect();
+        let cover = self.maps[4].as_ref().unwrap().create_view(&Default::default());
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("goo gpu"), layout: &self.goo_layout, entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: self.look_buf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: self.dot_buf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&views[0]) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&views[1]) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&views[2]) },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&views[3]) },
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.linear) },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&cover) },
+        ] })
+    }
+
     /// The picture's texture, `w` × `h` px, and the group that paints it with the text's cover.
     fn picture(&mut self, device: &wgpu::Device, w: u32, h: u32) {
         let same = self.picture.as_ref().is_some_and(|(t, _, _)| t.width() == w && t.height() == h);
@@ -222,11 +238,13 @@ pub struct GooPaint {
     words: Option<(String, [u32; 4])>,
     /// The Gas scene, drawn in place of the liquid while it is picked.
     gas: crate::gas::GasPaint,
+    /// The liquid on the graphics chip, while the lab runs it there, and the device it's on.
+    liquid: Option<(DeviceKey, engine::gpu::liquid::Liquid)>,
 }
 
 impl GooPaint {
     pub fn new(lab: Arc<crate::Lab>) -> GooPaint {
-        GooPaint { gas: crate::gas::GasPaint::new(lab.clone()), lab, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0, words: None }
+        GooPaint { gas: crate::gas::GasPaint::new(lab.clone()), lab, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0, words: None, liquid: None }
     }
 
     /// The text's cover picture made again when the text, its size, the shape or the density changed.
@@ -272,12 +290,30 @@ impl<St: 'static> Compositor<St> for GooPaint {
         } else if self.time - f.dt < 1.5 {
             goo.stream_at(None);
         }
+        let gpu = lab.gpu_liquid.load(Ordering::Relaxed);
+        goo.host.gpu = gpu;
+        if !gpu {
+            self.liquid = None;
+        } else if self.liquid.as_ref().is_none_or(|(k, _)| *k != f.device_key()) {
+            self.liquid = Some((f.device_key(), engine::gpu::liquid::Liquid::new(f.device)));
+        }
         if !lab.paused.load(Ordering::Relaxed) {
             let (t0, n) = (Instant::now(), goo.steps);
             goo.advance(f.dt as f32);
+            let mut note = String::new();
+            if let Some((_, liquid)) = self.liquid.as_mut() {
+                for i in goo.host.take_fed() {
+                    if let Err(e) = liquid.step(f.device, f.queue, &i) {
+                        note = e;
+                    }
+                }
+            }
             let mut st = lab.stats.lock().unwrap();
             st.steps += goo.steps - n;
             st.busy += t0.elapsed().as_secs_f64();
+            if !note.is_empty() {
+                st.note = note;
+            }
         }
         {
             let mut st = lab.stats.lock().unwrap();
@@ -286,10 +322,24 @@ impl<St: 'static> Compositor<St> for GooPaint {
             st.cell = goo.cell();
             st.asked = goo.ripple_asked();
             st.grid = (goo.out().cells_x, goo.out().cells_y);
+            if let Some((_, liquid)) = &self.liquid {
+                let [_, _, nx, ny] = liquid.grid();
+                st.grid = (nx as i32, ny as i32);
+            }
         }
         self.words(&mut goo);
         goo.uniforms(&self.names, &mut self.uniforms);
         let look_floats = self.names.len() * 4;
+        // On the graphics chip, the look reads the liquid's own grid and maps (host.wgsl's `Dot`:
+        // its grid, then its glints' cells and maps on).
+        let on_chip = self.liquid.as_ref().filter(|(_, l)| l.maps().is_some()).map(|(_, l)| l);
+        if let Some(liquid) = on_chip {
+            let d = look_floats;
+            self.uniforms[d + 4..d + 8].copy_from_slice(&liquid.grid());
+            self.uniforms[d + 8] = 1.0;
+            self.uniforms[d + 9] = 1.0;
+            self.uniforms[d + 11] = 1.0;
+        }
         let (device, queue) = (f.device, f.queue);
         if self.card.as_ref().is_none_or(|c| c.key != f.device_key()) {
             self.card = Some(Card::new(device, f.device_key(), look_floats, self.uniforms.len() - look_floats));
@@ -317,7 +367,10 @@ impl<St: 'static> Compositor<St> for GooPaint {
                 ..Default::default()
             });
             pass.set_pipeline(&card.goo);
-            pass.set_bind_group(0, card.goo_group.as_ref(), &[]);
+            match on_chip.and_then(|l| l.maps()) {
+                Some(maps) => pass.set_bind_group(0, &card.gpu_group(device, maps), &[]),
+                None => pass.set_bind_group(0, card.goo_group.as_ref(), &[]),
+            }
             pass.draw(0..3, 0..1);
         }
         let clear = f.rt.clear_color();

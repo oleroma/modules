@@ -22,6 +22,8 @@
 use std::collections::HashMap;
 
 /// The grid's uniforms, bindings and full-grid triangle; the app's WGSL comes after it.
+pub mod liquid;
+
 const HEAD: &str = include_str!("head.wgsl");
 /// The passes.
 const SOLVER: &str = include_str!("solver.wgsl");
@@ -624,6 +626,12 @@ impl Fluid {
     pub fn read(&self, key: &str) -> Option<&wgpu::Texture> {
         let sim = self.sims.get(key)?.as_ref().ok()?;
         sim.last.map(|_| &sim.grids[READ])
+    }
+
+    /// What fluid `key` was last fed ([`Fluid::feed`]), on the card: one texel a cell, or one
+    /// empty texel.
+    pub fn fed(&self, key: &str) -> Option<&wgpu::Texture> {
+        Some(&self.sims.get(key)?.as_ref().ok()?.feed)
     }
 
     /// Feeds fluid `key` for its next step: four floats a cell (`size` its grid's cells across and
