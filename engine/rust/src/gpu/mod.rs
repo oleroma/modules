@@ -255,8 +255,8 @@ const STEP_REF: f64 = 1.0 / 60.0;
 const LONGEST_STEP: f64 = 1.0 / 20.0;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
 pub const APP_UNIFORMS_MAX: usize = 512;
-/// The grid's own uniforms: seven `vec4<f32>`.
-const SIM_BYTES: usize = 144;
+/// The grid's own uniforms: eight `vec4<f32>`.
+const SIM_BYTES: usize = 160;
 const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
 /// Where in the buffer the step's length over the last step's goes (`k5.z`).
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
@@ -321,6 +321,10 @@ pub struct Effects {
     /// Whether the gas carries the colour its source pours (`gas_colour`), and how fast colours
     /// mix besides the gas's own spread, design units² a second. `None`: no colour (and no cost).
     pub colour: Option<f32>,
+    /// How fast the gas settles toward the body ([`Step::body`]) through the air, as fog settles:
+    /// design units a second at its edge, slower as 1 / r² further out. It comes to rest against
+    /// the edge and gathers there in a layer that clings to it. 0: none.
+    pub cling: f32,
 }
 
 impl Default for Effects {
@@ -336,6 +340,7 @@ impl Default for Effects {
             viscosity: 0.0,
             swirl_size: 1.0,
             colour: None,
+            cling: 0.0,
         }
     }
 }
@@ -402,7 +407,7 @@ impl Step {
     }
 
     /// The grid's own uniforms for a grid `size` stepped `dt` seconds, its steps at most `most`.
-    fn sim_block(&self, e: &Effects, m: &Motion, size: [u32; 2], dt: f32) -> [f32; 36] {
+    fn sim_block(&self, e: &Effects, m: &Motion, size: [u32; 2], dt: f32) -> [f32; 40] {
         let r = self.rect;
         let (corner, ring_k) = match self.ring() {
             Some([a, b]) => (
@@ -450,6 +455,10 @@ impl Step {
             e.lift_way.map_or(0.0, |w| w[1]),
             if e.lift_way.is_some() { 1.0 } else { 0.0 },
             e.colour.unwrap_or(0.0).max(0.0),
+            e.cling.max(0.0),
+            self.body.map_or(0.0, |b| b[2].max(0.0)),
+            0.0,
+            0.0,
         ]
     }
 }

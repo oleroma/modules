@@ -1096,6 +1096,64 @@ fn goo_labs_jets_keep_their_gas_on_a_fine_grid_and_at_a_slow_frame_rate() {
     }
 }
 
+/// The app's part for the cling tests: a still disc of radius 20 at the box's middle, which is a
+/// wall, and a puff of gas poured a little way out from it, at radius 32 to 36, with no push.
+const PUFF_ROUND_A_DISC: &str = r#"
+struct App { unused: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let r = length(p - vec2<f32>(50.0, 50.0));
+    let solid = 1.0 - smoothstep(19.0, 20.0, r);
+    let puff = smoothstep(31.0, 32.0, r) * (1.0 - smoothstep(36.0, 37.0, r));
+    return vec4<f32>(puff * 3.0, 0.0, 0.0, solid);
+}
+"#;
+
+/// How far from the disc's centre the gas is, on average (design units), after 2 s with `cling`.
+fn gas_radius(cling: f32) -> f64 {
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    let mut step = boxed(vec![0; 16], 0.0);
+    step.cells = 100;
+    step.body = Some([50.0, 50.0, 20.0]);
+    step.drag = 1.0;
+    let e = Effects {
+        cling,
+        ..Effects::default()
+    };
+    let mut t = 0.0;
+    while t < 2.0 {
+        fluid
+            .step_with(&device, &queue, "cling", PUFF_ROUND_A_DISC, &step, &e, t)
+            .expect("the shader compiles");
+        t += 1.0 / 60.0;
+    }
+    let grid = densities(&device, &queue, fluid.read("cling").expect("stepped"));
+    assert!(grid.iter().flatten().all(|d| d.is_finite() && *d >= 0.0));
+    let (mut sum, mut all) = (0.0, 0.0);
+    for (y, row) in grid.iter().enumerate() {
+        for (x, d) in row.iter().enumerate() {
+            let r = ((x as f64 + 0.5 - 50.0).powi(2) + (y as f64 + 0.5 - 50.0).powi(2)).sqrt();
+            sum += r * f64::from(*d);
+            all += f64::from(*d);
+        }
+    }
+    sum / all.max(1e-9)
+}
+
+#[test]
+fn a_body_that_clings_draws_its_gas_in_round_its_edge() {
+    let free = gas_radius(0.0);
+    let clung = gas_radius(10.0);
+    // Without cling the puff stays where it was poured (about 34 out); with it, the gas settles
+    // toward the disc's edge (20), and never inside it.
+    assert!((free - 34.0).abs() < 3.0, "free: {free}");
+    assert!(
+        clung < free - 3.0 && clung > 20.0,
+        "clinging: {clung}, free: {free}"
+    );
+}
+
 /// The liquid on the graphics card (`engine::gpu::liquid`), fed by the host as Goo lab feeds it:
 /// it fills its shape and rests, a finger stirs it, ink pours where it's poured, and squeezed it
 /// piles up.

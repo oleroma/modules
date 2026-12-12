@@ -1,5 +1,14 @@
 # engine changelog
 
+## 0.25.0
+
+#21 Cover colour, Cling: gas can settle round the body and cling to its edge.
+
+- `Effects::cling`: the gas settles toward the body (`Step::body`) through the air, as fog
+  settles, fastest at its edge and slower as 1 / r² further out, and comes to rest against the
+  edge, gathering there in a layer. The gas and its colour settle alike. 0 (the default): none.
+- Apps that build `Effects` field by field add `cling: 0.0`.
+
 ## 0.24.0
 
 #21 Cover colour: the gas on the graphics chip can carry colour.

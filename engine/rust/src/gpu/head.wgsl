@@ -31,6 +31,9 @@ struct FluidSim {
     // whether it does (1; 0: along the grid's y), how fast the gas's colours mix besides its
     // spread (design units² a second)
     k6: vec4<f32>,
+    // how fast the gas settles toward the body (design units a second at its edge, as 1 / r²
+    // further out), the body's radius (design units; 0: no body)
+    k7: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;
 @group(0) @binding(2) var t_a: texture_2d<f32>;

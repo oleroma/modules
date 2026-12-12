@@ -182,6 +182,7 @@ impl GasScene {
             swirl_size: self.get(G::SwirlSize),
             lift_way: None,
             colour: None,
+            cling: 0.0,
         }
     }
 }

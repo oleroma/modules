@@ -684,6 +684,33 @@ fn sim_project(pos: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(v, here.z, here.w);
 }
 
+// How fast the gas settles toward the body through the air at grid point `g` (design units a
+// second), and how fast that drift spreads it out (its divergence, a second; below 0 it gathers).
+// Gas, heavier than the clear air, sinks toward the body as fog settles, `k7.x` fast at its edge
+// and slower as 1 / r² further out, slowing to rest within a cell and a half of the edge, where
+// it gathers in a layer that clings to it. (A pull on the flow itself barely moved it: an
+// incompressible flow takes a pull round a disc into its pressure.) Nothing settles without a
+// body.
+fn sim_settle_at(p: vec2<f32>, size: f32) -> vec2<f32> {
+    let body_r = u_sim.k7.y;
+    let to = u_sim.k5.xy - p;
+    let d = max(length(to), 1e-4);
+    let rest = clamp((d - body_r) / (1.5 * size), 0.0, 1.0);
+    return u_sim.k7.x * body_r * body_r / max(d * d, body_r * body_r) * rest * to / d;
+}
+fn sim_settle(g: vec2<f32>) -> vec3<f32> {
+    if (u_sim.k7.x <= 0.0 || u_sim.k7.y <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let at = sim_place(g);
+    let h = 0.5 * at.size;
+    let x = vec2<f32>(h, 0.0);
+    let y = vec2<f32>(0.0, h);
+    let div = (sim_settle_at(at.p + x, at.size).x - sim_settle_at(at.p - x, at.size).x
+        + sim_settle_at(at.p + y, at.size).y - sim_settle_at(at.p - y, at.size).y) / (2.0 * h);
+    return vec3<f32>(sim_settle_at(at.p, at.size), div);
+}
+
 // The gas carried along the flow (sharp), blurring by `spread`, fading, and what the sources add.
 // a: gas, b: velocity.
 fn sim_dye(pos: vec4<f32>) -> vec4<f32> {
@@ -691,8 +718,9 @@ fn sim_dye(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let at = sim_place(pos.xy);
     let v = sim_ld(t_b, c);
-    let came = sim_back(t_b, pos.xy, v.xy, dt);
-    var g = sim_sharp(t_a, t_b, came, 0.0).x;
+    let settle = sim_settle(pos.xy);
+    let came = sim_back(t_b, pos.xy, v.xy, dt) - dt * sim_glide(pos.xy, settle.xy);
+    var g = sim_sharp(t_a, t_b, came, 0.0).x * exp(-dt * settle.z);
     // Spread: the gas blurs, an explicit step kept within its stable reach (a quarter a step),
     // where the gas came from, so it blurs the gas being carried. (Blurred where the cell is, the
     // step added the blur of gas that had already moved on: where a puff had been it took away
@@ -758,8 +786,9 @@ fn sim_tint(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let at = sim_place(pos.xy);
     let v = sim_ld(t_b, c);
-    let came = sim_back(t_b, pos.xy, v.xy, dt);
-    var k = sim_sharp(t_a, t_b, came, 0.0);
+    let settle = sim_settle(pos.xy);
+    let came = sim_back(t_b, pos.xy, v.xy, dt) - dt * sim_glide(pos.xy, settle.xy);
+    var k = sim_sharp(t_a, t_b, came, 0.0) * exp(-dt * settle.z);
     let x = vec2<f32>(1.0, 0.0);
     let y = vec2<f32>(0.0, 1.0);
     let around = sim_at(t_a, came + x, 0.0) + sim_at(t_a, came - x, 0.0)
