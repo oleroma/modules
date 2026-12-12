@@ -26,6 +26,10 @@ const TOP_UP: f32 = 1e4;
 /// carry smoothed there, cell by cell, and the stirred flow broke up into grain: muddy. (The
 /// liquid on the processor gives back only a share of what Calm took over the whole liquid.)
 const SWIRL_WIDTH: f32 = 0.5;
+/// How soft the liquid is at full Squeeze, as [`Effects::squeeze`]: the processor's liquid heaps
+/// up this much (at the gas's softest, 1, its piles were a third as high, and the glow and shine
+/// that follow how deep it is faded after the first stirs).
+const LIQUID_SQUEEZE: f32 = super::SQUEEZE_MOST;
 const GROUP: u32 = 8;
 const MAPS_BYTES: u64 = 6 * 16;
 
@@ -225,7 +229,7 @@ fn effects(i: &FluidInput, h: f32) -> Effects {
     Effects {
         share: (tune::get(K::SWIRL_SHARE) + FluidCore::SWIRL_MORE * turb)
             .min(FluidCore::SWIRL_MOST),
-        squeeze: i.look.compress.clamp(0.0, 1.0),
+        squeeze: LIQUID_SQUEEZE * i.look.compress.clamp(0.0, 1.0),
         grip: tune::get(K::WALL_GRIP) * (1.0 - tune::get(K::WALL_SLIP) * m.slosh.clamp(0.0, 1.0)),
         swirl_size: (SWIRL_WIDTH / h).max(1.0),
         ..Effects::default()

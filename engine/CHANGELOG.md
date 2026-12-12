@@ -1,5 +1,12 @@
 # engine changelog
 
+## 0.25.4
+
+- The liquid on the graphics chip heaps up as the processor's does: `Effects::squeeze` now goes up
+  to 4 (`SQUEEZE_MOST`: pressure waves half a cell a step), and the liquid's full Squeeze is that.
+  At the gas's softest (1) its piles were a third as high, so its shine and the glow that follows
+  how deep it is faded after the first stirs. The gas's own range (0 to 1) is unchanged.
+
 ## 0.25.3
 
 - The liquid on the graphics chip (`gpu::liquid`) behaves as the processor's does after a stir:

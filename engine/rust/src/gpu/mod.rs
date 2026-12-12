@@ -301,9 +301,9 @@ fn plan(last: Option<f64>, t: f64) -> Option<f64> {
 pub struct Effects {
     /// How much of the energy drag and the carry's smoothing took that swirl may put back, 0 to 1.
     pub share: f32,
-    /// How much the flow can be squeezed, 0 (never: the gas can't pile up) to 1 (as soft as it
-    /// goes: its pressure waves move two cells a step). Crushed gas pushes back, the
-    /// softer the slower.
+    /// How much the flow can be squeezed, 0 (never: the gas can't pile up), 1 (its pressure waves
+    /// move two cells a step: the gas's softest) up to 4 (half a cell a step: as soft as the goo's
+    /// liquid heaps up). Crushed gas pushes back, the softer the slower.
     pub squeeze: f32,
     /// How fast flow along a wall slows, a second.
     pub grip: f32,
@@ -353,11 +353,15 @@ impl Default for Effects {
     }
 }
 
+/// The most [`Effects::squeeze`] takes.
+pub const SQUEEZE_MOST: f32 = 4.0;
+
 /// How soft the flow is to squeeze, 1 / (c dt)² with c its pressure waves' speed in cells a step:
-/// 0 at no squeeze; at full, waves two cells a step of [`STEP_REF`] (1/4). Waves run as fast in
-/// a shorter step `dt`, so fewer cells a step: the gas squeezes the same at any frame rate.
+/// 0 at no squeeze; at 1, waves two cells a step of [`STEP_REF`] (1/4); at 4, half a cell. Waves
+/// run as fast in a shorter step `dt`, so fewer cells a step: the gas squeezes the same at any
+/// frame rate.
 fn softness(squeeze: f32, dt: f32) -> f32 {
-    let s = squeeze.clamp(0.0, 1.0);
+    let s = squeeze.clamp(0.0, SQUEEZE_MOST);
     let r = STEP_REF as f32 / dt.max(1e-6);
     0.25 * s * s * r * r
 }

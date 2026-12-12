@@ -1415,4 +1415,46 @@ mod liquid {
     /// The most of a stirred flow's motion that may be grain: whole eddies measure about 0.1,
     /// the grain the finest swirl made about 0.3.
     const GRAIN_MOST: f64 = 0.2;
+
+    /// How unevenly deep the liquid is: the height map's thickness (blue) over the open cells,
+    /// its standard deviation.
+    fn unevenness(blue: impl Iterator<Item = u8>) -> f64 {
+        let v: Vec<f64> = blue.map(f64::from).collect();
+        let mean = v.iter().sum::<f64>() / v.len() as f64;
+        (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+    }
+
+    #[test]
+    fn stirred_liquid_heaps_up_as_the_processors_does() {
+        // At the gas's softest squeeze the liquid piled a third as high as the processor's: its
+        // shine and the glow that follows how deep it is faded after the first stirs.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, 1.0);
+        let mut cpu = Host::default();
+        for k in 0..120 {
+            let f = sweep(k as f32 / 60.0).map(|f| (f, (0.0, 0.0)));
+            cpu.step(1.0 / 60.0, &SHAPE, f);
+        }
+        run.go(&device, &queue, 2.0, sweep);
+        let ink = run.map(&device, &queue, 1);
+        let gpu = run.map(&device, &queue, 2);
+        let open = gpu
+            .iter()
+            .flatten()
+            .zip(ink.iter().flatten())
+            .filter(|(_, i)| i[3] > 0)
+            .map(|(t, _)| t[2]);
+        let on_card = unevenness(open);
+        let on_cpu = unevenness(
+            cpu.out()
+                .height
+                .iter()
+                .filter(|v| (*v & 0xff) > 0)
+                .map(|v| (*v & 0xff) as u8),
+        );
+        assert!(
+            on_card > 0.6 * on_cpu,
+            "piles: graphics chip {on_card:.1}, processor {on_cpu:.1}"
+        );
+    }
 }
