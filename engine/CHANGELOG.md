@@ -1,5 +1,26 @@
 # engine changelog
 
+## 0.27.0
+
+- The liquid on the graphics chip has six physical settings: Feature size (px), Detail (px a
+  cell), Viscosity (mm²/s, default 0.3: it calms as the processor's liquid did), Flow index, Layer
+  depth (mm) and Gravity (share of Earth's). Goo lab shows them when the liquid runs on the
+  graphics chip, and the processor's old settings when it runs there; app profiles keep their old
+  keys and gain the new ones at defaults.
+- Viscosity is real across its range: solved with the glass drag for the end of each step
+  (multigrid for thick fluids), so oil and honey are as thick as their number says, where before
+  nothing above about 1 mm²/s was any thicker.
+- Detail only changes how finely the liquid is drawn; a grid over 250,000 cells is drawn coarser
+  and Goo lab's readout says so.
+- The chip's liquid steps once a frame shown, and a frame longer than 1/50 s in two or three
+  parts: single long steps made a fast-stirred layer run away, which the old limit on stiffness
+  (waves of ten cells a step) had hidden; that limit is gone.
+- Steps a second, Most cells, Compressibility and Sealed are no longer settings of the chip's
+  liquid (`Effects::wave` 0 still seals a fluid, as Wall's gas uses). A corrected carry
+  (MacCormack) kept no more of the small eddies than the cubic carry, so the carry is unchanged.
+
+Breaking: `material::Layer` is now `{ nu, flow_index, depth, gravity }`.
+
 ## 0.26.1
 
 - Sealed (Compressibility 0) no longer runs away on some grid sizes. The pressure solve's coarser

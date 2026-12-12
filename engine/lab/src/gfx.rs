@@ -323,9 +323,15 @@ impl<St: 'static> Compositor<St> for GooPaint {
             st.cell = goo.cell();
             st.asked = goo.ripple_asked();
             st.grid = (goo.out().cells_x, goo.out().cells_y);
+            st.chip = false;
             if let Some((_, liquid)) = &self.liquid {
                 let [_, _, nx, ny] = liquid.grid();
                 st.grid = (nx as i32, ny as i32);
+                st.chip = true;
+                st.cell_asked = st.cell;
+                if nx > 0.0 {
+                    st.cell = liquid.cell() * st.ripple;
+                }
             }
         }
         self.words(&mut goo);

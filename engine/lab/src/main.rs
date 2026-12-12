@@ -50,6 +50,10 @@ pub struct Stats {
     /// The ripple in use (px) and the liquid's grid, cells across and down.
     pub ripple: f32,
     pub cell: f32,
+    /// The liquid is on the graphics chip, and the cell its Detail asks for, px (`cell` is
+    /// coarser when the chip's most cells cap it).
+    pub chip: bool,
+    pub cell_asked: f32,
     /// The ripple the grid asks for, px: more than `ripple` when the shape caps it.
     pub asked: f32,
     pub grid: (i32, i32),
@@ -146,20 +150,20 @@ impl State {
         *lab.words.lock().unwrap() = words.clone();
         let mut fields = HashMap::new();
         for (d, v) in SETTINGS.iter().zip(&vals) {
-            fields.insert(format!("s-{}", d.name), boxed(*v, d.step, d.max - d.min));
+            fields.insert(format!("s-{}", d.name), boxed(*v, fine_of(d)));
         }
         for (k, v) in KNOBS.iter().zip(&knobs) {
-            fields.insert(format!("k-{}-{}", k.part, k.name), boxed(v.unwrap_or(k.default), knob_step(k.max - k.min), k.max - k.min));
+            fields.insert(format!("k-{}-{}", k.part, k.name), boxed(v.unwrap_or(k.default), knob_step(k.max - k.min)));
         }
         for (i, g) in gas::GAS.iter().enumerate() {
-            fields.insert(format!("g-{i}"), boxed(g.default, g.step, g.max - g.min));
+            fields.insert(format!("g-{i}"), boxed(g.default, if g.step > 0.0 { g.step } else { (g.max - g.min) / 1000.0 }));
         }
         {
             let mut g = lab.gas.lock().unwrap();
             for (i, d) in gas::GAS.iter().enumerate() {
                 if let Some((_, v)) = saved.gas.iter().find(|(n, _)| n == d.label) {
                     g.vals[i] = v.clamp(d.min, d.max);
-                    fields.insert(format!("g-{i}"), boxed(g.vals[i], d.step, d.max - d.min));
+                    fields.insert(format!("g-{i}"), boxed(g.vals[i], if d.step > 0.0 { d.step } else { (d.max - d.min) / 1000.0 }));
                 }
             }
         }
@@ -269,7 +273,7 @@ impl State {
         self.lab.goo.lock().unwrap().vals[i] = v;
         self.dirty = true;
         let d = &SETTINGS[i];
-        self.show(format!("s-{}", d.name), v, if d.step > 0.0 { d.step } else { (d.max - d.min) / 1000.0 });
+        self.show(format!("s-{}", d.name), v, fine_of(d));
     }
 
     fn set_knob(&mut self, i: usize, v: Option<f32>) {
@@ -361,9 +365,24 @@ impl State {
     }
 }
 
-/// A value box holding `v`, written with as many decimals as the slider's step needs.
-fn boxed(v: f32, step: f32, range: f32) -> NumberFieldState {
-    let fine = if step > 0.0 { step } else { range / 1000.0 };
+/// The finest change a setting's slider and value box show: its step, a thousandth of its range
+/// when it has none, and for a setting on a log slider (a range of many times over) a negative
+/// number: its values are written to three figures.
+fn fine_of(d: &settings::Setting) -> f32 {
+    if settings::log_scale(d.name) {
+        LOG
+    } else if d.step > 0.0 {
+        d.step
+    } else {
+        (d.max - d.min) / 1000.0
+    }
+}
+
+/// The `fine` of a value on a log slider.
+const LOG: f32 = -1.0;
+
+/// A value box holding `v`, written with as many decimals as the slider's finest change needs.
+fn boxed(v: f32, fine: f32) -> NumberFieldState {
     let mut f = NumberFieldState::new(None);
     f.set_value_formatted(Some(v as f64), shown(v, fine));
     f
@@ -376,14 +395,24 @@ fn knob_step(range: f32) -> f32 {
 
 /// A value as the slider shows it: as many decimals as its step needs.
 fn shown(v: f32, step: f32) -> String {
+    if step < 0.0 {
+        // A log slider's value, to three figures: 0.0082, 1.25, 340.
+        let places = (2 - v.abs().max(1e-9).log10().floor() as i32).clamp(0, 4) as usize;
+        return format!("{v:.places$}");
+    }
     let places = if step <= 0.0 || step < 0.01 { 3 } else if step < 0.1 { 2 } else if step < 1.0 { 1 } else { 0 };
     format!("{v:.places$}")
 }
 
 fn slider(kit: &Kit, s: &State, key: String, label: &str, v: f32, (lo, hi, step): (f32, f32, f32), changed: bool, set: impl Fn(&mut State, f32) + 'static) -> El {
-    let fine = if step > 0.0 { step } else { (hi - lo) / 1000.0 };
+    // A log slider (`step` below 0) moves over the value's logarithm, a hundredth of a tenfold a
+    // step; its value box takes the value itself.
+    let log = step < 0.0;
+    let fine = if log { 0.0001 } else if step > 0.0 { step } else { (hi - lo) / 1000.0 };
     let places = shown(fine, fine).split('.').nth(1).map_or(0, |d| d.len()) as u8;
     let set = Rc::new(set);
+    let slid = set.clone();
+    let (at, from, to, by) = if log { (v.max(lo).log10(), lo.log10(), hi.log10(), 0.01) } else { (v, lo, hi, fine) };
     let typed = set.clone();
     let lens = key.clone();
     let field = s.fields.get(&key).cloned().unwrap_or_else(|| NumberFieldState::new(Some(v as f64)));
@@ -391,13 +420,13 @@ fn slider(kit: &Kit, s: &State, key: String, label: &str, v: f32, (lo, hi, step)
         .gap(8.0)
         .items_center()
         .child(
-            Slider::new(key.clone(), v)
-                .range(lo..=hi)
-                .step(fine)
+            Slider::new(key.clone(), at)
+                .range(from..=to)
+                .step(by)
                 .label(if changed { format!("{label} •") } else { label.to_string() })
-                .value_text(shown(v, fine))
+                .value_text(shown(v, if log { LOG } else { fine }))
                 .width(180.0)
-                .on_change(move |s: &mut State, v, _| set(s, v))
+                .on_change(move |s: &mut State, v, _| slid(s, if log { 10f32.powf(v).clamp(lo, hi) } else { v }))
                 .build(kit),
         )
         .child(
@@ -638,6 +667,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .build(&kit),
         );
     let q = s.search.text.trim().to_lowercase();
+    let chip = s.lab.gpu_liquid.load(Ordering::Relaxed);
     let mut groups: Vec<&str> = Vec::new();
     for d in SETTINGS {
         if !groups.contains(&d.group) {
@@ -651,7 +681,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             .filter(|(i, d)| {
                 d.group == g
                     && *i != S::SHAPE as usize
-                    && settings::shown(*i, &s.vals)
+                    && settings::shown(*i, &s.vals, chip)
                     && found(&q, &[d.group, d.name, d.label, d.about])
             })
             .map(|(i, d)| {
@@ -677,10 +707,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 let base = if s.tab == 0 { d.default } else { s.profiles[s.tab][i] };
                 let own = s.current[s.tab].as_ref().and_then(|c| c.iter().find(|(k, _)| *k == i)).map(|(_, v)| *v);
                 let label = match own {
-                    Some(o) => format!("{} (app: {})", d.label, shown(o, if d.step > 0.0 { d.step } else { 0.001 })),
+                    Some(o) => format!("{} (app: {})", d.label, shown(o, if settings::log_scale(d.name) { LOG } else if d.step > 0.0 { d.step } else { 0.001 })),
                     None => d.label.to_string(),
                 };
-                slider(&kit, s, format!("s-{}", d.name), &label, v, (d.min, d.max, d.step), (v - base).abs() > 1e-6, move |s, v| s.set(i, v))
+                let step = if settings::log_scale(d.name) { LOG } else { d.step };
+                slider(&kit, s, format!("s-{}", d.name), &label, v, (d.min, d.max, step), (v - base).abs() > 1e-6, move |s, v| s.set(i, v))
             })
             .collect::<Vec<El>>();
         if !rows.is_empty() {
@@ -836,10 +867,20 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     } else {
         ""
     };
-    let grid = format!(
-        " · grid {}×{} · cell {:.2} px · ripple {:.1} px{why}",
-        st.grid.0, st.grid.1, st.cell, st.ripple
-    );
+    let grid = if st.chip {
+        // The graphics chip: Detail as drawn, and why it isn't the Detail asked for.
+        let coarser = if st.cell > st.cell_asked * 1.01 {
+            format!(" (asked {:.2}: at most {} cells)", st.cell_asked, engine::host::CHIP_MOST_CELLS)
+        } else {
+            String::new()
+        };
+        format!(
+            " · grid {}×{} · detail {:.2} px a cell{coarser} · feature {:.1} px{why}",
+            st.grid.0, st.grid.1, st.cell, st.ripple
+        )
+    } else {
+        format!(" · grid {}×{} · cell {:.2} px · ripple {:.1} px{why}", st.grid.0, st.grid.1, st.cell, st.ripple)
+    };
     s.last = (now, st.frames, st.steps, st.busy);
     drop(st);
     if s.dirty {

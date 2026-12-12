@@ -33,7 +33,8 @@ struct FluidSim {
     k6: vec4<f32>,
     // how fast the gas settles toward the body (design units a second at its edge, as 1 / r²
     // further out), the body's radius (design units; 0: no body), the flow index (1 plain; the
-    // viscosity times (shear rate / 1 s⁻¹)^(n − 1))
+    // viscosity times (shear rate / 1 s⁻¹)^(n − 1)), whether drag is solved with the viscosity
+    // at the end of the step (1; 0: the forces take it)
     k7: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;

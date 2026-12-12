@@ -258,7 +258,12 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     let at = sim_place(pos.xy);
     let here = sim_ld(t_a, c);
     let aux = sim_ld(t_b, c);
-    var v = here.xy * exp(-u_sim.k.z * dt);
+    // Drag, unless the flow has viscosity: then both are friction solved together at the end of
+    // the step (`sim_thick_set`).
+    var v = here.xy;
+    if (u_sim.k7.w < 0.5) {
+        v *= exp(-u_sim.k.z * dt);
+    }
     let lost = here.w;
 
     // Which way the spin grows over whirls `k5.w` cells wide: the spin averaged over that width
@@ -302,8 +307,14 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(mix(v, wall_v, solid), solid, 0.0);
 }
 
-// The flow carried along itself, sharp. What the carry smoothed away (the energy at the point
-// it came from, less the energy that arrived) is kept for the next step's swirl. a: velocity.
+// The flow carried along itself, sharp: read where it came from through a cubic over the 4 × 4
+// cells there (`sim_sharp`), which keeps eddies a few cells across. (Measured on eddies 6 cells
+// across, engine 0.27: a corrected carry, MacCormack's, and a midpoint trace each kept within a
+// hundredth of the same energy, and the correction with a wider limit grew it; so the carry is
+// left as it is. What does wear a fast small eddy down is carrying and pressing in turn, once
+// each a step: an eddy turning a quarter of a radian a step loses about 2 % of its energy a
+// step.) What the carry smoothed away (the energy at the point it came from, less the energy
+// that arrived) is kept for the next step's swirl. a: velocity.
 fn sim_advect(pos: vec4<f32>) -> vec4<f32> {
     let here = sim_ld(t_a, vec2<i32>(floor(pos.xy)));
     let came = sim_back(t_a, pos.xy, here.xy, u_sim.grid.z);
@@ -317,31 +328,158 @@ fn sim_advect(pos: vec4<f32>) -> vec4<f32> {
     let e = w.x * sim_e(i) + w.y * sim_e(i + SIM_X) + w.z * sim_e(i + SIM_Y)
         + w.w * sim_e(i + vec2<i32>(1, 1));
     let lost = max(e - dot(v, v), 0.0);
-    // Viscosity: the flow carried in drags on its neighbours' alike, an explicit step kept
-    // within its stable reach (a quarter a step), where it came from as the gas's spread is. Its
-    // loss is friction, gone for good: swirl never puts it back.
-    let x = vec2<f32>(1.0, 0.0);
-    let y = vec2<f32>(0.0, 1.0);
-    let keep = sim_fall(2.0);
-    let east = sim_at(t_a, came + x, keep).xy;
-    let west = sim_at(t_a, came - x, keep).xy;
-    let south = sim_at(t_a, came + y, keep).xy;
-    let north = sim_at(t_a, came - y, keep).xy;
-    let around = east + west + south + north - 4.0 * sim_at(t_a, came, keep).xy;
-    let size = sim_place(came).size;
-    // A power-law fluid (Carreau): the viscosity times (1 + shear rate²)^((n − 1) / 2), shear
-    // rate a second, so it thins (n below 1) or thickens (above) where stirred hard and is plain
-    // where still.
-    let gx = (east - west) / (2.0 * size);
-    let gy = (south - north) / (2.0 * size);
-    let shear2 = 2.0 * (gx.x * gx.x + gy.y * gy.y) + (gx.y + gy.x) * (gx.y + gy.x);
-    let nu = u_sim.k4.w * pow(1.0 + shear2, 0.5 * (u_sim.k7.z - 1.0));
-    var moved = v + min(nu * u_sim.grid.z / (size * size), 0.24) * around;
+    var moved = v;
     if (here.z > 0.0) {
         moved = mix(moved, sim_solid_v(pos.xy), here.z);
     }
     return vec4<f32>(moved, here.z, lost);
 }
+// Friction: the flow's viscosity (its neighbours drag it alike) and the drag of what it lies on,
+// solved together for the end of the step (implicitly, so a thick liquid is as thick as it is
+// whatever the step and the cells: an explicit step holds only ν dt / h² under a quarter):
+// (1 + drag dt) v − dt ∇·(ν ∇v) = v*, v* the flow as carried. It is solved for the change
+// δ = v − v*, which is nothing in a wall (a wall moves as it moves), on the grid and on the
+// pressure solve's coarser grids (a multigrid cycle, as the pressure's: what a thick liquid drags
+// along spans many cells).
+
+// How thick the flow is in each cell, as ν dt / h²: a power-law fluid (Carreau), the viscosity
+// times (1 + shear rate²)^((n − 1) / 2), shear rate a second, so it thins (n below 1) or
+// thickens (above) where stirred hard and is plain where still. a: velocity (as carried).
+fn sim_thick_by(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let here = sim_ld(t_a, c).xy;
+    let size = sim_place(pos.xy).size;
+    let gx = (sim_vel(t_a, c + SIM_X, here) - sim_vel(t_a, c - SIM_X, here)) / (2.0 * size);
+    let gy = (sim_vel(t_a, c + SIM_Y, here) - sim_vel(t_a, c - SIM_Y, here)) / (2.0 * size);
+    let shear2 = 2.0 * (gx.x * gx.x + gy.y * gy.y) + (gx.y + gy.x) * (gx.y + gy.x);
+    let nu = u_sim.k4.w * pow(1.0 + shear2, 0.5 * (u_sim.k7.z - 1.0));
+    return vec4<f32>(nu * u_sim.grid.z / (size * size), 0.0, 0.0, 0.0);
+}
+// What the solve starts from: what friction would change in a step taken explicitly (x, y), how
+// thick the cell is (z, `sim_thick_by`) and how open (w: 0 a wall). a: velocity (as carried),
+// b: how thick.
+fn sim_thick_set(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let here = sim_ld(t_a, c);
+    let k = sim_ld(t_b, c).x;
+    var change = -u_sim.k.z * u_sim.grid.z * here.xy;
+    let sides = array<vec2<i32>, 4>(SIM_X, -SIM_X, SIM_Y, -SIM_Y);
+    for (var s = 0; s < 4; s++) {
+        let next = c + sides[s];
+        change += 0.5 * (k + sim_ld(t_b, next).x) * (sim_vel(t_a, next, here.xy) - here.xy);
+    }
+    let open = 1.0 - step(0.5, here.z);
+    return vec4<f32>(change * open, k, open);
+}
+// What cell `c`'s four neighbours ask of its change, each by how thick the side between them is,
+// and the sides' sum: a wall's change is none; past an open edge nothing drags. a: the change,
+// b: its aux (`sim_thick_set`'s, or a coarser grid's).
+fn sim_thick_round(c: vec2<i32>, k: f32) -> vec3<f32> {
+    let n = sim_size(t_a);
+    var sum = vec3<f32>(0.0);
+    let sides = array<vec2<i32>, 4>(SIM_X, -SIM_X, SIM_Y, -SIM_Y);
+    for (var s = 0; s < 4; s++) {
+        let next = c + sides[s];
+        if (!sim_in(next, n)) {
+            continue;
+        }
+        let aux = sim_cell(t_b, next);
+        let side = 0.5 * (k + aux.z);
+        sum += vec3<f32>(side * aux.w * sim_cell(t_a, next).xy, side);
+    }
+    return sum;
+}
+// Half a sweep of the change (as `sim_sweep`), on the grid or a coarser one. a: the change,
+// b: its aux.
+fn sim_thick_sweep(pos: vec4<f32>, colour: i32) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let here = textureLoad(t_a, c, 0).xy;
+    let aux = textureLoad(t_b, c, 0);
+    if (aux.w < 0.5) {
+        return vec4<f32>(0.0);
+    }
+    if (((c.x + c.y) & 1) != colour) {
+        return vec4<f32>(here, 0.0, 0.0);
+    }
+    let round = sim_thick_round(c, aux.z);
+    let settled = (aux.xy + round.xy) / (1.0 + u_sim.k.z * u_sim.grid.z + round.z);
+    return vec4<f32>(settled, 0.0, 0.0);
+}
+fn sim_thick_red(pos: vec4<f32>) -> vec4<f32> {
+    return sim_thick_sweep(pos, 0);
+}
+fn sim_thick_black(pos: vec4<f32>) -> vec4<f32> {
+    return sim_thick_sweep(pos, 1);
+}
+// What the change leaves unsettled in cell `c` (none in a wall, none past the grid). a: the
+// change, b: its aux.
+fn sim_thick_left(c: vec2<i32>) -> vec2<f32> {
+    let aux = sim_cell(t_b, c);
+    if (aux.w < 0.5) {
+        return vec2<f32>(0.0);
+    }
+    let round = sim_thick_round(c, aux.z);
+    return aux.xy + round.xy - (1.0 + u_sim.k.z * u_sim.grid.z + round.z) * sim_cell(t_a, c).xy;
+}
+// The next coarser grid's aux: what its finer cells (the four from `2 c` on, as many as the
+// finer grid has) left unsettled, their mean; how thick, their mean over 4 (the coarser cell is
+// twice as big); and open if most of it is. a: the finer change, b: its aux.
+fn sim_thick_rest(pos: vec4<f32>) -> vec4<f32> {
+    let big = vec2<i32>(floor(pos.xy));
+    let n = sim_size(t_a);
+    var left = vec2<f32>(0.0);
+    var thick = 0.0;
+    var open = 0.0;
+    var cells = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let c = 2 * big + vec2<i32>(k & 1, k >> 1u);
+        if (!sim_in(c, n)) {
+            continue;
+        }
+        let aux = sim_cell(t_b, c);
+        left += sim_thick_left(c);
+        thick += aux.z;
+        open += aux.w;
+        cells += 1.0;
+    }
+    let all = max(cells, 1.0);
+    return vec4<f32>(left / all, 0.25 * thick / all, step(0.5, open / all));
+}
+// The coarser grid's answer added to the change, read straight-line between its cells (a wall's
+// is none; past the grid, the nearest cells stand for it). a: the change, b: the coarser
+// change, c: the change's aux.
+fn sim_thick_lift(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let here = textureLoad(t_a, c, 0).xy;
+    if (textureLoad(t_c, c, 0).w < 0.5) {
+        return vec4<f32>(0.0);
+    }
+    let q = pos.xy * 0.5 - 0.5;
+    let i = vec2<i32>(floor(q));
+    let w = sim_shares(q - floor(q));
+    let n = sim_size(t_b);
+    var sum = vec2<f32>(0.0);
+    var all = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let at = i + vec2<i32>(k & 1, k >> 1u);
+        if (sim_in(at, n)) {
+            sum += w[k] * sim_cell(t_b, at).xy;
+            all += w[k];
+        }
+    }
+    return vec4<f32>(here + sum / max(all, 1e-4), 0.0, 0.0);
+}
+// The flow with friction's change. a: velocity (as carried), b: the change.
+fn sim_thick_add(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let here = sim_ld(t_a, c);
+    var v = here.xy + sim_ld(t_b, c).xy;
+    if (here.z > 0.0) {
+        v = mix(v, sim_solid_v(pos.xy), here.z);
+    }
+    return vec4<f32>(v, here.z, here.w);
+}
+
 // A cell's energy: the world's past an open edge.
 fn sim_e(c: vec2<i32>) -> f32 {
     let v = sim_far(t_a, c, sim_fall(2.0));

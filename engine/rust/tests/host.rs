@@ -51,6 +51,25 @@ fn it_steps_on_its_clock_and_gives_maps_and_uniforms() {
 }
 
 #[test]
+fn on_the_graphics_chip_it_steps_once_a_frame_and_a_long_frame_in_parts() {
+    let mut host = Host::default();
+    host.gpu = true;
+    // A frame of a 60 or 120 a second screen: one step as long as the frame.
+    for frame in [1.0 / 60.0, 1.0 / 120.0] {
+        assert_eq!(host.due(frame), 1);
+        assert!((host.step_len() - frame).abs() < 1e-6);
+    }
+    // A slow screen's frame: equal parts of at most 1/50 s (one long step ran away).
+    assert_eq!(host.due(1.0 / 30.0), 2);
+    assert!((host.step_len() - 1.0 / 60.0).abs() < 1e-6);
+    assert_eq!(host.due(1.0 / 20.0), 3);
+    assert!((host.step_len() - 1.0 / 60.0).abs() < 1e-6);
+    // A stall counts as 1/20 s.
+    assert_eq!(host.due(2.0), 3);
+    assert!((host.step_len() - 1.0 / 60.0).abs() < 1e-6);
+}
+
+#[test]
 fn a_switch_moves_the_liquid_and_counts_at_once() {
     let mut h = Host::default();
     let b = pill();

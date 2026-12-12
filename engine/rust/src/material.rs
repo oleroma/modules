@@ -168,51 +168,31 @@ pub const GRAVITY_MM: f32 = 9810.0;
 /// in real units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layer {
-    /// Density, times water's.
-    pub density: f32,
-    /// Viscosity at 20 °C, centipoise (mPa·s; water 1).
-    pub cp: f32,
+    /// How thick it flows, mm² a second (kinematic viscosity: water 1, olive oil about 90, honey
+    /// a few thousand).
+    pub nu: f32,
     /// Flow index n: 1 plain, below thins when stirred hard, above thickens.
     pub flow_index: f32,
-    /// Temperature, °C: warmer is thinner, as water is.
-    pub temperature: f32,
     /// How deep the layer is at rest, mm: the glass under it drags it (3 ν / d²) and its weight
     /// sets how fast its waves run (√(g d)).
     pub depth: f32,
-    /// Compressibility, 0 to 1: how much it heaps up where pushed. 0 sealed (it never piles up);
-    /// above, a layer `depth` deep held flat by a weight that compressibility takes away: its
-    /// waves run at √(g d / (1 + 99 c)), at 1 a tenth as fast as water's. (A real 5 mm layer of
-    /// water heaps a hundredth as high as the processor's liquid did; 1 heaps as that did.)
-    pub compress: f32,
+    /// Gravity, as a share of Earth's: how hard the layer's weight pulls it flat. Its waves run
+    /// at √(g × gravity × d): at 1 a real layer's (a 5 mm layer's 221 mm a second, hardly heaping
+    /// at all); at 0.01 a tenth as fast, heaping a hundred times as high. 0: sealed (it never
+    /// piles up), for a fluid shut between two plates.
+    pub gravity: f32,
 }
 
 impl Layer {
-    /// Water's viscosity falls by this, kelvin, in exp(B (1 / T − 1 / 293.15 K)) (Andrade): 1.0
-    /// cP at 20 °C, 0.28 at 100 °C.
-    const ANDRADE_K: f32 = 1740.0;
-    /// How much easier than water's it heaps at compressibility 1.
-    const SOFTEST: f32 = 99.0;
-
-    /// How thick it flows, mm² a second (kinematic viscosity: centipoise over density, at its
-    /// temperature).
-    pub fn nu(&self) -> f32 {
-        let t = self.temperature.clamp(0.0, 100.0) + 273.15;
-        let warm = (Self::ANDRADE_K * (1.0 / t - 1.0 / 293.15)).exp();
-        self.cp.max(1e-3) * warm / self.density.max(0.05)
-    }
-
     /// How fast the glass under it slows it, a second: a layer `depth` deep sliding over a wall
     /// (its flow parabolic, the top free) loses 3 ν / d² of its speed a second.
     pub fn drag(&self) -> f32 {
-        3.0 * self.nu() / (self.depth.max(0.05) * self.depth.max(0.05))
+        3.0 * self.nu.max(0.0) / (self.depth.max(0.05) * self.depth.max(0.05))
     }
 
     /// How fast its waves run, mm a second; 0 sealed.
     pub fn wave(&self) -> f32 {
-        if self.compress <= 0.0 {
-            return 0.0;
-        }
-        (GRAVITY_MM * self.depth.max(0.05) / (1.0 + Self::SOFTEST * self.compress.min(1.0))).sqrt()
+        (GRAVITY_MM * self.gravity.max(0.0) * self.depth.max(0.05)).sqrt()
     }
 }
 
@@ -259,6 +239,33 @@ mod tests {
         assert_eq!(
             (m.finer, m.squash, m.settle_ms),
             (0.4, 0.3, thin.settle_ms())
+        );
+    }
+
+    #[test]
+    fn a_layers_waves_and_drag_are_its_depths_and_gravitys() {
+        let water = Layer {
+            nu: 1.0,
+            flow_index: 1.0,
+            depth: 5.0,
+            gravity: 1.0,
+        };
+        // √(9810 × 5) mm a second, and 3 ν / d².
+        assert!((water.wave() - 221.47).abs() < 0.01, "{}", water.wave());
+        assert!((water.drag() - 0.12).abs() < 1e-6);
+        // A hundredth of the gravity: waves a tenth as fast. None: sealed.
+        let soft = Layer {
+            gravity: 0.01,
+            ..water
+        };
+        assert!((soft.wave() - 22.147).abs() < 0.001, "{}", soft.wave());
+        assert_eq!(
+            Layer {
+                gravity: 0.0,
+                ..water
+            }
+            .wave(),
+            0.0
         );
     }
 }

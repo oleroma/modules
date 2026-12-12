@@ -187,6 +187,8 @@ async function main() {
     for (const i of list) {
       const s = settings[i];
       X.pg_set(i, vals[i]);
+      // The page's liquid runs on the processor: the graphics chip's own settings do nothing here.
+      if (s.on === "chip") continue;
       if (s.options) { settingRows[i] = choice(rows, s, i); continue; }
       settingRows[i] = row(rows, "s-" + s.name, s.label, s.about, s.min, s.max, s.step, vals[i], s.default, (v) => {
         vals[i] = v; X.pg_set(i, v); save();
@@ -226,7 +228,7 @@ async function main() {
   $("copyTune").onclick = () => copy(tuneText(), "tune.json");
   $("copySettings").onclick = () => copy(JSON.stringify(Object.fromEntries(settings.map((s, i) => [s.name, vals[i]])), null, 2), "Settings");
   $("defaults").onclick = () => {
-    settings.forEach((s, i) => { vals[i] = s.default; X.pg_set(i, s.default); settingRows[i].set(s.default); });
+    settings.forEach((s, i) => { vals[i] = s.default; X.pg_set(i, s.default); settingRows[i]?.set(s.default); });
     for (const part of Object.keys(tune)) tune[part] = {};
     for (const kr of knobRows) kr.r.set(kr.k.built_in);
     applyTune();

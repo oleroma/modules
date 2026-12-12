@@ -222,7 +222,7 @@ fn effects(layer: &Layer, mm: f32) -> Effects {
     Effects {
         share: 0.0,
         wave: layer.wave() / mm,
-        viscosity: layer.nu() / (mm * mm),
+        viscosity: layer.nu.max(0.0) / (mm * mm),
         flow_index: layer.flow_index,
         ..Effects::default()
     }
@@ -417,6 +417,12 @@ impl Liquid {
     /// across and down.
     pub fn grid(&self) -> [f32; 4] {
         self.grid
+    }
+
+    /// One of its cells, radii (the step's `FluidInput::r` each): what the grid in use is, the
+    /// cost limit counted.
+    pub fn cell(&self) -> f32 {
+        2.0 * self.grid[0] / self.grid[2].max(1.0)
     }
 
     /// The grid and steps, or why it didn't compile.

@@ -2,6 +2,12 @@
 //! oryx-win's `Physics` and `Gel` have them, with their defaults: Olex's swipely settings of
 //! 2026-11-30), so a value found here means the same there. The engine's hidden numbers (tune.json)
 //! are listed by the engine itself (`engine::tune::knobs_json`), not here.
+//!
+//! The liquid runs on the processor (as the apps run it today) or on the graphics chip
+//! (`engine::gpu::liquid`, the physically based one). Each has its own grid and liquid settings
+//! ([`runs_on`]): the chip's are six, each a real quantity in real units, none doing what another
+//! does (Feature size, Detail, Viscosity, Flow index, Layer depth, Gravity); the processor's are
+//! the apps' own, kept until the apps move onto the chip.
 
 /// One slider.
 pub struct Setting {
@@ -40,8 +46,14 @@ settings! {
         "How heavy the liquid is, times water's.";
     VISCOSITY = "Liquid" "viscosity" "Viscosity" -35.0, -100.0, 100.0, 1.0,
         "How thick it is, in log steps: 0 water, 100 honey, below 0 thinner than water.";
+    FEATURE = "Liquid" "feature" "Feature size" 14.0, 4.0, 60.0, 0.1,
+        "How big what touches the liquid is, px (1 px is 0.159 mm): how far a finger and a pour reach, and the scale of the sparkles and the shine. It never changes the grid or the liquid itself.";
+    DETAIL = "Liquid" "detail" "Detail" 1.82, 0.5, 8.0, 0.01,
+        "How fine the liquid is worked out, px a cell (smaller is finer and costs more). It doesn't change the liquid, only how sharply it is drawn; held between Feature size / 40 and Feature size / 3.1, and coarser when the shape would need too many cells (the stats show the detail in use).";
+    NU = "Liquid" "nu" "Viscosity" 0.3, 0.005, 5000.0, 0.0,
+        "How thick the liquid is, mm² a second: water 1, olive oil 90, honey a few thousand; below 1 thinner than water. A thick liquid's eddies die sooner and the glass under it holds it harder.";
     FLOW = "Liquid" "flow" "Flow index" 2.0, 0.5, 2.0, 0.01,
-        "1 plain; more thickens when stirred hard, less thins.";
+        "1 plain (as water or oil); more thickens when stirred hard (as wet starch), less thins (as paint).";
     TEMPERATURE = "Liquid" "temperature" "Temperature" 100.0, 0.0, 100.0, 1.0,
         "How warm it is, °C: warmer is thinner.";
     EDDIES = "Liquid" "eddies" "Eddies" 2.0, 0.0, 2.0, 0.01,
@@ -49,9 +61,11 @@ settings! {
     SLIP = "Liquid" "slip" "Slip" 1.0, 0.0, 1.0, 0.01,
         "How freely it slides against the edge.";
     COMPRESS = "Liquid" "compress" "Compressibility" 1.0, 0.0, 1.0, 0.01,
-        "How much it heaps up where pushed and runs back as a wave: 0 sealed; above, its waves run at √(g × depth / (1 + 99 × this)), at 1 a tenth as fast as a real layer of water's.";
+        "How much it heaps up where pushed and runs back as a wave: 0 sealed, 1 the most.";
     DEPTH = "Liquid" "depth" "Layer depth" 5.0, 0.2, 30.0, 0.1,
-        "How deep the liquid is at rest, mm (one px is a dp, 1/160 inch): the glass under it slows a thin layer (by 3 × viscosity / depth²), and a deeper layer's waves run faster.";
+        "How deep the liquid is at rest, mm: the glass under it slows a thin layer (by 3 × viscosity / depth²), and a deeper layer's waves run faster.";
+    GRAVITY = "Liquid" "gravity" "Gravity" 0.01, 0.01, 1.0, 0.0,
+        "How hard the liquid is pulled flat, as a share of Earth's gravity: with Layer depth it sets how fast its waves run, √(9.81 m/s² × this × depth). At 1 a real layer, almost flat; at 0.01 soft, heaping high where pushed and sloshing slowly.";
     RATE = "Liquid" "rate" "Steps a second" 120.0, 30.0, 240.0, 1.0,
         "How many times a second the liquid moves on.";
     SPARKLES = "Sparkles" "sparkles" "Brightness" 1.4, 0.0, 3.0, 0.01,
@@ -175,14 +189,59 @@ pub fn lab_only(name: &str) -> bool {
     LAB_ONLY.contains(&name)
 }
 
-/// Every setting as JSON: a list of {group, name, label, default, min, max, step, about}.
+/// Where a setting does anything: wherever the liquid runs, only on the processor, or only on
+/// the graphics chip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    Both,
+    Processor,
+    Chip,
+}
+
+/// The processor's liquid's own grid and liquid settings (the apps' today).
+const PROCESSOR_ONLY: [&str; 10] = [
+    "cell",
+    "most_cells",
+    "ripple",
+    "density",
+    "viscosity",
+    "temperature",
+    "eddies",
+    "slip",
+    "compress",
+    "rate",
+];
+/// The graphics chip's liquid's: with Flow index, its six.
+const CHIP_ONLY: [&str; 5] = ["feature", "detail", "nu", "depth", "gravity"];
+/// Settings whose slider runs evenly over the value's logarithm (they span decades).
+const LOG: [&str; 2] = ["nu", "gravity"];
+
+/// Where setting `name` does anything.
+pub fn runs_on(name: &str) -> On {
+    if PROCESSOR_ONLY.contains(&name) {
+        On::Processor
+    } else if CHIP_ONLY.contains(&name) {
+        On::Chip
+    } else {
+        On::Both
+    }
+}
+
+/// Whether setting `name`'s slider runs over its logarithm.
+pub fn log_scale(name: &str) -> bool {
+    LOG.contains(&name)
+}
+
+/// Every setting as JSON: a list of {group, name, label, default, min, max, step, about, on
+/// ("both", "processor" or "chip": where it does anything), log (its slider runs over its
+/// logarithm)}.
 pub fn json() -> String {
     let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
     let items: Vec<String> = SETTINGS
         .iter()
         .map(|s| {
             format!(
-                "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\"{}}}",
+                "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"on\":\"{}\",\"log\":{}{}}}",
                 esc(s.group),
                 esc(s.name),
                 esc(s.label),
@@ -191,6 +250,12 @@ pub fn json() -> String {
                 s.max,
                 s.step,
                 esc(s.about),
+                match runs_on(s.name) {
+                    On::Both => "both",
+                    On::Processor => "processor",
+                    On::Chip => "chip",
+                },
+                log_scale(s.name),
                 if s.name == "shape" { ",\"options\":[\"Circle\",\"Square\",\"Pill\",\"Oryx\"]" } else { "" }
             )
         })
@@ -198,12 +263,18 @@ pub fn json() -> String {
     format!("[{}]", items.join(","))
 }
 
-/// Whether setting `i` does anything with the settings `vals`: what only shows in the lamp's
-/// light is hidden while the lamp is off, and a surface pattern's strength, size and rings while
-/// there's no pattern.
-pub fn shown(i: usize, vals: &[f32]) -> bool {
+/// Whether setting `i` does anything with the settings `vals`, the liquid on the graphics chip
+/// (`chip`) or the processor: the other's own grid and liquid settings are hidden, what only
+/// shows in the lamp's light is hidden while the lamp is off, and a surface pattern's strength,
+/// size and rings while there's no pattern.
+pub fn shown(i: usize, vals: &[f32], chip: bool) -> bool {
     let lamp = vals[S::LAMP as usize] > 0.0;
     let pattern = vals[S::SURFACE as usize].round() > 0.0;
+    match runs_on(SETTINGS[i].name) {
+        On::Processor if chip => return false,
+        On::Chip if !chip => return false,
+        _ => {}
+    }
     match SETTINGS[i].name {
         "lamp_direction" | "lamp_height" | "reflect" | "flake_reflect" | "clear_thin" => lamp,
         "surface_strength" | "surface_size" | "surface_finger" => pattern,
