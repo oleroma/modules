@@ -1,5 +1,17 @@
 # engine changelog
 
+## 0.25.3
+
+- The liquid on the graphics chip (`gpu::liquid`) behaves as the processor's does after a stir:
+  - Its ink is carried as the processor carries it (forward, traced back, corrected and kept within
+    what it came from: a new `cs_ink` pass), so stirring no longer pales it or runs its colours
+    into mud.
+  - Its swirl keeps eddies half a radius wide (`Effects::swirl_size` from the cell size) instead of
+    single cells, which broke the stirred flow up into grain.
+  - Its surface reads the spin over the dot's own cell spacing, either way round, as the processor's
+    does (it read each cell's own, signed).
+- Goo lab opens without a console window on Windows.
+
 ## 0.25.2
 
 - `Effects::cling` settles the gas (and its colour) in passes of their own after the carry. Worked

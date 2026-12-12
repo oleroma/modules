@@ -1354,7 +1354,12 @@ mod liquid {
 
     /// The ink map's least solid open texel (alpha, 0..255).
     fn least_ink(ink: &[Vec<[u8; 4]>]) -> u8 {
-        ink.iter().flatten().filter(|t| t[3] > 0).map(|t| t[3]).min().unwrap()
+        ink.iter()
+            .flatten()
+            .filter(|t| t[3] > 0)
+            .map(|t| t[3])
+            .min()
+            .unwrap()
     }
 
     #[test]
@@ -1367,7 +1372,10 @@ mod liquid {
         let before = least_ink(&run.map(&device, &queue, 1));
         run.go(&device, &queue, 3.0, sweep);
         let after = least_ink(&run.map(&device, &queue, 1));
-        assert!(after + 1 >= before, "the ink paled from {before} to {after}");
+        assert!(
+            after + 1 >= before,
+            "the ink paled from {before} to {after}"
+        );
     }
 
     /// How much of the flow map's motion is grain: what each texel differs from its neighbours'

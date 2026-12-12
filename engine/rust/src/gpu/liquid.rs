@@ -157,10 +157,7 @@ impl Passes {
             "liquid step",
             &[write_entry(5, DYE_FORMAT), write_entry(6, HEIGHT_FORMAT)],
         );
-        let ink_layout = layout(
-            "liquid ink",
-            &[read_entry(10), write_entry(5, DYE_FORMAT)],
-        );
+        let ink_layout = layout("liquid ink", &[read_entry(10), write_entry(5, DYE_FORMAT)]);
         let maps_layout = layout(
             "liquid maps",
             &[
@@ -284,9 +281,9 @@ impl Liquid {
             body: None,
         };
         self.t += f64::from(dt);
-        let stepped = self
-            .fluid
-            .step_with(device, queue, KEY, SOURCE, &step, &effects(i, h), self.t);
+        let stepped =
+            self.fluid
+                .step_with(device, queue, KEY, SOURCE, &step, &effects(i, h), self.t);
         if let Err(e) = stepped {
             self.error = Some(e.clone());
             return Err(e);
