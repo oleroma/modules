@@ -261,8 +261,8 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     var v = here.xy * exp(-u_sim.k.z * dt);
     let lost = here.w;
 
-    // Which way the spin grows, and how fast it spins, over whirls `k5.w` cells wide: the spin
-    // averaged over that width (each cell's own at 1, the finest).
+    // Which way the spin grows over whirls `k5.w` cells wide: the spin averaged over that width
+    // (each cell's own at 1, the finest).
     let h = 0.5 * max(u_sim.k5.w - 1.0, 0.0);
     let p = pos.xy;
     let dx = vec2<f32>(max(h, 1.0), 0.0);
@@ -271,7 +271,10 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
         abs(sim_whirl(p + dx, h)) - abs(sim_whirl(p - dx, h)),
         abs(sim_whirl(p + dy, h)) - abs(sim_whirl(p - dy, h)),
     ) * 0.5;
-    let spin = sim_whirl(p, h);
+    // The whirl's way round, from the spin averaged over its width; its strength, the cell's own.
+    // (The average itself was weak wherever swirls of both ways shared the width: a wide Swirl
+    // size only weakened the push and hardly made bigger rolls.)
+    let spin = sign(sim_whirl(p, h)) * abs(aux.y);
     let n = grad / (length(grad) + 1e-5);
     let turn = dt * u_sim.k.x * vec2<f32>(n.y, -n.x) * spin * at.size;
     let dv = turn.x * at.ex + turn.y * at.ey;

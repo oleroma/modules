@@ -230,7 +230,7 @@ const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
 /// Where in the buffer the step's length over the last step's goes (`k5.z`).
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
 /// The widest eddies [`Effects::swirl_size`] keeps, cells.
-const SWIRL_SIZE_MAX: f32 = 64.0;
+const SWIRL_SIZE_MAX: f32 = 128.0;
 /// Cells across, at least and at most; rows out, the same.
 const CELLS_MIN: u32 = 8;
 const CELLS_MAX: u32 = 2048;

@@ -1,5 +1,13 @@
 # engine changelog
 
+## 0.21.1
+
+#20 One engine: a wide Swirl size makes bigger rolls. The whirl's way round and where it grows come
+from the spin averaged over its width, its strength from the cell's own spin: the average alone was
+weak wherever swirls of both ways shared the width, so a wide size only weakened the push. Swirl
+size goes up to 128 cells. At 1 nothing changes. Apps change nothing (Wall's Vinyl and Goo lab
+widen their sliders).
+
 ## 0.21.0
 
 #20 One engine: the gas on the graphics card (`engine::gpu`) costs every frame the same, and its

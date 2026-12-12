@@ -56,7 +56,7 @@ pub const GAS: [GasSetting; 21] = [
     // cells).
     s("Grid", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
     // How wide the eddies kept spinning are, cells, as the liquid's.
-    s("Grid", "Swirl size", 1.0, 64.0, 0.5, 1.0),
+    s("Grid", "Swirl size", 1.0, 128.0, 0.5, 1.0),
     // How thick the flow is, %: it drags on itself, so fine swirls smooth out first.
     s("Flow", "Viscosity", 0.0, 100.0, 1.0, 0.0),
     // How hard eddies are kept spinning, % (8 × this at 100 %).
