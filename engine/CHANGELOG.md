@@ -1,5 +1,15 @@
 # engine changelog
 
+## 0.20.1
+
+#20 One engine: the fluid on the graphics card (`engine::gpu`) runs its passes as compute
+dispatches in one compute pass a frame, in place of about 45 render passes a step. On the phone each
+render pass cost the processor 25 to 45 ms a frame in all while the graphics chip needed about 5, so
+Vinyl stuttered at High. The results are the same to the byte (Vinyl's shots after 1 and 4 seconds
+match 0.20.0's), and the API is unchanged. The grids are now storage textures too: the device must
+write `Rgba32Float`, `Rg32Float`, `R32Float` and `Rgba16Float` from compute shaders, as WebGPU's
+core does. Apps change nothing.
+
 ## 0.20.0
 
 #19 Gas effects: the fluid on the graphics card (`engine::gpu`) loses its safety nets and gains

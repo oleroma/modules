@@ -1,5 +1,8 @@
-//! The fluid on the graphics card (feature `gpu`): a stable-fluids solver (Stam) as small fragment
+//! The fluid on the graphics card (feature `gpu`): a stable-fluids solver (Stam) as small compute
 //! passes over full-float grids, for grids far bigger than the processor could step each frame.
+//! A frame's passes are dispatches in one compute pass: each render pass cost the phone's
+//! processor a render pass's setup and hand-over (about 45 a step took 25 to 45 ms a frame while
+//! the graphics chip needed 5), where a dispatch costs little more than its bind group.
 //!
 //! Each step slows the flow by drag, keeps eddies spinning with the energy smoothing and drag took
 //! (never more), adds the app's sources and forces, lets gas rise, slows the flow along walls,
@@ -23,26 +26,7 @@ const HEAD: &str = include_str!("head.wgsl");
 /// The passes.
 const SOLVER: &str = include_str!("solver.wgsl");
 
-/// The passes, in the order of [`Pass`].
-const PASSES: [&str; 15] = [
-    "sim_force",
-    "sim_advect",
-    "sim_div",
-    "sim_hold",
-    "sim_red",
-    "sim_black",
-    "sim_rest",
-    "sim_red2",
-    "sim_black2",
-    "sim_rest2",
-    "sim_lift",
-    "sim_project",
-    "sim_dye",
-    "sim_pack",
-    "sim_out",
-];
-
-/// One of the solver's passes (its index in [`PASSES`]).
+/// One of the solver's passes.
 #[derive(Clone, Copy)]
 enum Pass {
     Force,
@@ -60,6 +44,139 @@ enum Pass {
     Dye,
     Pack,
     Out,
+    Clear,
+}
+
+impl Pass {
+    const ALL: [Pass; 16] = [
+        Pass::Force,
+        Pass::Advect,
+        Pass::Div,
+        Pass::Hold,
+        Pass::Red,
+        Pass::Black,
+        Pass::Rest,
+        Pass::Red2,
+        Pass::Black2,
+        Pass::Rest2,
+        Pass::Lift,
+        Pass::Project,
+        Pass::Dye,
+        Pass::Pack,
+        Pass::Out,
+        Pass::Clear,
+    ];
+
+    /// Its function in the solver's WGSL; its entry point is `cs_` and this.
+    fn name(self) -> &'static str {
+        match self {
+            Pass::Force => "sim_force",
+            Pass::Advect => "sim_advect",
+            Pass::Div => "sim_div",
+            Pass::Hold => "sim_hold",
+            Pass::Red => "sim_red",
+            Pass::Black => "sim_black",
+            Pass::Rest => "sim_rest",
+            Pass::Red2 => "sim_red2",
+            Pass::Black2 => "sim_black2",
+            Pass::Rest2 => "sim_rest2",
+            Pass::Lift => "sim_lift",
+            Pass::Project => "sim_project",
+            Pass::Dye => "sim_dye",
+            Pass::Pack => "sim_pack",
+            Pass::Out => "sim_out",
+            Pass::Clear => "sim_clear",
+        }
+    }
+
+    /// The kind of grid the pass writes.
+    fn writes(self) -> Out {
+        match self {
+            Pass::Out => Out::Read,
+            Pass::Hold
+            | Pass::Red
+            | Pass::Black
+            | Pass::Red2
+            | Pass::Black2
+            | Pass::Lift
+            | Pass::Clear => Out::Pressure,
+            Pass::Dye | Pass::Pack => Out::Gas,
+            Pass::Force | Pass::Advect | Pass::Div | Pass::Rest | Pass::Rest2 | Pass::Project => {
+                Out::Grid
+            }
+        }
+    }
+}
+
+/// A kind of grid a pass writes: its format, and the binding its WGSL writes through (each
+/// pass's entry point writes one).
+#[derive(Clone, Copy)]
+enum Out {
+    Grid,
+    Pressure,
+    Gas,
+    Read,
+}
+
+impl Out {
+    const ALL: [Out; 4] = [Out::Grid, Out::Pressure, Out::Gas, Out::Read];
+
+    fn format(self) -> wgpu::TextureFormat {
+        match self {
+            Out::Grid => GRID_FORMAT,
+            Out::Pressure => PRESSURE_FORMAT,
+            Out::Gas => GAS_FORMAT,
+            Out::Read => READ_FORMAT,
+        }
+    }
+
+    fn binding(self) -> u32 {
+        OUT_BINDING + self as u32
+    }
+
+    fn wgsl_format(self) -> &'static str {
+        match self {
+            Out::Grid => "rgba32float",
+            Out::Pressure => "rg32float",
+            Out::Gas => "r32float",
+            Out::Read => "rgba16float",
+        }
+    }
+}
+
+/// The first binding a pass writes its grid through ([`Out`] picks which).
+const OUT_BINDING: u32 = 5;
+/// A dispatch's group of cells, square.
+const GROUP: u32 = 8;
+
+/// The WGSL that writes the grids: their bindings, and each pass's entry point (`cs_` and its
+/// name), which runs the solver's function of the same name at the middle of each cell of the
+/// grid it writes.
+fn entry_points() -> String {
+    let mut out = String::new();
+    for o in Out::ALL {
+        out += &format!(
+            "@group(0) @binding({}) var o_{}: texture_storage_2d<{}, write>;\n",
+            o.binding(),
+            o as u32,
+            o.wgsl_format()
+        );
+    }
+    for pass in Pass::ALL {
+        let (name, o) = (pass.name(), pass.writes() as u32);
+        out += &format!(
+            "@compute @workgroup_size({GROUP}, {GROUP})\n\
+             fn cs_{name}(@builtin(global_invocation_id) id: vec3<u32>) {{\n\
+             \x20   let n = textureDimensions(o_{o});\n\
+             \x20   if (id.x >= n.x || id.y >= n.y) {{\n\
+             \x20       return;\n\
+             \x20   }}\n\
+             \x20   textureStore(o_{o}, vec2<i32>(id.xy), \
+             {name}(vec4<f32>(vec2<f32>(id.xy) + 0.5, 0.0, 1.0)));\n\
+             }}\n"
+        );
+    }
+    out
 }
 
 // The grids, by index.
@@ -301,11 +418,12 @@ struct Sim {
     ring: bool,
     views: Vec<wgpu::TextureView>,
     grids: Vec<wgpu::Texture>,
-    pipelines: Vec<wgpu::RenderPipeline>,
+    pipelines: Vec<wgpu::ComputePipeline>,
     uniforms: wgpu::Buffer,
     /// The app's uniforms' size, bytes (its binding's size).
     app_bytes: u64,
-    binds: HashMap<(usize, usize), wgpu::BindGroup>,
+    /// Bind groups by the grids a pass reads and the one it writes.
+    binds: HashMap<(usize, usize, usize), wgpu::BindGroup>,
     v: usize,
     d: usize,
     p: usize,
@@ -320,7 +438,7 @@ struct Sim {
     was: Option<(f64, [f32; 3])>,
     /// The pressure solve's coarser grids, finest first.
     levels: Vec<Level>,
-    /// Render passes in its last step (see [`Run::passes`]).
+    /// Passes in its last step (see [`Run::passes`]).
     passes: u32,
 }
 
@@ -385,15 +503,15 @@ type Made = Result<Sim, String>;
 
 /// The solver's shared parts, and each fluid by key.
 pub struct Fluid {
-    layout: wgpu::BindGroupLayout,
-    pipeline_layout: wgpu::PipelineLayout,
+    /// The bindings and pipeline layout of the passes that write each kind of grid, by [`Out`].
+    layouts: Vec<(wgpu::BindGroupLayout, wgpu::PipelineLayout)>,
     sims: HashMap<String, Made>,
 }
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
+        visibility: wgpu::ShaderStages::COMPUTE,
         ty: wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,
             has_dynamic_offset: false,
@@ -406,7 +524,7 @@ fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 fn grid_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
+        visibility: wgpu::ShaderStages::COMPUTE,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: false },
             view_dimension: wgpu::TextureViewDimension::D2,
@@ -416,25 +534,44 @@ fn grid_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+fn out_entry(o: Out) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding: o.binding(),
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format: o.format(),
+            view_dimension: wgpu::TextureViewDimension::D2,
+        },
+        count: None,
+    }
+}
+
 impl Fluid {
     pub fn new(device: &wgpu::Device) -> Fluid {
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("fluid"),
-            entries: &[
-                uniform_entry(0),
-                uniform_entry(1),
-                grid_entry(2),
-                grid_entry(4),
-            ],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("fluid"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
+        let layouts = Out::ALL
+            .iter()
+            .map(|&o| {
+                let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("fluid"),
+                    entries: &[
+                        uniform_entry(0),
+                        uniform_entry(1),
+                        grid_entry(2),
+                        grid_entry(4),
+                        out_entry(o),
+                    ],
+                });
+                let pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("fluid"),
+                    bind_group_layouts: &[Some(&layout)],
+                    immediate_size: 0,
+                });
+                (layout, pipeline)
+            })
+            .collect();
         Fluid {
-            layout,
-            pipeline_layout,
+            layouts,
             sims: HashMap::new(),
         }
     }
@@ -554,21 +691,13 @@ impl Fluid {
         bytes[RESCALE..RESCALE + 4].copy_from_slice(&rescale.to_le_bytes());
         queue.write_buffer(&sim.uniforms, 0, &bytes);
 
-        let mut run = Run {
-            device,
-            layout: &self.layout,
-            encoder: device.create_command_encoder(&Default::default()),
-            passes: 0,
-        };
+        let mut run = Run::new(device, &self.layouts);
         let soft = e.squeeze > 0.0;
         for i in 0..steps {
             if i == 1 && rescale != 1.0 {
                 // The steps after the first are as long as it: they read the pressure as it is.
-                let done = std::mem::replace(
-                    &mut run.encoder,
-                    device.create_command_encoder(&Default::default()),
-                );
-                queue.submit([done.finish()]);
+                queue.submit([run.finish()]);
+                run = Run::new(device, &self.layouts);
                 bytes[RESCALE..RESCALE + 4].copy_from_slice(&1f32.to_le_bytes());
                 queue.write_buffer(&sim.uniforms, 0, &bytes);
             }
@@ -576,7 +705,7 @@ impl Fluid {
         }
         sim.passes = run.passes / steps;
         run.pass(sim, Pass::Out, sim.gas(soft), V[sim.v], READ);
-        queue.submit([run.encoder.finish()]);
+        queue.submit([run.finish()]);
         Ok(())
     }
 
@@ -589,24 +718,15 @@ impl Fluid {
         ring: bool,
         app_bytes: usize,
     ) -> Made {
-        let code = format!("{HEAD}\n{wgsl}\n{SOLVER}");
+        let code = format!("{HEAD}\n{wgsl}\n{SOLVER}\n{}", entry_points());
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(key),
             source: wgpu::ShaderSource::Wgsl(code.into()),
         });
-        let pipelines: Vec<wgpu::RenderPipeline> = PASSES
+        let pipelines: Vec<wgpu::ComputePipeline> = Pass::ALL
             .iter()
-            .map(|fs| {
-                let format = match *fs {
-                    "sim_out" => READ_FORMAT,
-                    "sim_hold" | "sim_red" | "sim_black" | "sim_red2" | "sim_black2"
-                    | "sim_lift" => PRESSURE_FORMAT,
-                    "sim_dye" | "sim_pack" => GAS_FORMAT,
-                    _ => GRID_FORMAT,
-                };
-                self.pipeline(device, &module, fs, format)
-            })
+            .map(|&pass| self.pipeline(device, &module, pass))
             .collect();
         if let Some(e) = pollster_block_on(scope.pop()) {
             return Err(format!("fluid {key} didn't compile: {e}"));
@@ -673,32 +793,14 @@ impl Fluid {
         &self,
         device: &wgpu::Device,
         module: &wgpu::ShaderModule,
-        fs: &str,
-        format: wgpu::TextureFormat,
-    ) -> wgpu::RenderPipeline {
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(fs),
-            layout: Some(&self.pipeline_layout),
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some("sim_vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module,
-                entry_point: Some(fs),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
+        pass: Pass,
+    ) -> wgpu::ComputePipeline {
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(pass.name()),
+            layout: Some(&self.layouts[pass.writes() as usize].1),
+            module,
+            entry_point: Some(&format!("cs_{}", pass.name())),
+            compilation_options: Default::default(),
             cache: None,
         })
     }
@@ -717,7 +819,7 @@ fn grid(device: &wgpu::Device, size: [u32; 2], format: wgpu::TextureFormat) -> w
         dimension: wgpu::TextureDimension::D2,
         format,
         // Copied out too: tests read the grid back.
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+        usage: wgpu::TextureUsages::STORAGE_BINDING
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
@@ -737,13 +839,15 @@ fn pollster_block_on<F: std::future::Future>(f: F) -> F::Output {
     }
 }
 
-/// What a frame's passes are recorded with.
+/// What a frame's passes are recorded with: one compute pass, each of the solver's passes a
+/// dispatch in it.
 struct Run<'a> {
     device: &'a wgpu::Device,
-    layout: &'a wgpu::BindGroupLayout,
+    layouts: &'a [(wgpu::BindGroupLayout, wgpu::PipelineLayout)],
     encoder: wgpu::CommandEncoder,
-    /// Render passes encoded so far: each costs the graphics card a start and a finish of its
-    /// own, whatever its size, so a step's count is its cost on a phone as much as its cells.
+    compute: wgpu::ComputePass<'static>,
+    /// Passes recorded so far: each costs the graphics chip a pause until the last has finished,
+    /// whatever its size, so a step's count is its cost on a phone as much as its cells.
     passes: u32,
 }
 
@@ -842,31 +946,45 @@ impl Sim {
     }
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
+    fn new(
+        device: &'a wgpu::Device,
+        layouts: &'a [(wgpu::BindGroupLayout, wgpu::PipelineLayout)],
+    ) -> Run<'a> {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let compute = encoder
+            .begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("fluid"),
+                timestamp_writes: None,
+            })
+            .forget_lifetime();
+        Run {
+            device,
+            layouts,
+            encoder,
+            compute,
+            passes: 0,
+        }
+    }
+
+    /// The passes recorded, to submit.
+    fn finish(self) -> wgpu::CommandBuffer {
+        drop(self.compute);
+        self.encoder.finish()
+    }
+
     /// Grid `into` emptied.
-    fn clear(&mut self, sim: &Sim, into: usize) {
-        self.passes += 1;
-        self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("clear"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &sim.views[into],
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
+    fn clear(&mut self, sim: &mut Sim, into: usize) {
+        self.pass(sim, Pass::Clear, AUX, AUX, into);
     }
 
     /// Pass `which` from grids `a` and `b` into grid `into`.
     fn pass(&mut self, sim: &mut Sim, which: Pass, a: usize, b: usize, into: usize) {
         self.passes += 1;
         let (uniforms, views, app_bytes) = (&sim.uniforms, &sim.views, sim.app_bytes);
-        let (device, layout) = (self.device, self.layout);
-        let bind = sim.binds.entry((a, b)).or_insert_with(|| {
+        let (device, out) = (self.device, which.writes());
+        let layout = &self.layouts[out as usize].0;
+        let bind = sim.binds.entry((a, b, into)).or_insert_with(|| {
             let block = |offset, size| {
                 wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                     buffer: uniforms,
@@ -894,25 +1012,21 @@ impl Run<'_> {
                         binding: 4,
                         resource: wgpu::BindingResource::TextureView(&views[b]),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: out.binding(),
+                        resource: wgpu::BindingResource::TextureView(&views[into]),
+                    },
                 ],
             })
         });
-        let mut pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some(PASSES[which as usize]),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &sim.views[into],
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(&sim.pipelines[which as usize]);
-        pass.set_bind_group(0, &*bind, &[]);
-        pass.draw(0..3, 0..1);
+        let size = sim.grids[into].size();
+        self.compute.set_pipeline(&sim.pipelines[which as usize]);
+        self.compute.set_bind_group(0, &*bind, &[]);
+        self.compute.dispatch_workgroups(
+            size.width.div_ceil(GROUP),
+            size.height.div_ceil(GROUP),
+            1,
+        );
     }
 }
 
