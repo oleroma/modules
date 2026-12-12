@@ -322,8 +322,9 @@ pub struct Effects {
     /// mix besides the gas's own spread, design units² a second. `None`: no colour (and no cost).
     pub colour: Option<f32>,
     /// How fast the gas settles toward the body ([`Step::body`]) through the air, as fog settles:
-    /// design units a second at its edge, slower as 1 / r² further out. It comes to rest against
-    /// the edge and gathers there in a layer that clings to it. 0: none.
+    /// design units a second at its edge, slower as 1 / r² further out, at most a fifth of a cell
+    /// a step. It is moved across cell sides (never made or lost), comes to rest against the
+    /// edge and gathers there in a layer that clings to it. 0: none.
     pub cling: f32,
 }
 

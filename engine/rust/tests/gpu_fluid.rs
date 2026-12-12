@@ -1109,8 +1109,9 @@ fn gas_source(p: vec2<f32>) -> vec4<f32> {
 }
 "#;
 
-/// How far from the disc's centre the gas is, on average (design units), after 2 s with `cling`.
-fn gas_radius(cling: f32) -> f64 {
+/// How far from the disc's centre the gas is, on average (design units), and how much gas there
+/// is in all, after 2 s with `cling`.
+fn gas_radius(cling: f32) -> (f64, f64) {
     let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
     let mut step = boxed(vec![0; 16], 0.0);
@@ -1138,20 +1139,27 @@ fn gas_radius(cling: f32) -> f64 {
             all += f64::from(*d);
         }
     }
-    sum / all.max(1e-9)
+    (sum / all.max(1e-9), all)
 }
 
 #[test]
 fn a_body_that_clings_draws_its_gas_in_round_its_edge() {
-    let free = gas_radius(0.0);
-    let clung = gas_radius(10.0);
-    // Without cling the puff stays where it was poured (about 34 out); with it, the gas settles
-    // toward the disc's edge (20), and never inside it.
+    let (free, free_all) = gas_radius(0.0);
     assert!((free - 34.0).abs() < 3.0, "free: {free}");
-    assert!(
-        clung < free - 3.0 && clung > 20.0,
-        "clinging: {clung}, free: {free}"
-    );
+    // Even settling as fast as it goes (it is held to a fifth of a cell a step).
+    for cling in [10.0, 1e5] {
+        let (clung, all) = gas_radius(cling);
+        // Without cling the puff stays where it was poured (about 34 out); with it, the gas
+        // settles toward the disc's edge (20), never inside it, and is only moved: no more of it.
+        assert!(
+            clung < free - 3.0 && clung > 20.0,
+            "clinging {cling}: {clung}, free: {free}"
+        );
+        assert!(
+            all < free_all * 1.05,
+            "gas: {all} clinging {cling}, {free_all} free"
+        );
+    }
 }
 
 /// The liquid on the graphics card (`engine::gpu::liquid`), fed by the host as Goo lab feeds it:

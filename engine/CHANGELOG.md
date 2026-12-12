@@ -1,5 +1,11 @@
 # engine changelog
 
+## 0.25.1
+
+- `Effects::cling` moves the gas across cell sides, taking it from the side it leaves, so gas is
+  only moved, never made: in 0.25.0 the gas gathering at the body's edge grew without bound at a
+  strong cling (Vinyl's gas vanished at 100 %). A side is crossed at most a fifth of a cell a step.
+
 ## 0.25.0
 
 #21 Cover colour, Cling: gas can settle round the body and cling to its edge.
