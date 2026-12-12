@@ -1,5 +1,20 @@
 # engine changelog
 
+## 0.24.0
+
+#21 Cover colour: the gas on the graphics chip can carry colour.
+
+- `Effects::colour`: `Some(mix)` carries the colour each source pours, written by the app's new
+  optional `fn gas_colour(p) -> vec4<f32>` (linear colour, and how much of the gas poured there
+  is coloured). Colours ride the flow with the gas, fade with it, and mix where gases meet, and
+  `mix` (design units² a second) blends them faster than the gas spreads. `None` (the default):
+  no colour, and no cost.
+- `Fluid::colour(key)`: the colour shaders read (red, green, blue, and the share of the gas that
+  is coloured).
+- `Fluid::picture(key, ...)`: a picture the app hands over (sRGB bytes), which the source reads
+  with `sim_picture(uv)`: a record's cover, say.
+- Apps that build `Effects` field by field add `colour: None`.
+
 ## 0.23.0
 
 #20 One engine, step 2 begins: the goo's liquid runs on the graphics chip too.

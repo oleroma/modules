@@ -1,7 +1,9 @@
 // The fluid on the graphics card: the grid's own uniforms and the grids a pass reads (the
 // grid a pass writes, and each pass's entry point, follow the solver). The app's WGSL adds
 // binding 0 (its own uniforms) and
-// `fn gas_source(p: vec2<f32>) -> vec4<f32>`. Made with engine/rust/src/gpu/mod.rs.
+// `fn gas_source(p: vec2<f32>) -> vec4<f32>`, and may add `fn gas_colour(p: vec2<f32>) -> vec4<f32>`
+// (the colour of the gas poured at `p`, linear, and how much of it is coloured). Made with
+// engine/rust/src/gpu/mod.rs.
 struct FluidSim {
     // cells across and down, the step in seconds, a cell's size in design units
     grid: vec4<f32>,
@@ -26,7 +28,8 @@ struct FluidSim {
     // kept spinning are (cells)
     k5: vec4<f32>,
     // the way the gas rises on the screen (its length the share of the lift that way), and
-    // whether it does (1; 0: along the grid's y)
+    // whether it does (1; 0: along the grid's y), how fast the gas's colours mix besides its
+    // spread (design units² a second)
     k6: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;
@@ -44,4 +47,13 @@ fn sim_feed(p: vec2<f32>) -> vec4<f32> {
         return vec4<f32>(0.0);
     }
     return textureLoad(t_feed, c, 0);
+}
+
+// The picture the app handed over (`engine::gpu::Fluid::picture`; none: 0), for the source.
+@group(0) @binding(10) var t_picture: texture_2d<f32>;
+@group(0) @binding(11) var s_picture: sampler;
+// The picture at `uv` (0 to 1 across and down; past its edges, the edge's): linear colour,
+// straight alpha.
+fn sim_picture(uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(t_picture, s_picture, uv, 0.0);
 }

@@ -748,3 +748,40 @@ fn sim_out(pos: vec4<f32>) -> vec4<f32> {
 fn sim_clear(pos: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
+
+// The gas's colour carried as the gas is (`sim_dye`: sharp, spread, fading) and what the sources
+// pour, each at its colour (`gas_colour`): red, green and blue times the coloured gas, and that
+// gas. Gases of two colours that meet mix, as their amounts say; colours also mix by `k6.w`
+// besides the gas's spread. a: colour, b: velocity.
+fn sim_tint(pos: vec4<f32>) -> vec4<f32> {
+    let dt = u_sim.grid.z;
+    let c = vec2<i32>(floor(pos.xy));
+    let at = sim_place(pos.xy);
+    let v = sim_ld(t_b, c);
+    let came = sim_back(t_b, pos.xy, v.xy, dt);
+    var k = sim_sharp(t_a, t_b, came, 0.0);
+    let x = vec2<f32>(1.0, 0.0);
+    let y = vec2<f32>(0.0, 1.0);
+    let around = sim_at(t_a, came + x, 0.0) + sim_at(t_a, came - x, 0.0)
+        + sim_at(t_a, came + y, 0.0) + sim_at(t_a, came - y, 0.0)
+        - 4.0 * sim_at(t_a, came, 0.0);
+    k += min((u_sim.k3.x + u_sim.k6.w) * dt / (at.size * at.size), 0.24) * around;
+    let poured = dt * max(gas_source(at.p).x, 0.0);
+    let col = gas_colour(at.p);
+    let share = clamp(col.a, 0.0, 1.0);
+    k = k * exp(-u_sim.k.y * dt)
+        + poured * share * vec4<f32>(clamp(col.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    return max(k, vec4<f32>(0.0)) * (1.0 - v.z);
+}
+// What shaders read of the colour: red, green, blue (linear) and how much of the gas is coloured.
+// a: colour, b: gas.
+fn sim_hue(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let k = sim_ld(t_a, c);
+    let g = sim_ld(t_b, c).x;
+    if (k.w <= 1e-6) {
+        return vec4<f32>(0.0);
+    }
+    let rgb = clamp(k.rgb / k.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(rgb, clamp(k.w / max(g, 1e-6), 0.0, 1.0));
+}

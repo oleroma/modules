@@ -18,6 +18,12 @@
 //! units gives the gas added a second, the force (x, y, design units a second squared) and how
 //! solid the point is (0 open to 1 wall). Shaders then read [`Fluid::read`]: density, flow in
 //! design units a second, spin.
+//!
+//! The gas can carry colour ([`Effects::colour`]): the app's WGSL may add
+//! `fn gas_colour(p: vec2<f32>) -> vec4<f32>`, the colour of the gas poured at `p` (linear rgb)
+//! and how much of it is coloured (0 to 1). The colours ride the flow with the gas and mix where
+//! gases meet; shaders read them in [`Fluid::colour`]. A source can read a picture the app hands
+//! over ([`Fluid::picture`]) with `sim_picture(uv)`, a cover's colours, say.
 
 use std::collections::HashMap;
 
@@ -49,10 +55,12 @@ enum Pass {
     Pack,
     Out,
     Clear,
+    Tint,
+    Hue,
 }
 
 impl Pass {
-    const ALL: [Pass; 18] = [
+    const ALL: [Pass; 20] = [
         Pass::WhirlX,
         Pass::WhirlY,
         Pass::Force,
@@ -71,6 +79,8 @@ impl Pass {
         Pass::Pack,
         Pass::Out,
         Pass::Clear,
+        Pass::Tint,
+        Pass::Hue,
     ];
 
     /// Its function in the solver's WGSL; its entry point is `cs_` and this.
@@ -94,13 +104,15 @@ impl Pass {
             Pass::Pack => "sim_pack",
             Pass::Out => "sim_out",
             Pass::Clear => "sim_clear",
+            Pass::Tint => "sim_tint",
+            Pass::Hue => "sim_hue",
         }
     }
 
     /// The kind of grid the pass writes.
     fn writes(self) -> Out {
         match self {
-            Pass::Out => Out::Read,
+            Pass::Out | Pass::Hue => Out::Read,
             Pass::Hold
             | Pass::Red
             | Pass::Black
@@ -109,9 +121,13 @@ impl Pass {
             | Pass::Lift
             | Pass::Clear => Out::Pressure,
             Pass::Dye | Pass::Pack | Pass::WhirlX | Pass::WhirlY => Out::Gas,
-            Pass::Force | Pass::Advect | Pass::Div | Pass::Rest | Pass::Rest2 | Pass::Project => {
-                Out::Grid
-            }
+            Pass::Force
+            | Pass::Advect
+            | Pass::Div
+            | Pass::Rest
+            | Pass::Rest2
+            | Pass::Project
+            | Pass::Tint => Out::Grid,
         }
     }
 }
@@ -156,6 +172,12 @@ impl Out {
 const OUT_BINDING: u32 = 5;
 /// The binding of what the app feeds the fluid cell by cell ([`Fluid::feed`]).
 const FEED_BINDING: u32 = 9;
+/// The bindings of the picture the app hands over ([`Fluid::picture`]) and its sampler.
+const PICTURE_BINDING: u32 = 10;
+const PICTURE_SAMPLER_BINDING: u32 = 11;
+/// What `gas_colour` is where the app's WGSL has none: no colour.
+const NO_COLOUR: &str =
+    "fn gas_colour(p: vec2<f32>) -> vec4<f32> {\n    return vec4<f32>(0.0);\n}\n";
 /// A dispatch's group of cells, square.
 const GROUP: u32 = 8;
 
@@ -197,7 +219,12 @@ const AUX: usize = 6;
 const READ: usize = 7;
 /// The spin averaged across x, then down y too: the whirls the force pass keeps spinning.
 const WHIRL: [usize; 2] = [8, 9];
-const GRIDS: usize = 10;
+/// The colour the gas carries ([`Effects::colour`]): red, green and blue times the gas that is
+/// coloured, and that gas.
+const TINT: [usize; 2] = [10, 11];
+/// The colour shaders read ([`Fluid::colour`]).
+const HUE: usize = 12;
+const GRIDS: usize = 13;
 
 /// The solver's grids: full floats, so nothing it holds overflows or drifts by rounding. The
 /// pressure (now and as the step started) and the gas take only the channels they use: the
@@ -291,6 +318,9 @@ pub struct Effects {
     /// How wide the eddies kept spinning are, cells (1 the finest the grid holds): swirl turns
     /// the flow round whirls this wide, so the gas curls in bigger rolls.
     pub swirl_size: f32,
+    /// Whether the gas carries the colour its source pours (`gas_colour`), and how fast colours
+    /// mix besides the gas's own spread, design units² a second. `None`: no colour (and no cost).
+    pub colour: Option<f32>,
 }
 
 impl Default for Effects {
@@ -305,6 +335,7 @@ impl Default for Effects {
             spin: 0.0,
             viscosity: 0.0,
             swirl_size: 1.0,
+            colour: None,
         }
     }
 }
@@ -418,7 +449,7 @@ impl Step {
             e.lift_way.map_or(0.0, |w| w[0]),
             e.lift_way.map_or(0.0, |w| w[1]),
             if e.lift_way.is_some() { 1.0 } else { 0.0 },
-            0.0,
+            e.colour.unwrap_or(0.0).max(0.0),
         ]
     }
 }
@@ -454,6 +485,10 @@ struct Sim {
     /// What the app fed it ([`Fluid::feed`]): one texel a cell, or one empty texel.
     feed: wgpu::Texture,
     feed_view: wgpu::TextureView,
+    /// Whether the last step carried colour ([`Effects::colour`]).
+    coloured: bool,
+    /// Which of [`TINT`] holds the colour now.
+    t: usize,
 }
 
 /// One of the pressure solve's coarser grids: its pressure (and a grid to sweep into) and its
@@ -523,6 +558,10 @@ pub struct Fluid {
     /// What each fluid is fed next step ([`Fluid::feed`]): the grid's size and its cells' four
     /// floats, row by row.
     feeds: HashMap<String, ([u32; 2], Vec<f32>)>,
+    /// The picture each fluid's source reads ([`Fluid::picture`]), and one empty one for the rest.
+    pictures: HashMap<String, wgpu::TextureView>,
+    no_picture: wgpu::TextureView,
+    sampler: wgpu::Sampler,
 }
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -579,6 +618,22 @@ impl Fluid {
                         grid_entry(4),
                         out_entry(o),
                         grid_entry(FEED_BINDING),
+                        wgpu::BindGroupLayoutEntry {
+                            binding: PICTURE_BINDING,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: PICTURE_SAMPLER_BINDING,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
                     ],
                 });
                 let pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -589,11 +644,80 @@ impl Fluid {
                 (layout, pipeline)
             })
             .collect();
+        let no_picture = picture_texture(device, [1, 1]).create_view(&Default::default());
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("fluid picture"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         Fluid {
             layouts,
             sims: HashMap::new(),
             feeds: HashMap::new(),
+            pictures: HashMap::new(),
+            no_picture,
+            sampler,
         }
+    }
+
+    /// Hands fluid `key`'s source a picture, `size` pixels of sRGB rgba bytes row by row, which
+    /// its WGSL reads with `sim_picture(uv)` (uv 0 to 1 across and down; linear colour, straight
+    /// alpha; outside it the edge's). Kept until handed another; `None` takes it away (reads
+    /// nothing: 0).
+    pub fn picture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &str,
+        picture: Option<([u32; 2], &[u8])>,
+    ) {
+        match picture {
+            Some((size, rgba)) if size[0] > 0 && size[1] > 0 => {
+                let need = (size[0] * size[1] * 4) as usize;
+                if rgba.len() < need {
+                    return;
+                }
+                let tex = picture_texture(device, size);
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &rgba[..need],
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size[0] * 4),
+                        rows_per_image: None,
+                    },
+                    wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                );
+                self.pictures
+                    .insert(key.to_owned(), tex.create_view(&Default::default()));
+            }
+            _ => {
+                self.pictures.remove(key);
+            }
+        }
+        if let Some(Ok(sim)) = self.sims.get_mut(key) {
+            sim.binds.clear();
+        }
+    }
+
+    /// The colour fluid `key`'s gas carries, for shaders, once a step has carried it
+    /// ([`Effects::colour`]): red, green, blue (linear, the gas's colours mixed where they met)
+    /// and how much of the gas there is coloured, 0 to 1 (the rest is the gas's own).
+    pub fn colour(&self, key: &str) -> Option<&wgpu::Texture> {
+        let sim = self.sims.get(key)?.as_ref().ok()?;
+        (sim.last.is_some() && sim.coloured).then(|| &sim.grids[HUE])
     }
 
     /// Each fluid's grid and steps so far, one line each (the key up to its first `|`).
@@ -721,7 +845,18 @@ impl Fluid {
         bytes[RESCALE..RESCALE + 4].copy_from_slice(&rescale.to_le_bytes());
         queue.write_buffer(&sim.uniforms, 0, &bytes);
 
-        let mut run = Run::new(device, &self.layouts);
+        // Colour starts afresh each time it is turned on: what it held is long gone with the gas.
+        let colour = e.colour.is_some();
+        if colour && !sim.coloured {
+            for i in TINT {
+                sim.grids[i] = grid(device, size, GRID_FORMAT);
+                sim.views[i] = sim.grids[i].create_view(&Default::default());
+            }
+            sim.binds.clear();
+        }
+        sim.coloured = colour;
+        let picture = self.pictures.get(key).unwrap_or(&self.no_picture);
+        let mut run = Run::new(device, &self.layouts, picture, &self.sampler);
         let soft = e.squeeze > 0.0;
         sim.step_once(&mut run, soft);
         sim.passes = run.passes;
@@ -739,7 +874,12 @@ impl Fluid {
         ring: bool,
         app_bytes: usize,
     ) -> Made {
-        let code = format!("{HEAD}\n{wgsl}\n{SOLVER}\n{}", entry_points());
+        let no_colour = if wgsl.contains("fn gas_colour(") {
+            ""
+        } else {
+            NO_COLOUR
+        };
+        let code = format!("{HEAD}\n{wgsl}\n{no_colour}\n{SOLVER}\n{}", entry_points());
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(key),
@@ -758,7 +898,7 @@ impl Fluid {
                     device,
                     size,
                     match i {
-                        READ => READ_FORMAT,
+                        READ | HUE => READ_FORMAT,
                         _ if P.contains(&i) => PRESSURE_FORMAT,
                         _ if D.contains(&i) || WHIRL.contains(&i) => GAS_FORMAT,
                         _ => GRID_FORMAT,
@@ -811,6 +951,8 @@ impl Fluid {
             passes: 0,
             feed,
             feed_view,
+            coloured: false,
+            t: 0,
         })
     }
 
@@ -852,6 +994,24 @@ fn grid(device: &wgpu::Device, size: [u32; 2], format: wgpu::TextureFormat) -> w
     })
 }
 
+/// A picture for a source to read: sRGB bytes, read as linear colour.
+fn picture_texture(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("fluid picture"),
+        size: wgpu::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
 /// Floats as their bytes, little-endian as the card reads them.
 fn f32_bytes(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
@@ -875,6 +1035,9 @@ fn pollster_block_on<F: std::future::Future>(f: F) -> F::Output {
 struct Run<'a> {
     device: &'a wgpu::Device,
     layouts: &'a [(wgpu::BindGroupLayout, wgpu::PipelineLayout)],
+    /// The picture the source reads, and how.
+    picture: &'a wgpu::TextureView,
+    sampler: &'a wgpu::Sampler,
     encoder: wgpu::CommandEncoder,
     compute: wgpu::ComputePass<'static>,
     /// Passes recorded so far: each costs the graphics chip a pause until the last has finished,
@@ -948,6 +1111,14 @@ impl Sim {
         self.v = 1 - v;
         run.pass(self, Pass::Dye, D[d], V[self.v], D[1 - d]);
         self.d = 1 - d;
+        // The colour, carried as the gas is, and what shaders read of it (by the gas carried,
+        // before any packing: packing thickens the gas, not its colour).
+        if self.coloured {
+            let t = self.t;
+            run.pass(self, Pass::Tint, TINT[t], V[self.v], TINT[1 - t]);
+            self.t = 1 - t;
+            run.pass(self, Pass::Hue, TINT[self.t], D[self.d], HUE);
+        }
         if soft {
             run.pass(self, Pass::Pack, D[self.d], P[self.p], D[d]);
         }
@@ -1027,6 +1198,8 @@ impl<'a> Run<'a> {
     fn new(
         device: &'a wgpu::Device,
         layouts: &'a [(wgpu::BindGroupLayout, wgpu::PipelineLayout)],
+        picture: &'a wgpu::TextureView,
+        sampler: &'a wgpu::Sampler,
     ) -> Run<'a> {
         let mut encoder = device.create_command_encoder(&Default::default());
         let compute = encoder
@@ -1038,6 +1211,8 @@ impl<'a> Run<'a> {
         Run {
             device,
             layouts,
+            picture,
+            sampler,
             encoder,
             compute,
             passes: 0,
@@ -1065,6 +1240,7 @@ impl<'a> Run<'a> {
         self.passes += 1;
         let (uniforms, views, app_bytes) = (&sim.uniforms, &sim.views, sim.app_bytes);
         let feed = &sim.feed_view;
+        let (picture, sampler) = (self.picture, self.sampler);
         let (device, out) = (self.device, which.writes());
         let layout = &self.layouts[out as usize].0;
         let [a, b, c] = reads;
@@ -1107,6 +1283,14 @@ impl<'a> Run<'a> {
                     wgpu::BindGroupEntry {
                         binding: FEED_BINDING,
                         resource: wgpu::BindingResource::TextureView(feed),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: PICTURE_BINDING,
+                        resource: wgpu::BindingResource::TextureView(picture),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: PICTURE_SAMPLER_BINDING,
+                        resource: wgpu::BindingResource::Sampler(sampler),
                     },
                 ],
             })

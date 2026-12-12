@@ -921,6 +921,110 @@ fn gas_rises_the_way_the_app_says_or_along_the_grid() {
     );
 }
 
+/// The app's part for the colour tests: gas poured along the box's left and right edges, pushed
+/// in toward the middle, coloured as the picture is where it is poured (the picture spans the
+/// box). Uniform x: how much of the gas is coloured.
+const TWO_COLOURS: &str = r#"
+struct App { share: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let left = 1.0 - smoothstep(8.0, 12.0, p.x);
+    let right = smoothstep(88.0, 92.0, p.x);
+    let mid = 1.0 - smoothstep(10.0, 20.0, abs(p.y - 50.0));
+    return vec4<f32>((left + right) * mid * 4.0, vec2<f32>(left - right, 0.0) * mid * 300.0, 0.0);
+}
+fn gas_colour(p: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(sim_picture(p / 100.0).rgb, u_app.share.x);
+}
+"#;
+
+/// Two pixels side by side, red and blue: the picture the colour tests pour from.
+const RED_BLUE: [u8; 8] = [255, 0, 0, 255, 0, 0, 255, 255];
+
+fn coloured(fluid: &mut Fluid, device: &wgpu::Device, queue: &wgpu::Queue, share: f32, e: Effects) {
+    let mut step = boxed(app(share, 0.0, 0.0), 0.0);
+    step.fade = 0.2;
+    step.drag = 1.0;
+    let mut t = 0.0;
+    while t < 2.0 {
+        fluid
+            .step_with(device, queue, "colour", TWO_COLOURS, &step, &e, t)
+            .expect("the shader compiles");
+        t += 1.0 / 60.0;
+    }
+}
+
+/// The colour grid's cell at (x, y) of 64 × 64 over the 100 × 100 box.
+fn hue_at(grid: &[Vec<[f32; 4]>], x: f32, y: f32) -> [f32; 4] {
+    grid[(y / 100.0 * 64.0) as usize][(x / 100.0 * 64.0) as usize]
+}
+
+#[test]
+fn gas_carries_the_colour_of_the_picture_where_it_was_poured() {
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    fluid.picture(&device, &queue, "colour", Some(([2, 1], &RED_BLUE)));
+    let e = Effects {
+        colour: Some(0.0),
+        ..Effects::default()
+    };
+    coloured(&mut fluid, &device, &queue, 1.0, e);
+    let grid = cells(&device, &queue, fluid.colour("colour").expect("coloured"));
+    assert!(grid
+        .iter()
+        .flatten()
+        .all(|c| c.iter().all(|v| v.is_finite() && *v >= 0.0)));
+    let left = hue_at(&grid, 20.0, 50.0);
+    let right = hue_at(&grid, 80.0, 50.0);
+    assert!(
+        left[0] > 0.8 && left[2] < 0.2 && left[3] > 0.9,
+        "left: {left:?}"
+    );
+    assert!(
+        right[2] > 0.8 && right[0] < 0.2 && right[3] > 0.9,
+        "right: {right:?}"
+    );
+}
+
+#[test]
+fn gas_poured_partly_coloured_is_that_much_coloured_and_no_colour_costs_nothing() {
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    fluid.picture(&device, &queue, "colour", Some(([2, 1], &RED_BLUE)));
+    coloured(&mut fluid, &device, &queue, 0.4, Effects::default());
+    assert!(fluid.colour("colour").is_none(), "no colour asked");
+    let e = Effects {
+        colour: Some(0.0),
+        ..Effects::default()
+    };
+    coloured(&mut fluid, &device, &queue, 0.4, e);
+    let grid = cells(&device, &queue, fluid.colour("colour").expect("coloured"));
+    let left = hue_at(&grid, 20.0, 50.0);
+    assert!((left[3] - 0.4).abs() < 0.08, "share coloured: {left:?}");
+    assert!(left[0] > 0.8, "still red: {left:?}");
+    // The two streams meet head on in the middle and turn aside: their colours meet there. Mixing
+    // faster blends them over more of the cells round where they meet (purple: red and blue).
+    let mixed = |mix: f32| {
+        let mut fluid = Fluid::new(&device);
+        fluid.picture(&device, &queue, "colour", Some(([2, 1], &RED_BLUE)));
+        let e = Effects {
+            colour: Some(mix),
+            ..Effects::default()
+        };
+        coloured(&mut fluid, &device, &queue, 1.0, e);
+        let grid = cells(&device, &queue, fluid.colour("colour").expect("coloured"));
+        grid.iter()
+            .flatten()
+            .filter(|c| c[3] > 0.5 && c[0] > 0.2 && c[2] > 0.2)
+            .count()
+    };
+    let (still, fast) = (mixed(0.0), mixed(100.0));
+    assert!(
+        fast > still * 2 + 4,
+        "purple cells: {still} unmixed, {fast} mixed"
+    );
+}
+
 /// The liquid on the graphics card (`engine::gpu::liquid`), fed by the host as Goo lab feeds it:
 /// it fills its shape and rests, a finger stirs it, ink pours where it's poured, and squeezed it
 /// piles up.
