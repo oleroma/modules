@@ -29,6 +29,8 @@ const SOLVER: &str = include_str!("solver.wgsl");
 /// One of the solver's passes.
 #[derive(Clone, Copy)]
 enum Pass {
+    WhirlX,
+    WhirlY,
     Force,
     Advect,
     Div,
@@ -48,7 +50,9 @@ enum Pass {
 }
 
 impl Pass {
-    const ALL: [Pass; 16] = [
+    const ALL: [Pass; 18] = [
+        Pass::WhirlX,
+        Pass::WhirlY,
         Pass::Force,
         Pass::Advect,
         Pass::Div,
@@ -70,6 +74,8 @@ impl Pass {
     /// Its function in the solver's WGSL; its entry point is `cs_` and this.
     fn name(self) -> &'static str {
         match self {
+            Pass::WhirlX => "sim_whirl_x",
+            Pass::WhirlY => "sim_whirl_y",
             Pass::Force => "sim_force",
             Pass::Advect => "sim_advect",
             Pass::Div => "sim_div",
@@ -100,7 +106,7 @@ impl Pass {
             | Pass::Black2
             | Pass::Lift
             | Pass::Clear => Out::Pressure,
-            Pass::Dye | Pass::Pack => Out::Gas,
+            Pass::Dye | Pass::Pack | Pass::WhirlX | Pass::WhirlY => Out::Gas,
             Pass::Force | Pass::Advect | Pass::Div | Pass::Rest | Pass::Rest2 | Pass::Project => {
                 Out::Grid
             }
@@ -185,7 +191,9 @@ const D: [usize; 2] = [2, 3];
 const P: [usize; 2] = [4, 5];
 const AUX: usize = 6;
 const READ: usize = 7;
-const GRIDS: usize = 8;
+/// The spin averaged across x, then down y too: the whirls the force pass keeps spinning.
+const WHIRL: [usize; 2] = [8, 9];
+const GRIDS: usize = 10;
 
 /// The solver's grids: full floats, so nothing it holds overflows or drifts by rounding. The
 /// pressure (now and as the step started) and the gas take only the channels they use: the
@@ -209,11 +217,11 @@ const BOTTOM_OVER_RELAX: f32 = 1.5;
 /// A grid gets a coarser one of half the cells while it is at least this many cells across and
 /// rows out: the coarsest is about 8 across, where a few sweeps settle it.
 const COARSEN_MIN: [u32; 2] = [16, 4];
-/// At most this many steps a frame (a screen drawn at half the gas's rate still keeps up); a
-/// longer gap skips ahead. A frame that came late doesn't catch up: with up to 4, each late frame
-/// ran more steps and came later still, and transitions (when the launcher is busy too) stuttered.
-/// Skipped, the gas just runs a touch slower for that moment.
-const MAX_STEPS: u32 = 2;
+/// The step squeeze is tuned at, and the first step's length, seconds.
+const STEP_REF: f64 = 1.0 / 60.0;
+/// The longest step, seconds: a frame slower than this steps this far, and the gas runs a touch
+/// slower for it.
+const LONGEST_STEP: f64 = 1.0 / 20.0;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
 pub const APP_UNIFORMS_MAX: usize = 512;
 /// The grid's own uniforms: seven `vec4<f32>`.
@@ -221,39 +229,31 @@ const SIM_BYTES: usize = 128;
 const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
 /// Where in the buffer the step's length over the last step's goes (`k5.z`).
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
-/// Cells across, at least and at most; rows out, the same.
 /// The widest eddies [`Effects::swirl_size`] keeps, cells.
-const SWIRL_SIZE_MAX: f32 = 16.0;
+const SWIRL_SIZE_MAX: f32 = 64.0;
+/// Cells across, at least and at most; rows out, the same.
 const CELLS_MIN: u32 = 8;
 const CELLS_MAX: u32 = 2048;
 const ROWS_MAX: f32 = 1024.0;
 /// A ring's outer radius is at least this much its inner one.
 const RING_MIN_RATIO: f32 = 1.05;
-/// Steps a second, at least and at most.
-const RATE_MIN: f32 = 1.0;
-const RATE_MAX: f32 = 120.0;
 /// A gap this long (seconds) starts the clock again instead of catching up.
 const GAP_S: f64 = 2.0;
 
-/// How many steps to run at time `t`, and how long each is. Every frame steps, its steps
-/// spanning exactly the time since the last frame, each about `most` seconds or less (at most half
-/// as long again; a longer stall skips ahead): the gas moves in step with the screen and the body
-/// drawn on it. (Stepped at its own fixed rate, a screen drawn at 120 Hz ran 0 or 1 steps a frame
-/// and a late one 2: the gas stood still one frame and jumped the next, and the record drawn every
-/// frame slid against its own gas.) The first step, and the one after a gap or a jump back in
-/// time, always runs, `most` long: working it out as `t - (t - dt)` lost it to rounding once `t`
-/// grew, and then the gas never started.
-fn plan(last: Option<f64>, t: f64, most: f64) -> (u32, f64) {
+/// How long a step to run at time `t`, if any: one step a frame, as long as the time since the
+/// last frame (at most [`LONGEST_STEP`]), so the gas moves in step with the screen and the body
+/// drawn on it, and every frame costs the graphics chip the same. (With as many steps a frame as
+/// a set rate asked, a chip that couldn't keep up ran one step on a frame and two on the next,
+/// each slow frame asked for more, and the frame rate waved.) The first step, and the one after
+/// a gap or a jump back in time, is [`STEP_REF`] long: working it out as `t - (t - dt)` lost it
+/// to rounding once `t` grew, and then the gas never started.
+fn plan(last: Option<f64>, t: f64) -> Option<f64> {
     match last {
         Some(last) if t >= last && t - last < GAP_S => {
             let gap = t - last;
-            if gap <= 0.0 {
-                return (0, most);
-            }
-            let steps = ((gap / most).round() as u32).clamp(1, MAX_STEPS);
-            (steps, (gap / f64::from(steps)).min(1.5 * most))
+            (gap > 0.0).then(|| gap.min(LONGEST_STEP))
         }
-        _ => (1, most),
+        _ => Some(STEP_REF),
     }
 }
 
@@ -301,11 +301,11 @@ impl Default for Effects {
 }
 
 /// How soft the flow is to squeeze, 1 / (c dt)² with c its pressure waves' speed in cells a step:
-/// 0 at no squeeze; at full, waves two cells a step of `most` seconds (1/4). Waves run as fast in
+/// 0 at no squeeze; at full, waves two cells a step of [`STEP_REF`] (1/4). Waves run as fast in
 /// a shorter step `dt`, so fewer cells a step: the gas squeezes the same at any frame rate.
-fn softness(squeeze: f32, dt: f32, most: f32) -> f32 {
+fn softness(squeeze: f32, dt: f32) -> f32 {
     let s = squeeze.clamp(0.0, 1.0);
-    let r = most / dt.max(1e-6);
+    let r = STEP_REF as f32 / dt.max(1e-6);
     0.25 * s * s * r * r
 }
 
@@ -326,8 +326,6 @@ pub struct Step {
     /// A ring's inner and outer radius, round the rectangle's centre.
     pub ring: Option<[f32; 2]>,
     pub cells: u32,
-    /// Steps a second, at least: a faster screen steps every frame, each step shorter.
-    pub rate: f32,
     pub swirl: f32,
     pub fade: f32,
     pub drag: f32,
@@ -364,7 +362,7 @@ impl Step {
     }
 
     /// The grid's own uniforms for a grid `size` stepped `dt` seconds, its steps at most `most`.
-    fn sim_block(&self, e: &Effects, m: &Motion, size: [u32; 2], dt: f32, most: f32) -> [f32; 32] {
+    fn sim_block(&self, e: &Effects, m: &Motion, size: [u32; 2], dt: f32) -> [f32; 32] {
         let r = self.rect;
         let (corner, ring_k) = match self.ring() {
             Some([a, b]) => (
@@ -390,7 +388,7 @@ impl Step {
             ring_k[1],
             ring_k[2],
             ring_k[3],
-            softness(e.squeeze, dt, most),
+            softness(e.squeeze, dt),
             m.grow,
             e.grip.max(0.0),
             e.lift,
@@ -423,7 +421,7 @@ struct Sim {
     /// The app's uniforms' size, bytes (its binding's size).
     app_bytes: u64,
     /// Bind groups by the grids a pass reads and the one it writes.
-    binds: HashMap<(usize, usize, usize), wgpu::BindGroup>,
+    binds: HashMap<([usize; 3], usize), wgpu::BindGroup>,
     v: usize,
     d: usize,
     p: usize,
@@ -558,6 +556,7 @@ impl Fluid {
                         uniform_entry(0),
                         uniform_entry(1),
                         grid_entry(2),
+                        grid_entry(3),
                         grid_entry(4),
                         out_entry(o),
                     ],
@@ -649,20 +648,18 @@ impl Fluid {
         let Some(Ok(sim)) = self.sims.get_mut(key) else {
             return Ok(());
         };
-        let most = 1.0 / f64::from(s.rate.clamp(RATE_MIN, RATE_MAX));
-        let (steps, dt) = plan(sim.last, t, most);
-        if steps == 0 {
+        let Some(dt) = plan(sim.last, t) else {
             return Ok(());
-        }
+        };
         sim.last = Some(t);
         // A squeezable gas's pressure is held from step to step in the step's own units (its push
         // over a step): a step of another length reads it scaled to its own.
         let rescale = sim.dt.map_or(1.0, |was| dt / was) as f32;
         sim.dt = Some(dt);
-        sim.steps += u64::from(steps);
+        sim.steps += 1;
         let motion = match s.body {
             Some(body) => {
-                let m = Motion::between(sim.was, t, body, (f64::from(steps) * dt) as f32);
+                let m = Motion::between(sim.was, t, body, dt as f32);
                 sim.was = Some((t, body));
                 m
             }
@@ -680,11 +677,7 @@ impl Fluid {
         let mut bytes = vec![0u8; BUFFER_BYTES];
         let n = s.uniforms.len().min(APP_UNIFORMS_MAX);
         bytes[..n].copy_from_slice(&s.uniforms[..n]);
-        for (i, v) in s
-            .sim_block(e, &motion, size, dt as f32, most as f32)
-            .iter()
-            .enumerate()
-        {
+        for (i, v) in s.sim_block(e, &motion, size, dt as f32).iter().enumerate() {
             let at = APP_UNIFORMS_MAX + i * 4;
             bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
         }
@@ -693,17 +686,8 @@ impl Fluid {
 
         let mut run = Run::new(device, &self.layouts);
         let soft = e.squeeze > 0.0;
-        for i in 0..steps {
-            if i == 1 && rescale != 1.0 {
-                // The steps after the first are as long as it: they read the pressure as it is.
-                queue.submit([run.finish()]);
-                run = Run::new(device, &self.layouts);
-                bytes[RESCALE..RESCALE + 4].copy_from_slice(&1f32.to_le_bytes());
-                queue.write_buffer(&sim.uniforms, 0, &bytes);
-            }
-            sim.step_once(&mut run, soft);
-        }
-        sim.passes = run.passes / steps;
+        sim.step_once(&mut run, soft);
+        sim.passes = run.passes;
         run.pass(sim, Pass::Out, sim.gas(soft), V[sim.v], READ);
         queue.submit([run.finish()]);
         Ok(())
@@ -739,7 +723,7 @@ impl Fluid {
                     match i {
                         READ => READ_FORMAT,
                         _ if P.contains(&i) => PRESSURE_FORMAT,
-                        _ if D.contains(&i) => GAS_FORMAT,
+                        _ if D.contains(&i) || WHIRL.contains(&i) => GAS_FORMAT,
                         _ => GRID_FORMAT,
                     },
                 )
@@ -863,7 +847,9 @@ impl Sim {
             run.pass(self, Pass::Hold, P[self.p], V[v], P[1 - self.p]);
             self.p = 1 - self.p;
         }
-        run.pass(self, Pass::Force, V[v], AUX, V[1 - v]);
+        run.pass(self, Pass::WhirlX, AUX, AUX, WHIRL[0]);
+        run.pass(self, Pass::WhirlY, WHIRL[0], AUX, WHIRL[1]);
+        run.pass_with(self, Pass::Force, [V[v], AUX, WHIRL[1]], V[1 - v]);
         run.pass(self, Pass::Advect, V[1 - v], AUX, V[v]);
         run.pass(self, Pass::Div, V[v], self.gas(soft), AUX);
         self.settle(run);
@@ -980,11 +966,17 @@ impl<'a> Run<'a> {
 
     /// Pass `which` from grids `a` and `b` into grid `into`.
     fn pass(&mut self, sim: &mut Sim, which: Pass, a: usize, b: usize, into: usize) {
+        self.pass_with(sim, which, [a, b, b], into);
+    }
+
+    /// Pass `which` from grids `reads` (its a, b and c) into grid `into`.
+    fn pass_with(&mut self, sim: &mut Sim, which: Pass, reads: [usize; 3], into: usize) {
         self.passes += 1;
         let (uniforms, views, app_bytes) = (&sim.uniforms, &sim.views, sim.app_bytes);
         let (device, out) = (self.device, which.writes());
         let layout = &self.layouts[out as usize].0;
-        let bind = sim.binds.entry((a, b, into)).or_insert_with(|| {
+        let [a, b, c] = reads;
+        let bind = sim.binds.entry((reads, into)).or_insert_with(|| {
             let block = |offset, size| {
                 wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                     buffer: uniforms,
@@ -1007,6 +999,10 @@ impl<'a> Run<'a> {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: wgpu::BindingResource::TextureView(&views[a]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&views[c]),
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
@@ -1046,10 +1042,10 @@ mod tests {
         // Late in the wallpaper's life the first step was lost to rounding, every frame.
         for i in 0..10_000 {
             let t = 100.0 + f64::from(i) * 0.0137;
-            assert_eq!(plan(None, t, 1.0 / 60.0), (1, 1.0 / 60.0), "at {t} s");
+            assert_eq!(plan(None, t), Some(STEP_REF), "at {t} s");
             assert_eq!(
-                plan(Some(t - 5.0), t, 1.0 / 60.0),
-                (1, 1.0 / 60.0),
+                plan(Some(t - 5.0), t),
+                Some(STEP_REF),
                 "after a gap, at {t} s"
             );
         }
@@ -1086,7 +1082,6 @@ mod tests {
             rect: [0.0, 0.0, 1272.0, 2800.0],
             ring: None,
             cells: 512,
-            rate: 60.0,
             swirl: 0.0,
             fade: 0.0,
             drag: 0.0,
@@ -1103,29 +1098,21 @@ mod tests {
     }
 
     #[test]
-    fn every_frame_steps_through_exactly_the_time_since_the_last() {
-        let most = 1.0 / 60.0;
-        let near =
-            |(n, dt): (u32, f64), want: (u32, f64)| n == want.0 && (dt - want.1).abs() < 1e-9;
+    fn every_frame_steps_once_through_the_time_since_the_last() {
+        let near = |dt: Option<f64>, want: f64| dt.is_some_and(|dt| (dt - want).abs() < 1e-9);
         // A 120 Hz screen: one short step every frame, never none.
-        assert!(near(
-            plan(Some(10.0), 10.0 + 1.0 / 120.0, most),
-            (1, 1.0 / 120.0)
-        ));
-        // A 60 Hz frame a touch late or early: still one step, as long as the frame.
-        assert!(near(plan(Some(10.0), 10.018, most), (1, 0.018)));
-        assert!(near(plan(Some(10.0), 10.015, most), (1, 0.015)));
-        // A 30 Hz screen: two steps.
-        assert!(near(
-            plan(Some(10.0), 10.0 + 1.0 / 30.0, most),
-            (2, 1.0 / 60.0)
-        ));
-        // A stall skips ahead: two of the longest steps.
-        assert!(near(plan(Some(10.0), 11.0, most), (MAX_STEPS, 1.5 * most)));
+        assert!(near(plan(Some(10.0), 10.0 + 1.0 / 120.0), 1.0 / 120.0));
+        // A 60 Hz frame a touch late or early: one step, as long as the frame.
+        assert!(near(plan(Some(10.0), 10.018), 0.018));
+        assert!(near(plan(Some(10.0), 10.015), 0.015));
+        // A slow frame: still one step, as long as the frame, so every frame costs the same.
+        assert!(near(plan(Some(10.0), 10.0 + 1.0 / 30.0), 1.0 / 30.0));
+        // A stall: one of the longest steps.
+        assert!(near(plan(Some(10.0), 11.0), LONGEST_STEP));
         // The same moment twice: nothing.
-        assert_eq!(plan(Some(10.0), 10.0, most).0, 0);
+        assert_eq!(plan(Some(10.0), 10.0), None);
         assert!(
-            near(plan(Some(10.0), 9.0, most), (1, most)),
+            near(plan(Some(10.0), 9.0), STEP_REF),
             "back in time starts again"
         );
     }

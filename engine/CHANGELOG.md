@@ -1,5 +1,19 @@
 # engine changelog
 
+## 0.21.0
+
+#20 One engine: the gas on the graphics card (`engine::gpu`) costs every frame the same, and its
+eddies can be wide.
+
+- One step a frame, as long as the time since the last frame (at most 1/20 s). Before, a set rate
+  asked for one or two steps a frame; a chip that couldn't keep up ran one on a frame and two on
+  the next, and the frame rate waved (Vinyl at High on the phone).
+- Breaking: `Step::rate` is gone. Wall drops its gas node's `rate` (and Vinyl its "Steps a
+  second"); Goo lab drops its "Steps a second" slider. Nothing else changes for the apps.
+- Eddies are kept spinning over whirls up to 64 cells wide (was 16): the spin is averaged once a
+  step across x and down y (two small passes), where the force pass read it again round every point
+  it looked at (about a hundred reads a cell). At Swirl size 1 nothing changes.
+
 ## 0.20.1
 
 #20 One engine: the fluid on the graphics card (`engine::gpu`) runs its passes as compute

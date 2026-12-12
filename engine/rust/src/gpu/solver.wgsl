@@ -206,19 +206,48 @@ fn sim_wall(solid: texture_2d<f32>, c: vec2<i32>, ch: i32) -> f32 {
     );
 }
 
-// The spin (aux's y) at point `p`, averaged over a whirl `2 h` cells wide (0: the cell's own).
+// The spin at point `p`, averaged over a whirl `2 h` cells wide (`sim_whirl_x` and `sim_whirl_y`
+// averaged it once a step; 0: the cell's own). c: that average.
 fn sim_whirl(p: vec2<f32>, h: f32) -> f32 {
     if (h <= 0.0) {
-        return sim_ld(t_b, vec2<i32>(floor(p))).y;
+        return sim_ld(t_c, vec2<i32>(floor(p))).x;
     }
-    let x = vec2<f32>(h, 0.0);
-    let y = vec2<f32>(0.0, h);
-    return (sim_at(t_b, p, 0.0).y + sim_at(t_b, p + x, 0.0).y + sim_at(t_b, p - x, 0.0).y
-        + sim_at(t_b, p + y, 0.0).y + sim_at(t_b, p - y, 0.0).y) / 5.0;
+    return sim_at(t_c, p, 0.0).x;
+}
+
+// Channel `ch` of grid a, averaged over `2 r` cells along `along` (r half the swirl size), in at
+// most SIM_BLUR_TAPS reads each between two cells: the spin averaged across x (from aux) and then
+// down y. Averaged once a step here, wide whirls cost what narrow ones do. (Read again round every
+// point the force pass looked at, it took a hundred reads a cell, and 16 cells was the most.)
+const SIM_BLUR_TAPS = 17;
+fn sim_blur(pos: vec4<f32>, along: vec2<i32>, ch: i32) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let r = 0.5 * max(u_sim.k5.w - 1.0, 0.0);
+    if (r <= 0.0) {
+        return vec4<f32>(sim_ld(t_a, c)[ch], 0.0, 0.0, 0.0);
+    }
+    let taps = min(2 * i32(ceil(r)) + 1, SIM_BLUR_TAPS);
+    var sum = 0.0;
+    for (var k = 0; k < taps; k++) {
+        let s = -r + 2.0 * r * f32(k) / f32(taps - 1);
+        let lo = floor(s);
+        let a = sim_ld(t_a, c + along * i32(lo))[ch];
+        let b = sim_ld(t_a, c + along * (i32(lo) + 1))[ch];
+        sum += mix(a, b, s - lo);
+    }
+    return vec4<f32>(sum / f32(taps), 0.0, 0.0, 0.0);
+}
+// a: aux (its spin, y).
+fn sim_whirl_x(pos: vec4<f32>) -> vec4<f32> {
+    return sim_blur(pos, SIM_X, 1);
+}
+// a: the spin averaged across x.
+fn sim_whirl_y(pos: vec4<f32>) -> vec4<f32> {
+    return sim_blur(pos, SIM_Y, 0);
 }
 
 // Drag, eddies kept spinning, the app's sources and forces, the gas rising, and grip along walls.
-// a: velocity, b: aux.
+// a: velocity, b: aux, c: the spin averaged over the whirls' width.
 //
 // Eddies are kept spinning (vorticity confinement) with at most `share` of the energy the carry's
 // smoothing took from this cell: they last, and the gas never gains energy it wasn't given.

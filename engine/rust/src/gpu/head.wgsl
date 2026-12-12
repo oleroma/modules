@@ -1,4 +1,4 @@
-// The fluid on the graphics card: the grid's own uniforms and the two grids a pass reads (the
+// The fluid on the graphics card: the grid's own uniforms and the grids a pass reads (the
 // grid a pass writes, and each pass's entry point, follow the solver). The app's WGSL adds
 // binding 0 (its own uniforms) and
 // `fn gas_source(p: vec2<f32>) -> vec4<f32>`. Made with engine/rust/src/gpu/mod.rs.
@@ -28,5 +28,6 @@ struct FluidSim {
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;
 @group(0) @binding(2) var t_a: texture_2d<f32>;
+@group(0) @binding(3) var t_c: texture_2d<f32>;
 @group(0) @binding(4) var t_b: texture_2d<f32>;
 
