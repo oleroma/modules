@@ -466,6 +466,18 @@ impl Host {
         }
     }
 
+    /// The liquid as a real layer, in real units: what the liquid on the graphics card steps by.
+    pub fn layer(&self) -> crate::material::Layer {
+        crate::material::Layer {
+            density: self.get(S::DENSITY),
+            cp: LiquidPhysics::cp_of(self.get(S::VISCOSITY).round() as i32),
+            flow_index: self.get(S::FLOW),
+            temperature: self.get(S::TEMPERATURE),
+            depth: self.get(S::DEPTH),
+            compress: self.get(S::COMPRESS).clamp(0.0, 1.0),
+        }
+    }
+
     fn lamp(&self) -> Lamp {
         let pct = self.get(S::LAMP).round() as i32;
         Lamp::of(

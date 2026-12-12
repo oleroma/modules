@@ -48,8 +48,10 @@ settings! {
         "How much of the swirling its density and thinness give it.";
     SLIP = "Liquid" "slip" "Slip" 1.0, 0.0, 1.0, 0.01,
         "How freely it slides against the edge.";
-    COMPRESS = "Liquid" "compress" "Squeeze" 1.0, 0.0, 1.0, 0.01,
-        "How soft it is to squeeze: lets it heap up and fall back.";
+    COMPRESS = "Liquid" "compress" "Compressibility" 1.0, 0.0, 1.0, 0.01,
+        "How much it heaps up where pushed and runs back as a wave: 0 sealed; above, its waves run at √(g × depth / (1 + 99 × this)), at 1 a tenth as fast as a real layer of water's.";
+    DEPTH = "Liquid" "depth" "Layer depth" 5.0, 0.2, 30.0, 0.1,
+        "How deep the liquid is at rest, mm (one px is a dp, 1/160 inch): the glass under it slows a thin layer (by 3 × viscosity / depth²), and a deeper layer's waves run faster.";
     RATE = "Liquid" "rate" "Steps a second" 120.0, 30.0, 240.0, 1.0,
         "How many times a second the liquid moves on.";
     SPARKLES = "Sparkles" "sparkles" "Brightness" 1.4, 0.0, 3.0, 0.01,

@@ -302,8 +302,9 @@ impl<St: 'static> Compositor<St> for GooPaint {
             goo.advance(f.dt as f32);
             let mut note = String::new();
             if let Some((_, liquid)) = self.liquid.as_mut() {
+                let layer = goo.host.layer();
                 for i in goo.host.take_fed() {
-                    if let Err(e) = liquid.step(f.device, f.queue, &i) {
+                    if let Err(e) = liquid.step(f.device, f.queue, &i, &layer) {
                         note = e;
                     }
                 }

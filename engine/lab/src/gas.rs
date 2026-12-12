@@ -183,6 +183,7 @@ impl GasScene {
             lift_way: None,
             colour: None,
             cling: 0.0,
+            ..Effects::default()
         }
     }
 }

@@ -663,7 +663,8 @@ fn unsqueezable_gas_stirred_and_swiped_never_packs_anywhere() {
     let grid = densities(&device, &queue, fluid.read("even").unwrap());
     let (most, _) = most_and_all(&grid);
     let full = 1.0 - (-200.0f32 / 60.0).exp();
-    assert!(most < full * 1.01, "{most}, unsqueezed at most {full}");
+    // The stiffest fluid still gives a little (its waves cross ten cells a step).
+    assert!(most < full * 1.02, "{most}, unsqueezed at most {full}");
 }
 
 #[test]
@@ -717,8 +718,8 @@ fn gas_squeezed_or_not_survives_frames_that_come_unevenly() {
     // times too big: the gas packed without bound and vanished. Frames here come 0.2 ms to 25 ms
     // apart, the record swiped meanwhile.
     let (device, queue, _turn) = device();
-    let gaps = [0.0083, 0.0005, 0.0078, 0.001, 0.016, 0.0002, 0.025, 0.0083];
-    let film = |squeeze: f32| {
+    let uneven = [0.0083, 0.0005, 0.0078, 0.001, 0.016, 0.0002, 0.025, 0.0083];
+    let film = |squeeze: f32, gaps: &[f64]| {
         let mut fluid = Fluid::new(&device);
         let e = Effects {
             grip: 2.0,
@@ -748,14 +749,15 @@ fn gas_squeezed_or_not_survives_frames_that_come_unevenly() {
         }
         densities(&device, &queue, fluid.read("jets").unwrap())
     };
-    let (stiff_most, stiff_all) = most_and_all(&film(0.0));
-    for squeeze in [0.3, 1.0] {
-        let grid = film(squeeze);
+    // Sealed or squeezable, the gas comes out about as it does with even frames.
+    for squeeze in [0.0, 0.3, 1.0] {
+        let grid = film(squeeze, &uneven);
         assert!(grid.iter().flatten().all(|d| d.is_finite() && *d >= 0.0));
         let (most, all) = most_and_all(&grid);
+        let (even_most, even_all) = most_and_all(&film(squeeze, &[1.0 / 60.0]));
         assert!(
-            most < 2.0 * stiff_most && all > 0.5 * stiff_all && all < 2.0 * stiff_all,
-            "squeeze {squeeze}: thickest {most}, all {all}; unsqueezable {stiff_most}, {stiff_all}"
+            most < 2.0 * even_most && all > 0.5 * even_all && all < 2.0 * even_all,
+            "squeeze {squeeze}: thickest {most}, all {all}; at even frames {even_most}, {even_all}"
         );
     }
 }
@@ -1162,6 +1164,257 @@ fn a_body_that_clings_draws_its_gas_in_round_its_edge() {
     }
 }
 
+/// The physical model's textbook cases: a closed box of fluid, walls all round, with a push the
+/// app turns on and off (its uniforms: the push across, design units a second², and a stir round
+/// the middle).
+const BOX: &str = r#"
+struct App { k: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let wall = select(0.0, 1.0, p.x < 2.0 || p.x > 98.0 || p.y < 2.0 || p.y > 18.0);
+    let q = p - vec2<f32>(50.0, 10.0);
+    let stir = u_app.k.y * vec2<f32>(-q.y, q.x) * exp(-dot(q, q) / 200.0);
+    return vec4<f32>(0.0, vec2<f32>(u_app.k.x, 0.0) + stir, wall);
+}
+"#;
+
+/// The box 100 × 20 design units, one unit a cell, pushed across by `push` and stirred by `stir`.
+fn closed_box(push: f32, stir: f32) -> Step {
+    Step {
+        uniforms: [push, stir, 0.0, 0.0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect(),
+        rect: [0.0, 0.0, 100.0, 20.0],
+        ring: None,
+        cells: 100,
+        swirl: 0.0,
+        fade: 0.0,
+        drag: 2.0,
+        body: None,
+    }
+}
+
+/// A one-channel full-float grid (the mass), row by row.
+fn floats(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) -> Vec<Vec<f32>> {
+    let (w, h) = (tex.width(), tex.height());
+    let row = (w * 4).div_ceil(256) * 256;
+    let buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(row * h),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        tex.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        },
+        tex.size(),
+    );
+    queue.submit([enc.finish()]);
+    buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buf.slice(..).get_mapped_range().unwrap();
+    (0..h as usize)
+        .map(|j| {
+            (0..w as usize)
+                .map(|i| {
+                    let k = j * row as usize + i * 4;
+                    f32::from_le_bytes([data[k], data[k + 1], data[k + 2], data[k + 3]])
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The box's open cells (2..98 across, 2..18 down).
+fn box_open(i: usize, j: usize) -> bool {
+    let (x, y) = (i as f32 + 0.5, j as f32 + 0.5);
+    (2.0..=98.0).contains(&x) && (2.0..=18.0).contains(&y)
+}
+
+#[test]
+fn a_closed_box_keeps_its_mass_while_stirred_hard() {
+    // Olex 2026-12-12: the liquid on the graphics chip went dim after a few stirs. It had no mass
+    // of its own: its depth was made anew each step from a pressure whose level drifted, and
+    // stirred for 13 s it lost a sixth. Now each cell's mass moves across its sides as a flux.
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    let e = Effects {
+        share: 0.0,
+        wave: 60.0,
+        ..Effects::default()
+    };
+    let mut t = 0.0;
+    let mut spread = 0f32;
+    for k in 0..600 {
+        let stir = if k < 400 {
+            40.0 * (1.0 + (k as f32 * 0.07).sin())
+        } else {
+            0.0
+        };
+        let push = if (100..140).contains(&k) { 600.0 } else { 0.0 };
+        fluid
+            .step_with(&device, &queue, "box", BOX, &closed_box(push, stir), &e, t)
+            .unwrap();
+        t += 1.0 / 60.0;
+        if k == 139 {
+            let mass = floats(&device, &queue, fluid.mass("box").unwrap());
+            let open = || {
+                mass.iter()
+                    .enumerate()
+                    .flat_map(|(j, row)| row.iter().enumerate().map(move |(i, m)| (i, j, *m)))
+                    .filter(|(i, j, _)| box_open(*i, *j))
+                    .map(|(_, _, m)| m)
+            };
+            spread = open().fold(f32::MIN, f32::max) - open().fold(f32::MAX, f32::min);
+        }
+    }
+    let mass = floats(&device, &queue, fluid.mass("box").unwrap());
+    let (mut sum, mut n, mut most, mut least) = (0f64, 0f64, f32::MIN, f32::MAX);
+    for (j, row) in mass.iter().enumerate() {
+        for (i, m) in row.iter().enumerate() {
+            if box_open(i, j) {
+                assert!(m.is_finite());
+                sum += f64::from(*m);
+                n += 1.0;
+                most = most.max(*m);
+                least = least.min(*m);
+            }
+        }
+    }
+    assert!(
+        spread > 0.05,
+        "the push piles it up: {spread} from end to end"
+    );
+    assert!(least >= -1.0, "never below empty: {least}");
+    // Kept to a thousandth: only where the flow outruns a cell a step and empties one can the
+    // sweeps' sum come short of it, and the cell is then empty, not below.
+    assert!(
+        (sum / n).abs() < 1e-3,
+        "mass kept: off by {} a cell",
+        sum / n
+    );
+}
+
+#[test]
+fn a_push_sloshes_back_and_forth_at_the_wave_speed() {
+    // A layer pushed to one end piles up there and runs back as a wave: it crosses the box (96
+    // units between its walls) and back in 2 L / c. The pile at the far end peaks, then empties
+    // half a period later.
+    let (device, queue, _turn) = device();
+    let c = 48.0;
+    let mut fluid = Fluid::new(&device);
+    let e = Effects {
+        share: 0.0,
+        wave: c,
+        ..Effects::default()
+    };
+    let mut t = 0.0;
+    let mut end = Vec::new();
+    for k in 0..360 {
+        let push = if k < 6 { 60.0 } else { 0.0 };
+        // Barely dragged: drag slows a slosh as well as calming it.
+        let slow = Step {
+            drag: 0.1,
+            ..closed_box(push, 0.0)
+        };
+        fluid
+            .step_with(&device, &queue, "slosh", BOX, &slow, &e, t)
+            .unwrap();
+        t += 1.0 / 60.0;
+        let mass = floats(&device, &queue, fluid.mass("slosh").unwrap());
+        // How much of the layer is heaped toward the far end: the box's longest wave.
+        let mut at = 0.0;
+        for row in &mass[2..18] {
+            for (i, m) in row.iter().enumerate().take(98).skip(2) {
+                at -= m * (std::f32::consts::PI * (i as f32 - 1.5) / 96.0).cos();
+            }
+        }
+        end.push(at / (16.0 * 48.0));
+    }
+    // Pushed right, the pile starts at the far end; half a slosh later it is at the near end (the
+    // far end at its lowest), and a whole slosh later back.
+    let when = |from: f32, to: f32, high: bool| {
+        let (a, b) = ((from * 60.0) as usize, (to * 60.0) as usize);
+        let pick = (a..b).map(|k| (k, end[k]));
+        let k = if high {
+            pick.max_by(|x, y| x.1.total_cmp(&y.1))
+        } else {
+            pick.min_by(|x, y| x.1.total_cmp(&y.1))
+        };
+        k.unwrap().0 as f32 / 60.0
+    };
+    let want = 96.0 / c;
+    let high = when(0.0, 0.5 * want, true);
+    let low = when(0.5 * want, 1.5 * want, false);
+    let back = when(1.5 * want, 2.5 * want, true);
+    let half = low - high;
+    assert!(
+        end[(high * 60.0) as usize] > 0.02,
+        "the push piles the layer at the far end"
+    );
+    assert!(
+        (half - want).abs() < 0.15 * want && (back - low - want).abs() < 0.15 * want,
+        "half a slosh took {half} s and the next {} s, a wave at {c} crosses in {want} s",
+        back - low
+    );
+}
+
+#[test]
+fn changing_compressibility_mid_stir_never_blows_up() {
+    // Olex 2026-12-12: moving Squeeze while the liquid ran glitched it out. The pressure carried
+    // from step to step meant one thing sealed and another squeezable; now the mass is the same
+    // thing at any wave speed.
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    let mut t = 0.0;
+    for k in 0..480 {
+        let wave = [0.0, 20.0, 0.0, 200.0, 8.0, 0.0][(k / 80) % 6];
+        let e = Effects {
+            share: 0.0,
+            wave,
+            ..Effects::default()
+        };
+        // Stirred about as fast as the slowest wave runs: hard, but not a shock wave.
+        let stir = 1.0 + (k as f32 * 0.05).sin();
+        fluid
+            .step_with(
+                &device,
+                &queue,
+                "switch",
+                BOX,
+                &closed_box(0.0, stir),
+                &e,
+                t,
+            )
+            .unwrap();
+        t += 1.0 / 60.0;
+        if k % 40 == 39 {
+            let mass = floats(&device, &queue, fluid.mass("switch").unwrap());
+            for (j, row) in mass.iter().enumerate() {
+                for (i, m) in row.iter().enumerate() {
+                    if box_open(i, j) {
+                        assert!(m.is_finite() && *m >= -1.0 && *m < 10.0, "step {k}: {m}");
+                    }
+                }
+            }
+            let flow = cells(&device, &queue, fluid.read("switch").unwrap());
+            assert!(flow
+                .iter()
+                .flatten()
+                .all(|c| c[1].is_finite() && c[1].abs() < 1000.0));
+        }
+    }
+}
+
 /// The liquid on the graphics card (`engine::gpu::liquid`), fed by the host as Goo lab feeds it:
 /// it fills its shape and rests, a finger stirs it, ink pours where it's poured, and squeezed it
 /// piles up.
@@ -1252,8 +1505,9 @@ mod liquid {
             for k in 0..n {
                 let f = finger(k as f32 / 60.0).map(|f| (f, (0.0, 0.0)));
                 self.host.step(1.0 / 60.0, &SHAPE, f);
+                let layer = self.host.layer();
                 for i in self.host.take_fed() {
-                    self.liquid.step(device, queue, &i).unwrap();
+                    self.liquid.step(device, queue, &i, &layer).unwrap();
                 }
             }
         }
@@ -1455,6 +1709,37 @@ mod liquid {
         assert!(
             on_card > 0.6 * on_cpu,
             "piles: graphics chip {on_card:.1}, processor {on_cpu:.1}"
+        );
+    }
+
+    #[test]
+    fn stirred_for_long_the_liquid_stays_as_deep() {
+        // Olex 2026-12-12: the liquid on the graphics card went dim after the first stirs. Its
+        // depth was made anew each step from a pressure whose level drifted: stirred 13 s, it
+        // lost a sixth (the depth map's 160 at rest fell to 135), and the glow that follows the
+        // depth faded with it. Now the liquid's mass moves and is never made or lost.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, 1.0);
+        run.go(&device, &queue, 0.5, |_| None);
+        let deep = |run: &Run| {
+            let ink = run.map(&device, &queue, 1);
+            let height = run.map(&device, &queue, 2);
+            let open: Vec<f32> = height
+                .iter()
+                .flatten()
+                .zip(ink.iter().flatten())
+                .filter(|(_, i)| i[3] > 0)
+                .map(|(t, _)| f32::from(t[2]))
+                .collect();
+            open.iter().sum::<f32>() / open.len() as f32
+        };
+        let at_rest = deep(&run);
+        run.go(&device, &queue, 13.0, sweep);
+        run.go(&device, &queue, 2.0, |_| None);
+        let stirred = deep(&run);
+        assert!(
+            (stirred - at_rest).abs() < 0.03 * at_rest,
+            "deep {at_rest} at rest, {stirred} after 13 s stirred"
         );
     }
 }

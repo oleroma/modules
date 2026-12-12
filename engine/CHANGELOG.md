@@ -1,5 +1,30 @@
 # engine changelog
 
+## 0.26.0
+
+The fluid on the graphics card keeps its mass, one physical model (Olex: "bring our engine to
+physically based structure"; `spec/blocks/FLUID.md`, "The physical model").
+
+- Each cell holds its mass (a new grid, `Fluid::mass`), carried across cell sides by the flow as
+  swept-mass fluxes at any speed and moved by the pressure's push, never made, lost or below
+  empty. The liquid no longer goes dim after the first stirs: its depth sank from 159 to 133 in
+  13 s of stirring, and the glow that follows it with it.
+- Pressure from the material: `Effects::wave` (design units a second, the speed of its pressure
+  waves; 0 sealed) replaces the held pressure (`Hold`) and the gas re-packed from it (`Pack`).
+  The solve weighs each side by its mass (shallow water, Casulli). `Effects::squeeze` still works
+  and maps onto a wave speed. Changing it while the fluid runs no longer glitches it out.
+- `Effects::flow_index`: thinning or thickening when stirred (Carreau).
+- What the read grid shows of the gas is its amount times the mass where it is.
+- `material::Layer` (density, centipoise, flow index, °C, depth mm, Compressibility) and
+  `Host::layer()`; `gpu::liquid::Liquid::step` takes the layer. Liquid settings: "Layer depth"
+  (mm), and Compressibility now runs its waves at √(g depth / (1 + 99 c)): 1 heaps as the
+  processor's liquid did, 0 sealed. The liquid's swirl keeper is off.
+- The pressure solve is no longer singular at walls for squeezable fluids, and a moving wall packs
+  the fluid before it.
+
+Breaking, what each app changes: `Effects { .. }` written out in full needs `..Default::default()`
+(or `wave` and `flow_index`); `Liquid::step` takes `&Layer` (`host.layer()`).
+
 ## 0.25.4
 
 - The liquid on the graphics chip heaps up as the processor's does: `Effects::squeeze` now goes up

@@ -42,7 +42,6 @@ enum Pass {
     Force,
     Advect,
     Div,
-    Hold,
     Red,
     Black,
     Rest,
@@ -52,7 +51,11 @@ enum Pass {
     Lift,
     Project,
     Dye,
-    Pack,
+    ShareOut,
+    ShareOut2,
+    Carry,
+    Mass,
+    Rescale,
     Out,
     Clear,
     Tint,
@@ -62,13 +65,12 @@ enum Pass {
 }
 
 impl Pass {
-    const ALL: [Pass; 22] = [
+    const ALL: [Pass; 25] = [
         Pass::WhirlX,
         Pass::WhirlY,
         Pass::Force,
         Pass::Advect,
         Pass::Div,
-        Pass::Hold,
         Pass::Red,
         Pass::Black,
         Pass::Rest,
@@ -78,7 +80,11 @@ impl Pass {
         Pass::Lift,
         Pass::Project,
         Pass::Dye,
-        Pass::Pack,
+        Pass::ShareOut,
+        Pass::ShareOut2,
+        Pass::Carry,
+        Pass::Mass,
+        Pass::Rescale,
         Pass::Out,
         Pass::Clear,
         Pass::Tint,
@@ -95,7 +101,6 @@ impl Pass {
             Pass::Force => "sim_force",
             Pass::Advect => "sim_advect",
             Pass::Div => "sim_div",
-            Pass::Hold => "sim_hold",
             Pass::Red => "sim_red",
             Pass::Black => "sim_black",
             Pass::Rest => "sim_rest",
@@ -105,7 +110,11 @@ impl Pass {
             Pass::Lift => "sim_lift",
             Pass::Project => "sim_project",
             Pass::Dye => "sim_dye",
-            Pass::Pack => "sim_pack",
+            Pass::ShareOut => "sim_share_out",
+            Pass::ShareOut2 => "sim_share_out2",
+            Pass::Carry => "sim_carry",
+            Pass::Rescale => "sim_rescale",
+            Pass::Mass => "sim_mass",
             Pass::Out => "sim_out",
             Pass::Clear => "sim_clear",
             Pass::Tint => "sim_tint",
@@ -119,14 +128,21 @@ impl Pass {
     fn writes(self) -> Out {
         match self {
             Pass::Out | Pass::Hue => Out::Read,
-            Pass::Hold
-            | Pass::Red
+            Pass::Red
             | Pass::Black
             | Pass::Red2
             | Pass::Black2
             | Pass::Lift
+            | Pass::Rescale
             | Pass::Clear => Out::Pressure,
-            Pass::Dye | Pass::Pack | Pass::WhirlX | Pass::WhirlY | Pass::Sink => Out::Gas,
+            Pass::Dye
+            | Pass::ShareOut
+            | Pass::ShareOut2
+            | Pass::Carry
+            | Pass::Mass
+            | Pass::WhirlX
+            | Pass::WhirlY
+            | Pass::Sink => Out::Gas,
             Pass::Force
             | Pass::Advect
             | Pass::Div
@@ -231,7 +247,10 @@ const WHIRL: [usize; 2] = [8, 9];
 const TINT: [usize; 2] = [10, 11];
 /// The colour shaders read ([`Fluid::colour`]).
 const HUE: usize = 12;
-const GRIDS: usize = 13;
+/// The mass each cell holds, ρ − 1 (0 at rest): the liquid's depth over its rest depth, or the
+/// air's density. Carried as a flux, so its total is kept.
+const MASS: [usize; 2] = [13, 14];
+const GRIDS: usize = 15;
 
 /// The solver's grids: full floats, so nothing it holds overflows or drifts by rounding. The
 /// pressure (now and as the step started) and the gas take only the channels they use: the
@@ -265,7 +284,7 @@ pub const APP_UNIFORMS_MAX: usize = 512;
 /// The grid's own uniforms: eight `vec4<f32>`.
 const SIM_BYTES: usize = 160;
 const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
-/// Where in the buffer the step's length over the last step's goes (`k5.z`).
+/// Where the step's length over the last step's goes (`k5.z`), for [`Pass::Rescale`].
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
 /// The widest eddies [`Effects::swirl_size`] keeps, cells.
 const SWIRL_SIZE_MAX: f32 = 128.0;
@@ -301,10 +320,17 @@ fn plan(last: Option<f64>, t: f64) -> Option<f64> {
 pub struct Effects {
     /// How much of the energy drag and the carry's smoothing took that swirl may put back, 0 to 1.
     pub share: f32,
-    /// How much the flow can be squeezed, 0 (never: the gas can't pile up), 1 (its pressure waves
-    /// move two cells a step: the gas's softest) up to 4 (half a cell a step: as soft as the goo's
-    /// liquid heaps up). Crushed gas pushes back, the softer the slower.
+    /// How fast the fluid's pressure waves run, design units a second (the material's: a liquid
+    /// layer's √(g d), a gas's speed of sound): where the flow gathers, mass piles up and pushes
+    /// back, and the slower the waves, the higher it piles. 0: sealed (waves at once: no cell
+    /// ever holds more than it does at rest).
+    pub wave: f32,
+    /// The same as a share of the gas's old Squeeze, for apps that still set it: 0 none, 1 waves
+    /// two cells a step of 1/60 s, 4 half a cell. Used only when [`Effects::wave`] is 0.
     pub squeeze: f32,
+    /// How the fluid thins (below 1) or thickens (above) as it is stirred: [`Effects::viscosity`]
+    /// times (shear rate / 1 s⁻¹)^(n − 1), a power-law fluid. 1: plain (Newtonian).
+    pub flow_index: f32,
     /// How fast flow along a wall slows, a second.
     pub grip: f32,
     /// How fast gas rises along the grid's y (a ring: outward), design units a second² for each
@@ -339,7 +365,9 @@ impl Default for Effects {
     fn default() -> Effects {
         Effects {
             share: 1.0,
+            wave: 0.0,
             squeeze: 0.0,
+            flow_index: 1.0,
             grip: 0.0,
             lift: 0.0,
             lift_way: None,
@@ -356,14 +384,24 @@ impl Default for Effects {
 /// The most [`Effects::squeeze`] takes.
 pub const SQUEEZE_MOST: f32 = 4.0;
 
-/// How soft the flow is to squeeze, 1 / (c dt)² with c its pressure waves' speed in cells a step:
-/// 0 at no squeeze; at 1, waves two cells a step of [`STEP_REF`] (1/4); at 4, half a cell. Waves
-/// run as fast in a shorter step `dt`, so fewer cells a step: the gas squeezes the same at any
-/// frame rate.
-fn softness(squeeze: f32, dt: f32) -> f32 {
-    let s = squeeze.clamp(0.0, SQUEEZE_MOST);
-    let r = STEP_REF as f32 / dt.max(1e-6);
-    0.25 * s * s * r * r
+/// How soft the flow is to squeeze on a grid of cells `size` design units, stepped `dt`: (h /
+/// c dt)², c the speed of its pressure waves ([`Effects::wave`], or the old Squeeze's: two cells a
+/// step of [`STEP_REF`] at 1, half a cell at 4). 0: sealed.
+/// The stiffest a squeezable fluid gets: its pressure waves cross at most ten cells a step. Its
+/// mass is held only by the one multigrid cycle a step, and stiffer than that what a cycle leaves
+/// unsettled next to walls grew step by step. (Sealed, 0, is no softness at all: the mass is at
+/// rest everywhere and the pressure takes away what the flow would pack.)
+const STIFFEST: f32 = 0.01;
+fn softness(e: &Effects, size: f32, dt: f32) -> f32 {
+    let wave = if e.wave > 0.0 {
+        e.wave
+    } else if e.squeeze > 0.0 {
+        2.0 * size / (e.squeeze.min(SQUEEZE_MOST) * STEP_REF as f32)
+    } else {
+        return 0.0;
+    };
+    let cells = wave * dt / size.max(1e-9);
+    (1.0 / (cells * cells).max(1e-12)).max(STIFFEST)
 }
 
 /// Cells across a grid `w` by `h` design units with cells `cell` big, at most `most` cells in
@@ -445,7 +483,7 @@ impl Step {
             ring_k[1],
             ring_k[2],
             ring_k[3],
-            softness(e.squeeze, dt),
+            softness(e, r[2] / size[0] as f32, dt),
             m.grow,
             e.grip.max(0.0),
             e.lift,
@@ -469,7 +507,7 @@ impl Step {
             e.colour.unwrap_or(0.0).max(0.0),
             e.cling.max(0.0),
             self.body.map_or(0.0, |b| b[2].max(0.0)),
-            0.0,
+            e.flow_index.clamp(0.2, 3.0),
             0.0,
         ]
     }
@@ -490,10 +528,16 @@ struct Sim {
     v: usize,
     d: usize,
     p: usize,
+    /// Which of [`MASS`] holds the mass now.
+    m: usize,
     /// The time of the last step, seconds.
     last: Option<f64>,
     /// How long the last step was, seconds.
     dt: Option<f64>,
+    /// Whether the last step's fluid could be packed ([`Effects::wave`] above 0).
+    squeezable: bool,
+    /// The last step's softness times its length (what its pressure was scaled by).
+    soft_dt: f32,
     /// Steps taken, for the status.
     steps: u64,
     /// When the fluid last stepped and where its body was then ([`Step::body`]), to tell how
@@ -773,6 +817,14 @@ impl Fluid {
         sim.last.map(|_| &sim.grids[READ])
     }
 
+    /// The mass each cell of fluid `key` holds past its rest, ρ − 1 (R32Float; a wall holds its
+    /// open neighbours' mean), once it has stepped: the total over open cells is what the fluid
+    /// keeps.
+    pub fn mass(&self, key: &str) -> Option<&wgpu::Texture> {
+        let sim = self.sims.get(key)?.as_ref().ok()?;
+        sim.last.map(|_| &sim.grids[MASS[sim.m]])
+    }
+
     /// What fluid `key` was last fed ([`Fluid::feed`]), on the card: one texel a cell, or one
     /// empty texel.
     pub fn fed(&self, key: &str) -> Option<&wgpu::Texture> {
@@ -834,9 +886,23 @@ impl Fluid {
             return Ok(());
         };
         sim.last = Some(t);
-        // A squeezable gas's pressure is held from step to step in the step's own units (its push
-        // over a step): a step of another length reads it scaled to its own.
-        let rescale = sim.dt.map_or(1.0, |was| dt / was) as f32;
+        // The pressure is a push over a step: the sweeps start from the last step's, scaled to
+        // this step's length. (Read as it was, a step a tenth as long took a push ten times too
+        // big, and the fluid packed without bound and vanished.)
+        // Sealed, the pressure is what takes the flow's packing away, whatever the step; a fluid
+        // that turns from sealed to squeezable or back starts its pressure afresh. Squeezable, it
+        // is how packed the fluid is, ρ' c² dt (`softness` is (h / c dt)², so c² dt = h² /
+        // (softness dt)): a step of another length, or at another softness, rescales it.
+        let soft = softness(e, s.rect[2] / size[0] as f32, dt as f32);
+        let squeezable = soft > 0.0;
+        let soft_dt = soft * dt as f32;
+        let rescale = match sim.dt {
+            Some(_) if squeezable != sim.squeezable => 0.0,
+            Some(_) if squeezable => sim.soft_dt / soft_dt,
+            _ => 1.0,
+        };
+        sim.soft_dt = soft_dt;
+        sim.squeezable = squeezable;
         sim.dt = Some(dt);
         sim.steps += 1;
         let motion = match s.body {
@@ -878,10 +944,9 @@ impl Fluid {
         sim.coloured = colour;
         let picture = self.pictures.get(key).unwrap_or(&self.no_picture);
         let mut run = Run::new(device, &self.layouts, picture, &self.sampler);
-        let soft = e.squeeze > 0.0;
-        sim.step_once(&mut run, soft, e.cling > 0.0 && s.body.is_some());
+        sim.step_once(&mut run, e.cling > 0.0 && s.body.is_some());
         sim.passes = run.passes;
-        run.pass(sim, Pass::Out, sim.gas(soft), V[sim.v], READ);
+        run.pass_with(sim, Pass::Out, [D[sim.d], V[sim.v], MASS[sim.m]], READ);
         queue.submit([run.finish()]);
         Ok(())
     }
@@ -921,7 +986,9 @@ impl Fluid {
                     match i {
                         READ | HUE => READ_FORMAT,
                         _ if P.contains(&i) => PRESSURE_FORMAT,
-                        _ if D.contains(&i) || WHIRL.contains(&i) => GAS_FORMAT,
+                        _ if D.contains(&i) || WHIRL.contains(&i) || MASS.contains(&i) => {
+                            GAS_FORMAT
+                        }
                         _ => GRID_FORMAT,
                     },
                 )
@@ -964,8 +1031,11 @@ impl Fluid {
             v: 0,
             d: 0,
             p: 0,
+            m: 0,
             last: None,
             dt: None,
+            squeezable: false,
+            soft_dt: 0.0,
             steps: 0,
             was: None,
             levels,
@@ -1111,25 +1181,46 @@ impl Sim {
         );
     }
 
-    /// One step: forces, the flow carried, divergence, the pressure solved, the flow made
-    /// incompressible (or pushed by its pressure), the gas carried, and (squeezable) made as
-    /// thick as its pressure packs it. `sink`: the gas settles toward the body ([`Effects::cling`]).
-    fn step_once(&mut self, run: &mut Run, soft: bool, sink: bool) {
-        let (v, d) = (self.v, self.d);
-        // The pressure the step starts with, carried along by the flow the last step ended
-        // with (the one that carried the gas), is only for a gas that can be squeezed.
-        if soft {
-            run.pass(self, Pass::Hold, P[self.p], V[v], P[1 - self.p]);
-            self.p = 1 - self.p;
-        }
+    /// One step: forces, the flow carried, divergence (less what the mass past its rest asks),
+    /// the pressure solved, the flow pushed by it, the mass moved by the flow, and the gas
+    /// carried. `sink`: the gas settles toward the body ([`Effects::cling`]).
+    fn step_once(&mut self, run: &mut Run, sink: bool) {
+        let v = self.v;
         run.pass(self, Pass::WhirlX, AUX, AUX, WHIRL[0]);
         run.pass(self, Pass::WhirlY, WHIRL[0], AUX, WHIRL[1]);
         run.pass_with(self, Pass::Force, [V[v], AUX, WHIRL[1]], V[1 - v]);
         run.pass(self, Pass::Advect, V[1 - v], AUX, V[v]);
-        run.pass(self, Pass::Div, V[v], self.gas(soft), AUX);
+        // The mass moves by the flow before the pressure's push, then the pressure undoes what
+        // that packed (all of it, unsqueezable), and its push moves the mass back.
+        // (What each cell can give goes in the whirl grids, free once the forces have read them.)
+        run.pass(self, Pass::ShareOut, MASS[self.m], V[v], WHIRL[0]);
+        run.pass_with(
+            self,
+            Pass::ShareOut2,
+            [MASS[self.m], V[v], WHIRL[0]],
+            WHIRL[1],
+        );
+        run.pass_with(
+            self,
+            Pass::Carry,
+            [MASS[self.m], V[v], WHIRL[1]],
+            MASS[1 - self.m],
+        );
+        self.m = 1 - self.m;
+        run.pass_with(self, Pass::Div, [V[v], D[self.d], MASS[self.m]], AUX);
+        run.pass(self, Pass::Rescale, P[self.p], AUX, P[1 - self.p]);
+        self.p = 1 - self.p;
         self.settle(run);
         run.pass(self, Pass::Project, V[v], P[self.p], V[1 - v]);
         self.v = 1 - v;
+        run.pass_with(
+            self,
+            Pass::Mass,
+            [MASS[self.m], V[v], P[self.p]],
+            MASS[1 - self.m],
+        );
+        self.m = 1 - self.m;
+        let d = self.d;
         run.pass(self, Pass::Dye, D[d], V[self.v], D[1 - d]);
         self.d = 1 - d;
         // Settling, a step of its own after the carry (worked out from the gas before it was
@@ -1138,8 +1229,7 @@ impl Sim {
             run.pass(self, Pass::Sink, D[self.d], V[self.v], D[1 - self.d]);
             self.d = 1 - self.d;
         }
-        // The colour, carried as the gas is, and what shaders read of it (by the gas carried,
-        // before any packing: packing thickens the gas, not its colour).
+        // The colour, carried as the gas is, and what shaders read of it.
         if self.coloured {
             let t = self.t;
             run.pass(self, Pass::Tint, TINT[t], V[self.v], TINT[1 - t]);
@@ -1150,20 +1240,6 @@ impl Sim {
                 self.t = 1 - t;
             }
             run.pass(self, Pass::Hue, TINT[self.t], D[self.d], HUE);
-        }
-        if soft {
-            run.pass(self, Pass::Pack, D[self.d], P[self.p], D[1 - self.d]);
-        }
-    }
-
-    /// The grid of the gas as thick as it is: the gas carried, or (`soft`, squeezable) that
-    /// packed by its pressure, which the last step left in the gas's other grid (the next
-    /// step's carry writes over it).
-    fn gas(&self, soft: bool) -> usize {
-        if soft {
-            D[1 - self.d]
-        } else {
-            D[self.d]
         }
     }
 }
@@ -1180,35 +1256,42 @@ impl Sim {
         let p = self.p;
         let fine = [Pass::Red, Pass::Black];
         let coarse = [Pass::Red2, Pass::Black2];
+        // The grid's sweeps weigh each side by the mass it holds.
+        let mass = MASS[self.m];
         self.sweeps(
             run,
             fine,
-            [P[p], P[1 - p], AUX],
+            [P[p], P[1 - p], AUX, mass],
             if levels.is_empty() { bottom } else { pre },
         );
         // Down: each level's pressure ends in its first grid.
         let (mut from, mut aux) = (P[p], AUX);
         for (k, l) in levels.iter().enumerate() {
             let rest = if k == 0 { Pass::Rest } else { Pass::Rest2 };
-            run.pass(self, rest, from, aux, l.aux);
+            run.pass_with(
+                self,
+                rest,
+                [from, aux, if k == 0 { mass } else { aux }],
+                l.aux,
+            );
             run.clear(self, l.p[0]);
             let n = if k + 1 == levels.len() { bottom } else { pre };
-            self.sweeps(run, coarse, [l.p[0], l.p[1], l.aux], n);
+            self.sweeps(run, coarse, [l.p[0], l.p[1], l.aux, l.aux], n);
             (from, aux) = (l.p[0], l.aux);
         }
         // Up: each level's pressure, with the coarser answer added, lands in its other grid.
         let mut at = 0;
         for k in (0..levels.len()).rev() {
             let answer = levels[k].p[at];
-            let (passes, from, to, aux) = match k {
-                0 => (fine, P[p], P[1 - p], AUX),
+            let (passes, from, to, aux, weights) = match k {
+                0 => (fine, P[p], P[1 - p], AUX, mass),
                 _ => {
                     let l = levels[k - 1];
-                    (coarse, l.p[0], l.p[1], l.aux)
+                    (coarse, l.p[0], l.p[1], l.aux, l.aux)
                 }
             };
             run.pass(self, Pass::Lift, from, answer, to);
-            self.sweeps(run, passes, [to, from, aux], post);
+            self.sweeps(run, passes, [to, from, aux, weights], post);
             at = 1;
         }
         if !levels.is_empty() {
@@ -1217,11 +1300,11 @@ impl Sim {
     }
 
     /// `n` sweeps (`passes`: the red half and the black) of the pressure in grid `g[0]`, with
-    /// `g[1]` to work in, for the aux grid `g[2]`.
-    fn sweeps(&mut self, run: &mut Run, passes: [Pass; 2], g: [usize; 3], n: usize) {
+    /// `g[1]` to work in, for the aux grid `g[2]` (and the mass `g[3]`, on the grid itself).
+    fn sweeps(&mut self, run: &mut Run, passes: [Pass; 2], g: [usize; 4], n: usize) {
         for _ in 0..n {
-            run.pass(self, passes[0], g[0], g[2], g[1]);
-            run.pass(self, passes[1], g[1], g[2], g[0]);
+            run.pass_with(self, passes[0], [g[0], g[2], g[3]], g[1]);
+            run.pass_with(self, passes[1], [g[1], g[2], g[3]], g[0]);
         }
     }
 }

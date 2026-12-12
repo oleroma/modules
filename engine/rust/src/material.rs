@@ -159,6 +159,63 @@ impl LiquidPhysics {
     }
 }
 
+/// One design unit (a CSS px, a dp) on the screen, mm: Android's dp is 1/160 inch.
+pub const MM_PER_DIP: f32 = 25.4 / 160.0;
+/// Gravity, mm a second².
+pub const GRAVITY_MM: f32 = 9810.0;
+
+/// The liquid as a real layer: what the fluid on the graphics card is stepped from, every number
+/// in real units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layer {
+    /// Density, times water's.
+    pub density: f32,
+    /// Viscosity at 20 °C, centipoise (mPa·s; water 1).
+    pub cp: f32,
+    /// Flow index n: 1 plain, below thins when stirred hard, above thickens.
+    pub flow_index: f32,
+    /// Temperature, °C: warmer is thinner, as water is.
+    pub temperature: f32,
+    /// How deep the layer is at rest, mm: the glass under it drags it (3 ν / d²) and its weight
+    /// sets how fast its waves run (√(g d)).
+    pub depth: f32,
+    /// Compressibility, 0 to 1: how much it heaps up where pushed. 0 sealed (it never piles up);
+    /// above, a layer `depth` deep held flat by a weight that compressibility takes away: its
+    /// waves run at √(g d / (1 + 99 c)), at 1 a tenth as fast as water's. (A real 5 mm layer of
+    /// water heaps a hundredth as high as the processor's liquid did; 1 heaps as that did.)
+    pub compress: f32,
+}
+
+impl Layer {
+    /// Water's viscosity falls by this, kelvin, in exp(B (1 / T − 1 / 293.15 K)) (Andrade): 1.0
+    /// cP at 20 °C, 0.28 at 100 °C.
+    const ANDRADE_K: f32 = 1740.0;
+    /// How much easier than water's it heaps at compressibility 1.
+    const SOFTEST: f32 = 99.0;
+
+    /// How thick it flows, mm² a second (kinematic viscosity: centipoise over density, at its
+    /// temperature).
+    pub fn nu(&self) -> f32 {
+        let t = self.temperature.clamp(0.0, 100.0) + 273.15;
+        let warm = (Self::ANDRADE_K * (1.0 / t - 1.0 / 293.15)).exp();
+        self.cp.max(1e-3) * warm / self.density.max(0.05)
+    }
+
+    /// How fast the glass under it slows it, a second: a layer `depth` deep sliding over a wall
+    /// (its flow parabolic, the top free) loses 3 ν / d² of its speed a second.
+    pub fn drag(&self) -> f32 {
+        3.0 * self.nu() / (self.depth.max(0.05) * self.depth.max(0.05))
+    }
+
+    /// How fast its waves run, mm a second; 0 sealed.
+    pub fn wave(&self) -> f32 {
+        if self.compress <= 0.0 {
+            return 0.0;
+        }
+        (GRAVITY_MM * self.depth.max(0.05) / (1.0 + Self::SOFTEST * self.compress.min(1.0))).sqrt()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

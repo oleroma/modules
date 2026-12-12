@@ -11,6 +11,7 @@
 
 use super::{Effects, Fluid, Step};
 use crate::fluid::{FluidCore, FluidInput};
+use crate::material::{Layer, MM_PER_DIP};
 use crate::tune::{self, K};
 
 const KEY: &str = "liquid";
@@ -18,18 +19,10 @@ const KEY: &str = "liquid";
 const SOURCE: &str = include_str!("liquid.wgsl");
 /// Its ink, surface and maps.
 const MAPS: &str = include_str!("maps.wgsl");
-/// The gas the fluid carries fades at once and is topped up to one unit a step: it reads the
-/// liquid's depth (topped up slower, it thinned out along the walls, where the carry loses gas).
+/// The fluid's gas is how much of the layer is liquid: all of it, everywhere (it fades at once
+/// and is poured back to 1 each step). What the picture reads, gas times mass, is then the
+/// liquid's depth over its rest depth.
 const TOP_UP: f32 = 1e4;
-/// How wide the eddies the swirl keeps spinning are, radii (Effects::swirl_size, in cells, from
-/// it, so the look doesn't change with the grid). Kept to single cells, the swirl fed on what the
-/// carry smoothed there, cell by cell, and the stirred flow broke up into grain: muddy. (The
-/// liquid on the processor gives back only a share of what Calm took over the whole liquid.)
-const SWIRL_WIDTH: f32 = 0.5;
-/// How soft the liquid is at full Squeeze, as [`Effects::squeeze`]: the processor's liquid heaps
-/// up this much (at the gas's softest, 1, its piles were a third as high, and the glow and shine
-/// that follow how deep it is faded after the first stirs).
-const LIQUID_SQUEEZE: f32 = super::SQUEEZE_MOST;
 const GROUP: u32 = 8;
 const MAPS_BYTES: u64 = 6 * 16;
 
@@ -222,16 +215,15 @@ impl Grids {
     }
 }
 
-/// The step's settings for the fluid from the liquid's look, as the processor's liquid has them.
-fn effects(i: &FluidInput, h: f32) -> Effects {
-    let m = i.look.motion;
-    let turb = m.turbulence.max(0.0);
+/// The step's settings for the fluid from the layer it is (real units), on a grid whose design
+/// unit is `mm` millimetres: its waves, viscosity and flow index. Nothing keeps its eddies
+/// spinning: they last as long as its viscosity and the glass let them.
+fn effects(layer: &Layer, mm: f32) -> Effects {
     Effects {
-        share: (tune::get(K::SWIRL_SHARE) + FluidCore::SWIRL_MORE * turb)
-            .min(FluidCore::SWIRL_MOST),
-        squeeze: LIQUID_SQUEEZE * i.look.compress.clamp(0.0, 1.0),
-        grip: tune::get(K::WALL_GRIP) * (1.0 - tune::get(K::WALL_SLIP) * m.slosh.clamp(0.0, 1.0)),
-        swirl_size: (SWIRL_WIDTH / h).max(1.0),
+        share: 0.0,
+        wave: layer.wave() / mm,
+        viscosity: layer.nu() / (mm * mm),
+        flow_index: layer.flow_index,
         ..Effects::default()
     }
 }
@@ -251,13 +243,14 @@ impl Liquid {
         }
     }
 
-    /// One step of `i`'s length (`i.dt`), its maps drawn. The error, the first time a shader
-    /// doesn't compile.
+    /// One step of `i`'s length (`i.dt`) of a liquid layer `layer` (real units), its maps drawn.
+    /// The error, the first time a shader doesn't compile.
     pub fn step(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         i: &FluidInput,
+        layer: &Layer,
     ) -> Result<(), String> {
         let feed = self.feeder.feed(i);
         let (cols, rows, h) = (feed.cols, feed.rows, feed.h);
@@ -268,9 +261,10 @@ impl Liquid {
             cells.extend([wall, feed.push_u[k], feed.push_v[k], 0.0]);
         }
         let size = [cols as u32, rows as u32];
+        // One design unit (a ripple) is `i.r` px on the screen.
+        let mm = i.r.max(1e-3) * MM_PER_DIP;
         self.fluid.feed(KEY, size, cells);
         self.grid = [rx, ry, (cols - 2) as f32, (rows - 2) as f32];
-        let m = i.look.motion;
         let step = Step {
             uniforms: [TOP_UP, 0.0, 0.0, 0.0]
                 .iter()
@@ -279,15 +273,21 @@ impl Liquid {
             rect: [-(rx + h), -(ry + h), cols as f32 * h, rows as f32 * h],
             ring: None,
             cells: size[0],
-            swirl: tune::get(K::SWIRL_KEEP) + m.turbulence.max(0.0) * 2.5,
+            swirl: 0.0,
             fade: TOP_UP,
-            drag: m.calm_rate(0.0),
+            drag: layer.drag(),
             body: None,
         };
         self.t += f64::from(dt);
-        let stepped =
-            self.fluid
-                .step_with(device, queue, KEY, SOURCE, &step, &effects(i, h), self.t);
+        let stepped = self.fluid.step_with(
+            device,
+            queue,
+            KEY,
+            SOURCE,
+            &step,
+            &effects(layer, mm),
+            self.t,
+        );
         if let Err(e) = stepped {
             self.error = Some(e.clone());
             return Err(e);
@@ -400,6 +400,12 @@ impl Liquid {
     pub fn maps(&self) -> Option<[&wgpu::Texture; 4]> {
         let g = self.grids.as_ref()?;
         Some([&g.maps[0], &g.maps[1], &g.maps[2], &self.passes.glints])
+    }
+
+    /// The mass each cell holds past its rest, ρ − 1: the liquid's depth over its rest depth,
+    /// less 1 (see [`Fluid::mass`]). `None` until the first step.
+    pub fn mass(&self) -> Option<&wgpu::Texture> {
+        self.fluid.mass(KEY)
     }
 
     /// Counts the maps made anew (a new grid size): bind them again when it changes.

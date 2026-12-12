@@ -11,6 +11,7 @@
     "eddies": 2,
     "slip": 1,
     "compress": 1,
+    "depth": 5,
     "rate": 120,
     "sparkles": 1.4,
     "sparkle_count": 2500,

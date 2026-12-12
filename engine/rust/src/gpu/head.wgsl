@@ -13,8 +13,8 @@ struct FluidSim {
     k: vec4<f32>,
     // a ring: 1, inner and outer radius, log of their ratio
     ring: vec4<f32>,
-    // how soft the flow is to squeeze (1 / (c dt)², c the speed of its pressure waves in cells a
-    // step; 0 it can't be crushed), how fast the body grows (its radius's log a second), grip,
+    // how soft the flow is to squeeze ((h / c dt)², c the speed of its pressure waves; 0
+    // sealed), how fast the body grows (its radius's log a second), grip,
     // lift
     k2: vec4<f32>,
     // spread, the pressure solve's over-relaxation, how fast the body moves (design units a
@@ -24,15 +24,16 @@ struct FluidSim {
     // clockwise on the screen), the over-relaxation on the pressure solve's coarsest grid, that
     // grid's cells across (0: the grid has no coarser one), viscosity (design units² a second)
     k4: vec4<f32>,
-    // the body's centre (design units), this step's length over the last's, how wide the eddies
-    // kept spinning are (cells)
+    // the body's centre (design units), this step's length over the last's (for the pressure the
+    // sweeps start from), how wide the eddies kept spinning are (cells)
     k5: vec4<f32>,
     // the way the gas rises on the screen (its length the share of the lift that way), and
     // whether it does (1; 0: along the grid's y), how fast the gas's colours mix besides its
     // spread (design units² a second)
     k6: vec4<f32>,
     // how fast the gas settles toward the body (design units a second at its edge, as 1 / r²
-    // further out), the body's radius (design units; 0: no body)
+    // further out), the body's radius (design units; 0: no body), the flow index (1 plain; the
+    // viscosity times (shear rate / 1 s⁻¹)^(n − 1))
     k7: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;

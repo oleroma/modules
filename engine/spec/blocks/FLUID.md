@@ -40,6 +40,47 @@ Grids: the processor has a box or circle (any shape as a signed distance in `eng
 all round; the graphics card has a rectangle, or a ring round a shape (log-polar, joined up round
 it), with open edges where gas leaves freely. Each side gets the other's grids (plan steps 4 and 5).
 
+## The physical model (Olex, 2026-12-12)
+
+Every fluid is a thin flat layer obeying the conservation laws, in real units (millimetres on the
+screen, one design unit a DIP of 25.4 / 160 mm, and seconds). Liquid and gas are the same
+equations with different materials; the plan is the doc "Physically based fluid engine".
+
+- **Mass is kept.** Each cell holds its mass, ρ (1 at rest, stored as ρ − 1): the liquid's depth
+  over its rest depth, or the air's density. It moves in two parts each step. First the flow
+  before the pressure's push carries it: each side passes the mass that flow sweeps across in the
+  step, `u dt` of the upwind cells (whole cells, then a share of the next: the swept-mass flux of
+  Lin and Rood), at any speed; both cells beside a side work it out alike, so what leaves one
+  arrives in the next. Where a flow spreads faster than a cell a step and its sweeps reach past
+  each other, a cell gives only what it holds and is swept in (two looks settle all but chains of
+  such cells). Then the pressure's push moves mass across each side by the pressure difference
+  there, never more than the cell it leaves holds. A still wall passes nothing; a moving wall
+  packs the fluid before it and thins it behind. The total changes only through an open edge.
+- **Pressure comes from the material.** Squeezable, c the speed of its waves: a liquid layer's
+  weight (c² = g d, shallow water) or a gas's pressure. The pressure q (a push over the step,
+  ρ' c² dt) solves, for the end of the step, Σ_sides ρ_side (q_next − q) − (h / c dt)² q =
+  −(ρ* − 1) h² / dt, ρ* the mass the flow carried and ρ_side the mean mass of a side's two
+  cells (Casulli's shallow-water solve: a packed side moves more, a dry one none); the flow is
+  then v − ∇q / h, and the mass ρ* + Σ ρ_side (q_next − q) dt / h². So ρ = 1 + q / (c² dt)
+  after every step, whatever the speed. Sealed (c = ∞), the fluid can't be packed: the mass is 1
+  everywhere and the pressure takes away the flow's divergence. A fluid turning from one to the
+  other starts its pressure afresh; a step of another length or softness rescales it. The
+  stiffest squeezable fluid has waves of ten cells a step (one multigrid cycle a step holds no
+  stiffer).
+- **Forces are the material's.** Viscosity ν (mm²/s: centipoise over density, falling with
+  temperature as water's does, Andrade), thinning or thickening when stirred by the flow index n
+  (Carreau: ν (1 + γ̇²)^((n − 1) / 2)), friction on the glass under a layer d deep (3 ν / d²).
+- **What rides the flow is carried, not made.** Ink and smoke move with the flow; what the
+  picture shows of the gas is its amount times the fluid's mass where it is.
+- **The liquid's Compressibility** (0 to 1): 0 sealed; above, its waves run at
+  √(g d / (1 + 99 c)). A real 5 mm layer of water heaps about a hundredth as high as the
+  processor's liquid did; at 1 it heaps as that did.
+
+Tests (`tests/gpu_fluid.rs`): a closed box stirred hard keeps its mass to a thousandth and never
+goes below empty; a push sloshes back and forth at the wave speed (half a slosh 2 L / c); a
+moving solid pushes the fluid aside; changing Compressibility mid-stir stays bounded; uneven
+frames give what even ones do; the liquid stirred 13 s stays as deep (it sank 159 to 133 before).
+
 ## Safety nets removed
 
 The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)
