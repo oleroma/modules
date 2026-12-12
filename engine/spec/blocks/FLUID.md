@@ -27,7 +27,7 @@ where it does.
 | `calm` | the flow keeps e^(−rate·dt) of itself | ✓ (goo: rate grows with stirring) | ✓ as Drag (`k.z`) |
 | `grip` | flow along a wall is held to the wall's motion | ✓ | ✓ (`Effects::grip`; the grid stays put like the air; a body (`Step::body`) moves, grows and spins by `Effects::spin` through it, so it shoves and drags the gas) |
 | `carry` | the flow carries itself | ✓ MacCormack, clamped to its neighbours | ✓ cubic, clamped to its neighbours, traced in hops of at most a cell |
-| `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | ✓ one multigrid V-cycle a step (red-black sweeps on coarser and coarser grids, walls kept on each), so grid-wide pressure settles every step; `Effects::squeeze` lets it be crushed: ∇²q − soft q = div − soft q₀, q₀ the pressure carried along by the flow that carried the gas, read only from cells that held gas (a wall has no pressure) |
+| `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | ✓ one multigrid V-cycle a step (red-black sweeps on coarser and coarser grids, walls kept on each, every cell in a coarser one), so grid-wide pressure settles every step; `Effects::squeeze` lets it be crushed: ∇²q − soft q = div − soft q₀, q₀ the pressure carried along by the flow that carried the gas, read only from cells that held gas (a wall has no pressure) |
 | `carry_field` | a field rides the flow | ✓ | ✓ one field, the gas (`sim_dye`), squeezable, as thick as its pressure packs it (`sim_pack`: the gas carried times exp(soft·dt·q / cell²), read from the pressure each step, never added up step by step, so it stays bounded and lets go when the push ends) |
 | `colour` | the field rides with colours: what each source pours is its own colour, and colours mix where gases meet | – | ✓ (`Effects::colour`: the app's `gas_colour` gives the colour of the gas poured and how much of it is coloured; carried as red, green, blue times the coloured gas and that gas, as the gas is (`sim_tint`), mixing besides the gas's spread by the amount asked; shaders read the colour and the share coloured (`Fluid::colour`). A source can read a picture the app hands over, `sim_picture(uv)` (`Fluid::picture`), such as a record's cover) |
 | `settle` | a field sinks through the air toward a body and gathers against its edge | – | ✓ (`Effects::cling`: a drift toward the body's centre, as 1 / r², moved across cell sides from the side it leaves (never made or lost), at most a fifth of a cell a step; nothing crosses a wall, so the gas piles up against the body's edge) |
@@ -79,7 +79,10 @@ equations with different materials; the plan is the doc "Physically based fluid 
 Tests (`tests/gpu_fluid.rs`): a closed box stirred hard keeps its mass to a thousandth and never
 goes below empty; a push sloshes back and forth at the wave speed (half a slosh 2 L / c); a
 moving solid pushes the fluid aside; changing Compressibility mid-stir stays bounded; uneven
-frames give what even ones do; the liquid stirred 13 s stays as deep (it sank 159 to 133 before).
+frames give what even ones do; the liquid stirred 13 s stays as deep (it sank 159 to 133 before);
+a sealed liquid stirred calms and never speeds up on its own (every cell has a cell on each
+coarser grid of the pressure solve: an odd count's last row or column had none, and sealed, the
+liquid beside that wall ran away).
 
 ## Safety nets removed
 

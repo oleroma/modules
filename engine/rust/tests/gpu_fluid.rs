@@ -1606,6 +1606,56 @@ mod liquid {
         assert!(soft >= 4, "squeezed piles up: {soft}");
     }
 
+    /// How fast the flow map's open texels run, on average (128 still: 0).
+    fn speed(flow: &[Vec<[u8; 4]>], ink: &[Vec<[u8; 4]>]) -> f64 {
+        let open: Vec<f64> = flow
+            .iter()
+            .flatten()
+            .zip(ink.iter().flatten())
+            .filter(|(_, i)| i[3] > 0)
+            .map(|(t, _)| (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0))
+            .collect();
+        open.iter().sum::<f64>() / open.len() as f64
+    }
+
+    #[test]
+    fn sealed_liquid_stirred_calms_and_never_runs_away() {
+        // Olex 2026-12-12: "putting compressibility to 0 breaks everything". Sealed, the liquid
+        // sped up on its own once stirred, until every cell ran as fast as the flow map holds,
+        // and never calmed (23 of 127 after a two-second stir, 105 two seconds later, left
+        // alone). The pressure solve's coarsest grid had
+        // no cell for the grid's last rows (72 rows halve to 36, 18, 9, and 9 to 4 with one
+        // left over), which here held liquid along the pill's lower wall: the coarser answer no
+        // longer fitted what the walls shut in, and started from the last step's pressure the
+        // error grew step by step. (Squeezable, the pressure's own softness hid it.)
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, 0.0);
+        run.go(&device, &queue, 2.0, sweep);
+        let stirred = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        run.go(&device, &queue, 2.0, |_| None);
+        let later = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        eprintln!("sealed: stirred {stirred:.1}, two seconds on {later:.1}");
+        assert!(stirred < 40.0, "the stirred flow ran away: {stirred:.1}");
+        assert!(
+            later < stirred,
+            "left alone it sped up: {stirred:.1} to {later:.1}"
+        );
+        // Sealed, it never piles up: the mass stays at rest everywhere.
+        let height = run.map(&device, &queue, 2);
+        let ink = run.map(&device, &queue, 1);
+        let deep: Vec<u8> = height
+            .iter()
+            .flatten()
+            .zip(ink.iter().flatten())
+            .filter(|(_, i)| i[3] > 0)
+            .map(|(t, _)| t[2])
+            .collect();
+        assert!(
+            deep.iter().max().unwrap() - deep.iter().min().unwrap() <= 1,
+            "sealed stays level"
+        );
+    }
+
     /// The ink map's least solid open texel (alpha, 0..255).
     fn least_ink(ink: &[Vec<[u8; 4]>]) -> u8 {
         ink.iter()

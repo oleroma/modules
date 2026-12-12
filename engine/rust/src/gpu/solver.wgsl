@@ -406,11 +406,28 @@ fn sim_cell(t: texture_2d<f32>, c: vec2<i32>) -> vec4<f32> {
     let n = sim_size(t);
     return textureLoad(t, vec2<i32>(((c.x % n.x) + n.x) % n.x, c.y), 0);
 }
-// How soft the flow is to squeeze on grid `t`: a coarser grid's cells are 2, 4… of the grid's
-// across, and the softness goes by the cell's area.
-fn sim_soft(t: texture_2d<f32>) -> f32 {
-    let k = f32(sim_n().x) / f32(sim_size(t).x);
-    return u_sim.k2.x * k * k;
+// How many of the grid's cells one of grid `t`'s cells is across: 2, 4, 8… on the coarser grids
+// (each has half the cells of the one before, an odd count's last cell kept as a cell of its
+// own, so the counts' ratio is a little under it).
+fn sim_span(t: texture_2d<f32>) -> f32 {
+    return exp2(round(log2(f32(sim_n().x) / f32(sim_size(t).x))));
+}
+// How much of cell `c`, of a grid whose cells are `span` of the grid's across, lies inside the
+// grid, across and down: all of it (1), but for the last cell of a count that was odd on a finer
+// grid, which holds one finer cell where the others hold two (a half, or less on coarser grids).
+fn sim_held(c: vec2<i32>, span: f32) -> vec2<f32> {
+    var held = clamp(vec2<f32>(sim_n()) / span - vec2<f32>(c), vec2<f32>(0.0), vec2<f32>(1.0));
+    if (sim_is_ring()) {
+        held.x = 1.0;
+    }
+    return held;
+}
+// How soft the flow is to squeeze in cell `c` of grid `t`: a coarser grid's cells are 2, 4… of
+// the grid's across, and the softness goes by the cell's area (what of it lies inside the grid).
+fn sim_soft(t: texture_2d<f32>, c: vec2<i32>) -> f32 {
+    let k = sim_span(t);
+    let held = sim_held(c, k);
+    return u_sim.k2.x * k * k * held.x * held.y;
 }
 // What a cell's pressure keeps of itself in the cell past an open edge: past a ring's outer
 // edge the gas goes on, and its pressure falls away as 1 / r (as round any body moving through
@@ -514,32 +531,93 @@ fn sim_side(c: vec2<i32>, to: vec2<i32>) -> f32 {
     }
     return open * (1.0 - sim_cell(t_b, to).z);
 }
-// How open a coarser cell's side to the outside is, made of a finer side `k` that leads out: to
-// the outside itself, or (`next` 0 or more) to an odd grid's last cell, which no coarser cell
-// holds, and on through that cell's side `next`. Past an open edge the pressure is none a cell
-// from the edge cell's middle, on every grid: a coarser cell's middle is half a finer cell
-// further in, so its side out is more open than 1 (the pin is nearer than its own cell's width).
-fn sim_pinned(k: f32, next: f32) -> f32 {
-    if (k < 1e-4 || (next >= 0.0 && next < 1e-4)) {
+// How open a coarser cell's side to the outside is, made of a finer side `k` that leads out.
+// Past an open edge the pressure is none a cell from the edge cell's middle, on every grid: a
+// coarser cell's middle is `shift` finer cells further in than its finer cell's (half a cell
+// for a whole coarser cell, so its side out is more open than 1: the pin is nearer than its own
+// cell's width; none for a last cell that holds just the one finer cell).
+fn sim_pinned(k: f32, shift: f32) -> f32 {
+    if (k < 1e-4) {
         return 0.0;
     }
-    var far = 1.0 / k;
-    if (next >= 0.0) {
-        far += 1.0 / next;
-    }
-    return 2.0 / (far + 0.5);
+    return 2.0 / (1.0 / k + shift);
 }
-// The grid's side out of cell `c` along `dir`, for the coarser cell that holds `c`. b: aux.
-fn sim_out_side(c: vec2<i32>, dir: vec2<i32>) -> f32 {
-    var next = -1.0;
-    if (sim_in(c + dir, sim_size(t_b))) {
-        next = sim_side(c + dir, c + 2 * dir);
+// The side of finer cell `c` toward `dir` (+x or +y): the grid's own (`fine`: from its walls and
+// mass, b: aux, c: mass), or a coarser grid's, kept in its aux's channel `ch` (b).
+fn sim_finer_side(c: vec2<i32>, dir: vec2<i32>, ch: i32, fine: bool) -> f32 {
+    if (fine) {
+        return sim_side(c, c + dir);
     }
-    return sim_pinned(sim_side(c, c + dir), next);
+    return sim_cell(t_b, c)[ch];
+}
+// How open the side toward `dir` (+x or +y; `ch` 1 or 2, the aux's channel that keeps it) is of
+// the coarser cell made of the finer cells from `c` on: `c`, the next along x, the next along y
+// and the one across, as many of them as the finer grid has. (Every finer cell is in a coarser
+// one. An odd count's last cells had none: what the sweeps left unsettled there was handed to no
+// coarser grid, and where they held fluid shut in by walls the coarser answer no longer fitted
+// it; started from the last step's pressure, the error grew step by step and a sealed liquid
+// stirred near its wall ran away.)
+//
+// Between two coarser cells it is as open as the finer sides it is made of, over how far apart
+// the cells' middles are (a last cell that holds less is nearer). The grid's last cell's side
+// leads out (`sim_pinned`). b: the finer grid's aux.
+fn sim_join(c: vec2<i32>, dir: vec2<i32>, ch: i32, fine: bool) -> f32 {
+    let n = sim_size(t_b);
+    let span = sim_span(t_b);
+    let big = c / 2;
+    let ring_x = sim_is_ring() && dir.x == 1;
+    let last = !ring_x && dot(c + 2 * dir, dir) >= dot(n, dir);
+    let across = SIM_X + SIM_Y - dir;
+    let held = dot(sim_held(big, 2.0 * span), vec2<f32>(dir));
+    var sum = 0.0;
+    for (var r = 0; r < 2; r++) {
+        var e = c + r * across;
+        if (!sim_in(e, n)) {
+            continue;
+        }
+        if (!last) {
+            sum += sim_finer_side(e + dir, dir, ch, fine);
+            continue;
+        }
+        if (sim_in(e + dir, n)) {
+            e += dir;
+        }
+        let shift = held - 0.5 * dot(sim_held(e, span), vec2<f32>(dir));
+        sum += sim_pinned(sim_finer_side(e, dir, ch, fine), shift);
+    }
+    if (last) {
+        return 0.5 * sum;
+    }
+    let apart = (1.0 + dot(sim_held(c + 2 * dir, span), vec2<f32>(dir)))
+        / (1.0 + dot(sim_held(big + dir, 2.0 * span), vec2<f32>(dir)));
+    return 0.5 * sum * apart;
+}
+// How open the side out across the grid's low edge (back along `dir`, +x or +y) is of the
+// coarser cell made of the finer cells from `c` on: of `c` and the next along the edge, as many
+// as the finer grid has. `fine`: the grid's own sides; else a coarser grid's, kept in its aux's
+// w. b: the finer grid's aux.
+fn sim_low(c: vec2<i32>, dir: vec2<i32>, fine: bool) -> f32 {
+    let across = SIM_X + SIM_Y - dir;
+    var sum = 0.0;
+    for (var r = 0; r < 2; r++) {
+        let e = c + r * across;
+        if (!sim_in(e, sim_size(t_b))) {
+            continue;
+        }
+        var k = sim_cell(t_b, e).w;
+        if (fine) {
+            k = sim_side(e, e - dir);
+        }
+        sum += sim_pinned(k, 0.5);
+    }
+    return 0.5 * sum;
 }
 // What the pressure leaves unsettled in the grid's cell `c` (none in a wall, whose pressure no
-// gas feels). a: pressure, b: aux.
+// gas feels, and none past the grid). a: pressure, b: aux.
 fn sim_left(c: vec2<i32>) -> f32 {
+    if (!sim_in(c, sim_size(t_a))) {
+        return 0.0;
+    }
     let here = sim_cell(t_a, c);
     let aux = sim_cell(t_b, c);
     let soft = u_sim.k2.x;
@@ -553,23 +631,15 @@ fn sim_rest(pos: vec4<f32>) -> vec4<f32> {
     let c = 2 * big;
     let d = c + vec2<i32>(1, 1);
     let left = sim_left(c) + sim_left(c + SIM_X) + sim_left(c + SIM_Y) + sim_left(d);
-    let last = sim_size(t_a) / 2 - 1;
-    var x = 0.5 * (sim_side(c + SIM_X, c + 2 * SIM_X) + sim_side(d, d + SIM_X));
-    if (big.x == last.x && !sim_is_ring()) {
-        x = 0.5 * (sim_out_side(c + SIM_X, SIM_X) + sim_out_side(d, SIM_X));
-    }
-    var y = 0.5 * (sim_side(c + SIM_Y, c + 2 * SIM_Y) + sim_side(d, d + SIM_Y));
-    if (big.y == last.y) {
-        y = 0.5 * (sim_out_side(c + SIM_Y, SIM_Y) + sim_out_side(d, SIM_Y));
-    }
     var low = vec2<f32>(0.0);
     if (big.y == 0) {
-        low += vec2<f32>(0.5 * (sim_out_side(c, -SIM_Y) + sim_out_side(c + SIM_X, -SIM_Y)), 1.0);
+        low += vec2<f32>(sim_low(c, SIM_Y, true), 1.0);
     }
     if (big.x == 0 && !sim_is_ring()) {
-        low += vec2<f32>(0.5 * (sim_out_side(c, -SIM_X) + sim_out_side(c + SIM_Y, -SIM_X)), 1.0);
+        low += vec2<f32>(sim_low(c, SIM_X, true), 1.0);
     }
-    return vec4<f32>(left, x, y, low.x / max(low.y, 1.0));
+    return vec4<f32>(left, sim_join(c, SIM_X, 1, true), sim_join(c, SIM_Y, 2, true),
+        low.x / max(low.y, 1.0));
 }
 // How open a coarser grid's cell's four sides are: to the next cell along x, the one before, the
 // next along y, the one before. b: its aux.
@@ -607,7 +677,7 @@ fn sim_sweep2(pos: vec4<f32>, colour: i32) -> vec4<f32> {
     if (((c.x + c.y) & 1) != colour) {
         return vec4<f32>(p, live, 0.0, 0.0);
     }
-    let soft = sim_soft(t_a);
+    let soft = sim_soft(t_a, c);
     let settled = (sim_asked(c, k) - textureLoad(t_b, c, 0).x) / max(all + soft, 1e-4);
     // The coarsest grid has no coarser one to settle what spans it: it over-relaxes instead.
     let over = select(u_sim.k3.y, u_sim.k4.y, sim_size(t_a).x == i32(u_sim.k4.z));
@@ -619,12 +689,16 @@ fn sim_red2(pos: vec4<f32>) -> vec4<f32> {
 fn sim_black2(pos: vec4<f32>) -> vec4<f32> {
     return sim_sweep2(pos, 1);
 }
-// What a coarser grid's pressure leaves unsettled in its cell `c`. a: its pressure, b: its aux.
+// What a coarser grid's pressure leaves unsettled in its cell `c` (none past the grid).
+// a: its pressure, b: its aux.
 fn sim_left2(c: vec2<i32>) -> f32 {
+    if (!sim_in(c, sim_size(t_a))) {
+        return 0.0;
+    }
     let k = sim_sides(c);
-    let soft = sim_soft(t_a);
-    return textureLoad(t_b, c, 0).x - sim_asked(c, k)
-        + (k.x + k.y + k.z + k.w + soft) * textureLoad(t_a, c, 0).x;
+    let soft = sim_soft(t_a, c);
+    return sim_cell(t_b, c).x - sim_asked(c, k)
+        + (k.x + k.y + k.z + k.w + soft) * sim_cell(t_a, c).x;
 }
 // The next coarser grid's aux, from a coarser grid's. a: pressure, b: aux.
 fn sim_rest2(pos: vec4<f32>) -> vec4<f32> {
@@ -632,34 +706,15 @@ fn sim_rest2(pos: vec4<f32>) -> vec4<f32> {
     let c = 2 * big;
     let d = c + vec2<i32>(1, 1);
     let left = sim_left2(c) + sim_left2(c + SIM_X) + sim_left2(c + SIM_Y) + sim_left2(d);
-    let last = sim_size(t_a) / 2 - 1;
-    var x = 0.5 * (textureLoad(t_b, c + SIM_X, 0).y + textureLoad(t_b, d, 0).y);
-    if (big.x == last.x && !sim_is_ring()) {
-        x = 0.5 * (sim_out_side2(c + SIM_X, SIM_X, 1) + sim_out_side2(d, SIM_X, 1));
-    }
-    var y = 0.5 * (textureLoad(t_b, c + SIM_Y, 0).z + textureLoad(t_b, d, 0).z);
-    if (big.y == last.y) {
-        y = 0.5 * (sim_out_side2(c + SIM_Y, SIM_Y, 2) + sim_out_side2(d, SIM_Y, 2));
-    }
     var low = vec2<f32>(0.0);
     if (big.y == 0) {
-        let out = sim_pinned(sim_sides(c).w, -1.0) + sim_pinned(sim_sides(c + SIM_X).w, -1.0);
-        low += vec2<f32>(0.5 * out, 1.0);
+        low += vec2<f32>(sim_low(c, SIM_Y, false), 1.0);
     }
     if (big.x == 0 && !sim_is_ring()) {
-        let out = sim_pinned(sim_sides(c).y, -1.0) + sim_pinned(sim_sides(c + SIM_Y).y, -1.0);
-        low += vec2<f32>(0.5 * out, 1.0);
+        low += vec2<f32>(sim_low(c, SIM_X, false), 1.0);
     }
-    return vec4<f32>(left, x, y, low.x / max(low.y, 1.0));
-}
-// A coarser grid's side out of its cell `c` along `dir` (kept in the aux's channel `ch`), for the
-// next coarser cell that holds `c`. b: aux.
-fn sim_out_side2(c: vec2<i32>, dir: vec2<i32>, ch: i32) -> f32 {
-    var next = -1.0;
-    if (sim_in(c + dir, sim_size(t_b))) {
-        next = textureLoad(t_b, c + dir, 0)[ch];
-    }
-    return sim_pinned(textureLoad(t_b, c, 0)[ch], next);
+    return vec4<f32>(left, sim_join(c, SIM_X, 1, false), sim_join(c, SIM_Y, 2, false),
+        low.x / max(low.y, 1.0));
 }
 // The coarser grid's answer added to the pressure, read straight-line between those of its cells
 // that have a pressure (never through a wall). a: pressure, b: the coarser pressure.

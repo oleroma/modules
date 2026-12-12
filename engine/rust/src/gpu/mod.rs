@@ -565,15 +565,15 @@ struct Level {
 }
 
 /// The sizes of the pressure solve's coarser grids for a grid of `size`, finest first: each half
-/// the one before, down to a few cells. An odd grid's last row or column (at an open edge, where
-/// the pressure is pinned and sweeps settle it at once) has no coarser cell: one that reached
-/// past the edge would take the edge for further off than it is and push too hard. A ring's
-/// cells join up round it, so its grids stop halving at an odd count across.
+/// the one before, down to a few cells. An odd count's last row or column is a coarser cell of
+/// its own (half inside the grid), so every cell has a coarser one: left with none, what the
+/// sweeps left unsettled there reached no coarser grid, and a sealed liquid ran away beside its
+/// wall. A ring's cells join up round it, so its grids stop halving at an odd count across.
 fn coarser(size: [u32; 2], ring: bool) -> Vec<[u32; 2]> {
     let mut out = Vec::new();
     let mut s = size;
     while s[0] >= COARSEN_MIN[0] && s[1] >= COARSEN_MIN[1] && !(ring && s[0] % 2 == 1) {
-        s = [s[0] / 2, s[1] / 2];
+        s = [s[0].div_ceil(2), s[1].div_ceil(2)];
         out.push(s);
     }
     out
@@ -1448,23 +1448,23 @@ mod tests {
 
     #[test]
     fn the_pressure_solve_gets_coarser_grids_down_to_a_few_cells() {
-        // Vinyl's ring, and the tests': an odd grid's last row has no coarser cell.
+        // Vinyl's ring, and the tests': an odd grid's last row is a coarser cell too.
         assert_eq!(
             coarser([640, 81], true),
-            [[320, 40], [160, 20], [80, 10], [40, 5], [20, 2]]
+            [[320, 41], [160, 21], [80, 11], [40, 6], [20, 3]]
         );
         assert_eq!(
             coarser([256, 33], true),
-            [[128, 16], [64, 8], [32, 4], [16, 2]]
+            [[128, 17], [64, 9], [32, 5], [16, 3]]
         );
         // A ring joins up round it: an odd count across can't be halved.
         assert_eq!(coarser([100, 16], true), [[50, 8], [25, 4]]);
-        assert_eq!(coarser([100, 100], false), [[50, 50], [25, 25], [12, 12]]);
+        assert_eq!(coarser([100, 100], false), [[50, 50], [25, 25], [13, 13]]);
         // Vinyl's screen at Medium: four coarser grids, not five (a pass each costs as much on a
         // phone as a big one, and a 6 × 13 grid settles nothing a 12 × 26 one doesn't).
         assert_eq!(
             coarser([192, 418], false),
-            [[96, 209], [48, 104], [24, 52], [12, 26]]
+            [[96, 209], [48, 105], [24, 53], [12, 27]]
         );
         assert!(coarser([15, 30], false).is_empty());
     }

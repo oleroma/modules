@@ -1,5 +1,13 @@
 # engine changelog
 
+## 0.26.1
+
+- Sealed (Compressibility 0) no longer runs away on some grid sizes. The pressure solve's coarser
+  grids halved rounding down, so an odd grid's last row or column had no coarser cell; along a
+  wall there the sweeps' leftovers never settled, and from the last step's pressure they grew step
+  by step until the flow filled the shape with noise. Each coarser grid now rounds up, an odd
+  count's last cell part inside the grid. Wall's gas grids (640 × 81) get the new coarser sizes.
+
 ## 0.26.0
 
 The fluid on the graphics card keeps its mass, one physical model (Olex: "bring our engine to
