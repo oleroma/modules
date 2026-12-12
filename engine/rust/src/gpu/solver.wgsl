@@ -734,7 +734,7 @@ fn sim_dye(pos: vec4<f32>) -> vec4<f32> {
     let at = sim_place(pos.xy);
     let v = sim_ld(t_b, c);
     let came = sim_back(t_b, pos.xy, v.xy, dt);
-    var g = sim_sharp(t_a, t_b, came, 0.0).x + sim_settle(t_a, t_b, c).x;
+    var g = sim_sharp(t_a, t_b, came, 0.0).x;
     // Spread: the gas blurs, an explicit step kept within its stable reach (a quarter a step),
     // where the gas came from, so it blurs the gas being carried. (Blurred where the cell is, the
     // step added the blur of gas that had already moved on: where a puff had been it took away
@@ -801,7 +801,7 @@ fn sim_tint(pos: vec4<f32>) -> vec4<f32> {
     let at = sim_place(pos.xy);
     let v = sim_ld(t_b, c);
     let came = sim_back(t_b, pos.xy, v.xy, dt);
-    var k = sim_sharp(t_a, t_b, came, 0.0) + sim_settle(t_a, t_b, c);
+    var k = sim_sharp(t_a, t_b, came, 0.0);
     let x = vec2<f32>(1.0, 0.0);
     let y = vec2<f32>(0.0, 1.0);
     let around = sim_at(t_a, came + x, 0.0) + sim_at(t_a, came - x, 0.0)
@@ -826,4 +826,16 @@ fn sim_hue(pos: vec4<f32>) -> vec4<f32> {
     }
     let rgb = clamp(k.rgb / k.w, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(rgb, clamp(k.w / max(g, 1e-6), 0.0, 1.0));
+}
+
+// The gas as settling leaves it, after it was carried (`sim_settle`). a: gas, b: velocity.
+fn sim_sink(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let g = sim_ld(t_a, c).x + sim_settle(t_a, t_b, c).x;
+    return vec4<f32>(max(g, 0.0), 0.0, 0.0, 1.0);
+}
+// The colour as settling leaves it, as the gas. a: colour, b: velocity.
+fn sim_sink_tint(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    return max(sim_ld(t_a, c) + sim_settle(t_a, t_b, c), vec4<f32>(0.0));
 }

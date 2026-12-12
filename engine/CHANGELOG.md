@@ -1,5 +1,11 @@
 # engine changelog
 
+## 0.25.2
+
+- `Effects::cling` settles the gas (and its colour) in passes of their own after the carry. Worked
+  out from the gas before it was carried, it moved gas that had already gone and made bright blobs
+  and stripes in Vinyl's jets.
+
 ## 0.25.1
 
 - `Effects::cling` moves the gas across cell sides, taking it from the side it leaves, so gas is

@@ -57,10 +57,12 @@ enum Pass {
     Clear,
     Tint,
     Hue,
+    Sink,
+    SinkTint,
 }
 
 impl Pass {
-    const ALL: [Pass; 20] = [
+    const ALL: [Pass; 22] = [
         Pass::WhirlX,
         Pass::WhirlY,
         Pass::Force,
@@ -81,6 +83,8 @@ impl Pass {
         Pass::Clear,
         Pass::Tint,
         Pass::Hue,
+        Pass::Sink,
+        Pass::SinkTint,
     ];
 
     /// Its function in the solver's WGSL; its entry point is `cs_` and this.
@@ -106,6 +110,8 @@ impl Pass {
             Pass::Clear => "sim_clear",
             Pass::Tint => "sim_tint",
             Pass::Hue => "sim_hue",
+            Pass::Sink => "sim_sink",
+            Pass::SinkTint => "sim_sink_tint",
         }
     }
 
@@ -120,14 +126,15 @@ impl Pass {
             | Pass::Black2
             | Pass::Lift
             | Pass::Clear => Out::Pressure,
-            Pass::Dye | Pass::Pack | Pass::WhirlX | Pass::WhirlY => Out::Gas,
+            Pass::Dye | Pass::Pack | Pass::WhirlX | Pass::WhirlY | Pass::Sink => Out::Gas,
             Pass::Force
             | Pass::Advect
             | Pass::Div
             | Pass::Rest
             | Pass::Rest2
             | Pass::Project
-            | Pass::Tint => Out::Grid,
+            | Pass::Tint
+            | Pass::SinkTint => Out::Grid,
         }
     }
 }
@@ -868,7 +875,7 @@ impl Fluid {
         let picture = self.pictures.get(key).unwrap_or(&self.no_picture);
         let mut run = Run::new(device, &self.layouts, picture, &self.sampler);
         let soft = e.squeeze > 0.0;
-        sim.step_once(&mut run, soft);
+        sim.step_once(&mut run, soft, e.cling > 0.0 && s.body.is_some());
         sim.passes = run.passes;
         run.pass(sim, Pass::Out, sim.gas(soft), V[sim.v], READ);
         queue.submit([run.finish()]);
@@ -1102,8 +1109,8 @@ impl Sim {
 
     /// One step: forces, the flow carried, divergence, the pressure solved, the flow made
     /// incompressible (or pushed by its pressure), the gas carried, and (squeezable) made as
-    /// thick as its pressure packs it.
-    fn step_once(&mut self, run: &mut Run, soft: bool) {
+    /// thick as its pressure packs it. `sink`: the gas settles toward the body ([`Effects::cling`]).
+    fn step_once(&mut self, run: &mut Run, soft: bool, sink: bool) {
         let (v, d) = (self.v, self.d);
         // The pressure the step starts with, carried along by the flow the last step ended
         // with (the one that carried the gas), is only for a gas that can be squeezed.
@@ -1121,16 +1128,27 @@ impl Sim {
         self.v = 1 - v;
         run.pass(self, Pass::Dye, D[d], V[self.v], D[1 - d]);
         self.d = 1 - d;
+        // Settling, a step of its own after the carry (worked out from the gas before it was
+        // carried, it moved gas that had already gone and made bright blobs and stripes).
+        if sink {
+            run.pass(self, Pass::Sink, D[self.d], V[self.v], D[1 - self.d]);
+            self.d = 1 - self.d;
+        }
         // The colour, carried as the gas is, and what shaders read of it (by the gas carried,
         // before any packing: packing thickens the gas, not its colour).
         if self.coloured {
             let t = self.t;
             run.pass(self, Pass::Tint, TINT[t], V[self.v], TINT[1 - t]);
             self.t = 1 - t;
+            if sink {
+                let t = self.t;
+                run.pass(self, Pass::SinkTint, TINT[t], V[self.v], TINT[1 - t]);
+                self.t = 1 - t;
+            }
             run.pass(self, Pass::Hue, TINT[self.t], D[self.d], HUE);
         }
         if soft {
-            run.pass(self, Pass::Pack, D[self.d], P[self.p], D[d]);
+            run.pass(self, Pass::Pack, D[self.d], P[self.p], D[1 - self.d]);
         }
     }
 
