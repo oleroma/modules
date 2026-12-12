@@ -36,7 +36,12 @@ fn device() -> (
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = pollster(instance.request_adapter(&Default::default()))
+    // WGPU_POWER_PREF=low or high picks a laptop's built-in or its own graphics card.
+    let options = wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::from_env().unwrap_or_default(),
+        ..Default::default()
+    };
+    let adapter = pollster(instance.request_adapter(&options))
         .expect("a graphics device (on Linux without one, Mesa's lavapipe)");
     let (device, queue) = pollster(adapter.request_device(&Default::default())).expect("a device");
     (device, queue, turn)
@@ -1023,6 +1028,72 @@ fn gas_poured_partly_coloured_is_that_much_coloured_and_no_colour_costs_nothing(
         fast > still * 2 + 4,
         "purple cells: {still} unmixed, {fast} mixed"
     );
+}
+
+/// Goo lab's Gas scene: Vinyl's jets round a disc (engine/lab/src/gas_jets.wgsl).
+const LAB_JETS: &str = include_str!("../../lab/src/gas_jets.wgsl");
+
+/// Goo lab's Gas scene at Olex's settings (2026-12-12: Cell size 2, Drag 2, Spread 0, 51 jets) on
+/// its 890 × 676 stage, stepped `gap` seconds a frame: how much gas there is, and whether all of it
+/// is a number. (On his PC the gas vanished at Cell size 2.)
+fn lab_gas(device: &wgpu::Device, queue: &wgpu::Queue, cell: f32, gap: f64) -> (f64, bool) {
+    let (w, h) = (890.0f32, 676.0f32);
+    let d = w.min(h) * 0.46;
+    let mut fluid = Fluid::new(device);
+    let mut t = 0.0;
+    for _ in 0..40 {
+        t += gap;
+        let lab: [f32; 12] = [
+            w / 2.0,
+            h / 2.0,
+            d,
+            1.0,
+            1.1,
+            1.0,
+            51.0,
+            1.0,
+            0.4,
+            t as f32,
+            0.5,
+            0.0,
+        ];
+        let step = Step {
+            uniforms: lab.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            rect: [0.0, 0.0, w, h],
+            ring: None,
+            body: Some([w / 2.0, h / 2.0, d / 2.0]),
+            cells: engine::gpu::cells_across(w, h, cell, 280_000.0),
+            swirl: 4.0,
+            fade: 0.65,
+            drag: 2.0,
+        };
+        let e = Effects {
+            grip: 2.0,
+            spin: std::f32::consts::TAU / 60.0,
+            ..Effects::default()
+        };
+        fluid
+            .step_with(device, queue, "lab", LAB_JETS, &step, &e, t)
+            .unwrap();
+    }
+    let grid = densities(device, queue, fluid.read("lab").unwrap());
+    let all = grid.iter().flatten();
+    let finite = all.clone().all(|d| d.is_finite());
+    (all.map(|d| f64::from(*d)).sum(), finite)
+}
+
+#[test]
+fn goo_labs_jets_keep_their_gas_on_a_fine_grid_and_at_a_slow_frame_rate() {
+    let (device, queue, _turn) = device();
+    for (cell, gap) in [(6.6, 1.0 / 60.0), (2.0, 1.0 / 60.0), (2.0, 0.25)] {
+        let (gas, finite) = lab_gas(&device, &queue, cell, gap);
+        eprintln!("cell {cell}, a frame {gap} s: gas {gas:.1}, all numbers {finite}");
+        assert!(
+            finite,
+            "cell {cell}, a frame {gap} s: not a number somewhere"
+        );
+        assert!(gas > 100.0, "cell {cell}, a frame {gap} s: gas {gas}");
+    }
 }
 
 /// The liquid on the graphics card (`engine::gpu::liquid`), fed by the host as Goo lab feeds it:
