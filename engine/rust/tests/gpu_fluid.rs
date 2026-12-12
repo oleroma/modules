@@ -1351,4 +1351,60 @@ mod liquid {
         assert!(stiff <= 1, "unsqueezable stays level: {stiff}");
         assert!(soft >= 4, "squeezed piles up: {soft}");
     }
+
+    /// The ink map's least solid open texel (alpha, 0..255).
+    fn least_ink(ink: &[Vec<[u8; 4]>]) -> u8 {
+        ink.iter().flatten().filter(|t| t[3] > 0).map(|t| t[3]).min().unwrap()
+    }
+
+    #[test]
+    fn stirring_never_washes_the_ink_out() {
+        // Carried straight from where it came from, cell by cell, the ink blurred a little every
+        // step and lost some at the walls: stirred, the liquid paled and its colours ran into mud.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, 1.0);
+        run.go(&device, &queue, 0.1, |_| None);
+        let before = least_ink(&run.map(&device, &queue, 1));
+        run.go(&device, &queue, 3.0, sweep);
+        let after = least_ink(&run.map(&device, &queue, 1));
+        assert!(after + 1 >= before, "the ink paled from {before} to {after}");
+    }
+
+    /// How much of the flow map's motion is grain: what each texel differs from its neighbours'
+    /// mean, against the motion itself.
+    fn grain(flow: &[Vec<[u8; 4]>]) -> f64 {
+        let v = |j: usize, i: usize| {
+            let t = flow[j][i];
+            (f64::from(t[0]) - 128.0, f64::from(t[1]) - 128.0)
+        };
+        let (mut rough, mut all) = (0.0, 0.0);
+        for j in 2..flow.len() - 2 {
+            for i in 2..flow[0].len() - 2 {
+                let (x, y) = v(j, i);
+                let n = [v(j - 1, i), v(j + 1, i), v(j, i - 1), v(j, i + 1)];
+                let mx = n.iter().map(|p| p.0).sum::<f64>() / 4.0;
+                let my = n.iter().map(|p| p.1).sum::<f64>() / 4.0;
+                rough += (x - mx).powi(2) + (y - my).powi(2);
+                all += x * x + y * y;
+            }
+        }
+        rough / all.max(1.0)
+    }
+
+    #[test]
+    fn stirred_liquid_keeps_whole_eddies_not_grain() {
+        // The swirl kept spinning the finest eddies, cell by cell, fed by what the carry smoothed
+        // there: after a stir the flow broke up into grain and the liquid looked muddy.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, 1.0);
+        run.go(&device, &queue, 1.5, sweep);
+        run.go(&device, &queue, 2.5, |_| None);
+        let g = grain(&run.map(&device, &queue, 0));
+        eprintln!("grain {g:.3}");
+        assert!(g < GRAIN_MOST, "the flow is grainy: {g:.3}");
+    }
+
+    /// The most of a stirred flow's motion that may be grain: whole eddies measure about 0.1,
+    /// the grain the finest swirl made about 0.3.
+    const GRAIN_MOST: f64 = 0.2;
 }

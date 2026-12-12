@@ -19,8 +19,13 @@ const SOURCE: &str = include_str!("liquid.wgsl");
 /// Its ink, surface and maps.
 const MAPS: &str = include_str!("maps.wgsl");
 /// The gas the fluid carries fades at once and is topped up to one unit a step: it reads the
-/// liquid's depth.
+/// liquid's depth (topped up slower, it thinned out along the walls, where the carry loses gas).
 const TOP_UP: f32 = 1e4;
+/// How wide the eddies the swirl keeps spinning are, radii (Effects::swirl_size, in cells, from
+/// it, so the look doesn't change with the grid). Kept to single cells, the swirl fed on what the
+/// carry smoothed there, cell by cell, and the stirred flow broke up into grain: muddy. (The
+/// liquid on the processor gives back only a share of what Calm took over the whole liquid.)
+const SWIRL_WIDTH: f32 = 0.5;
 const GROUP: u32 = 8;
 const MAPS_BYTES: u64 = 6 * 16;
 
@@ -48,18 +53,21 @@ pub struct Liquid {
 /// The ink's, surface's and maps' passes.
 struct Passes {
     step_layout: wgpu::BindGroupLayout,
+    ink_layout: wgpu::BindGroupLayout,
     maps_layout: wgpu::BindGroupLayout,
     step: wgpu::ComputePipeline,
+    ink: wgpu::ComputePipeline,
     maps: wgpu::ComputePipeline,
     uniforms: wgpu::Buffer,
     /// The glints map: nothing yet.
     glints: wgpu::Texture,
 }
 
-/// The ink and surface (each twice: the last step's and this one's) and the maps, one cell a texel.
+/// The ink and surface (each twice: the last step's and this one's; the ink's third, carried
+/// forward before it's corrected) and the maps, one cell a texel.
 struct Grids {
     size: [u32; 2],
-    dye: [wgpu::Texture; 2],
+    dye: [wgpu::Texture; 3],
     height: [wgpu::Texture; 2],
     /// Flow, ink, height.
     maps: [wgpu::Texture; 3],
@@ -149,6 +157,10 @@ impl Passes {
             "liquid step",
             &[write_entry(5, DYE_FORMAT), write_entry(6, HEIGHT_FORMAT)],
         );
+        let ink_layout = layout(
+            "liquid ink",
+            &[read_entry(10), write_entry(5, DYE_FORMAT)],
+        );
         let maps_layout = layout(
             "liquid maps",
             &[
@@ -174,6 +186,8 @@ impl Passes {
         };
         Passes {
             step: pipeline(&step_layout, "cs_step"),
+            ink: pipeline(&ink_layout, "cs_ink"),
+            ink_layout,
             maps: pipeline(&maps_layout, "cs_maps"),
             step_layout,
             maps_layout,
@@ -199,7 +213,7 @@ impl Grids {
         let map = grid | wgpu::TextureUsages::COPY_SRC;
         Grids {
             size,
-            dye: [0, 1].map(|_| texture(device, size, DYE_FORMAT, grid)),
+            dye: [0, 1, 2].map(|_| texture(device, size, DYE_FORMAT, grid)),
             height: [0, 1].map(|_| texture(device, size, HEIGHT_FORMAT, grid)),
             maps: [0, 1, 2].map(|_| texture(device, size, MAP_FORMAT, map)),
             now: 0,
@@ -208,7 +222,7 @@ impl Grids {
 }
 
 /// The step's settings for the fluid from the liquid's look, as the processor's liquid has them.
-fn effects(i: &FluidInput) -> Effects {
+fn effects(i: &FluidInput, h: f32) -> Effects {
     let m = i.look.motion;
     let turb = m.turbulence.max(0.0);
     Effects {
@@ -216,6 +230,7 @@ fn effects(i: &FluidInput) -> Effects {
             .min(FluidCore::SWIRL_MOST),
         squeeze: i.look.compress.clamp(0.0, 1.0),
         grip: tune::get(K::WALL_GRIP) * (1.0 - tune::get(K::WALL_SLIP) * m.slosh.clamp(0.0, 1.0)),
+        swirl_size: (SWIRL_WIDTH / h).max(1.0),
         ..Effects::default()
     }
 }
@@ -256,7 +271,10 @@ impl Liquid {
         self.grid = [rx, ry, (cols - 2) as f32, (rows - 2) as f32];
         let m = i.look.motion;
         let step = Step {
-            uniforms: vec![0; 16],
+            uniforms: [TOP_UP, 0.0, 0.0, 0.0]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect(),
             rect: [-(rx + h), -(ry + h), cols as f32 * h, rows as f32 * h],
             ring: None,
             cells: size[0],
@@ -268,7 +286,7 @@ impl Liquid {
         self.t += f64::from(dt);
         let stepped = self
             .fluid
-            .step_with(device, queue, KEY, SOURCE, &step, &effects(i), self.t);
+            .step_with(device, queue, KEY, SOURCE, &step, &effects(i, h), self.t);
         if let Err(e) = stepped {
             self.error = Some(e.clone());
             return Err(e);
@@ -328,8 +346,19 @@ impl Liquid {
                 (2, view(fed)),
                 (3, view(&g.dye[was])),
                 (4, view(&g.height[was])),
-                (5, view(&g.dye[now])),
+                (5, view(&g.dye[2])),
                 (6, view(&g.height[now])),
+            ],
+        );
+        let ink = bind(
+            &self.passes.ink_layout,
+            &[
+                (1, view(read)),
+                (2, view(fed)),
+                (3, view(&g.dye[was])),
+                (4, view(&g.height[was])),
+                (10, view(&g.dye[2])),
+                (5, view(&g.dye[now])),
             ],
         );
         let maps = bind(
@@ -351,7 +380,11 @@ impl Liquid {
                 timestamp_writes: None,
             });
             let groups = [size[0].div_ceil(GROUP), size[1].div_ceil(GROUP)];
-            for (pipeline, group) in [(&self.passes.step, &step), (&self.passes.maps, &maps)] {
+            for (pipeline, group) in [
+                (&self.passes.step, &step),
+                (&self.passes.ink, &ink),
+                (&self.passes.maps, &maps),
+            ] {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, group, &[]);
                 pass.dispatch_workgroups(groups[0], groups[1], 1);

@@ -29,6 +29,8 @@ struct Maps {
 @group(0) @binding(7) var o_flow: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(8) var o_ink: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(9) var o_height: texture_storage_2d<rgba8unorm, write>;
+// The ink carried forward this step (cs_step), which cs_ink corrects.
+@group(0) @binding(10) var t_fwd: texture_2d<f32>;
 
 const VEL: f32 = 6.0;
 const SLOPE: f32 = 2.0;
@@ -91,7 +93,14 @@ fn between(t: texture_2d<f32>, p: vec2<f32>, own: vec2<i32>) -> vec4<f32> {
 fn heading(c: vec2<i32>) -> f32 {
     let r = textureLoad(t_read, c, 0);
     let soft = u.k.z;
-    let swirl = -soft_limit(r.w / 12.0, 1.0, soft) * 0.5;
+    // The spin over the dot's own cell spacing (H_REF), whatever the grid's cells, as the liquid
+    // on the processor reads it (FluidCore::height_target): a swirl either way lowers it.
+    let at = vec2<f32>(c) + 0.5;
+    let span = u.k2.z;
+    let vx = between(t_read, at + vec2<f32>(span, 0.0), c).z - between(t_read, at - vec2<f32>(span, 0.0), c).z;
+    let uy = between(t_read, at + vec2<f32>(0.0, span), c).y - between(t_read, at - vec2<f32>(0.0, span), c).y;
+    let curl = (vx - uy) / (2.0 * H_REF);
+    let swirl = -soft_limit(abs(curl) / 12.0, 1.0, soft) * 0.5;
     let fast = -soft_limit(dot(r.yz, r.yz) / 4.0, 1.0, soft) * 0.2;
     return (r.x - 1.0) * 0.6 + swirl + fast;
 }
@@ -129,11 +138,58 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(o_dye, c, u.base_dye);
         return;
     }
+    // Carried forward from where it came from; cs_ink corrects it.
     let v = textureLoad(t_read, c, 0).yz;
     let came = vec2<f32>(c) + 0.5 - v * dt / u.grid.z;
-    var dye = between(t_dye, came, c);
-    // Spread: an explicit step kept within its stable reach.
+    textureStore(o_dye, c, between(t_dye, came, c));
+}
+
+// The open cells round `p` (as `between` reads them): the least and most of grid `t` there.
+fn range_at(t: texture_2d<f32>, p: vec2<f32>, own: vec2<i32>) -> array<vec4<f32>, 2> {
+    let i = vec2<i32>(floor(p - 0.5));
+    var lo = vec4<f32>(1e30);
+    var hi = vec4<f32>(-1e30);
+    var found = false;
+    for (var k = 0; k < 4; k++) {
+        let q = i + vec2<i32>(k & 1, k >> 1u);
+        if (open(q)) {
+            let x = textureLoad(t, q, 0);
+            lo = min(lo, x);
+            hi = max(hi, x);
+            found = true;
+        }
+    }
+    if (!found) {
+        let x = textureLoad(t, own, 0);
+        return array<vec4<f32>, 2>(x, x);
+    }
+    return array<vec4<f32>, 2>(lo, hi);
+}
+
+// The ink, as the liquid on the processor carries it (FluidCore::carry_dye): carried forward,
+// traced back again, corrected by half what the round trip lost and kept within what it was
+// carried from, so its colours stay sharp instead of blurring into each other; then spread and
+// poured in.
+@compute @workgroup_size(8, 8)
+fn cs_ink(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = vec2<i32>(id.xy);
+    if (!inside(c)) {
+        return;
+    }
+    if (!open(c) || u.k.x > 0.5) {
+        textureStore(o_dye, c, textureLoad(t_fwd, c, 0));
+        return;
+    }
+    let dt = u.grid.w;
+    let sides = array<vec2<i32>, 4>(vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 1), vec2<i32>(0, -1));
+    let v = textureLoad(t_read, c, 0).yz * dt / u.grid.z;
+    let came = vec2<f32>(c) + 0.5 - v;
+    let fwd = textureLoad(t_fwd, c, 0);
+    let back = between(t_fwd, vec2<f32>(c) + 0.5 + v, c);
     let own = textureLoad(t_dye, c, 0);
+    let r = range_at(t_dye, came, c);
+    var dye = clamp(fwd + 0.5 * (own - back), r[0], r[1]);
+    // Spread: an explicit step kept within its stable reach.
     var around = vec4<f32>(0.0);
     for (var k = 0; k < 4; k++) {
         if (open(c + sides[k])) {

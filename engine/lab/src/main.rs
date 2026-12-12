@@ -3,6 +3,8 @@
 //! engine's liquid and look knobs are on sliders. Left drag moves the shape as Oryx's window is
 //! dragged (a quick tap pours a colour), the right button pours a stream of ink that follows the
 //! mouse, and text typed in the panel sits in the shape, the water over it held shallow.
+// No console window beside the lab on Windows (it only showed the graphics card line).
+#![windows_subsystem = "windows"]
 
 mod apps;
 mod gas;
