@@ -11,7 +11,7 @@ other amounts, so smoke over water, thick smoke or thin ink need no switch.
 |---|---|---|
 | Runs in | swipely, Oryx, the playground, Goo lab; the reference | Wall, Goo lab; later Oryx if it wants bigger grids |
 | Grid | up to ~12,000 cells (`most_cells`) | tens to hundreds of thousands (Vinyl: 640 × 81) |
-| Numbers | `f32`, swipely's bit for bit (`spec/fluid`) | `Rgba16Float` grids, fragment passes |
+| Numbers | `f32`, swipely's bit for bit (`spec/fluid`) | Full-float grids (`Rgba32Float`, `Rg32Float`, `R32Float`; read as `Rgba16Float`), compute passes, each a dispatch in one compute pass a frame |
 
 Both take the same recipe and pass the same shared cases (on the graphics card within a tolerance,
 as the look's golden pictures are). Until a block exists on both, a recipe that uses it runs only

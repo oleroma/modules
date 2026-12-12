@@ -1,5 +1,29 @@
 # engine: the simulation engine (plan)
 
+## Now: one graphics-chip engine for every app (#20, Olex 2026-12-11)
+
+Every app's liquid and gas run as one simulation on the graphics chip (`gpu`, wgpu and WGSL), drawn
+with one WGSL look. Liquid and Gas are presets of that one simulation. The fluid has to look good
+everywhere, not match bit for bit; bodies, feedback, sound and frame parts stay on the processor and
+stay bit for bit with swipely. No app keeps goo code of its own: each keeps only its window or surface,
+input, settings screens, speaker and vibrator, and the shapes it draws the goo into. Plan approved by
+Olex: [plan doc](https://claude.ai/artifact/LSvyVd2FSKrfKWcyiTno6D).
+
+1. Rules and docs; the gas's passes become dispatches in one compute pass (Vinyl stuttered at High:
+   about 45 render passes a step cost the phone's processor 25 to 45 ms a frame).
+2. The liquid's effects on the graphics chip (depth, shallows, skin, sparkles, ink), with a switch in
+   Goo lab between the processor liquid and the graphics-chip one.
+3. Oryx (Rune) draws the engine's liquid from the graphics chip; GPUI Oryx and its goo code go.
+4. A Swipely proof build: the goo dot drawn by the engine on a graphics-chip surface in the overlay,
+   measured by the recorder against today's build.
+5. Swipely moves: its shapes from AGSL to WGSL; `goo.agsl`, `GooPass`'s packing and the Kotlin liquid go.
+6. Wall gets the new engine; its gas can use the liquid's effects.
+7. Clean-up: the shader generator, the generated AGSL and HLSL, the processor look and fluid, and
+   `spec/fluid` go. One release, one Engine PR per app.
+
+The sections below are the plan the engine was built by (Rust core from swipely's Kotlin); goal 2's
+"one source generated to AGSL and HLSL" ends with step 7.
+
 Status (checked 2026-12-04, engine 0.16.0; details in [README.md](README.md) and [CHANGELOG.md](CHANGELOG.md)):
 
 - **Step 1, spec and reference: done.** Reference scenes for body, trail, taps, feedback, liquid, slosh,
