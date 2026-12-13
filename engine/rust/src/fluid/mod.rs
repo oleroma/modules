@@ -29,6 +29,7 @@ use crate::blocks::look::{picture, readings};
 use crate::blocks::push::drift::Drift;
 use crate::blocks::push::rim;
 pub use crate::blocks::push::shallows::{self, Floor, Marks, Placed, Shallows};
+use crate::blocks::push::wake::{self, Wake};
 use crate::blocks::push::{
     calm, carry, grip, pile, sparkle, splat, squeeze, swirl_keeper, tiles, walls,
 };
@@ -429,6 +430,8 @@ pub struct FluidCore {
     shallows: Shallows,
     /// [`FluidCore::feed`]'s own output, which it only sizes.
     feed_out: FluidOutput,
+    /// The wake of the finger [`FluidCore::feed`] hands on.
+    wake: Wake,
 }
 
 impl Default for FluidCore {
@@ -499,6 +502,8 @@ impl FluidCore {
     pub const WALL_GRIP: f32 = 6.0;
     pub const WALL_SLIP: f32 = 0.7;
     pub const TURBULENCE: f32 = 0.6;
+    /// How far a finger's push reaches, radii.
+    pub const FINGER_REACH: f32 = 0.6;
     pub const EDDY_TURN: f32 = 0.5;
     pub const SWIRL_KEEP: f32 = 3.0;
     pub const SWIRL_SHARE: f32 = 0.5;
@@ -619,6 +624,7 @@ impl FluidCore {
             dot: DotShape::new(),
             shallows: Shallows::default(),
             feed_out: FluidOutput::default(),
+            wake: Wake::default(),
         }
     }
 

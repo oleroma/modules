@@ -1754,18 +1754,23 @@ mod liquid {
                 .map(|t| t[2])
                 .filter(|b| *b > 0)
                 .collect();
-            deep.iter().max().unwrap() - deep.iter().min().unwrap()
+            (
+                deep.iter().max().unwrap() - deep.iter().min().unwrap(),
+                unevenness(deep.iter().copied()),
+            )
         };
-        let sealed = spread(true, 0.01);
-        let soft = spread(false, 0.01);
-        let earth = spread(false, 1.0);
-        eprintln!("piles: sealed {sealed}, gravity 0.01 {soft}, gravity 1 {earth}");
+        let (sealed, _) = spread(true, 0.01);
+        let (soft, soft_heaps) = spread(false, 0.01);
+        let (_, earth_heaps) = spread(false, 1.0);
+        eprintln!("piles: sealed {sealed}, gravity 0.01 {soft} ({soft_heaps:.1}), gravity 1 {earth_heaps:.1}");
         assert!(sealed <= 1, "unsqueezable stays level: {sealed}");
         assert!(soft >= 4, "in weak gravity it piles up: {soft}");
-        // Under the Earth's whole gravity a layer 5 mm deep levels a hundred times as hard.
+        // Under the Earth's whole gravity the layer levels a hundred times as hard. (Its heaps
+        // are told by how unevenly deep it is over all, not by its deepest and shallowest cell:
+        // the cores of the eddies the finger sheds stay dimpled while they spin.)
         assert!(
-            earth <= soft / 2,
-            "gravity levels it: {earth} against {soft}"
+            earth_heaps <= soft_heaps / 2.0,
+            "gravity levels it: {earth_heaps:.1} against {soft_heaps:.1}"
         );
     }
 
@@ -1878,6 +1883,117 @@ mod liquid {
         let g = grain(&run.map(&device, &queue, 0));
         eprintln!("grain {g:.3}");
         assert!(g < GRAIN_MOST, "the flow is grainy: {g:.3}");
+    }
+
+    /// How much of the flow map's motion is small eddies: what each texel differs from the mean
+    /// of the four places `span` texels from it, against the motion itself.
+    fn small_eddies(flow: &[Vec<[u8; 4]>], span: f64) -> f64 {
+        let v = |j: usize, i: usize| {
+            let t = flow[j][i];
+            (f64::from(t[0]) - 128.0, f64::from(t[1]) - 128.0)
+        };
+        let at = |y: f64, x: f64| {
+            let (j, i) = (y as usize, x as usize);
+            let (fy, fx) = (y - j as f64, x - i as f64);
+            let mix = |a: f64, b: f64, c: f64, d: f64| {
+                (a * (1.0 - fx) + b * fx) * (1.0 - fy) + (c * (1.0 - fx) + d * fx) * fy
+            };
+            let (a, b, c, d) = (v(j, i), v(j, i + 1), v(j + 1, i), v(j + 1, i + 1));
+            (mix(a.0, b.0, c.0, d.0), mix(a.1, b.1, c.1, d.1))
+        };
+        let edge = span.ceil() as usize + 1;
+        let (mut rough, mut all) = (0.0, 0.0);
+        for j in edge..flow.len() - edge {
+            for i in edge..flow[0].len() - edge {
+                let (x, y) = v(j, i);
+                let (fj, fi) = (j as f64, i as f64);
+                let n = [
+                    at(fj - span, fi),
+                    at(fj + span, fi),
+                    at(fj, fi - span),
+                    at(fj, fi + span),
+                ];
+                let mx = n.iter().map(|p| p.0).sum::<f64>() / 4.0;
+                let my = n.iter().map(|p| p.1).sum::<f64>() / 4.0;
+                rough += (x - mx).powi(2) + (y - my).powi(2);
+                all += x * x + y * y;
+            }
+        }
+        rough / all.max(1.0)
+    }
+
+    /// How steeply the liquid's surface tilts, on average: the height map's slope (red and
+    /// green, 128 level) over its texels. The shine is drawn from it.
+    fn tilt(height: &[Vec<[u8; 4]>]) -> f64 {
+        let slopes: Vec<f64> = height
+            .iter()
+            .flatten()
+            .filter(|t| t[2] > 0)
+            .map(|t| (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0))
+            .collect();
+        slopes.iter().sum::<f64>() / slopes.len() as f64
+    }
+
+    /// One of the processor's maps as rows of texels (red, green, blue, alpha).
+    fn rows(map: &[i32], across: usize) -> Vec<Vec<[u8; 4]>> {
+        map.chunks(across)
+            .map(|row| {
+                row.iter()
+                    .map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, (c >> 24) as u8])
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The size of the eddies [`small_eddies`] is asked for, in the shape's radii.
+    const SMALL_EDDY: f32 = 0.13;
+    /// The least of the processor's small eddies the graphics chip's liquid must show.
+    const EDDIES_LEAST: f64 = 0.6;
+    /// The least of the processor's surface tilt the graphics chip's liquid must show.
+    const TILT_LEAST: f64 = 0.5;
+
+    #[test]
+    fn a_stirred_liquid_sheds_small_eddies_as_the_processors_does() {
+        // Olex 2026-12-12: the graphics chip's liquid had far fewer fine eddies than the
+        // processor's (a twentieth of them), and its surface tilted a third as much, so it shone
+        // less. Now the finger sheds eddies in its wake and the layer is thin and runny enough to
+        // keep them. Read as the stir ends and one and two seconds after.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        let mut cpu = Host::default();
+        let (mut eddies, mut tilts) = ([0.0; 2], [0.0; 2]);
+        for second in 0..4 {
+            let finger = |t: f32| (second < 2).then(|| sweep(t + second as f32)).flatten();
+            for k in 0..60 {
+                let f = finger(k as f32 / 60.0).map(|f| (f, (0.0, 0.0)));
+                cpu.step(1.0 / 60.0, &SHAPE, f);
+            }
+            run.go(&device, &queue, 1.0, finger);
+            if second == 0 {
+                continue;
+            }
+            let o = cpu.out();
+            let across = o.cells_x as usize + 2;
+            let span = SMALL_EDDY * cpu.ripple(&SHAPE) / cpu.cell(&SHAPE);
+            eddies[0] += small_eddies(&rows(&o.liquid, across), f64::from(span));
+            tilts[0] += tilt(&rows(&o.height, across));
+            let span = SMALL_EDDY / run.liquid.cell();
+            eddies[1] += small_eddies(&run.map(&device, &queue, 0), f64::from(span));
+            tilts[1] += tilt(&run.map(&device, &queue, 2));
+        }
+        eprintln!("processor, chip: small eddies {eddies:.3?}, tilt {tilts:.2?}");
+        assert!(
+            eddies[1] >= EDDIES_LEAST * eddies[0],
+            "small eddies: graphics chip {:.3}, processor {:.3}",
+            eddies[1],
+            eddies[0]
+        );
+        assert!(
+            tilts[1] >= TILT_LEAST * tilts[0],
+            "tilt: graphics chip {:.2}, processor {:.2}",
+            tilts[1],
+            tilts[0]
+        );
     }
 
     /// The most of a stirred flow's motion that may be grain: whole eddies measure about 0.1,

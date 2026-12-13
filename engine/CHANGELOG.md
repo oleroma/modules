@@ -1,5 +1,21 @@
 # engine changelog
 
+## 0.28.0
+
+- The graphics chip's liquid shows small eddies. A finger now leaves a wake: the chip's feeder
+  sheds small eddies off each flank behind it (`blocks::push::wake`), none faster than 0.7 of the
+  layer's wave speed. The layer's shear through its depth (3 |v| / d) now thickens or thins the
+  liquid and its drag on the glass, so a fast stream is held and a slow one runs on. Defaults:
+  Viscosity 0.3 → 0.006 mm²/s, Layer depth 5 → 0.6 mm; the swirl gives back only what the carry
+  smoothed (strength 2.4). Against the processor after a 2 s stir: small eddies 0.6–1.3 of its
+  (were 0.05), surface tilt 0.56–0.72 (was 0.3), flow within 18 %. The processor's fine eddies
+  come from its swirl keeper, which the chip does not copy.
+
+Breaking, what apps change: `engine::gpu::Effects` gains `depth` and `shear_time` (Wall's
+literal in `core/wall/src/direct.rs` adds `..Default::default()`; 0 depth leaves the gas as it
+was). `FluidCore::feed` takes the fastest a shed eddy may turn (`f32::INFINITY` for none). The
+uniform block is 176 bytes.
+
 ## 0.27.0
 
 - The liquid on the graphics chip has six physical settings: Feature size (px), Detail (px a

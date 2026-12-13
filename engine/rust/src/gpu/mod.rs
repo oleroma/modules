@@ -311,8 +311,8 @@ const STEP_REF: f64 = 1.0 / 60.0;
 const LONGEST_STEP: f64 = 1.0 / 20.0;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
 pub const APP_UNIFORMS_MAX: usize = 512;
-/// The grid's own uniforms: ten `vec4<f32>`.
-const SIM_BYTES: usize = 160;
+/// The grid's own uniforms: eleven `vec4<f32>`.
+const SIM_BYTES: usize = 176;
 const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
 /// Where the step's length over the last step's goes (`k5.z`), for [`Pass::Rescale`].
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
@@ -389,6 +389,16 @@ pub struct Effects {
     /// a step. It is moved across cell sides (never made or lost), comes to rest against the
     /// edge and gathers there in a layer that clings to it. 0: none.
     pub cling: f32,
+    /// How deep the layer is over the floor it lies on, design units (0: no floor under it).
+    /// The flow is sheared through its depth, 3 × speed / depth at the floor (the flow
+    /// parabolic), and a fluid that thickens or thins when sheared ([`Effects::flow_index`])
+    /// does so by that too: its viscosity and [`Step::drag`] both, so the floor holds a
+    /// thickening layer harder the faster it slides.
+    pub depth: f32,
+    /// The shear rate a thickening or thinning fluid starts to do so at, as its inverse,
+    /// seconds (a Carreau fluid's time): its viscosity is times
+    /// (1 + (this × shear rate)²)^((n − 1) / 2), n [`Effects::flow_index`].
+    pub shear_time: f32,
 }
 
 impl Default for Effects {
@@ -407,6 +417,8 @@ impl Default for Effects {
             swirl_size: 1.0,
             colour: None,
             cling: 0.0,
+            depth: 0.0,
+            shear_time: 1.0,
         }
     }
 }
@@ -473,12 +485,15 @@ fn friction(e: &Effects, drag: f32, cell: f32, dt: f32, coarser: usize) -> Optio
     }
     let n = e.flow_index.clamp(0.2, 3.0);
     let thickens = if n > 1.0 {
-        (1.0 + SHEAR_PLANNED * SHEAR_PLANNED).powf(0.5 * (n - 1.0))
+        let shear = e.shear_time.max(0.0) * SHEAR_PLANNED;
+        (1.0 + shear * shear).powf(0.5 * (n - 1.0))
     } else {
         1.0
     };
     let a = e.viscosity * thickens * dt / (cell * cell).max(1e-12);
-    let hold = 1.0 + drag.max(0.0) * dt;
+    // (A layer on a floor: the forces take its drag, `sim_force`.)
+    let solved = if e.depth > 0.0 { 0.0 } else { drag.max(0.0) };
+    let hold = 1.0 + solved * dt;
     // What a sweep leaves of the error: the square of what its neighbours give a cell.
     let left = (4.0 * a / (hold + 4.0 * a)).powi(2);
     let sweeps = if left < 1e-6 {
@@ -571,7 +586,7 @@ impl Step {
         size: [u32; 2],
         dt: f32,
         friction: bool,
-    ) -> [f32; 40] {
+    ) -> [f32; 44] {
         let r = self.rect;
         let (corner, ring_k) = match self.ring() {
             Some([a, b]) => (
@@ -623,6 +638,10 @@ impl Step {
             self.body.map_or(0.0, |b| b[2].max(0.0)),
             e.flow_index.clamp(0.2, 3.0),
             if friction { 1.0 } else { 0.0 },
+            if e.depth > 0.0 { 3.0 / e.depth } else { 0.0 },
+            e.shear_time.max(0.0),
+            0.0,
+            0.0,
         ]
     }
 }

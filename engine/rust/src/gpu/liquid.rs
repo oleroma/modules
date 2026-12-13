@@ -215,15 +215,28 @@ impl Grids {
     }
 }
 
+/// How hard the swirl spins eddies up along their own turning (`Step::swirl`). It may give back
+/// only what the carry's rounding took from them ([`Effects::share`] 1 of it, never more): the
+/// grid smooths an eddy a few cells wide away within a second, where the liquid itself would let
+/// it turn for many. Nothing the liquid lost to its own friction comes back.
+const SWIRL: f32 = 2.4;
+/// The fastest an eddy the finger sheds turns, as a share of the speed of the layer's waves
+/// (its Froude number): at 1 the eddy's middle runs dry, and a dry cell's mass is no longer kept.
+const EDDY_FROUDE: f32 = 0.7;
+/// The time of a liquid that thickens or thins when sheared ([`Effects::shear_time`]), seconds:
+/// it does so from a shear rate of 4 a second, about a slow stir's.
+const SHEAR_TIME: f32 = 0.25;
+
 /// The step's settings for the fluid from the layer it is (real units), on a grid whose design
-/// unit is `mm` millimetres: its waves, viscosity and flow index. Nothing keeps its eddies
-/// spinning: they last as long as its viscosity and the glass let them.
+/// unit is `mm` millimetres: its waves, viscosity, flow index and depth.
 fn effects(layer: &Layer, mm: f32) -> Effects {
     Effects {
-        share: 0.0,
+        share: 1.0,
         wave: layer.wave() / mm,
         viscosity: layer.nu.max(0.0) / (mm * mm),
         flow_index: layer.flow_index,
+        depth: layer.depth / mm,
+        shear_time: SHEAR_TIME,
         ..Effects::default()
     }
 }
@@ -252,7 +265,17 @@ impl Liquid {
         i: &FluidInput,
         layer: &Layer,
     ) -> Result<(), String> {
-        let feed = self.feeder.feed(i);
+        // One design unit (a ripple) is `i.r` px on the screen.
+        let mm = i.r.max(1e-3) * MM_PER_DIP;
+        // An eddy turning as fast as the layer's waves run empties its own middle: the finger
+        // sheds none faster than a share of that (sealed, no waves: any).
+        let wave = layer.wave() / mm;
+        let most_turn = if wave > 0.0 {
+            EDDY_FROUDE * wave
+        } else {
+            f32::INFINITY
+        };
+        let feed = self.feeder.feed(i, most_turn);
         let (cols, rows, h) = (feed.cols, feed.rows, feed.h);
         let (rx, ry, dt, fresh) = (feed.rx, feed.ry, feed.dt, feed.fresh);
         let mut cells = Vec::with_capacity(cols * rows * 4);
@@ -261,8 +284,6 @@ impl Liquid {
             cells.extend([wall, feed.push_u[k], feed.push_v[k], 0.0]);
         }
         let size = [cols as u32, rows as u32];
-        // One design unit (a ripple) is `i.r` px on the screen.
-        let mm = i.r.max(1e-3) * MM_PER_DIP;
         self.fluid.feed(KEY, size, cells);
         self.grid = [rx, ry, (cols - 2) as f32, (rows - 2) as f32];
         let step = Step {
@@ -273,7 +294,7 @@ impl Liquid {
             rect: [-(rx + h), -(ry + h), cols as f32 * h, rows as f32 * h],
             ring: None,
             cells: size[0],
-            swirl: 0.0,
+            swirl: SWIRL,
             fade: TOP_UP,
             drag: layer.drag(),
             body: None,

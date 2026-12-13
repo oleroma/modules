@@ -28,8 +28,9 @@ pub struct Feed<'a> {
 impl FluidCore {
     /// Step `i`'s input as the graphics chip's liquid takes it: the grid sized and fitted to
     /// `i`'s shape, its walls, and the pushes of the shape's moving, the finger and bursts (all
-    /// the step's ticks at once). The liquid here doesn't move.
-    pub fn feed(&mut self, i: &FluidInput) -> Feed<'_> {
+    /// the step's ticks at once). The liquid here doesn't move. `most_turn`: the fastest an eddy
+    /// the finger sheds may turn, radii a second (what the liquid can hold).
+    pub fn feed(&mut self, i: &FluidInput, most_turn: f32) -> Feed<'_> {
         let mut o = std::mem::take(&mut self.feed_out);
         let fresh = self.begin(i, &mut o);
         self.feed_out = o;
@@ -42,11 +43,39 @@ impl FluidCore {
         self.last_vy = i.body_vy / rr;
         self.liquid.u0.fill(0.0);
         self.liquid.v0.fill(0.0);
+        // The finger's push, and the eddies it sheds behind it: its work on the liquid goes
+        // part into carrying the liquid along and part into its wake. (The liquid on the
+        // processor gets its fine eddies from its swirl keeper instead.)
+        let touch = self.driven(i, rr);
+        if touch.is_some() {
+            for k in 0..self.g.w * self.g.wy {
+                self.liquid.u0[k] *= wake::CARRIED;
+                self.liquid.v0[k] *= wake::CARRIED;
+            }
+        }
+        if let Some((at, speed)) = touch {
+            let l = &mut self.liquid;
+            l.u_back.fill(0.0);
+            l.v_back.fill(0.0);
+            wake::shed(
+                &self.g,
+                &mut l.u_back,
+                &mut l.v_back,
+                &mut self.random,
+                &mut self.wake,
+                at,
+                speed,
+                Self::FINGER_REACH,
+                dt,
+            );
+            wake::join(
+                &self.g, &mut l.u0, &mut l.v0, &l.u_back, &l.v_back, most_turn, dt,
+            );
+        }
         if i.look.motion.slosh > 0.0 {
             self.shaken(i, 0, i.tick_n as i32, dt, rr);
         }
         self.burst(i, dt);
-        self.driven(i, rr);
         let n = self.g.w * self.g.wy;
         for k in 0..n {
             self.liquid.flow_u[k] = self.liquid.u0[k] * dt;

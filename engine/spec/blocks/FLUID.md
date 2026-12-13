@@ -83,6 +83,27 @@ equations with different materials; the plan is the doc "Physically based fluid 
   says at any cell size and step. (Engine 0.26 mixed each cell toward its neighbours once a
   step by min(ν dt / h², 0.24): nothing above about 1 mm²/s was any thicker.) A fluid with no
   viscosity skips the solve and its drag acts with the forces.
+- **The floor's shear counts.** A thin layer shears most through its depth, not across the
+  screen: 3 |v| / d between the glass and the surface (`Effects::depth`, the layer's depth in
+  cells; 0, as for a gas, leaves it out). The liquid's viscosity follows the whole shear,
+  ν (1 + λ² (γ̇² + (3 |v| / d)²))^((n − 1) / 2), λ `Effects::shear_time` (the liquid's 0.25 s),
+  and so does its drag on the glass, which then acts with the forces, each cell's own
+  (v / (1 + drag dt)), not in the viscosity's solve. With the default Flow index 2 a fast
+  stream is held hard and a slow one runs on nearly free: the flow calms fast at first and
+  slowly after, as the processor's liquid does by its Calm rule.
+- **A finger leaves a wake** (`blocks::push::wake`, in the chip's feeder, `FluidCore::feed`).
+  The finger's push is smooth and wider than the eddies a real finger sheds, so the feeder
+  sheds them: one off each flank in turn for every 0.09 of its reach travelled, 0.22–0.44 of
+  the reach wide, turning a quarter of the finger's speed (half to one and a half times that),
+  the way the liquid shears there; the push itself keeps 0.7 of its strength. The eddies of
+  one step speed no cell up by more than 0.7 of the layer's wave speed (faster eddies empty
+  their cores down to the glass) nor by more than a cell a step. A fixed part of the model: no
+  setting. The processor's liquid has no wake: its fine eddies come of its swirl keeper, which
+  spins up eddies a few cells wide with 56 % of the energy its Calm takes from the whole flow
+  (measured, 0.27.0: without the keeper its small eddies fall from 0.065–0.09 of the motion
+  to 0.002–0.014). That is a pump, not physics, and its eddies are as wide as the grid's
+  cells; the chip's liquid gets the same look from eddies a finger really sheds, and its swirl
+  gives back only what the carry's smoothing took in the same cell (`share` 1, strength 2.4).
 - **The carry.** The flow is read where it came from through a cubic over 4 × 4 cells, kept
   within those it lies between. A corrected carry (MacCormack, back and forth) and a midpoint
   trace were measured against it on eddies 6 cells across (engine 0.27): each kept within a
@@ -101,9 +122,9 @@ Six, each a physical quantity, none overlapping another (`host::settings`, `mate
 |---|---|---|---|---|
 | Feature size (`feature`) | px (1 px = 0.159 mm) | 4–60 | 14 | the length everything is measured in: the finger's and the pour's reach, the sparkle's and shine's scale (at most half the shape). Never changes the grid |
 | Detail (`detail`) | px a cell | 0.5–8 | 1.82 | how finely the liquid is drawn, not what it is: kept between 3.1 and 40 cells a Feature size; a grid over 250,000 cells is drawn coarser (Goo lab's readout says so) |
-| Viscosity (`nu`) | mm²/s, log | 0.005–5000 | 0.3 (calms as the processor's liquid did) | ν: water 1, oil 50–100, honey 2000–10000 |
+| Viscosity (`nu`) | mm²/s, log | 0.005–5000 | 0.006 (thin enough that eddies 1–2 mm across last seconds, as the processor's liquid shows them) | ν at rest: water 1, oil 50–100, honey 2000–10000 |
 | Flow index (`flow`) | – | 0.5–2 | 2 | n: below 1 thins when stirred (paint), above thickens (starch) |
-| Layer depth (`depth`) | mm | 0.2–30 | 5 | d: the drag on the glass 3 ν / d² and the waves' speed |
+| Layer depth (`depth`) | mm | 0.2–30 | 0.6 | d: the drag on the glass 3 ν / d², the shear through the layer 3 \|v\| / d that thickens or thins it, and the waves' speed |
 | Gravity (`gravity`) | share of Earth's, log | 0.01–1 | 0.01 | the waves' speed √(9810 G d) mm/s: 1 a real layer, nearly level; 0.01 heaps up softly |
 
 Sealed (no waves at all) is no setting of the liquid's: `Effects::wave` 0 with `squeeze` 0, as
@@ -123,7 +144,10 @@ vortices, e^(−2 ν (π / L)² t), within a tenth for ν 3 on 8-cell eddies and
 ones; the old capped mix failed the thick one); 6-cell eddies outlive a stir; three Details
 (1.3, 1.82, 2.6 px) give the same liquid (speed within a tenth, heaps within 15 %); a screen at
 20 frames a second with Feature size 60 never runs away (it did, in single steps of 1/20 s);
-the stiffest layer on the finest grid levels and calms.
+the stiffest layer on the finest grid levels and calms; a liquid stirred 2 s shows, as the stir
+ends and 1 and 2 s after, at least 0.6 of the processor's small eddies (what the flow differs
+by from its mean 0.13 radii away) and at least half its surface tilt (measured 0.68 and 0.64;
+before the wake 0.05 and 0.3).
 
 ## Safety nets removed
 

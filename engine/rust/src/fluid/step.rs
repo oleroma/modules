@@ -278,12 +278,13 @@ impl FluidCore {
         self.carry_tiles(&d, jm::cos(a), jm::sin(a), k, Self::MOST_ACC, churn);
     }
 
-    /// The finger on the liquid, pushing it as it moves against the body.
-    pub(super) fn driven(&mut self, i: &FluidInput, rr: f32) {
+    /// The finger on the liquid, pushing it as it moves against the body. Where it pushes
+    /// (radii from the middle) and how fast (radii a second), if it does.
+    pub(super) fn driven(&mut self, i: &FluidInput, rr: f32) -> Option<((f32, f32), (f32, f32))> {
         let m = i.look.motion;
         let (fx, fy) = (i.finger_x, i.finger_y);
         if fx.is_nan() || fy.is_nan() || !(m.drive > 0.0) {
-            return;
+            return None;
         }
         let mut lx = (fx - i.cx) / rr;
         let mut ly = (fy - i.cy) / rr;
@@ -304,10 +305,11 @@ impl FluidCore {
         self.splat(
             lx,
             ly,
-            0.6,
+            Self::FINGER_REACH,
             mvx * m.drive * 0.8 * near,
             mvy * m.drive * 0.8 * near,
         );
+        Some(((lx, ly), (mvx * m.drive * near, mvy * m.drive * near)))
     }
 
     /// After the flow: the sparkles, the ink's picture, the flow's and the surface's.

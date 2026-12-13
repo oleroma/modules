@@ -36,6 +36,11 @@ struct FluidSim {
     // viscosity times (shear rate / 1 s⁻¹)^(n − 1)), whether drag is solved with the viscosity
     // at the end of the step (1; 0: the forces take it)
     k7: vec4<f32>,
+    // how hard the flow is sheared through its depth: 3 / the layer's depth (a design unit⁻¹;
+    // times the speed, the shear rate at the floor; 0: no floor under it), and the time of a
+    // fluid that thickens or thins when sheared (seconds: it does so from a shear rate of 1 /
+    // this)
+    k8: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;
 @group(0) @binding(2) var t_a: texture_2d<f32>;

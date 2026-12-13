@@ -258,10 +258,14 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     let at = sim_place(pos.xy);
     let here = sim_ld(t_a, c);
     let aux = sim_ld(t_b, c);
-    // Drag, unless the flow has viscosity: then both are friction solved together at the end of
-    // the step (`sim_thick_set`).
+    // Drag. A layer on a floor: the floor's hold, as the layer's shear has it (`sim_held_by`),
+    // taken for the end of the step. With no floor: the plain drag, unless the flow has
+    // viscosity; then both are friction solved together at the end of the step
+    // (`sim_thick_set`).
     var v = here.xy;
-    if (u_sim.k7.w < 0.5) {
+    if (u_sim.k8.x > 0.0) {
+        v /= 1.0 + u_sim.k.z * sim_held_by(v) * dt;
+    } else if (u_sim.k7.w < 0.5) {
         v *= exp(-u_sim.k.z * dt);
     }
     let lost = here.w;
@@ -307,6 +311,14 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(mix(v, wall_v, solid), solid, 0.0);
 }
 
+// How many times harder the floor holds a flow `v` than it holds a plain fluid: the layer is
+// sheared through its depth, 3 |v| / depth at the floor, and a fluid that thickens or thins when
+// sheared does so by that (as its viscosity does, `sim_thick_by`). 1 for a plain fluid.
+fn sim_held_by(v: vec2<f32>) -> f32 {
+    let shear = u_sim.k8.y * u_sim.k8.x * length(v);
+    return pow(1.0 + shear * shear, 0.5 * (u_sim.k7.z - 1.0));
+}
+
 // The flow carried along itself, sharp: read where it came from through a cubic over the 4 × 4
 // cells there (`sim_sharp`), which keeps eddies a few cells across. (Measured on eddies 6 cells
 // across, engine 0.27: a corrected carry, MacCormack's, and a midpoint trace each kept within a
@@ -342,9 +354,17 @@ fn sim_advect(pos: vec4<f32>) -> vec4<f32> {
 // pressure solve's coarser grids (a multigrid cycle, as the pressure's: what a thick liquid drags
 // along spans many cells).
 
+// The drag the friction solve takes: all of it, but for a layer on a floor, whose drag the forces
+// take (`sim_force`).
+fn sim_solved_drag() -> f32 {
+    return select(u_sim.k.z, 0.0, u_sim.k8.x > 0.0);
+}
+
 // How thick the flow is in each cell, as ν dt / h²: a power-law fluid (Carreau), the viscosity
-// times (1 + shear rate²)^((n − 1) / 2), shear rate a second, so it thins (n below 1) or
-// thickens (above) where stirred hard and is plain where still. a: velocity (as carried).
+// times (1 + (τ × shear rate)²)^((n − 1) / 2), τ its time (`k8.y`), so it thins (n below 1) or
+// thickens (above) where stirred hard and is plain where still. The shear is the flow's own
+// across the grid and, for a layer on a floor, the shear through its depth too (3 |v| / depth at
+// the floor). a: velocity (as carried).
 fn sim_thick_by(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let here = sim_ld(t_a, c).xy;
@@ -352,7 +372,9 @@ fn sim_thick_by(pos: vec4<f32>) -> vec4<f32> {
     let gx = (sim_vel(t_a, c + SIM_X, here) - sim_vel(t_a, c - SIM_X, here)) / (2.0 * size);
     let gy = (sim_vel(t_a, c + SIM_Y, here) - sim_vel(t_a, c - SIM_Y, here)) / (2.0 * size);
     let shear2 = 2.0 * (gx.x * gx.x + gy.y * gy.y) + (gx.y + gy.x) * (gx.y + gy.x);
-    let nu = u_sim.k4.w * pow(1.0 + shear2, 0.5 * (u_sim.k7.z - 1.0));
+    let deep = u_sim.k8.x * u_sim.k8.x * dot(here, here);
+    let nu = u_sim.k4.w
+        * pow(1.0 + u_sim.k8.y * u_sim.k8.y * (shear2 + deep), 0.5 * (u_sim.k7.z - 1.0));
     return vec4<f32>(nu * u_sim.grid.z / (size * size), 0.0, 0.0, 0.0);
 }
 // What the solve starts from: what friction would change in a step taken explicitly (x, y), how
@@ -362,7 +384,7 @@ fn sim_thick_set(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let here = sim_ld(t_a, c);
     let k = sim_ld(t_b, c).x;
-    var change = -u_sim.k.z * u_sim.grid.z * here.xy;
+    var change = -sim_solved_drag() * u_sim.grid.z * here.xy;
     let sides = array<vec2<i32>, 4>(SIM_X, -SIM_X, SIM_Y, -SIM_Y);
     for (var s = 0; s < 4; s++) {
         let next = c + sides[s];
@@ -402,7 +424,7 @@ fn sim_thick_sweep(pos: vec4<f32>, colour: i32) -> vec4<f32> {
         return vec4<f32>(here, 0.0, 0.0);
     }
     let round = sim_thick_round(c, aux.z);
-    let settled = (aux.xy + round.xy) / (1.0 + u_sim.k.z * u_sim.grid.z + round.z);
+    let settled = (aux.xy + round.xy) / (1.0 + sim_solved_drag() * u_sim.grid.z + round.z);
     return vec4<f32>(settled, 0.0, 0.0);
 }
 fn sim_thick_red(pos: vec4<f32>) -> vec4<f32> {
@@ -419,7 +441,7 @@ fn sim_thick_left(c: vec2<i32>) -> vec2<f32> {
         return vec2<f32>(0.0);
     }
     let round = sim_thick_round(c, aux.z);
-    return aux.xy + round.xy - (1.0 + u_sim.k.z * u_sim.grid.z + round.z) * sim_cell(t_a, c).xy;
+    return aux.xy + round.xy - (1.0 + sim_solved_drag() * u_sim.grid.z + round.z) * sim_cell(t_a, c).xy;
 }
 // The next coarser grid's aux: what its finer cells (the four from `2 c` on, as many as the
 // finer grid has) left unsettled, their mean; how thick, their mean over 4 (the coarser cell is
