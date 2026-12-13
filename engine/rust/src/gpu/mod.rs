@@ -39,11 +39,6 @@ const SOLVER: &str = include_str!("solver.wgsl");
 enum Pass {
     WhirlX,
     WhirlY,
-    KeepSpin,
-    Keep,
-    KeepSum0,
-    KeepSum,
-    Kept,
     Force,
     Advect,
     ThickBy,
@@ -83,14 +78,9 @@ enum Pass {
 }
 
 impl Pass {
-    const ALL: [Pass; 43] = [
+    const ALL: [Pass; 38] = [
         Pass::WhirlX,
         Pass::WhirlY,
-        Pass::KeepSpin,
-        Pass::Keep,
-        Pass::KeepSum0,
-        Pass::KeepSum,
-        Pass::Kept,
         Pass::Force,
         Pass::Advect,
         Pass::ThickBy,
@@ -134,11 +124,6 @@ impl Pass {
         match self {
             Pass::WhirlX => "sim_whirl_x",
             Pass::WhirlY => "sim_whirl_y",
-            Pass::KeepSpin => "sim_keep_spin",
-            Pass::Keep => "sim_keep",
-            Pass::KeepSum0 => "sim_keep_sum0",
-            Pass::KeepSum => "sim_keep_sum",
-            Pass::Kept => "sim_kept",
             Pass::Force => "sim_force",
             Pass::Advect => "sim_advect",
             Pass::ThickBy => "sim_thick_by",
@@ -200,14 +185,9 @@ impl Pass {
             | Pass::Mass
             | Pass::WhirlX
             | Pass::WhirlY
-            | Pass::KeepSpin
             | Pass::ThickBy
             | Pass::Sink => Out::Gas,
             Pass::Force
-            | Pass::Keep
-            | Pass::KeepSum0
-            | Pass::KeepSum
-            | Pass::Kept
             | Pass::Advect
             | Pass::ThickSet
             | Pass::ThickRest
@@ -273,9 +253,6 @@ const PICTURE_SAMPLER_BINDING: u32 = 11;
 /// What `gas_colour` is where the app's WGSL has none: no colour.
 const NO_COLOUR: &str =
     "fn gas_colour(p: vec2<f32>) -> vec4<f32> {\n    return vec4<f32>(0.0);\n}\n";
-/// The swirl keeper's sums are added up in blocks this many cells across and down (the solver's
-/// `SIM_SUM`).
-const SUM_BLOCK: u32 = 8;
 /// A dispatch's group of cells, square.
 const GROUP: u32 = 8;
 
@@ -327,8 +304,8 @@ const HUE: usize = 12;
 const MASS: [usize; 2] = [13, 14];
 /// What friction changes of the flow this step ([`Sim::thicken`]), and a grid to sweep into.
 const THICK: [usize; 2] = [15, 16];
-/// What the swirl keeper would add to each cell's flow ([`Effects::keeper`]).
-const KEEP: usize = 17;
+/// How far the flow on each cell's sides reaches this step, for the mass's carry.
+const REACH: usize = 17;
 const GRIDS: usize = 18;
 
 /// The solver's grids: full floats, so nothing it holds overflows or drifts by rounding. The
@@ -448,31 +425,6 @@ pub struct Effects {
     /// seconds (a Carreau fluid's time): its viscosity is times
     /// (1 + (this × shear rate)²)^((n − 1) / 2), n [`Effects::flow_index`].
     pub shear_time: f32,
-    /// The processor's liquid's swirl keeper and Calm, on a box grid ([`Keeper`]). `None`: no
-    /// keeper (and no cost).
-    pub keeper: Option<Keeper>,
-}
-
-/// The swirl keeper and its Calm, as the processor's liquid has them
-/// (`engine::blocks::push`'s `swirl_keeper` and `calm`): a rule for the look, not physics. Calm
-/// takes a share of the whole flow each step; the keeper spins the flow up along its own swirls
-/// with at most [`Keeper::share`] of the energy Calm took from the whole flow, wherever the
-/// swirls are, so eddies a few cells wide keep turning and the flow as a whole only ever loses
-/// energy. Besides [`Step::drag`] and [`Step::swirl`], which stay as they are.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Keeper {
-    /// The length its push is scaled by, design units: the width of the processor's own cells
-    /// (the push is `strength` × this × the spin). It measures the spin from cell to cell of
-    /// the grid, as the processor does on its own, so the eddies it keeps are a few cells wide.
-    pub width: f32,
-    /// How hard it spins the flow up.
-    pub strength: f32,
-    /// The most of what Calm took that it may put back, 0 to 1.
-    pub share: f32,
-    /// Calm: the whole flow keeps e^(−rate dt) of itself each step, the rate (a second) this at
-    /// rest, this when stirred, and in between by the fastest cell's speed (|x| + |y|) over
-    /// this, design units a second.
-    pub calm: [f32; 3],
 }
 
 impl Default for Effects {
@@ -493,7 +445,6 @@ impl Default for Effects {
             cling: 0.0,
             depth: 0.0,
             shear_time: 1.0,
-            keeper: None,
         }
     }
 }
@@ -663,7 +614,6 @@ impl Step {
         friction: bool,
     ) -> [f32; 48] {
         let r = self.rect;
-        let keeper = e.keeper.filter(|k| k.width > 0.0 && self.ring.is_none());
         let (corner, ring_k) = match self.ring() {
             Some([a, b]) => (
                 [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0],
@@ -716,12 +666,12 @@ impl Step {
             if friction { 1.0 } else { 0.0 },
             if e.depth > 0.0 { 3.0 / e.depth } else { 0.0 },
             e.shear_time.max(0.0),
-            keeper.map_or(0.0, |k| k.width.max(0.0)),
-            keeper.map_or(0.0, |k| k.strength.max(0.0)),
-            keeper.map_or(0.0, |k| k.calm[0].max(0.0)),
-            keeper.map_or(0.0, |k| k.calm[1].max(0.0)),
-            keeper.map_or(0.0, |k| k.calm[2].max(0.0)),
-            keeper.map_or(0.0, |k| k.share.clamp(0.0, 1.0)),
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
         ]
     }
 }
@@ -758,9 +708,6 @@ struct Sim {
     was: Option<(f64, [f32; 3])>,
     /// The pressure solve's coarser grids, finest first.
     levels: Vec<Level>,
-    /// The grids the swirl keeper's sums are added up in ([`Effects::keeper`]): each an eighth
-    /// of the one before across and down, the last one cell.
-    sums: Vec<usize>,
     /// Passes in its last step (see [`Run::passes`]).
     passes: u32,
     /// What the app fed it ([`Fluid::feed`]): one texel a cell, or one empty texel.
@@ -1162,13 +1109,7 @@ impl Fluid {
         sim.coloured = colour;
         let picture = self.pictures.get(key).unwrap_or(&self.no_picture);
         let mut run = Run::new(device, &self.layouts, picture, &self.sampler);
-        let keeper = e.keeper.is_some_and(|k| k.width > 0.0) && !ring;
-        sim.step_once(
-            &mut run,
-            e.cling > 0.0 && s.body.is_some(),
-            friction,
-            keeper,
-        );
+        sim.step_once(&mut run, e.cling > 0.0 && s.body.is_some(), friction);
         sim.passes = run.passes;
         run.pass_with(sim, Pass::Out, [D[sim.d], V[sim.v], MASS[sim.m]], READ);
         queue.submit([run.finish()]);
@@ -1229,13 +1170,6 @@ impl Fluid {
                 aux: at + 2,
             });
         }
-        let mut sums = Vec::new();
-        let mut s = size;
-        while sums.is_empty() || s != [1, 1] {
-            s = [s[0].div_ceil(SUM_BLOCK), s[1].div_ceil(SUM_BLOCK)];
-            sums.push(grids.len());
-            grids.push(grid(device, s, GRID_FORMAT));
-        }
         let views = grids
             .iter()
             .map(|g| g.create_view(&Default::default()))
@@ -1270,7 +1204,6 @@ impl Fluid {
             steps: 0,
             was: None,
             levels,
-            sums,
             passes: 0,
             feed,
             feed_view,
@@ -1417,10 +1350,7 @@ impl Sim {
     /// with viscosity), divergence (less what the mass past its rest asks), the pressure solved,
     /// the flow pushed by it, the mass moved by the flow, and the gas carried. `sink`: the gas
     /// settles toward the body ([`Effects::cling`]).
-    fn step_once(&mut self, run: &mut Run, sink: bool, friction: Option<Friction>, keeper: bool) {
-        if keeper {
-            self.keep(run);
-        }
+    fn step_once(&mut self, run: &mut Run, sink: bool, friction: Option<Friction>) {
         run.pass(self, Pass::WhirlX, AUX, AUX, WHIRL[0]);
         run.pass(self, Pass::WhirlY, WHIRL[0], AUX, WHIRL[1]);
         let v = self.v;
@@ -1483,11 +1413,11 @@ impl Sim {
     /// first every other step, so neither comes first for good), the reaches uncrossed (so no
     /// cell gives more than it holds) and the mass swept. The second sweep goes by the volume
     /// of fluid the first left each cell. (In grids free from the friction to the divergence:
-    /// the reaches in the keeper's, uncrossed in the aux, the first sweep's mass and volume in
+    /// the reaches in their own, uncrossed in the aux, the first sweep's mass and volume in
     /// friction's.)
     fn carry(&mut self, run: &mut Run) {
         let v = self.v;
-        run.pass(self, Pass::Reaches, V[v], V[v], KEEP);
+        run.pass(self, Pass::Reaches, V[v], V[v], REACH);
         let [first, second] = if self.steps.is_multiple_of(2) {
             [
                 [Pass::UncrossX, Pass::CarryX],
@@ -1499,28 +1429,11 @@ impl Sim {
                 [Pass::Uncross2X, Pass::Carry2X],
             ]
         };
-        run.pass(self, first[0], KEEP, V[v], AUX);
+        run.pass(self, first[0], REACH, V[v], AUX);
         run.pass_with(self, first[1], [MASS[self.m], V[v], AUX], THICK[0]);
-        run.pass_with(self, second[0], [KEEP, V[v], THICK[0]], AUX);
+        run.pass_with(self, second[0], [REACH, V[v], THICK[0]], AUX);
         run.pass_with(self, second[1], [THICK[0], V[v], AUX], MASS[1 - self.m]);
         self.m = 1 - self.m;
-    }
-
-    /// The swirl keeper ([`Effects::keeper`]): the flow's spin, what the keeper would add to
-    /// each cell, that summed over the whole flow with what the drag takes, and the flow
-    /// dragged and spun up within that allowance.
-    fn keep(&mut self, run: &mut Run) {
-        let v = self.v;
-        run.pass(self, Pass::KeepSpin, V[v], V[v], WHIRL[0]);
-        run.pass(self, Pass::Keep, V[v], WHIRL[0], KEEP);
-        let sums = self.sums.clone();
-        run.pass(self, Pass::KeepSum0, KEEP, V[v], sums[0]);
-        for at in sums.windows(2) {
-            run.pass(self, Pass::KeepSum, at[0], at[0], at[1]);
-        }
-        let from = sums[sums.len() - 1];
-        run.pass_with(self, Pass::Kept, [V[v], KEEP, from], V[1 - v]);
-        self.v = 1 - v;
     }
 
     /// Friction: the flow as carried (in `V[self.v]`) slowed by its viscosity and drag, solved

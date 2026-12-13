@@ -9,8 +9,8 @@
 //! Not here yet: sparkles (the glints map is empty), the shallows under text, and readings for
 //! sound.
 
-use super::{Effects, Fluid, Keeper, Step};
-use crate::fluid::{FluidCore, FluidInput, SurfaceMotion};
+use super::{Effects, Fluid, Step};
+use crate::fluid::{FluidCore, FluidInput};
 use crate::material::{Layer, MM_PER_DIP};
 use crate::tune::{self, K};
 
@@ -215,40 +215,10 @@ impl Grids {
     }
 }
 
-/// The swirl keeper and its Calm: the processor's liquid's own rule for its look
-/// (`blocks::push::swirl_keeper` and `calm`, [`Keeper`]), not physics. Calm takes a share of
-/// the whole flow each step and the keeper spins eddies a few cells wide up with most of that
-/// energy, so the liquid keeps the processor's fine eddies while it calms. No setting: Eddies
-/// stays the processor's.
-///
-/// How hard the keeper spins the flow up: the processor's at its default Eddies
-/// (`FluidCore::SWIRL_KEEP` with the most turbulence its material gives, 3).
-const KEEPER: f32 = 10.5;
-/// The most of what Calm took that the keeper puts back. (The processor's is 0.8 at its default
-/// Eddies. The chip's carry and pressure solve wear small eddies down sooner than the
-/// processor's, so its keeper gets more, and its Calm takes less: measured against the
-/// processor, flow and small eddies 2 to 8 s after a stir.)
-const KEEPER_SHARE: f32 = 0.95;
-/// The chip's Calm as a share of the processor's (its rate at its default settings, by how hard
-/// the liquid is stirred): the layer's own drag and viscosity take the rest.
-const CALM: f32 = 0.7;
-/// The fastest cell's speed the processor's Calm counts as fully stirred from, radii a second.
-const CALM_STIRRED: f32 = 4.0;
-
 /// The step's settings for the fluid from the layer it is (real units), on a grid whose design
 /// unit is `mm` millimetres: its waves, viscosity, flow index and depth.
-fn effects(layer: &Layer, mm: f32, motion: &SurfaceMotion) -> Effects {
+fn effects(layer: &Layer, mm: f32) -> Effects {
     Effects {
-        keeper: Some(Keeper {
-            width: FluidCore::H_REF,
-            strength: KEEPER,
-            share: KEEPER_SHARE,
-            calm: [
-                CALM * motion.calm_rate(0.0),
-                CALM * motion.calm_rate(1.0),
-                CALM_STIRRED,
-            ],
-        }),
         share: 1.0,
         wave: layer.wave() / mm,
         viscosity: layer.nu.max(0.0) / (mm * mm),
@@ -324,7 +294,7 @@ impl Liquid {
             KEY,
             SOURCE,
             &step,
-            &effects(layer, mm, &i.look.motion),
+            &effects(layer, mm),
             self.t,
         );
         if let Err(e) = stepped {

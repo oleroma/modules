@@ -1,5 +1,19 @@
 # engine changelog
 
+## 0.33.0
+
+- The graphics chip's liquid has no swirl keeper and no Calm any more (Olex 2026-12-13): its
+  flow is physics alone. The keeper, a look rule copied from the processor's liquid, spun small
+  swirls up about 2.4 times; a spinning layer's middle sinks with its spin squared, so each
+  emptied to a twentieth of the layer and a sloshed liquid filled with dark dots, "like chia
+  seeds in water". Now a swirl's middle keeps about 0.65 of the layer a second and a half
+  after a stir at the default Viscosity, 0.88 at 0.3 (test `a_swirls_middle_dips_only_as_deep_as_its_spin_asks`). `gpu::Keeper`, `Effects::keeper`
+  and its five passes are gone (breaking only for code that set it: no app does).
+- With no Calm, the chip's liquid at the default Viscosity (0.012 mm²/s, Oryx's own, which its
+  profile depends on) settles only slowly after a stir; 0.3 to 1 (water) settles in seconds.
+- The chip's small eddies are now about two thirds of the processor's (whose keeper spins them
+  up), and its heaps up to a third bigger; the tests that compare the two compare flow and heaps.
+
 ## 0.32.0
 
 - The graphics chip's liquid no longer makes mass from nothing. Where the flow pulled apart by

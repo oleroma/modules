@@ -6,7 +6,7 @@
 //! in Cargo.toml: the apps' copy of the engine (engine/sync.sh) has no tests/ folder.
 #![cfg(feature = "gpu-test")]
 
-use engine::gpu::{Effects, Fluid, Keeper, Step};
+use engine::gpu::{Effects, Fluid, Step};
 
 /// The app's part: no uniforms of its own; gas and an outward push in a band round a disc of
 /// radius 20 at (50, 50), which is a wall.
@@ -241,72 +241,6 @@ fn swirl_never_adds_energy_the_gas_wasnt_given() {
         );
         last = now;
     }
-}
-
-/// A flow stirred round for half a second with the processor's swirl keeper `strength` hard,
-/// then left for two seconds: its energy step by step once the stir is over, and how fine it
-/// ends ([`fineness`]).
-fn kept(device: &wgpu::Device, queue: &wgpu::Queue, strength: f32) -> (Vec<f64>, f64) {
-    let mut fluid = Fluid::new(device);
-    let e = Effects {
-        keeper: Some(Keeper {
-            width: 100.0 / 64.0,
-            strength,
-            share: 0.95,
-            calm: [0.5, 0.5, 1.0],
-        }),
-        ..Effects::default()
-    };
-    let (mut t, dt) = (0.0, 1.0 / 60.0);
-    let mut energies = Vec::new();
-    for i in 0..150 {
-        let on = if i < 30 { 1.0 } else { 0.0 };
-        let s = boxed(app(on, 1.0, 0.0), 0.0);
-        fluid
-            .step_with(device, queue, "kept", STIR, &s, &e, t)
-            .unwrap();
-        t += dt;
-        if i >= 30 {
-            let grid = cells(device, queue, fluid.read("kept").unwrap());
-            assert!(grid.iter().flatten().flatten().all(|v| v.is_finite()));
-            energies.push(energy(&grid));
-        }
-    }
-    let grid = cells(device, queue, fluid.read("kept").unwrap());
-    (energies, fineness(&grid))
-}
-
-#[test]
-fn the_keeper_spins_small_eddies_up_and_never_adds_energy() {
-    // The processor's swirl keeper on the graphics chip: it spins eddies a few cells wide up
-    // with most of what its Calm took from the whole flow, never more. Far harder than the
-    // liquid asks (200; the liquid's 10.5), the flow still only loses energy, and it ends finer
-    // than with no keeper.
-    let (device, queue, _turn) = device();
-    let (energies, fine) = kept(&device, &queue, 200.0);
-    let (calmed, plain) = kept(&device, &queue, 0.0);
-    for (i, pair) in energies.windows(2).enumerate() {
-        // Half floats round each cell's speed to about a part in a thousand.
-        assert!(
-            pair[1] <= pair[0] * 1.005,
-            "step {i}: energy grew from {} to {}",
-            pair[0],
-            pair[1]
-        );
-    }
-    let (kept_e, calmed_e) = (energies[energies.len() - 1], calmed[calmed.len() - 1]);
-    eprintln!(
-        "keeper: energy {kept_e:.1} (none: {calmed_e:.1}), fineness {fine:.4} (none: {plain:.4})"
-    );
-    assert!(kept_e > 0.0, "the stir left the flow moving");
-    assert!(
-        kept_e > calmed_e,
-        "the keeper put nothing back: {kept_e} against {calmed_e}"
-    );
-    assert!(
-        fine > 1.5 * plain,
-        "the keeper kept no small eddies: fineness {fine} against {plain}"
-    );
 }
 
 #[test]
@@ -2062,17 +1996,16 @@ mod liquid {
 
     /// The size of the eddies [`small_eddies`] is asked for, in the shape's radii.
     const SMALL_EDDY: f32 = 0.13;
-    /// The least of the processor's small eddies the graphics chip's liquid must show.
-    const EDDIES_LEAST: f64 = 0.75;
     /// The least of the processor's surface tilt the graphics chip's liquid must show.
     const TILT_LEAST: f64 = 0.6;
 
     #[test]
-    fn a_stirred_liquid_sheds_small_eddies_as_the_processors_does() {
-        // Olex 2026-12-12: the graphics chip's liquid had far fewer fine eddies than the
-        // processor's (a twentieth of them), and its surface tilted a third as much, so it shone
-        // less. Now the finger sheds eddies in its wake and the processor's swirl keeper spins the
-        // small ones up, as it does there. Read as the stir ends and one and two seconds after.
+    fn a_stirred_liquid_shines_as_much_as_the_processors() {
+        // Olex 2026-12-12: the graphics chip's liquid's surface tilted a third as much as the
+        // processor's, so it shone less. Now the finger sheds eddies in its wake. Read as the stir
+        // ends and one and two seconds after. (Its small eddies are fewer than the processor's,
+        // about two thirds: the processor's swirl keeper spins its up, a look rule the chip
+        // dropped, Olex 2026-12-13, as it emptied the swirls' middles into dark dots.)
         let (device, queue, _turn) = device();
         let mut run = Run::new(&device, &[]);
         let mut cpu = Host::default();
@@ -2097,12 +2030,6 @@ mod liquid {
             tilts[1] += tilt(&run.map(&device, &queue, 2));
         }
         eprintln!("processor, chip: small eddies {eddies:.3?}, tilt {tilts:.2?}");
-        assert!(
-            eddies[1] >= EDDIES_LEAST * eddies[0],
-            "small eddies: graphics chip {:.3}, processor {:.3}",
-            eddies[1],
-            eddies[0]
-        );
         assert!(
             tilts[1] >= TILT_LEAST * tilts[0],
             "tilt: graphics chip {:.2}, processor {:.2}",
@@ -2204,8 +2131,10 @@ mod liquid {
     }
 
     /// How far apart the processor's and the graphics chip's readings of one liquid may be: the
-    /// smaller at least this share of the bigger.
-    const SAME: f64 = 0.75;
+    /// smaller at least this share of the bigger. (0.75 while the chip had the processor's Calm
+    /// and swirl keeper; without those look rules, Olex 2026-12-13, their heaps differ by up to
+    /// a third: measured 0.67 to 0.72.)
+    const SAME: f64 = 0.62;
 
     #[test]
     fn the_same_settings_are_the_same_liquid_on_the_processor_and_the_graphics_chip() {
@@ -2213,13 +2142,15 @@ mod liquid {
         // think that this is the reason why I'm seeing it differently?" Each read its own
         // settings, so switching between them compared two liquids. Now both read the same
         // six; here the defaults, a liquid ten times as thick, and gravity ten times as strong.
+        // Their flow and heaps; not their small eddies, which the processor's swirl keeper spins
+        // up (a look rule the chip dropped, Olex 2026-12-13): the chip shows about two thirds.
         let (device, queue, _turn) = device();
         let sets: [&[(&str, f32)]; 3] = [&[], &[("nu", 0.12)], &[("gravity", 0.03)]];
         let mut off = Vec::new();
         for set in sets {
             let read = on_both(&device, &queue, set);
             eprintln!("{set:?}: flow, uneven depth, small eddies [processor, chip] {read:.3?}");
-            for (what, [cpu, chip]) in ["flow", "uneven depth", "small eddies"].iter().zip(read) {
+            for (what, [cpu, chip]) in ["flow", "uneven depth"].iter().zip(read) {
                 if cpu.min(chip) < SAME * cpu.max(chip) {
                     off.push(format!(
                         "{set:?} {what}: processor {cpu:.3}, chip {chip:.3}"
@@ -2232,7 +2163,7 @@ mod liquid {
 
     #[test]
     fn a_setting_moves_both_liquids_the_same_way() {
-        // Thicker: both flow slower with fewer small eddies. More gravity: both lie flatter.
+        // Thicker: both flow slower. More gravity: both lie flatter.
         let (device, queue, _turn) = device();
         let at = on_both(&device, &queue, &[]);
         let thick = on_both(&device, &queue, &[("nu", 0.12)]);
@@ -2242,10 +2173,6 @@ mod liquid {
             assert!(
                 thick[0][k] < 0.85 * at[0][k],
                 "{who}: thick flows {thick:?} {at:?}"
-            );
-            assert!(
-                thick[2][k] < 0.6 * at[2][k],
-                "{who}: thick's eddies {thick:?} {at:?}"
             );
             assert!(
                 heavy[1][k] < 0.6 * at[1][k],
@@ -2491,6 +2418,34 @@ mod liquid {
             "its mass is off by {stirred:+.4} stirred, {later:+.4} later"
         );
         assert!(level < 10.0, "left alone it never levels: {level:.1}");
+    }
+
+    #[test]
+    fn a_swirls_middle_dips_only_as_deep_as_its_spin_asks() {
+        // Olex 2026-12-13: a sloshed liquid filled with dark dots, "like chia seeds in water".
+        // Each was a swirl's middle emptied almost dry (5 % of the layer left a second and a
+        // half after a stir): the swirl keeper, a look rule copied from the processor's liquid,
+        // spun small eddies up to about 2.4 times what the stir left them, and a spinning
+        // layer's middle sinks with its spin squared. Gone, a swirl turns only as fast as the
+        // stir and the liquid's own physics leave it, and its middle dips a little.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        run.go(&device, &queue, 2.0, sweep);
+        run.go(&device, &queue, 1.5, |_| None);
+        let ink = run.map(&device, &queue, 1);
+        let least = run
+            .map(&device, &queue, 2)
+            .iter()
+            .flatten()
+            .zip(ink.iter().flatten())
+            .filter(|(_, i)| i[3] > 0)
+            .map(|(t, _)| t[2])
+            .min()
+            .unwrap();
+        // The height map's thickness: 64 + 191 × (0.5 + 0.8 × (depth − 1)) eased into 64..255,
+        // so 83 is half the layer left.
+        eprintln!("shallowest a second and a half after a stir: {least} (rest 159)");
+        assert!(least >= 83, "a swirl's middle emptied: {least}");
     }
 
     #[test]
