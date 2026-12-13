@@ -13,6 +13,8 @@ use super::{Effects, Fluid, Step};
 use crate::fluid::{FluidCore, FluidInput};
 use crate::material::{Layer, MM_PER_DIP};
 use crate::tune::{self, K};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 
 const KEY: &str = "liquid";
 /// The liquid's part of the fluid's shader.
@@ -33,6 +35,14 @@ const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 /// smooth through them, short enough that a stirred liquid settles as it does.
 const STIR_MEMORY: f32 = 0.5;
 const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// The most cells the flow may cross in a step: a frame in which the liquid ran faster is
+/// stepped in parts. (Olex 2026-12-13: a strong stream "rips into bursts where high velocity
+/// areas meet". At 60 frames a second the flow crossed about 25 cells a step there, past what
+/// carrying the mass across cells and pushing it back by pressure hold: spots emptied and others
+/// heaped a hundred times deep. Crossing 6 or fewer, they stay within the layer.)
+const MOST_CELLS_A_STEP: f32 = 4.0;
+/// The most parts a frame is stepped in (the cost: each is a whole step).
+const MOST_PARTS: usize = 8;
 
 /// The liquid, its card's parts and what it was last stepped with.
 pub struct Liquid {
@@ -49,6 +59,112 @@ pub struct Liquid {
     /// Counts the maps made anew, so a user binds them again.
     made: u64,
     error: Option<String>,
+    fastest: Fastest,
+}
+
+/// The fastest the liquid flows (cells a second), read back from the card a frame late: each
+/// frame's reading is asked for once the last one has come back.
+struct Fastest {
+    /// The card's reading, and the copy the processor maps.
+    on_card: wgpu::Buffer,
+    back: wgpu::Buffer,
+    /// 0: none asked, 1: on its way, 2: back (mapped).
+    state: Arc<AtomicU8>,
+    /// The last reading.
+    cells_a_second: f32,
+}
+
+impl Fastest {
+    fn new(device: &wgpu::Device) -> Fastest {
+        let buffer = |usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("liquid fastest"),
+                size: 4,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        Fastest {
+            on_card: buffer(
+                wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
+            ),
+            back: buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST),
+            state: Arc::new(AtomicU8::new(0)),
+            cells_a_second: 0.0,
+        }
+    }
+
+    /// The last reading, taking in one that has come back.
+    fn read(&mut self) -> f32 {
+        if self.state.load(Ordering::Acquire) == 2 {
+            let v = match self.back.slice(..).get_mapped_range() {
+                Ok(bytes) => f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+                Err(_) => 0.0,
+            };
+            self.back.unmap();
+            self.cells_a_second = if v.is_finite() { v } else { 0.0 };
+            self.state.store(0, Ordering::Release);
+        }
+        self.cells_a_second
+    }
+
+    /// The reading taken on the card into `encoder`, from the flow and walls `views` (the
+    /// fluid's read and fed grids) of a grid `size` cells.
+    fn record(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        passes: &Passes,
+        views: [&wgpu::TextureView; 2],
+        size: [u32; 2],
+    ) {
+        self.state.store(1, Ordering::Release);
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("liquid fastest"),
+            layout: &passes.fastest_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: passes.uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(views[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(views[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: self.on_card.as_entire_binding(),
+                },
+            ],
+        });
+        encoder.clear_buffer(&self.on_card, 0, None);
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("liquid fastest"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&passes.fastest);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(size[0].div_ceil(GROUP), size[1].div_ceil(GROUP), 1);
+        }
+        encoder.copy_buffer_to_buffer(&self.on_card, 0, &self.back, 0, 4);
+    }
+
+    /// Asks for this frame's reading once it is on its way to the card (after `queue.submit`).
+    fn ask(&self) {
+        let state = self.state.clone();
+        self.back
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |r| {
+                state.store(if r.is_ok() { 2 } else { 0 }, Ordering::Release);
+            });
+    }
 }
 
 /// The ink's, surface's and maps' passes.
@@ -56,9 +172,11 @@ struct Passes {
     step_layout: wgpu::BindGroupLayout,
     ink_layout: wgpu::BindGroupLayout,
     maps_layout: wgpu::BindGroupLayout,
+    fastest_layout: wgpu::BindGroupLayout,
     step: wgpu::ComputePipeline,
     ink: wgpu::ComputePipeline,
     maps: wgpu::ComputePipeline,
+    fastest: wgpu::ComputePipeline,
     uniforms: wgpu::Buffer,
     /// The glints map: nothing yet.
     glints: wgpu::Texture,
@@ -167,6 +285,24 @@ impl Passes {
                 write_entry(9, MAP_FORMAT),
             ],
         );
+        let fastest_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("liquid fastest"),
+            entries: &[
+                uniform,
+                read_entry(1),
+                read_entry(2),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 11,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
         let pipeline = |bgl: &wgpu::BindGroupLayout, entry: &str| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("liquid"),
@@ -187,6 +323,8 @@ impl Passes {
             ink: pipeline(&ink_layout, "cs_ink"),
             ink_layout,
             maps: pipeline(&maps_layout, "cs_maps"),
+            fastest: pipeline(&fastest_layout, "cs_fastest"),
+            fastest_layout,
             step_layout,
             maps_layout,
             uniforms: device.create_buffer(&wgpu::BufferDescriptor {
@@ -249,6 +387,7 @@ impl Liquid {
             base: None,
             made: 0,
             error: None,
+            fastest: Fastest::new(device),
         }
     }
 
@@ -287,19 +426,33 @@ impl Liquid {
             drag: layer.drag(),
             body: None,
         };
-        self.t += f64::from(dt);
-        let stepped = self.fluid.step_with(
-            device,
-            queue,
-            KEY,
-            SOURCE,
-            &step,
-            &effects(layer, mm, h),
-            self.t,
-        );
-        if let Err(e) = stepped {
-            self.error = Some(e.clone());
-            return Err(e);
+        // In parts, if the flow ran fast enough last frame to cross more than
+        // MOST_CELLS_A_STEP cells: the pushes go in with the first.
+        let crossed = self.fastest.read() * dt / MOST_CELLS_A_STEP;
+        let parts = (crossed.ceil() as usize).clamp(1, MOST_PARTS);
+        for k in 0..parts {
+            if k > 0 {
+                let still = feed
+                    .solid
+                    .iter()
+                    .flat_map(|&s| [if s { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0])
+                    .collect();
+                self.fluid.feed(KEY, size, still);
+            }
+            self.t += f64::from(dt) / parts as f64;
+            let stepped = self.fluid.step_with(
+                device,
+                queue,
+                KEY,
+                SOURCE,
+                &step,
+                &effects(layer, mm, h),
+                self.t,
+            );
+            if let Err(e) = stepped {
+                self.error = Some(e.clone());
+                return Err(e);
+            }
         }
         let again = fresh || self.base != Some(i.base_color);
         self.base = Some(i.base_color);
@@ -406,7 +559,21 @@ impl Liquid {
                 pass.dispatch_workgroups(groups[0], groups[1], 1);
             }
         }
+        // The fastest it flows, read back for the next frame's parts (one reading at a time).
+        let asking = self.fastest.state.load(Ordering::Acquire) == 0;
+        if asking {
+            self.fastest.record(
+                device,
+                &mut encoder,
+                &self.passes,
+                [&view(read), &view(fed)],
+                size,
+            );
+        }
         queue.submit([encoder.finish()]);
+        if asking {
+            self.fastest.ask();
+        }
         g.now = now;
     }
 

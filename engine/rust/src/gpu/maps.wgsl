@@ -34,6 +34,8 @@ struct Maps {
 @group(0) @binding(9) var o_height: texture_storage_2d<rgba8unorm, write>;
 // The ink carried forward this step (cs_step), which cs_ink corrects.
 @group(0) @binding(10) var t_fwd: texture_2d<f32>;
+// The fastest the liquid flows, cells a second, as its bits (cs_fastest).
+@group(0) @binding(11) var<storage, read_write> fastest: atomic<u32>;
 
 const VEL: f32 = 6.0;
 const SLOPE: f32 = 2.0;
@@ -207,6 +209,18 @@ fn cs_ink(@builtin(global_invocation_id) id: vec3<u32>) {
         dye += (u.pour_dye - dye) * (1.0 - exp(-u.pour.z * dt * s * s));
     }
     textureStore(o_dye, c, max(dye, vec4<f32>(0.0)));
+}
+
+// The fastest the liquid flows anywhere, cells a second: each open cell's speed, the most kept
+// (a positive float's bits order as the float does).
+@compute @workgroup_size(8, 8)
+fn cs_fastest(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = vec2<i32>(id.xy);
+    if (!open(c)) {
+        return;
+    }
+    let speed = length(textureLoad(t_read, c, 0).yz) / u.grid.z;
+    atomicMax(&fastest, bitcast<u32>(speed));
 }
 
 // The open cell nearest `c` (itself if open), within three cells; (-1, -1) none.

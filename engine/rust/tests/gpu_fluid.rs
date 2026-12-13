@@ -2165,6 +2165,101 @@ mod liquid {
     }
 
     #[test]
+    fn a_strong_stream_never_rips_the_layer() {
+        // Olex 2026-12-13: a strong stream "rips into bursts where high velocity areas meet".
+        // His Goo lab settings at Stream 3: the flow crossed about 25 cells a step, past what
+        // carrying the mass across cells and pressing it back hold, and spots emptied while
+        // others heaped many times deep. A frame the flow would cross more than 4 cells in is
+        // now stepped in parts. Measured, the open texels whose thickness hit the map's ends:
+        // 0.115 before, 0 now.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(
+            &device,
+            &[
+                ("depth", 26.7),
+                ("detail", 1.89),
+                ("feature", 31.7),
+                ("flow", 0.5),
+                ("gravity", 1.0),
+                ("nu", 1.285),
+                ("turbulence", 0.0),
+                ("backscatter", 0.0),
+            ],
+        );
+        run.jet = (3.0 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+        let (mut ends, mut open) = (0usize, 0usize);
+        for _ in 0..6 {
+            run.go(&device, &queue, 0.5, round_fast);
+            let height = run.map(&device, &queue, 2);
+            let ink = run.map(&device, &queue, 1);
+            for (t, i) in height.iter().flatten().zip(ink.iter().flatten()) {
+                if i[3] > 0 {
+                    open += 1;
+                    if t[2] <= 65 || t[2] >= 254 {
+                        ends += 1;
+                    }
+                }
+            }
+        }
+        let share = ends as f64 / open as f64;
+        eprintln!("a strong stream: {share:.4} of the layer at the map's ends");
+        assert!(share < 0.001, "the layer ripped: {share:.4}");
+    }
+
+    #[test]
+    fn a_stream_into_a_thick_deep_liquid_never_runs_away() {
+        // Olex 2026-12-13: "high values [of Viscosity] break the liquid and make it collapse
+        // entirely". Friction is solved on the pressure's coarser grids too, and a coarser cell
+        // counted as liquid where half its finer cells were walls: so thick (ν dt / h² in the
+        // hundreds) the coarser grids' answer beside the walls overshot, more each cycle, and the
+        // flow there grew by half again a step. A coarser cell is now liquid only where all its
+        // finer cells are. Measured, the fastest texel of the flow map a second on: 127 (all it
+        // holds) before, 3.2 now.
+        let (device, queue, _turn) = device();
+        for nu in [1000.0, 5000.0] {
+            let mut run = Run::new(
+                &device,
+                &[
+                    ("depth", 30.0),
+                    ("nu", nu),
+                    ("gravity", 1.0),
+                    ("feature", 40.0),
+                    ("detail", 3.67),
+                    ("backscatter", 0.0),
+                ],
+            );
+            run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+            run.go(&device, &queue, 1.0, |_| {
+                Some(Finger {
+                    x: -60.0,
+                    y: 0.0,
+                    vx: 0.0,
+                    vy: 0.0,
+                })
+            });
+            let flow = run.map(&device, &queue, 0);
+            let fastest = flow
+                .iter()
+                .flatten()
+                .map(|t| (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0))
+                .fold(0.0, f64::max);
+            let height = run.map(&device, &queue, 2);
+            let ink = run.map(&device, &queue, 1);
+            let thick: Vec<u8> = height
+                .iter()
+                .flatten()
+                .zip(ink.iter().flatten())
+                .filter(|(_, i)| i[3] > 0)
+                .map(|(t, _)| t[2])
+                .collect();
+            let (lo, hi) = (thick.iter().min().unwrap(), thick.iter().max().unwrap());
+            eprintln!("Viscosity {nu}: fastest {fastest:.1}, thickness {lo}..{hi}");
+            assert!(fastest < 60.0, "Viscosity {nu} ran away: {fastest:.1}");
+            assert!(hi - lo < 20, "Viscosity {nu} heaped up: {lo}..{hi}");
+        }
+    }
+
+    #[test]
     fn ink_a_jet_pours_on_a_fine_grid_stays_whole_not_specks() {
         // Olex 2026-12-13: at Detail 1 a stream's ink "glitches out of that spot and fills the
         // whole shape". The ink's spread was the old ink's, added where the flow had carried

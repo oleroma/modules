@@ -505,7 +505,10 @@ fn sim_thick_left(c: vec2<i32>) -> vec2<f32> {
 }
 // The next coarser grid's aux: what its finer cells (the four from `2 c` on, as many as the
 // finer grid has) left unsettled, their mean; how thick, their mean over 4 (the coarser cell is
-// twice as big); and open if most of it is. a: the finer change, b: its aux.
+// twice as big); and open only if all of it is: a coarser cell half wall, counted as liquid, asks
+// for a change beside the wall the finer grid can't make, and a thick liquid's coarser answer
+// there overshot, more each cycle, until the flow beside the walls ran away. a: the finer
+// change, b: its aux.
 fn sim_thick_rest(pos: vec4<f32>) -> vec4<f32> {
     let big = vec2<i32>(floor(pos.xy));
     let n = sim_size(t_a);
@@ -525,7 +528,7 @@ fn sim_thick_rest(pos: vec4<f32>) -> vec4<f32> {
         cells += 1.0;
     }
     let all = max(cells, 1.0);
-    return vec4<f32>(left / all, 0.25 * thick / all, step(0.5, open / all));
+    return vec4<f32>(left / all, 0.25 * thick / all, step(0.999, open / all));
 }
 // The coarser grid's answer added to the change, read straight-line between its cells (a wall's
 // is none; past the grid, the nearest cells stand for it). a: the change, b: the coarser

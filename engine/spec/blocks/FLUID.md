@@ -88,10 +88,16 @@ equations with different materials; the plan is the doc "Physically based fluid 
   it asked there is as large as the layer is stiff. The cure is the step's length, below.)
 - **Steps.** The liquid on the graphics chip steps once a frame shown, as long as the frame
   took; a frame longer than 1/50 s is stepped in two or three equal parts (a stalled frame
-  counts as 1/20 s). No setting.
+  counts as 1/20 s). A frame its fastest flow would cross more than 4 cells in is stepped in
+  parts too, up to 8, the fastest speed read back from the card a frame late (0.36.2: Stream 3
+  at Olex's settings crossed 25 cells a step and ripped the layer into bursts; test
+  `a_strong_stream_never_rips_the_layer`). No setting.
 - **Forces are the material's.** Viscosity ν (mm²/s), thinning or thickening when stirred by
   the flow index n (Carreau: ν (1 + γ̇²)^((n − 1) / 2)), friction on the glass under a layer d
-  deep (3 ν / d²). Both are solved together for the end of the step, after the carry:
+  deep (3 ν / d²). Both are solved together for the end of the step, after the carry (a
+  coarser cell of that solve is open only where all the cells it stands for are: one half open
+  beside a wall overshot when thick, and a thick liquid collapsed, 0.36.2, test
+  `a_stream_into_a_thick_deep_liquid_never_runs_away`):
   (1 + drag dt) v − dt ∇·(ν ∇v) = v*, each side's ν the mean of its two cells', walls holding
   the flow beside them to their own motion. It is solved for the change v − v* by red-black
   sweeps, and for a thick fluid (ν dt / h² large: more than three sweeps' worth) by two

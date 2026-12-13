@@ -1,5 +1,24 @@
 # engine changelog
 
+## 0.36.2
+
+- A thick liquid no longer collapses. The graphics chip solves viscosity on coarser grids too,
+  and a coarser cell counted as open when half the cells it stands for were: beside a wall it
+  pushed back too hard, and at a high Viscosity (Olex 2026-12-13: "high values break the liquid
+  and make it collapse entirely") the flow grew each step until all the liquid was in a few
+  cells. Now a coarser cell is open only where all its cells are (test
+  `a_stream_into_a_thick_deep_liquid_never_runs_away`: fastest flow 127 radii a second before,
+  3.2 now).
+- A strong stream no longer rips the liquid into bursts. At Stream 3 the flow crossed about 25
+  cells in one step, more than carrying the mass and pressing it back can hold, and spots emptied
+  where fast flows met. A frame the fastest flow would cross more than 4 cells in is now stepped
+  in parts (8 at most), the fastest speed read back from the card a frame late (test
+  `a_strong_stream_never_rips_the_layer`: 11.5 % of the layer at the height map's ends before,
+  none now).
+- Backscatter's help says what passes 1 is: a cheat, as Turbulence's does (Olex 2026-12-13
+  first had both taken out, then kept them: Backscatter "adds texture to idle liquid", fun at a
+  low Viscosity, wobbly only on a thick liquid).
+
 ## 0.36.1
 
 - The graphics chip's ink no longer scatters into specks on a fine grid. Its spread was the spread
