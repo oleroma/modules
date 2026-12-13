@@ -113,7 +113,13 @@ equations with different materials; the plan is the doc "Physically based fluid 
   over the depth squared, so the thin water rubs (1 / (1 − floor)²), and a rough floor rubs
   besides (`Effects::shallow_drag`, Text › Drag: DRAG_RATE over the water's thinness). The
   surface the look reads is the floor and the water over it; the height map's alpha is what the
-  text doesn't cover. Tests `the_water_runs_off_the_text_and_stays_thin_over_it`,
+  text doesn't cover. The liquid on the chip raises the floor under the text's zone: what it
+  covers, widened by Text › Margin (px) and softened at the edge, so the water keeps clear round
+  the text too. Where the floor stands 0.9 of the depth or more (Shallows near 0) the cell is
+  fed as a wall, an island: the flow, its swirls and the ink all go round the text (Olex
+  2026-12-14: a text field must stay readable; test
+  `at_shallows_0_the_text_and_its_margin_stand_out_of_the_liquid`). Tests
+  `the_water_runs_off_the_text_and_stays_thin_over_it`,
   `thin_water_over_the_text_rubs_on_it_and_flows_slower`. (Engine 0.37 and before: the chip's
   liquid had no shallows.)
 - **The floor's shear counts.** A thin layer shears most through its depth, not across the

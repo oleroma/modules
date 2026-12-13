@@ -390,7 +390,9 @@ fn sim_dragged(v: vec2<f32>, c: vec2<i32>) -> vec2<f32> {
     let dt = u_sim.grid.z;
     if (u_sim.k8.x > 0.0) {
         let bed = sim_floor(c);
-        let thin = 1.0 - bed;
+        // (A cell whose floor stands near the top is an island, a wall the app fed; the water
+        // beside it is held at a twentieth of the depth at the thinnest.)
+        let thin = max(1.0 - bed, 0.05);
         let rough = u_sim.k10.y * bed / max(u_sim.k10.x, 1e-6) / thin;
         return v / (1.0 + (u_sim.k.z * sim_held_by(v) / (thin * thin) + rough) * dt);
     }

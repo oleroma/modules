@@ -59,6 +59,9 @@ fn open(c: vec2<i32>) -> bool {
 // Where cell `c`'s middle is, radii from the shape's middle.
 // How much of cell `c` the text's shallows cover (what was fed, w), and how high the floor
 // stands there, of the rest depth.
+// Where the floor stands this high (of the rest depth) the app made the cell a wall: an island
+// (liquid.rs ISLAND).
+const ISLAND: f32 = 0.9;
 fn cover_at(c: vec2<i32>) -> f32 {
     return clamp(textureLoad(t_fed, c, 0).w, 0.0, 1.0);
 }
@@ -267,6 +270,14 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let s = nearest(c);
+    // An island, where the floor under the text stands out of the liquid: no water, no ink, and
+    // the text's cover for the look.
+    if (!open(c) && floor_at(c) >= ISLAND) {
+        textureStore(o_flow, c, vec4<f32>(128.0 / 255.0, 128.0 / 255.0, 0.0, 1.0));
+        textureStore(o_ink, c, vec4<f32>(0.0));
+        textureStore(o_height, c, vec4<f32>(128.0 / 255.0, 128.0 / 255.0, 64.0 / 255.0, 1.0 - cover_at(c)));
+        return;
+    }
     if (s.x < 0) {
         textureStore(o_flow, c, vec4<f32>(128.0 / 255.0, 128.0 / 255.0, 0.0, 1.0));
         textureStore(o_ink, c, vec4<f32>(0.0));

@@ -259,6 +259,9 @@ pub struct FluidInput {
     pub shallow_drag: f32,
     pub shallow_soft: f32,
     pub shallow_rise: f32,
+    /// How far round what lies on the liquid the floor stands raised too, radii (the liquid on
+    /// the graphics chip; 0 just under it).
+    pub shallow_margin: f32,
 }
 
 impl Default for FluidInput {
@@ -311,6 +314,7 @@ impl Default for FluidInput {
             shallow_drag: 0.5,
             shallow_soft: 0.3,
             shallow_rise: 0.15,
+            shallow_margin: 0.0,
         }
     }
 }

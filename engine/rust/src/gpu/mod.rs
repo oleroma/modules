@@ -342,8 +342,6 @@ const SIM_BYTES: usize = 208;
 const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
 /// Where the step's length over the last step's goes (`k5.z`), for [`Pass::Rescale`].
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
-/// The thinnest a raised floor ([`Effects::shallow`]) leaves the water over it, of its rest depth.
-const SHALLOW_THINNEST: f32 = crate::blocks::push::shallows::THINNEST;
 /// The widest eddies [`Effects::swirl_size`] keeps, cells.
 const SWIRL_SIZE_MAX: f32 = 128.0;
 /// Cells across, at least and at most; rows out, the same.
@@ -441,7 +439,8 @@ pub struct Effects {
     /// floor is fully up (what the fed grid's fourth float says of each cell, 0 to 1): the
     /// layer's water runs off it until its top is level, piling round it, and the water left
     /// over it is that much thinner, so it rubs on the floor harder (a layer's floor drag goes
-    /// as one over its depth squared). 0: no floor fed.
+    /// as one over its depth squared). 0: no floor fed; 1: the floor reaches the top (where the
+    /// app makes such cells walls, an island).
     pub shallow: f32,
     /// How hard the raised floor rubs besides, a second, over water a whole rest depth thin, and
     /// as one over the water's depth thinner (a rough floor: the text's). 0: none.
@@ -698,7 +697,7 @@ impl Step {
             0.0,
             0.0,
             0.0,
-            e.shallow.clamp(0.0, 1.0 - SHALLOW_THINNEST),
+            e.shallow.clamp(0.0, 1.0),
             e.shallow_drag.max(0.0),
             0.0,
             0.0,

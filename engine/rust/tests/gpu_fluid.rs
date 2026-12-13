@@ -2929,4 +2929,55 @@ mod liquid {
             "the text doesn't hold the water over it: {over:.1} of {plain:.1}"
         );
     }
+
+    #[test]
+    fn at_shallows_0_the_text_and_its_margin_stand_out_of_the_liquid() {
+        // Olex 2026-12-14: in a text field the liquid must never stop the text being read: "all
+        // swirls all motion goes around text with margin", the margin his to set. At Shallows 0
+        // the floor under the text and its margin reaches the top: an island the flow, its
+        // swirls and the ink all go round.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(
+            &device,
+            &[("gravity", 0.1), ("shallow", 0.0), ("shallow_margin", 10.0)],
+        );
+        text_bar(&mut run, 80, 20);
+        run.ink = Some(0xFFFF_2020_u32 as i32);
+        run.go(&device, &queue, 2.0, sweep);
+        let (flow, ink, height) = (
+            run.map(&device, &queue, 0),
+            run.map(&device, &queue, 1),
+            run.map(&device, &queue, 2),
+        );
+        let (rows, cols) = (flow.len(), flow[0].len());
+        let r = run.host.ripple(&SHAPE);
+        let [rx, _, nx, _] = run.liquid.grid();
+        // A cell `px` px right of the middle, on the middle row; and one just past the margin.
+        let at = |px: f32| ((px / r + rx) / (2.0 * rx) * nx + 1.0) as usize;
+        let (mid, edge) = (rows / 2, at(40.0 + 5.0));
+        let inside = [cols / 2, edge];
+        for i in inside {
+            eprintln!(
+                "cell {i}: flow {:?} ink {:?} height {:?}",
+                flow[mid][i], ink[mid][i], height[mid][i]
+            );
+            assert_eq!(
+                ink[mid][i][3], 0,
+                "ink over the text at {i}: {:?}",
+                ink[mid][i]
+            );
+            assert!(
+                flow[mid][i][0].abs_diff(128) <= 1 && flow[mid][i][1].abs_diff(128) <= 1,
+                "flow over the text at {i}: {:?}",
+                flow[mid][i]
+            );
+            assert!(height[mid][i][3] < 255, "the look sees no shallows at {i}");
+        }
+        let far = at(100.0);
+        assert!(
+            ink[mid][far][3] > 0,
+            "the ink stirred about elsewhere: {:?}",
+            ink[mid][far]
+        );
+    }
 }

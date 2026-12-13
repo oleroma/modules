@@ -11,7 +11,7 @@
 //! Not here yet: sparkles (the glints map is empty), and readings for sound.
 
 use super::{Effects, Fluid, Step};
-use crate::blocks::push::shallows::{DRAG_RATE, THINNEST};
+use crate::blocks::push::shallows::DRAG_RATE;
 use crate::fluid::{FluidCore, FluidInput};
 use crate::material::{Layer, MM_PER_DIP};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -44,6 +44,11 @@ const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const MOST_CELLS_A_STEP: f32 = 4.0;
 /// The most parts a frame is stepped in (the cost: each is a whole step).
 const MOST_PARTS: usize = 8;
+/// Where the floor under the text stands this high (of the rest depth) the text is an island:
+/// the cell is a wall, and the flow, its swirls and the ink go round it. (Olex 2026-12-14: in a
+/// text field the liquid must never stop the text being read: "all swirls all motion goes
+/// around text with margin".)
+const ISLAND: f32 = 0.9;
 
 /// The liquid, its card's parts and what it was last stepped with.
 pub struct Liquid {
@@ -61,6 +66,10 @@ pub struct Liquid {
     made: u64,
     error: Option<String>,
     fastest: Fastest,
+    /// The text's zone, a cell each (its cover, widened by the margin and softened), and room
+    /// to work it out.
+    zone: Vec<f32>,
+    spare: Vec<f32>,
 }
 
 /// The fastest the liquid flows (cells a second), read back from the card a frame late: each
@@ -389,6 +398,8 @@ impl Liquid {
             made: 0,
             error: None,
             fastest: Fastest::new(device),
+            zone: Vec::new(),
+            spare: Vec::new(),
         }
     }
 
@@ -406,19 +417,41 @@ impl Liquid {
         let feed = self.feeder.feed(i);
         let (cols, rows, h) = (feed.cols, feed.rows, feed.h);
         let (rx, ry, dt, fresh) = (feed.rx, feed.ry, feed.dt, feed.fresh);
-        // Each cell: whether it's a wall, what pushes it, and how much of it the text's shallows
-        // cover (the floor risen under it).
-        let cover = |k: usize| feed.cover.map_or(0.0, |c| c[k]);
-        let mut cells = Vec::with_capacity(cols * rows * 4);
-        for k in 0..cols * rows {
-            let wall = if feed.solid[k] { 1.0 } else { 0.0 };
-            cells.extend([wall, feed.push_u[k], feed.push_v[k], cover(k)]);
-        }
+        // How far the floor rises under the text (of the rest depth), and the text's zone: the
+        // cells it covers and its margin round them, softened at the edge.
         let shallow = if feed.cover.is_some() {
-            1.0 - i.shallow.clamp(THINNEST, 1.0)
+            1.0 - i.shallow.clamp(0.0, 1.0)
         } else {
             0.0
         };
+        let zone = &mut self.zone;
+        zone.clear();
+        if let Some(c) = feed.cover {
+            zone.extend_from_slice(c);
+            let reach = (i.shallow_margin / h.max(1e-6)).round() as usize;
+            let soft = (reach / 2).max(1);
+            widen(zone, cols, rows, reach, &mut self.spare);
+            soften(zone, cols, rows, soft, &mut self.spare);
+            for (k, z) in zone.iter_mut().enumerate() {
+                if feed.solid[k] {
+                    *z = 0.0;
+                }
+            }
+        }
+        // Each cell: whether it's a wall (the shape's, or an island where the floor stands out
+        // of the liquid), what pushes it, and how much of it the text's zone covers.
+        let cover = |k: usize| zone.get(k).copied().unwrap_or(0.0);
+        let wall = |k: usize| {
+            if feed.solid[k] || cover(k) * shallow >= ISLAND {
+                1.0
+            } else {
+                0.0
+            }
+        };
+        let mut cells = Vec::with_capacity(cols * rows * 4);
+        for k in 0..cols * rows {
+            cells.extend([wall(k), feed.push_u[k], feed.push_v[k], cover(k)]);
+        }
         let size = [cols as u32, rows as u32];
         self.fluid.feed(KEY, size, cells);
         self.grid = [rx, ry, (cols - 2) as f32, (rows - 2) as f32];
@@ -442,7 +475,7 @@ impl Liquid {
         for k in 0..parts {
             if k > 0 {
                 let still = (0..cols * rows)
-                    .flat_map(|k| [if feed.solid[k] { 1.0 } else { 0.0 }, 0.0, 0.0, cover(k)])
+                    .flat_map(|k| [wall(k), 0.0, 0.0, cover(k)])
                     .collect();
                 self.fluid.feed(KEY, size, still);
             }
@@ -701,4 +734,51 @@ fn uniforms(
 /// A colour's alpha, 0 to 1.
 fn alpha(argb: i32) -> f32 {
     (argb as u32 >> 24) as f32 / 255.0
+}
+
+/// `grid` (`cols` × `rows`, row by row) widened by `reach` cells each way: each cell the most of
+/// those round it. `spare`: room to work in.
+fn widen(grid: &mut [f32], cols: usize, rows: usize, reach: usize, spare: &mut Vec<f32>) {
+    if reach == 0 {
+        return;
+    }
+    pass(grid, cols, rows, reach, spare, |a, b| a.max(b), true);
+}
+
+/// `grid` softened: each cell the mean of the (2 `reach` + 1)² round it.
+fn soften(grid: &mut [f32], cols: usize, rows: usize, reach: usize, spare: &mut Vec<f32>) {
+    pass(grid, cols, rows, reach, spare, |a, b| a + b, false);
+}
+
+/// One way of [`widen`] or [`soften`] across, then the other down: each cell takes `join` of the
+/// cells within `reach` along the way (past the edge, none), and the mean of them if not `most`.
+fn pass(
+    grid: &mut [f32],
+    cols: usize,
+    rows: usize,
+    reach: usize,
+    spare: &mut Vec<f32>,
+    join: impl Fn(f32, f32) -> f32,
+    most: bool,
+) {
+    let n = cols * rows;
+    spare.clear();
+    spare.resize(n, 0.0);
+    let over = |k: usize| if most { 1.0 } else { 1.0 / (2 * k + 1) as f32 };
+    for (across, along) in [((cols, rows), 1usize), ((rows, cols), cols)] {
+        let ((len, lines), step) = (across, along);
+        let line_step = if step == 1 { cols } else { 1 };
+        for l in 0..lines {
+            let base = l * line_step;
+            for a in 0..len {
+                let (lo, hi) = (a.saturating_sub(reach), (a + reach).min(len - 1));
+                let mut v = 0.0f32;
+                for b in lo..=hi {
+                    v = join(v, grid[base + b * step]);
+                }
+                spare[base + a * step] = v * over(reach);
+            }
+        }
+        grid[..n].copy_from_slice(&spare[..n]);
+    }
 }

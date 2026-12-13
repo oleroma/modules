@@ -151,7 +151,9 @@ settings! {
     TYPING = "Text" "typing" "Typing push" 1.0, 0.0, 3.0, 0.01,
         "How hard each typed character pushes the liquid at the caret and swirls it (Oryx's, 1 as made).";
     SHALLOW = "Text" "shallow" "Shallows" 0.4, 0.0, 1.0, 0.01,
-        "How deep the water stays over the letters: 1 off (full depth), 0 as thin as it gets (Oryx's default 40 %).";
+        "How deep the water stays over the text and its margin: 1 off (full depth), 0 none (the text stands out of the liquid like an island, and the flow, its swirls and the ink all go round it; Oryx's default 40 %).";
+    SHALLOW_MARGIN = "Text" "shallow_margin" "Margin" 6.0, 0.0, 40.0, 1.0,
+        "How far round the text the floor stands raised too, px, so the liquid keeps clear of it.";
     SHALLOW_DRAG = "Text" "shallow_drag" "Drag" 0.5, 0.0, 1.0, 0.01,
         "How hard the thin water over the letters rubs on them, so the flow slows there and curls round them.";
     SHALLOW_SOFT = "Text" "shallow_soft" "Softness" 0.3, 0.0, 1.0, 0.01,
