@@ -122,18 +122,13 @@ equations with different materials; the plan is the doc "Physically based fluid 
 - **The liquid wanders.** The chip's feeder feeds the processor's Drift (the slow wander that
   never stops) as a force, so a liquid left alone moves as the processor's does (flow 0.9 to
   3.0 over 10 s against 0.9 to 3.1) and is never fully still.
-- **A finger leaves a wake** (`blocks::push::wake`, in the chip's feeder, `FluidCore::feed`).
-  The finger's push is smooth and wider than the eddies a real finger sheds, so the feeder
-  sheds them: one off each flank in turn for every 0.09 of its reach travelled, 0.22–0.44 of
-  the reach wide, turning a quarter of the finger's speed (half to one and a half times that),
-  the way the liquid shears there; the push itself keeps 0.7 of its strength. The eddies of
-  one step speed no cell up by more than 0.7 of the layer's wave speed (faster eddies empty
-  their cores down to the glass) nor by more than a cell a step. A fixed part of the model: no
-  setting. The apps' own liquid on the processor has no wake: its fine eddies come of its swirl
-  keeper alone (measured, 0.27.0: without the keeper its small eddies fall from 0.065–0.09 of
-  the motion to 0.002–0.014). The chip's liquid has the wake alone; the processor's liquid has
-  it too when it is given a layer (`FluidLook::wake`, as `engine::host` gives it: "The
-  processor's liquid from the six" below).
+- **A finger only pushes.** Its push is the whole of what it does; the eddies are what the
+  liquid makes of it. (0.28 to 0.33 also stamped small eddies off each of its flanks, a wake
+  matching the processor's small eddies, and kept 0.7 of the push; Olex 2026-12-13 found a
+  stream under it "too turbulent, granular": a steady stream now leaves a fifth of the small
+  eddies, 0.0006 against 0.0027.) Goo lab's stream pushes steadily the way it points: out from
+  the shape's middle where it was pressed, then the way the pointer moves (it wandered at
+  random before).
 - **The carry.** The flow is read where it came from through a cubic over 4 × 4 cells, kept
   within those it lies between. A corrected carry (MacCormack, back and forth) and a midpoint
   trace were measured against it on eddies 6 cells across (engine 0.27): each kept within a
@@ -166,7 +161,7 @@ Wall's gas can be.
 grips are Oryx's liquid as it was set (the chip's liquid has the grip only) (`host`'s `RULES`: Density 1.37, Viscosity step
 -35, Flow index 2, Temperature 100, Slip 1, Eddies 2). No setting moves them.
 
-**The processor's liquid from the six** (`Host::step`, `FluidLook`'s `wave`, `wake`, `drag`,
+**The processor's liquid from the six** (`Host::step`, `FluidLook`'s `wave`, `drag`,
 `viscosity`, `flow_index`, `shear`, `shear_time`; all 0 for the apps' own liquid, which is then
 bit for bit what it was):
 
@@ -180,8 +175,6 @@ bit for bit what it was):
   the full speed it heaped two thirds as high as the chip's. Waves faster than half a cell a
   step are stepped in parts (6 at most: past that they run as fast as the grid carries, about
   Gravity 0.1 at the default Detail and depth).
-- Its finger sheds the chip's wake, the eddies half as fast (0.35 of the wave speed): the
-  processor's carry keeps a small eddy longer.
 - It steps 120 times a second (its flow 60 times, as ever).
 
 Measured, a 2 s stir on a 240 × 120 px pill read at 2, 4, 6 and 8 s, processor over chip:

@@ -81,10 +81,6 @@ const RULES: LiquidPhysics = LiquidPhysics {
 /// the default Gravity and at ten times it (measured: the thickness map's spread 2 to 4 s into
 /// a 2 s stir, within a tenth).
 const PROCESSOR_WAVE: f32 = 0.68;
-/// How fast the eddies the processor's finger sheds may turn, as a share of the chip's (0.7 of
-/// the layer's wave speed there). The processor's carry keeps a small eddy longer than the
-/// chip's: with the chip's whole wake its flow ran a quarter to a half faster after a stir.
-const PROCESSOR_WAKE: f32 = 0.5;
 /// The cells a ripple the engine's grid takes, fewest and most (its dot is 5.2 ripples across,
 /// [`FluidCore::MIN_N`] to [`FluidCore::MAX_N_SHAPE`] cells).
 const CELLS_A_RIPPLE: (f32, f32) = (3.1, 40.0);
@@ -703,7 +699,6 @@ impl Host {
             // graphics chip (which reads them from `layer` itself).
             compress: 1.0,
             wave: PROCESSOR_WAVE * layer.wave() / mm,
-            wake: PROCESSOR_WAKE * crate::material::Layer::EDDY_FROUDE * layer.wave() / mm,
             drag: layer.drag(),
             viscosity: layer.nu.max(0.0) / (mm * mm),
             flow_index: layer.flow_index,

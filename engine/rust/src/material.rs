@@ -187,10 +187,6 @@ impl Layer {
     /// The time of a liquid that thickens or thins when sheared, seconds: it does so from a
     /// shear rate of 4 a second, about a slow stir's.
     pub const SHEAR_TIME: f32 = 0.25;
-    /// The fastest an eddy the finger sheds turns, as a share of the speed of the layer's waves
-    /// (its Froude number): at 1 the eddy's middle runs dry, and a dry cell's mass is no longer
-    /// kept.
-    pub const EDDY_FROUDE: f32 = 0.7;
 
     /// How fast the glass under it slows it, a second: a layer `depth` deep sliding over a wall
     /// (its flow parabolic, the top free) loses 3 ν / d² of its speed a second.

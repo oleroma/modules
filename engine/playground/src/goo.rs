@@ -9,7 +9,8 @@ pub use engine::host::{Host, Map, Shape, BACK, PROCESSOR_MOST_CELLS};
 use engine::pushes::Finger;
 
 const JET: f32 = 25.0;
-const WANDER: f32 = 6.0;
+/// The pointer's speed (CSS px a second) from which the stream points the way it moves.
+const AIMED: f32 = 30.0;
 /// The golden angle round the colour wheel, turns: each new colour unlike the last.
 const GOLDEN: f32 = 0.381_966;
 
@@ -34,9 +35,9 @@ pub struct Goo {
     pub offset: (f32, f32),
     off_v: (f32, f32),
     pub held: bool,
-    /// The stream's way (radians) and the dice that wander it.
-    jet: f32,
-    dice: u32,
+    /// The way the stream points (a unit vector): out from the shape's middle where it was
+    /// pressed, then the way the pointer last moved.
+    jet: (f32, f32),
     hue: f32,
 }
 
@@ -49,8 +50,7 @@ impl Default for Goo {
             offset: (0.0, 0.0),
             off_v: (0.0, 0.0),
             held: false,
-            jet: 0.0,
-            dice: 0x9e37_79b9,
+            jet: (1.0, 0.0),
             hue: 0.12,
         }
     }
@@ -178,21 +178,19 @@ impl Goo {
     /// The right button: the stream on (at (x, y), moving (vx, vy), CSS px) or off.
     pub fn stream_at(&mut self, s: Option<Stream>) {
         // Each press pours a new colour, kept for that whole stream.
-        if s.is_some() && self.stream.is_none() {
-            self.jet = self.roll() * std::f32::consts::TAU;
+        if let (Some(st), None) = (s, self.stream) {
+            let b = self.shape();
+            let (x, y) = self.local(st.x, st.y);
+            let (dx, dy) = (x - b.cx, y - b.cy);
+            let d = dx.hypot(dy);
+            self.jet = if d > 1e-3 {
+                (dx / d, dy / d)
+            } else {
+                (1.0, 0.0)
+            };
             self.next_hue();
         }
         self.stream = s;
-    }
-
-    /// A number in 0..1 from the dice (xorshift).
-    fn roll(&mut self) -> f32 {
-        let mut x = self.dice;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.dice = x;
-        (x >> 8) as f32 / (1u32 << 24) as f32
     }
 
     /// The shape springing back to its place when the mouse let go of it: an underdamped spring
@@ -280,14 +278,18 @@ impl Goo {
         let b = self.shape();
         let (cx, cy) = (b.cx, b.cy);
         // The stream: ink of its own colour pouring out where the right button is, pushed out
-        // along a wandering way (its nozzle, Goo lab's own) and by the mouse's own moving. The
-        // right button is swipely's finger on the liquid.
+        // steadily the way it points (its nozzle: out from the middle, then the way the mouse
+        // moves) and by the mouse's own moving. The right button is swipely's finger on the
+        // liquid.
         let stream = self.stream.map(|st| {
             let (x, y) = self.local(st.x, st.y);
             (x, y, st.vx, st.vy)
         });
         let finger = stream.map(|(x, y, vx, vy)| {
-            self.jet += (self.roll() - 0.5) * 2.0 * WANDER * dt.sqrt();
+            let speed = vx.hypot(vy);
+            if speed > AIMED {
+                self.jet = (vx / speed, vy / speed);
+            }
             let c = ink_of(self.hue, self.get(S::INK_SATURATION));
             self.host.pour(&b, (x - cx, y - cy), c);
             let jet = JET * self.get(S::STREAM) * self.host.ripple(&b);
@@ -298,7 +300,7 @@ impl Goo {
                     vx,
                     vy,
                 },
-                (jet * self.jet.cos(), jet * self.jet.sin()),
+                (jet * self.jet.0, jet * self.jet.1),
             )
         });
         self.host.step(dt, &b, finger);

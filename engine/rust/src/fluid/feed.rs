@@ -28,9 +28,8 @@ pub struct Feed<'a> {
 impl FluidCore {
     /// Step `i`'s input as the graphics chip's liquid takes it: the grid sized and fitted to
     /// `i`'s shape, its walls, and the pushes of the drift, the shape's moving, the finger and
-    /// bursts (all the step's ticks at once). The liquid here doesn't move. `most_turn`: the
-    /// fastest an eddy the finger sheds may turn, radii a second (what the liquid can hold).
-    pub fn feed(&mut self, i: &FluidInput, most_turn: f32) -> Feed<'_> {
+    /// bursts (all the step's ticks at once). The liquid here doesn't move.
+    pub fn feed(&mut self, i: &FluidInput) -> Feed<'_> {
         let mut o = std::mem::take(&mut self.feed_out);
         let fresh = self.begin(i, &mut o);
         self.feed_out = o;
@@ -65,7 +64,7 @@ impl FluidCore {
         }
         self.liquid.u0.fill(0.0);
         self.liquid.v0.fill(0.0);
-        self.fingered(i, rr, most_turn, dt);
+        self.driven(i, rr);
         if i.look.motion.slosh > 0.0 {
             self.shaken(i, 0, i.tick_n as i32, dt, rr);
         }
@@ -85,38 +84,6 @@ impl FluidCore {
             push_v: &self.liquid.flow_v[..n],
             fresh,
             dt,
-        }
-    }
-
-    /// The finger's push, and the eddies it sheds behind it: its work on the liquid goes part
-    /// into carrying the liquid along and part into its wake, no eddy turning faster than
-    /// `most_turn` (radii a second). Into the step's pushes, which hold nothing else yet.
-    pub(super) fn fingered(&mut self, i: &FluidInput, rr: f32, most_turn: f32, dt: f32) {
-        let touch = self.driven(i, rr);
-        if touch.is_some() {
-            for k in 0..self.g.w * self.g.wy {
-                self.liquid.u0[k] *= wake::CARRIED;
-                self.liquid.v0[k] *= wake::CARRIED;
-            }
-        }
-        if let Some((at, speed)) = touch {
-            let l = &mut self.liquid;
-            l.u_back.fill(0.0);
-            l.v_back.fill(0.0);
-            wake::shed(
-                &self.g,
-                &mut l.u_back,
-                &mut l.v_back,
-                &mut self.random,
-                &mut self.wake,
-                at,
-                speed,
-                Self::FINGER_REACH,
-                dt,
-            );
-            wake::join(
-                &self.g, &mut l.u0, &mut l.v0, &l.u_back, &l.v_back, most_turn, dt,
-            );
         }
     }
 }

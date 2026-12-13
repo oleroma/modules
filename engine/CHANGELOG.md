@@ -1,5 +1,20 @@
 # engine changelog
 
+## 0.34.0
+
+- A finger (and Goo lab's right-button stream) only pushes the liquid: the wake that stamped
+  small eddies off its flanks is gone (`blocks::push::wake`, `FluidLook::wake`), on the graphics
+  chip and on the processor when it is given a layer (the apps' own liquid never had it). Olex
+  2026-12-13: the stream was "too turbulent, granular". A steady stream now leaves a fifth of the
+  small eddies (test `a_steady_stream_pushes_a_smooth_flow_not_a_spray_of_small_swirls`), and
+  its push is whole (the wake took 0.3 of it), so the stream pushes harder at the same Stream
+  strength.
+- Goo lab's stream points steadily: out from the shape's middle where it is pressed, then the
+  way the pointer moves (it wandered at random).
+- The test that held the processor's and the chip's liquids within a quarter of each other is
+  gone (the chip's has no Calm, keeper or wake now; the processor's keeps its look rules until it
+  goes); a setting still moves both the same way.
+
 ## 0.33.0
 
 - The graphics chip's liquid has no swirl keeper and no Calm any more (Olex 2026-12-13): its

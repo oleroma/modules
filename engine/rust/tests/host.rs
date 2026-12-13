@@ -127,17 +127,12 @@ fn the_processor_takes_its_numbers_from_the_six_settings() {
     assert!((at.look.shear - 3.0 * mm / 1.5).abs() < 1e-5);
     assert_eq!(at.look.flow_index, 2.0);
     // Its waves: a share of the layer's own, √(9810 × 0.003 × 1.5) mm a second (the
-    // processor's squeeze holds it up too), and the finger's wake a share of that.
+    // processor's squeeze holds it up too).
     let wave = (9810.0f32 * 0.003 * 1.5).sqrt() / mm;
     assert!(
         (at.look.wave - 0.68 * wave).abs() < 1e-3,
         "{}",
         at.look.wave
-    );
-    assert!(
-        (at.look.wake - 0.35 * wave).abs() < 1e-3,
-        "{}",
-        at.look.wake
     );
     assert_eq!(at.look.compress, 1.0);
     // Ten times the gravity, or the depth: waves √10 times as fast. Twice the Feature size:

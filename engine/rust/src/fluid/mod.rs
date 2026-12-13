@@ -29,7 +29,6 @@ use crate::blocks::look::{picture, readings};
 use crate::blocks::push::drift::Drift;
 use crate::blocks::push::rim;
 pub use crate::blocks::push::shallows::{self, Floor, Marks, Placed, Shallows};
-use crate::blocks::push::wake::{self, Wake};
 use crate::blocks::push::{
     calm, carry, friction, grip, pile, sparkle, splat, squeeze, swirl_keeper, tiles, walls,
 };
@@ -120,9 +119,6 @@ pub struct FluidLook {
     /// (√(10 × (1.5 − compress))). Waves too fast for the grid are stepped in parts
     /// ([`FluidCore::WAVE_PARTS`] at most; past that they run as fast as the grid carries).
     pub wave: f32,
-    /// The fastest an eddy the finger sheds behind it turns, radii a second (a share of the
-    /// layer's own wave speed); 0: the finger only pushes, it leaves no wake.
-    pub wake: f32,
     /// How fast the glass under the layer slows it, a second (3 × viscosity / depth²).
     pub drag: f32,
     /// Its viscosity, radii² a second.
@@ -162,7 +158,6 @@ impl Default for FluidLook {
             cloud: 0.0,
             soft_edges: 0.0,
             wave: 0.0,
-            wake: 0.0,
             drag: 0.0,
             viscosity: 0.0,
             flow_index: 1.0,
@@ -468,8 +463,6 @@ pub struct FluidCore {
     shallows: Shallows,
     /// [`FluidCore::feed`]'s own output, which it only sizes.
     feed_out: FluidOutput,
-    /// The wake of the finger [`FluidCore::feed`] hands on.
-    wake: Wake,
 }
 
 impl Default for FluidCore {
@@ -665,7 +658,6 @@ impl FluidCore {
             dot: DotShape::new(),
             shallows: Shallows::default(),
             feed_out: FluidOutput::default(),
-            wake: Wake::default(),
         }
     }
 

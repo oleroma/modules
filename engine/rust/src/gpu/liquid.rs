@@ -255,15 +255,7 @@ impl Liquid {
     ) -> Result<(), String> {
         // One design unit (a ripple) is `i.r` px on the screen.
         let mm = i.r.max(1e-3) * MM_PER_DIP;
-        // An eddy turning as fast as the layer's waves run empties its own middle: the finger
-        // sheds none faster than a share of that (sealed, no waves: any).
-        let wave = layer.wave() / mm;
-        let most_turn = if wave > 0.0 {
-            Layer::EDDY_FROUDE * wave
-        } else {
-            f32::INFINITY
-        };
-        let feed = self.feeder.feed(i, most_turn);
+        let feed = self.feeder.feed(i);
         let (cols, rows, h) = (feed.cols, feed.rows, feed.h);
         let (rx, ry, dt, fresh) = (feed.rx, feed.ry, feed.dt, feed.fresh);
         let mut cells = Vec::with_capacity(cols * rows * 4);
