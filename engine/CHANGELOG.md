@@ -15,9 +15,13 @@
   in parts (8 at most), the fastest speed read back from the card a frame late (test
   `a_strong_stream_never_rips_the_layer`: 11.5 % of the layer at the height map's ends before,
   none now).
-- Backscatter's help says what passes 1 is: a cheat, as Turbulence's does (Olex 2026-12-13
-  first had both taken out, then kept them: Backscatter "adds texture to idle liquid", fun at a
-  low Viscosity, wobbly only on a thick liquid).
+- Backscatter goes no further than 1, all the energy the eddies took (Olex 2026-12-13: on a layer
+  deeper than about 1 mm it "completely rips the liquid"). At 2 it gave back twice what it took,
+  energy from nothing, and at his settings (depth 4.6 mm, Viscosity 0.005, Stream 3) the layer
+  emptied in spots and heaped in others; at 1 it stays whole (test
+  `backscatter_at_its_most_never_rips_a_deep_layer`). Turbulence still goes to 5, above 1 a
+  cheat; Olex kept both after first having them taken out: Backscatter "adds texture to idle
+  liquid".
 
 ## 0.36.1
 

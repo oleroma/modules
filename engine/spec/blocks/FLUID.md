@@ -161,7 +161,7 @@ Turbulence nor Backscatter (it is to go).
 | Layer depth (`depth`) | mm | 0.2–30 | 1.5 | d: the drag on the glass 3 ν / d², the shear through the layer 3 \|v\| / d that thickens or thins it, and the waves' speed |
 | Gravity (`gravity`) | share of Earth's, log | 0.001–1 | 0.003 | the waves' speed √(9810 G d) mm/s: 1 a real layer, nearly level; 0.003 heaps up softly, as the processor's liquid does |
 | Turbulence (`turbulence`) | share of the textbook amount | 0–5 | 1 | the layer's own small 3D eddies, which a 2D flow cannot carry, mixing it as a viscosity ν_t = T · 0.067 · √0.003 · d · \|v\| (Elder's, for a layer over a bed): 1 is real physics, 0 a purely 2D flow, **above 1 a cheat** |
-| Backscatter (`backscatter`) | share of the energy taken | 0–2 | 0.3 | how much of the energy those eddies took a step they give back to the flow as small swirls the size of the layer's depth (at least 3 cells), at random: a model (stochastic backscatter), 0 none, **above 1 a cheat** (more back than was taken) |
+| Backscatter (`backscatter`) | share of the energy taken | 0–1 | 0.3 | how much of the energy those eddies took a step they give back to the flow as small swirls the size of the layer's depth (at least 3 cells), at random: a model (stochastic backscatter), 0 none, 1 all it took. Never more (0.36.2): giving back more than was taken made energy from nothing, and on a layer a few mm deep it ripped the liquid within a second |
 
 Sealed (no waves at all) is no setting of the liquid's: `Effects::wave` 0 with `squeeze` 0, as
 Wall's gas can be.

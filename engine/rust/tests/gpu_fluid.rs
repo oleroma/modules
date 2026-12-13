@@ -2140,11 +2140,11 @@ mod liquid {
     #[test]
     fn backscatter_gives_back_small_swirls_and_never_runs_away() {
         // What the eddies take a share comes back as small swirls where the flow tears
-        // (stochastic backscatter), so the liquid stays lively; even at twice what they took
-        // (a cheat) the flow only calms once the stir ends, and no swirl's middle empties.
+        // (stochastic backscatter), so the liquid stays lively; even at all they took the flow
+        // only calms once the stir ends, and no swirl's middle empties.
         let (device, queue, _turn) = device();
         let (_, plain, _) = deep_layer(&device, &queue, 1.0, 0.0);
-        let (speeds, fine, least) = deep_layer(&device, &queue, 1.0, 2.0);
+        let (speeds, fine, least) = deep_layer(&device, &queue, 1.0, 1.0);
         eprintln!("small eddies {fine:.3?} (none given back {plain:.3?}), speed {speeds:.1?}");
         assert!(
             fine[1] > 1.5 * plain[1],
@@ -2164,34 +2164,24 @@ mod liquid {
         (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
     }
 
-    #[test]
-    fn a_strong_stream_never_rips_the_layer() {
-        // Olex 2026-12-13: a strong stream "rips into bursts where high velocity areas meet".
-        // His Goo lab settings at Stream 3: the flow crossed about 25 cells a step, past what
-        // carrying the mass across cells and pressing it back hold, and spots emptied while
-        // others heaped many times deep. A frame the flow would cross more than 4 cells in is
-        // now stepped in parts. Measured, the open texels whose thickness hit the map's ends:
-        // 0.115 before, 0 now.
-        let (device, queue, _turn) = device();
-        let mut run = Run::new(
-            &device,
-            &[
-                ("depth", 26.7),
-                ("detail", 1.89),
-                ("feature", 31.7),
-                ("flow", 0.5),
-                ("gravity", 1.0),
-                ("nu", 1.285),
-                ("turbulence", 0.0),
-                ("backscatter", 0.0),
-            ],
-        );
+    /// The share of the open texels whose thickness hit the height map's ends, over 3 s of a
+    /// stream at Stream 3 (25 radii a second times the ripple) on Olex's Goo lab layer
+    /// (2026-12-13) with `more` settings: a ripped layer, emptied in spots and heaped in others.
+    fn ripped(device: &wgpu::Device, queue: &wgpu::Queue, more: &[(&str, f32)]) -> f64 {
+        let mut set = vec![
+            ("detail", 1.89),
+            ("feature", 31.7),
+            ("flow", 0.5),
+            ("gravity", 1.0),
+        ];
+        set.extend_from_slice(more);
+        let mut run = Run::new(device, &set);
         run.jet = (3.0 * 25.0 * run.host.ripple(&SHAPE), 0.0);
         let (mut ends, mut open) = (0usize, 0usize);
         for _ in 0..6 {
-            run.go(&device, &queue, 0.5, round_fast);
-            let height = run.map(&device, &queue, 2);
-            let ink = run.map(&device, &queue, 1);
+            run.go(device, queue, 0.5, round_fast);
+            let height = run.map(device, queue, 2);
+            let ink = run.map(device, queue, 1);
             for (t, i) in height.iter().flatten().zip(ink.iter().flatten()) {
                 if i[3] > 0 {
                     open += 1;
@@ -2201,8 +2191,42 @@ mod liquid {
                 }
             }
         }
-        let share = ends as f64 / open as f64;
+        ends as f64 / open as f64
+    }
+
+    #[test]
+    fn a_strong_stream_never_rips_the_layer() {
+        // Olex 2026-12-13: a strong stream "rips into bursts where high velocity areas meet".
+        // At Stream 3 the flow crossed about 25 cells a step, past what carrying the mass across
+        // cells and pressing it back hold. A frame the flow would cross more than 4 cells in is
+        // now stepped in parts. Measured: 0.115 of the layer at the map's ends before, 0 now.
+        let (device, queue, _turn) = device();
+        let more = [
+            ("depth", 26.7),
+            ("nu", 1.285),
+            ("turbulence", 0.0),
+            ("backscatter", 0.0),
+        ];
+        let share = ripped(&device, &queue, &more);
         eprintln!("a strong stream: {share:.4} of the layer at the map's ends");
+        assert!(share < 0.001, "the layer ripped: {share:.4}");
+    }
+
+    #[test]
+    fn backscatter_at_its_most_never_rips_a_deep_layer() {
+        // Olex 2026-12-13: on a layer deeper than about 1 mm Backscatter "completely rips the
+        // liquid". It went to 2, twice the energy the eddies took given back: energy from nothing.
+        // It now stops at 1, all they took, however high it is set. Measured at his settings,
+        // Backscatter 2, the open texels at the map's ends over 3 s: 0.0075 before, 0 now.
+        let (device, queue, _turn) = device();
+        let more = [
+            ("depth", 4.6),
+            ("nu", 0.005),
+            ("turbulence", 5.0),
+            ("backscatter", 2.0),
+        ];
+        let share = ripped(&device, &queue, &more);
+        eprintln!("backscatter at its most: {share:.4} of the layer at the map's ends");
         assert!(share < 0.001, "the layer ripped: {share:.4}");
     }
 

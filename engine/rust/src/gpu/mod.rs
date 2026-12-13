@@ -680,7 +680,7 @@ impl Step {
             if e.depth > 0.0 { 3.0 / e.depth } else { 0.0 },
             e.shear_time.max(0.0),
             e.turbulence.max(0.0),
-            e.backscatter.clamp(0.0, 2.0),
+            e.backscatter.clamp(0.0, 1.0),
             e.backscatter_size.max(3.0),
             0.0,
             0.0,
