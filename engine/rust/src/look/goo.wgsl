@@ -675,7 +675,9 @@ fn flowStirAt(g_in: vec2f) -> f32 {
     var sc: f32 = 2.0 / (f32(FLOW_TAPS) * r);
     dx *= sc;
     dy *= sc;
-    var s: f32 = 0.75 * sqrt(dot(dx, dx) + dot(dy, dy)) / FLOW_SHEAR + 0.25 * spd / (f32(FLOW_TAPS) * FLOW_FAST);
+    var slide: f32 = dx.y + dy.x;
+    var shear: f32 = sqrt(2.0 * (dx.x * dx.x + dy.y * dy.y) + slide * slide);
+    var s: f32 = 0.75 * shear / FLOW_SHEAR + 0.25 * spd / (f32(FLOW_TAPS) * FLOW_FAST);
     return s;
 }
 const FLOW_CLEAR_MIN: f32 = 0.04;

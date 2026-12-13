@@ -811,7 +811,8 @@ float3 liquidLight(float4 c, float pa, float hgt, float2 dep, float cl) {
 // where it is stirred, as living light does, bioluminescent plankton flashing where the water shears past itself; the
 // light Liquid glow gives off is multiplied by 1 + lqG.w times the eased s, so 100 % lights the busiest eddies about
 // three quarters brighter and nothing burns out) and by Flow clearness (thk.y, flowClearAt). How hard it is stirred:
-// mostly its shear (how fast the flow changes across, per radius: the edges of eddies and the wakes behind them),
+// mostly its shear (how fast the flow slides past or stretches itself, per radius: the edges of eddies and the wakes
+// behind them; never its turning, so the middle of a swirl, which only spins and stirs nothing, stays as calm water),
 // against FLOW_SHEAR, and a quarter its speed against FLOW_FAST (the sloshing liquid's usual fast flow and shear, so 1 each is a fast stream). It reads the
 // flow alone, with no clock of its own, so it dies away just as the flow settles. Smooth: the flow is
 // read at FLOW_TAPS places round [g], FLOW_TAP of swipely's own cells off (CELL_REF radii, whatever the grid) and turned off the grid's axes (each
@@ -845,7 +846,12 @@ float flowStirAt(float2 g) {
     float sc = 2.0 / (float(FLOW_TAPS) * r);
     dx *= sc;
     dy *= sc;
-    float s = 0.75 * sqrt(dot(dx, dx) + dot(dy, dy)) / FLOW_SHEAR + 0.25 * spd / (float(FLOW_TAPS) * FLOW_FAST);
+    // The shear alone: the flow's change less its plain turning. dx is how the flow changes to the right and dy
+    // downward; (dx.x, dy.y) is its stretching and dx.y + dy.x its sliding. A flow that slides past itself counts
+    // as its whole change, and one that only turns as nothing.
+    float slide = dx.y + dy.x;
+    float shear = sqrt(2.0 * (dx.x * dx.x + dy.y * dy.y) + slide * slide);
+    float s = 0.75 * shear / FLOW_SHEAR + 0.25 * spd / (float(FLOW_TAPS) * FLOW_FAST);
     return s;
 }
 

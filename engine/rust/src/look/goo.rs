@@ -640,7 +640,9 @@ pub trait Goo {
         let mut sc: f32 = 2.0f32 / (to_f32(FLOW_TAPS) * r);
         dx *= sc;
         dy *= sc;
-        let mut s: f32 = 0.75f32 * sqrt(dot(dx, dx) + dot(dy, dy)) / FLOW_SHEAR + 0.25f32 * spd / (to_f32(FLOW_TAPS) * FLOW_FAST);
+        let mut slide: f32 = dx.y + dy.x;
+        let mut shear: f32 = sqrt(2.0f32 * (dx.x * dx.x + dy.y * dy.y) + slide * slide);
+        let mut s: f32 = 0.75f32 * shear / FLOW_SHEAR + 0.25f32 * spd / (to_f32(FLOW_TAPS) * FLOW_FAST);
         return s;
     }
 

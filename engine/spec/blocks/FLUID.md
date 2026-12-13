@@ -51,17 +51,33 @@ equations with different materials; the plan is the doc "Physically based fluid 
   before the pressure's push carries it: each side passes the mass that flow sweeps across in the
   step, `u dt` of the upwind cells (whole cells, then a share of the next: the swept-mass flux of
   Lin and Rood), at any speed; both cells beside a side work it out alike, so what leaves one
-  arrives in the next. Where a flow spreads faster than a cell a step and its sweeps reach past
-  each other, a cell gives only what it holds and is swept in (two looks settle all but chains of
-  such cells). Then the pressure's push moves mass across each side by the pressure difference
-  there, never more than the cell it leaves holds. A still wall passes nothing; a moving wall
-  packs the fluid before it and thins it behind. The total changes only through an open edge.
+  arrives in the next. It goes one way across the grid and then the other (x then y, and y then
+  x the next step), the second carrying what the first left, so each is a sum along one line
+  and no cell can be asked for mass twice. Where the flow pulls apart or runs together by more
+  than a cell a step, sides would sweep past each other (two sides taking the same mass, the
+  cell between left owing more than it held): each side's sweep is first held between its
+  neighbours' (never past the one ahead, never short of the one behind, the same for both cells
+  beside it), so every cell gives what it holds and no more, and none ends below empty. The
+  second way's sweeps count the room the first way's flow left (its volume, as Easter's split
+  does), so an even layer in a flow that squeezes one way and stretches the other stays even.
+  (Engine 0.31 and before swept all four sides at once from the same cells and, where a cell was
+  asked for more than it held, cut what it gave and floored it at empty: that made mass from
+  nothing every step. A shape shaken at Gravity 0.003 ended 15 % heavier, and with Gravity then
+  put to 1 the liquid's mass grew ten million times in a quarter of a second.) Then the
+  pressure's push moves mass across each side by the pressure difference there, never more than
+  the cell it leaves holds, and the flow is pushed by just that mass (below). A still wall
+  passes nothing; a moving wall packs the fluid before it and thins it behind. The total
+  changes only through an open edge.
 - **Pressure comes from the material.** Squeezable, c the speed of its waves: a liquid layer's
   weight (c² = g d, shallow water) or a gas's pressure. The pressure q (a push over the step,
   ρ' c² dt) solves, for the end of the step, Σ_sides ρ_side (q_next − q) − (h / c dt)² q =
   −(ρ* − 1) h² / dt, ρ* the mass the flow carried and ρ_side the mean mass of a side's two
-  cells (Casulli's shallow-water solve: a packed side moves more, a dry one none); the flow is
-  then v − ∇q / h, and the mass ρ* + Σ ρ_side (q_next − q) dt / h². So ρ = 1 + q / (c² dt)
+  cells (Casulli's shallow-water solve: a packed side moves more, a dry one none); the mass is
+  then ρ* + Σ ρ_side (q_next − q) dt / h², each side's share held to what the cell it leaves
+  holds, and the flow v plus what crossed each side over that side's mass (−∇q / h where the
+  layer is even, and where a side is nearly dry no more than the film that crossed it: the plain
+  slope there is a whole layer's weight over one cell for the whole step, 140 cells a step at
+  Gravity 1 and 30 mm, which threw the liquid about and tore it more). So ρ = 1 + q / (c² dt)
   after every step, whatever the speed. Sealed (c = ∞), the fluid can't be packed: the mass is 1
   everywhere and the pressure takes away the flow's divergence. A fluid turning from one to the
   other starts its pressure afresh; a step of another length or softness rescales it. The fluid

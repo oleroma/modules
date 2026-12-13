@@ -63,9 +63,15 @@ enum Pass {
     Lift,
     Project,
     Dye,
-    ShareOut,
-    ShareOut2,
-    Carry,
+    Reaches,
+    UncrossX,
+    UncrossY,
+    Uncross2X,
+    Uncross2Y,
+    CarryX,
+    CarryY,
+    Carry2X,
+    Carry2Y,
     Mass,
     Rescale,
     Out,
@@ -77,7 +83,7 @@ enum Pass {
 }
 
 impl Pass {
-    const ALL: [Pass; 37] = [
+    const ALL: [Pass; 43] = [
         Pass::WhirlX,
         Pass::WhirlY,
         Pass::KeepSpin,
@@ -104,9 +110,15 @@ impl Pass {
         Pass::Lift,
         Pass::Project,
         Pass::Dye,
-        Pass::ShareOut,
-        Pass::ShareOut2,
-        Pass::Carry,
+        Pass::Reaches,
+        Pass::UncrossX,
+        Pass::UncrossY,
+        Pass::Uncross2X,
+        Pass::Uncross2Y,
+        Pass::CarryX,
+        Pass::CarryY,
+        Pass::Carry2X,
+        Pass::Carry2Y,
         Pass::Mass,
         Pass::Rescale,
         Pass::Out,
@@ -146,9 +158,15 @@ impl Pass {
             Pass::Lift => "sim_lift",
             Pass::Project => "sim_project",
             Pass::Dye => "sim_dye",
-            Pass::ShareOut => "sim_share_out",
-            Pass::ShareOut2 => "sim_share_out2",
-            Pass::Carry => "sim_carry",
+            Pass::Reaches => "sim_reaches",
+            Pass::UncrossX => "sim_uncross_x",
+            Pass::UncrossY => "sim_uncross_y",
+            Pass::Uncross2X => "sim_uncross2_x",
+            Pass::Uncross2Y => "sim_uncross2_y",
+            Pass::CarryX => "sim_carry_x",
+            Pass::CarryY => "sim_carry_y",
+            Pass::Carry2X => "sim_carry2_x",
+            Pass::Carry2Y => "sim_carry2_y",
             Pass::Rescale => "sim_rescale",
             Pass::Mass => "sim_mass",
             Pass::Out => "sim_out",
@@ -173,11 +191,12 @@ impl Pass {
             | Pass::Clear
             | Pass::ThickRed
             | Pass::ThickBlack
-            | Pass::ThickLift => Out::Pressure,
+            | Pass::ThickLift
+            | Pass::CarryX
+            | Pass::CarryY => Out::Pressure,
             Pass::Dye
-            | Pass::ShareOut
-            | Pass::ShareOut2
-            | Pass::Carry
+            | Pass::Carry2X
+            | Pass::Carry2Y
             | Pass::Mass
             | Pass::WhirlX
             | Pass::WhirlY
@@ -197,6 +216,11 @@ impl Pass {
             | Pass::Rest
             | Pass::Rest2
             | Pass::Project
+            | Pass::Reaches
+            | Pass::UncrossX
+            | Pass::UncrossY
+            | Pass::Uncross2X
+            | Pass::Uncross2Y
             | Pass::Tint
             | Pass::SinkTint => Out::Grid,
         }
@@ -1408,26 +1432,19 @@ impl Sim {
         let v = self.v;
         // The mass moves by the flow before the pressure's push, then the pressure undoes what
         // that packed (all of it, unsqueezable), and its push moves the mass back.
-        // (What each cell can give goes in the whirl grids, free once the forces have read them.)
-        run.pass(self, Pass::ShareOut, MASS[self.m], V[v], WHIRL[0]);
-        run.pass_with(
-            self,
-            Pass::ShareOut2,
-            [MASS[self.m], V[v], WHIRL[0]],
-            WHIRL[1],
-        );
-        run.pass_with(
-            self,
-            Pass::Carry,
-            [MASS[self.m], V[v], WHIRL[1]],
-            MASS[1 - self.m],
-        );
-        self.m = 1 - self.m;
+        if self.squeezable {
+            self.carry(run);
+        }
         run.pass_with(self, Pass::Div, [V[v], D[self.d], MASS[self.m]], AUX);
         run.pass(self, Pass::Rescale, P[self.p], AUX, P[1 - self.p]);
         self.p = 1 - self.p;
         self.settle(run);
-        run.pass(self, Pass::Project, V[v], P[self.p], V[1 - v]);
+        run.pass_with(
+            self,
+            Pass::Project,
+            [MASS[self.m], V[v], P[self.p]],
+            V[1 - v],
+        );
         self.v = 1 - v;
         run.pass_with(
             self,
@@ -1461,6 +1478,34 @@ impl Sim {
 }
 
 impl Sim {
+    /// The mass carried by the flow before the pressure's push (in `V[self.v]`): how far each
+    /// side's flow reaches; then, along one way and along the other (across first, and down
+    /// first every other step, so neither comes first for good), the reaches uncrossed (so no
+    /// cell gives more than it holds) and the mass swept. The second sweep goes by the volume
+    /// of fluid the first left each cell. (In grids free from the friction to the divergence:
+    /// the reaches in the keeper's, uncrossed in the aux, the first sweep's mass and volume in
+    /// friction's.)
+    fn carry(&mut self, run: &mut Run) {
+        let v = self.v;
+        run.pass(self, Pass::Reaches, V[v], V[v], KEEP);
+        let [first, second] = if self.steps.is_multiple_of(2) {
+            [
+                [Pass::UncrossX, Pass::CarryX],
+                [Pass::Uncross2Y, Pass::Carry2Y],
+            ]
+        } else {
+            [
+                [Pass::UncrossY, Pass::CarryY],
+                [Pass::Uncross2X, Pass::Carry2X],
+            ]
+        };
+        run.pass(self, first[0], KEEP, V[v], AUX);
+        run.pass_with(self, first[1], [MASS[self.m], V[v], AUX], THICK[0]);
+        run.pass_with(self, second[0], [KEEP, V[v], THICK[0]], AUX);
+        run.pass_with(self, second[1], [THICK[0], V[v], AUX], MASS[1 - self.m]);
+        self.m = 1 - self.m;
+    }
+
     /// The swirl keeper ([`Effects::keeper`]): the flow's spin, what the keeper would add to
     /// each cell, that summed over the whole flow with what the drag takes, and the flow
     /// dragged and spun up within that allowance.

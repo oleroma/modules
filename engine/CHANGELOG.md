@@ -1,5 +1,33 @@
 # engine changelog
 
+## 0.32.0
+
+- The graphics chip's liquid no longer makes mass from nothing. Where the flow pulled apart by
+  more than a cell a step (a shape shaken hard, a fast stir on a slow screen), the carry asked
+  cells for more liquid than they held and filled the gap from nowhere. Shaking Goo lab's shape
+  at Gravity 0.003 left 3.5 times the liquid's mass over; putting Gravity to 1 after that made
+  the stiff layer throw it about until the mass had grown 6e10 times and the flow map was full
+  ("it freaks out very violently and then it breaks"). The carry now goes one way across the
+  grid and then the other, each side's sweep held between its neighbours', so a cell gives what
+  it holds and no more: the open cells' total moves by less than 1e-6 in every case measured
+  (tests `gravity_turned_up_on_a_shaken_liquid_makes_no_mass`,
+  `a_heavy_liquid_stirred_behind_another_window_makes_no_mass`).
+- The pressure pushes the flow by the mass it moved. Next to a dry or thin cell under a stiff
+  layer, the plain pressure slope is a whole layer's weight across one cell: the flow there
+  jumped to 4238 radii a second (362 cells a step, 30 times the wave speed) while only a film
+  crossed. Now it is at most about 17 cells a step in the same runs. Where the layer is even,
+  and in a sealed fluid, nothing changes.
+- A liquid that can't be squeezed (Wall's gas when sealed) skips the mass carry altogether.
+  Squeezable, the carry reads more cells than before (about 130 texel reads a cell a step).
+- The look: Flow glow and Flow clearness count the flow's shear only, not its turning. The
+  middle of a swirl, which spins as one piece and stirs nothing, was lit as the hardest-stirred
+  place (2.3 times the glow, and its clearness gone), so every swirl the keeper kept spinning
+  showed a bright dot at its middle for as long as it lasted, though the liquid is thinnest
+  there. Now the middle stays as calm liquid and reads darker on black, as a dip should; the
+  swirl's edge and wakes light up as before (a flow sliding past itself counts the same as it
+  did, a flow stretching 1.4 times as much). Every app's flow glow changes with it, and the
+  golden pictures are drawn anew (test `the_middle_of_a_swirl_is_not_lit_as_stirred`).
+
 ## 0.31.0
 
 - The graphics chip's liquid surface is the liquid itself: its height is the layer's depth (how

@@ -304,3 +304,68 @@ fn an_apps_pictures_match_the_golden_ones() {
     println!("look check of {dir}:\n{}", lines.join("\n"));
     assert!(ok, "{}", lines.join("\n"));
 }
+
+/// The base scene's dot over a liquid of even depth, evenly dyed, with no sparkles, its flow as `flow` gives it at
+/// each cell (the place from the middle, radii; radii a second).
+fn dot_over(flow: impl Fn(f32, f32) -> (f32, f32)) -> Dot {
+    let v = scenes().remove(0);
+    let cells = v.f("cells") as usize;
+    let cell = 2.0 * v.n("flowS", 3)[2] / cells as f32;
+    let n = cells + 2;
+    let byte = |s: f32| (128.0 + s / 6.0 * 127.0).round().clamp(0.0, 255.0) as u8;
+    let mut maps = golden::maps(cells, 1);
+    for (k, map) in maps.iter_mut().enumerate() {
+        for (i, px) in map.px.iter_mut().enumerate() {
+            let at = |c: usize| (c as f32 - 0.5 * n as f32 + 0.5) * cell;
+            let (x, y) = flow(at(i % n), at(i / n));
+            *px = match k {
+                0 => [byte(x), byte(y), 0, 255],
+                2 => [128, 128, 159, 255],
+                1 => [40, 90, 160, 200],
+                _ => [0; 4],
+            };
+        }
+    }
+    Dot { v, maps }
+}
+
+/// A swirl about the middle: its core, `SWIRL_CORE` radii wide, turning as one piece, `SWIRL_FAST`
+/// radii a second at its edge, and slower the farther out past it.
+const SWIRL_CORE: f32 = 0.39;
+const SWIRL_FAST: f32 = 3.0;
+fn swirl(x: f32, y: f32) -> (f32, f32) {
+    let r = x.hypot(y);
+    let turn = SWIRL_FAST / SWIRL_CORE * (SWIRL_CORE / r.max(SWIRL_CORE)).powi(2);
+    (-y * turn, x * turn)
+}
+
+#[test]
+fn the_middle_of_a_swirl_is_not_lit_as_stirred() {
+    // Olex 2026-12-13: bright dots at the middle of swirls, lasting as long as the swirls did,
+    // on a black background where the dip there should read darker. Flow glow and Flow
+    // clearness measured how hard the liquid is stirred by all of the flow's change from place
+    // to place, its plain turning too, and that peaks at a swirl's very middle (0.49 here, the
+    // ring round it 0.30), which so lit up 2.3 times and lost its clearness. A swirl's middle
+    // only spins: nothing there slides past anything. Now only the shear counts (the middle
+    // 0.08, from the flow's speed a cell off; lit 1.05 times still liquid's light, the edge
+    // 1.31).
+    let still = dot_over(|_, _| (0.0, 0.0));
+    let swirled = dot_over(swirl);
+    let middle = swirled.gridAt(V2::new(0.0, 0.0));
+    let edge = swirled.gridAt(V2::new(1.5 * SWIRL_CORE, 0.0));
+    let (core, ring) = (swirled.flowStirAt(middle), swirled.flowStirAt(edge));
+    assert!(
+        core < 0.1 && ring > 3.0 * core,
+        "stirred {core} at the swirl's middle, {ring} at its edge"
+    );
+    let light = |dot: &Dot, off: f32| {
+        let c = dot.pixel(dot.middle() + V2::new(off * dot.f("shape.r"), 0.0));
+        (0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z) * c.w
+    };
+    let lit = |off: f32| light(&swirled, off) / light(&still, off);
+    let (core, ring) = (lit(0.0), lit(1.5 * SWIRL_CORE));
+    assert!(
+        core < 1.5 && ring > 1.2 * core,
+        "against still liquid the swirl's middle is {core} times as bright, its edge {ring}"
+    );
+}

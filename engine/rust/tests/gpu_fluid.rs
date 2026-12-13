@@ -1689,6 +1689,9 @@ mod liquid {
         sealed: bool,
         /// Frames a second.
         frames: f32,
+        /// How far the shape is shaken to and fro, px each way (as Goo lab's is, dragged by the
+        /// mouse): 0 not at all.
+        shake: f32,
     }
 
     impl Run {
@@ -1704,6 +1707,7 @@ mod liquid {
                 liquid: Liquid::new(device),
                 sealed: false,
                 frames: 60.0,
+                shake: 0.0,
             }
         }
 
@@ -1717,6 +1721,10 @@ mod liquid {
             let n = (secs * self.frames) as usize;
             for k in 0..n {
                 let t = k as f32 / self.frames;
+                if self.shake > 0.0 {
+                    let dx = self.shake * (SHAKE_TURN * t).cos() * SHAKE_TURN / self.frames;
+                    self.host.moved(dx, 0.3 * dx);
+                }
                 // As Goo lab steps it: as many steps as the host says are due this frame.
                 for j in 0..self.host.due(1.0 / self.frames) {
                     let len = self.host.step_len();
@@ -1737,6 +1745,21 @@ mod liquid {
             texels(device, queue, self.liquid.maps().unwrap()[k])
         }
     }
+
+    /// A finger run fast round the shape, 3000 px a second (a mouse thrown about).
+    fn round_fast(t: f32) -> Option<Finger> {
+        let (rx, ry) = (0.7 * SHAPE.hx, 0.6 * SHAPE.hy);
+        let w = 3000.0 / rx;
+        Some(Finger {
+            x: rx * (w * t).cos(),
+            y: ry * (w * t).sin(),
+            vx: -rx * w * (w * t).sin(),
+            vy: ry * w * (w * t).cos(),
+        })
+    }
+
+    /// How fast a shaken shape goes to and fro, radians a second (about two shakes a second).
+    const SHAKE_TURN: f32 = 12.0;
 
     /// A finger swept to and fro across the middle.
     fn sweep(t: f32) -> Option<Finger> {
@@ -2359,6 +2382,115 @@ mod liquid {
                 "left alone it sped up: {stirred:.1} to {later:.1}"
             );
         }
+    }
+
+    /// The mass the liquid holds past its rest, a cell: the mean of ρ − 1 where the ink's map
+    /// has liquid, which stays what it was at rest (about 0) in a liquid that makes and loses
+    /// none.
+    fn spare_mass(run: &Run, device: &wgpu::Device, queue: &wgpu::Queue) -> f64 {
+        let mass = texels(device, queue, run.liquid.mass().unwrap());
+        let ink = run.map(device, queue, 1);
+        let (mut sum, mut open) = (0.0, 0usize);
+        for (j, row) in mass.iter().enumerate() {
+            for (i, m) in row.iter().enumerate() {
+                if ink[j][i][3] > 0 {
+                    sum += f64::from(f32::from_le_bytes(*m));
+                    open += 1;
+                }
+            }
+        }
+        sum / open as f64
+    }
+
+    /// How far the mean mass may read off in a level liquid, and in a torn or sloshing one.
+    /// (The ink's map marks the walls beside the liquid as open too, and each of those holds its
+    /// open neighbours' mean: over the open cells alone the total moves by less than 1e-6.)
+    const MASS_KEPT: f64 = 0.01;
+    const MASS_KEPT_TORN: f64 = 0.1;
+
+    /// Olex's settings in Goo lab on 2026-12-13, but Gravity.
+    const OLEXS: [(&str, f32); 5] = [
+        ("feature", 24.8),
+        ("detail", 2.0),
+        ("nu", 0.3),
+        ("flow", 2.0),
+        ("depth", 30.0),
+    ];
+
+    #[test]
+    fn gravity_turned_up_on_a_shaken_liquid_makes_no_mass() {
+        // Olex 2026-12-13: "putting Gravity at 1 makes it freak out very violently and then it
+        // breaks in the end". Shaken at Gravity 0.003 the layer tears (dry patches, heaps of
+        // four to six times its depth); where the flow pulled apart by more than a cell a step,
+        // the carry asked cells for more than they held and filled the gap from nothing: this
+        // shake left 3.5 times the liquid's mass over, and with Gravity then put to 1 the stiff
+        // layer threw that about and it grew to 6e10 times, the flow map full. Now the carry
+        // can't ask a cell for more than it holds, and the pressure pushes the flow by the
+        // mass it moved.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &OLEXS);
+        run.frames = 144.0;
+        run.go(&device, &queue, 0.1, |_| None);
+        let rest = spare_mass(&run, &device, &queue);
+        run.shake = 300.0;
+        run.go(&device, &queue, 1.0, |_| None);
+        let shaken = spare_mass(&run, &device, &queue) - rest;
+        let (_, heaped) = thickness(&run, &device, &queue);
+        for k in 0..20 {
+            assert!(run.host.set(
+                "gravity",
+                0.003 * (1.0f32 / 0.003).powf((k + 1) as f32 / 20.0)
+            ));
+            run.go(&device, &queue, 0.015, |_| None);
+        }
+        run.shake = 0.0;
+        run.go(&device, &queue, 1.0, |_| None);
+        let heavy = spare_mass(&run, &device, &queue) - rest;
+        let fast = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        let (_, level) = thickness(&run, &device, &queue);
+        eprintln!(
+            "shaken: mass {shaken:+.4}, heaped {heaped:.1}; heavy: mass {heavy:+.4}, speed \
+             {fast:.1}, heaped {level:.1}"
+        );
+        assert!(heaped > 30.0, "the shake hardly heaped it: {heaped:.1}");
+        assert!(
+            shaken.abs() < MASS_KEPT_TORN,
+            "shaken, its mass is off by {shaken:+.3}"
+        );
+        assert!(
+            heavy.abs() < MASS_KEPT,
+            "made heavy, its mass is off by {heavy:+.4}"
+        );
+        assert!(fast < 100.0, "made heavy, it runs away: {fast:.1}");
+        assert!(level < 5.0, "made heavy, it never levels: {level:.1}");
+    }
+
+    #[test]
+    fn a_heavy_liquid_stirred_behind_another_window_makes_no_mass() {
+        // The same fault with nothing shaken: at Gravity 1, behind another window (4 frames a
+        // second, each three steps of 1/60 s), a fast stir tore the layer and it ended with 28
+        // times its mass over, heaped and the flow map full.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &OLEXS);
+        assert!(run.host.set("gravity", 1.0));
+        run.go(&device, &queue, 0.1, |_| None);
+        let rest = spare_mass(&run, &device, &queue);
+        run.frames = 4.0;
+        run.go(&device, &queue, 3.0, round_fast);
+        let stirred = spare_mass(&run, &device, &queue) - rest;
+        run.go(&device, &queue, 1.0, |_| None);
+        let later = spare_mass(&run, &device, &queue) - rest;
+        let fast = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        let (_, level) = thickness(&run, &device, &queue);
+        eprintln!(
+            "stirred: mass {stirred:+.4}; later: mass {later:+.4}, speed {fast:.1}, heaped \
+             {level:.1}"
+        );
+        assert!(
+            stirred.abs() < MASS_KEPT_TORN && later.abs() < MASS_KEPT_TORN,
+            "its mass is off by {stirred:+.4} stirred, {later:+.4} later"
+        );
+        assert!(level < 10.0, "left alone it never levels: {level:.1}");
     }
 
     #[test]
