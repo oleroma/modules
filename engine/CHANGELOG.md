@@ -1,5 +1,15 @@
 # engine changelog
 
+## 0.36.1
+
+- The graphics chip's ink no longer scatters into specks on a fine grid. Its spread was the spread
+  of the ink that was in a cell, added to the ink the flow had carried in from elsewhere: on a
+  fine grid (Olex 2026-12-13: Detail 1) the flow moves the ink several cells a step, and a
+  stream's ink "glitches out of that spot and fills the whole shape" with specks of every
+  colour. Now it is the spread of the ink where the cell's ink came from (test
+  `ink_a_jet_pours_on_a_fine_grid_stays_whole_not_specks`: 56 % of the inked texels were specks,
+  none now).
+
 ## 0.36.0
 
 - The graphics chip's liquid remembers the shear it went through: carried with the water and

@@ -1628,6 +1628,8 @@ mod liquid {
         shake: f32,
         /// Goo lab's stream's nozzle, pushing as the finger holds (ripples a second).
         jet: (f32, f32),
+        /// Ink of this colour (ARGB) poured where the finger is, as Goo lab's stream pours it.
+        ink: Option<i32>,
     }
 
     impl Run {
@@ -1645,6 +1647,7 @@ mod liquid {
                 frames: 60.0,
                 shake: 0.0,
                 jet: (0.0, 0.0),
+                ink: None,
             }
         }
 
@@ -1666,6 +1669,9 @@ mod liquid {
                 for j in 0..self.host.due(1.0 / self.frames) {
                     let len = self.host.step_len();
                     let f = finger(t + j as f32 * len).map(|f| (f, self.jet));
+                    if let (Some(c), Some((f, _))) = (self.ink, f) {
+                        self.host.pour(&SHAPE, (f.x, f.y), c);
+                    }
                     self.host.step(len, &SHAPE, f);
                     let mut layer = self.host.layer();
                     if self.sealed {
@@ -2156,6 +2162,69 @@ mod liquid {
         let v: Vec<f64> = blue.map(f64::from).collect();
         let mean = v.iter().sum::<f64>() / v.len() as f64;
         (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+    }
+
+    #[test]
+    fn ink_a_jet_pours_on_a_fine_grid_stays_whole_not_specks() {
+        // Olex 2026-12-13: at Detail 1 a stream's ink "glitches out of that spot and fills the
+        // whole shape". The ink's spread was the old ink's, added where the flow had carried
+        // other ink to: on a fine grid the flow moves it several cells a step, and it scattered
+        // into specks of every colour. Measured, texels unlike all their neighbours: 0.000 now,
+        // 0.56 before.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(
+            &device,
+            &[
+                ("depth", 30.0),
+                ("nu", 0.107),
+                ("gravity", 1.0),
+                ("feature", 40.0),
+                ("detail", 1.0),
+                ("ink_spread", 1.0),
+                ("ink_pour", 1.0),
+                ("ink_saturation", 0.93),
+                ("ink_hue", -1.0),
+            ],
+        );
+        run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+        run.ink = Some(0xFF20_C0E0_u32 as i32);
+        run.go(&device, &queue, 2.0, |_| {
+            Some(Finger {
+                x: -60.0,
+                y: 0.0,
+                vx: 0.0,
+                vy: 0.0,
+            })
+        });
+        let ink = run.map(&device, &queue, 1);
+        let (rows, cols) = (ink.len(), ink[0].len());
+        let (mut specks, mut inked) = (0usize, 0usize);
+        for j in 1..rows - 1 {
+            for i in 1..cols - 1 {
+                let here = ink[j][i];
+                if here[3] < 64 {
+                    continue;
+                }
+                inked += 1;
+                let unlike = |t: [u8; 4]| {
+                    (0..3)
+                        .map(|k| (i32::from(t[k]) - i32::from(here[k])).abs())
+                        .max()
+                        .unwrap()
+                        > 48
+                };
+                if [ink[j - 1][i], ink[j + 1][i], ink[j][i - 1], ink[j][i + 1]]
+                    .into_iter()
+                    .all(unlike)
+                {
+                    specks += 1;
+                }
+            }
+        }
+        let share = specks as f64 / inked.max(1) as f64;
+        eprintln!("a jet's ink on a fine grid: {inked} inked texels, specks {share:.4}");
+        assert!(inked > 100, "the jet poured no ink: {inked}");
+        assert!(share < 0.002, "the ink scattered into specks: {share:.4}");
     }
 
     #[test]

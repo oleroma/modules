@@ -187,11 +187,16 @@ fn cs_ink(@builtin(global_invocation_id) id: vec3<u32>) {
     let own = textureLoad(t_dye, c, 0);
     let r = range_at(t_dye, came, c);
     var dye = clamp(fwd + 0.5 * (own - back), r[0], r[1]);
-    // Spread: an explicit step kept within its stable reach.
+    // Spread: an explicit step kept within its stable reach, of the ink where this cell's ink
+    // came from, not of the ink that was here: on a fine grid the flow moves the ink several
+    // cells a step, and the spread of the ink that was here, added to ink carried in from
+    // elsewhere, scattered it into specks of every colour.
+    let mid = between(t_dye, came, c);
     var around = vec4<f32>(0.0);
     for (var k = 0; k < 4; k++) {
-        if (open(c + sides[k])) {
-            around += textureLoad(t_dye, c + sides[k], 0) - own;
+        let side = came + vec2<f32>(sides[k]);
+        if (open(vec2<i32>(floor(side)))) {
+            around += between(t_dye, side, c) - mid;
         }
     }
     dye += min(u.k.y, 0.24) * around;
