@@ -1,5 +1,18 @@
 # engine changelog
 
+## 0.35.0
+
+- Two new liquid settings, the same for every engine (the processor's liquid ignores both):
+  **Turbulence** (1 = real physics: a thin layer's own small 3D eddies mixing it, Elder's
+  ν_t = 0.067 · √0.003 · depth · speed; 0 = a purely 2D flow; above 1 a cheat) and
+  **Backscatter** (0.3: the share of the energy those eddies took that comes back as small
+  random swirls the size of the depth; above 1 a cheat). Olex 2026-12-13: richer motion
+  grounded in physics, with every cheat labelled and on a slider. In a deep layer the big swirls
+  now break up and fade instead of settling into two or three; in a thin one both are small.
+- `material::Layer` gains `turbulence` and `backscatter` (`Layer::eddy_mix`), `gpu::Effects`
+  gains `turbulence`, `backscatter`, `backscatter_size` (additive; defaults off). The apps'
+  profiles gain both at their defaults.
+
 ## 0.34.0
 
 - A finger (and Goo lab's right-button stream) only pushes the liquid: the wake that stamped

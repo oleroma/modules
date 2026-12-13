@@ -425,6 +425,16 @@ pub struct Effects {
     /// seconds (a Carreau fluid's time): its viscosity is times
     /// (1 + (this × shear rate)²)^((n − 1) / 2), n [`Effects::flow_index`].
     pub shear_time: f32,
+    /// The eddy viscosity of a layer's own 3D eddies, too small for the grid, as a length,
+    /// design units: a cell's viscosity grows by this × its speed (Elder's depth-averaged
+    /// model, [`crate::material::Layer::eddy_mix`]). 0: none.
+    pub turbulence: f32,
+    /// How much of what [`Effects::turbulence`] takes from the flow comes back as small swirls
+    /// where it shears, 0 to 1 (stochastic backscatter: random kicks free of divergence, their
+    /// energy that share of the eddies' take).
+    pub backscatter: f32,
+    /// How wide the swirls the backscatter makes are, cells (at least 3).
+    pub backscatter_size: f32,
 }
 
 impl Default for Effects {
@@ -445,6 +455,9 @@ impl Default for Effects {
             cling: 0.0,
             depth: 0.0,
             shear_time: 1.0,
+            turbulence: 0.0,
+            backscatter: 0.0,
+            backscatter_size: 3.0,
         }
     }
 }
@@ -666,9 +679,9 @@ impl Step {
             if friction { 1.0 } else { 0.0 },
             if e.depth > 0.0 { 3.0 / e.depth } else { 0.0 },
             e.shear_time.max(0.0),
-            0.0,
-            0.0,
-            0.0,
+            e.turbulence.max(0.0),
+            e.backscatter.clamp(0.0, 2.0),
+            e.backscatter_size.max(3.0),
             0.0,
             0.0,
             0.0,
@@ -1089,7 +1102,9 @@ impl Fluid {
         let n = s.uniforms.len().min(APP_UNIFORMS_MAX);
         bytes[..n].copy_from_slice(&s.uniforms[..n]);
         let friction = friction(e, s.drag, s.cell(size), dt as f32, sim.levels.len());
-        let block = s.sim_block(e, &motion, size, dt as f32, friction.is_some());
+        let mut block = s.sim_block(e, &motion, size, dt as f32, friction.is_some());
+        // The backscatter's dice: new each step.
+        block[45] = (sim.steps % 65_536) as f32;
         for (i, v) in block.iter().enumerate() {
             let at = APP_UNIFORMS_MAX + i * 4;
             bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());

@@ -2067,6 +2067,86 @@ mod liquid {
         assert!(fine < 0.0012, "a spray of small swirls: {fine:.4}");
     }
 
+    /// A deep, thin-running layer (Olex's Goo lab settings, 2026-12-13) with `turbulence` and
+    /// `backscatter`, stirred 2 s and left: its speed and small eddies as the stir ends and every
+    /// 2 s after, and its shallowest open texel on the way (the height map's thickness).
+    fn deep_layer(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        turbulence: f32,
+        backscatter: f32,
+    ) -> (Vec<f64>, Vec<f64>, u8) {
+        let mut run = Run::new(
+            device,
+            &[
+                ("depth", 30.0),
+                ("nu", 0.107),
+                ("gravity", 1.0),
+                ("feature", 40.0),
+                ("detail", 3.67),
+                ("turbulence", turbulence),
+                ("backscatter", backscatter),
+            ],
+        );
+        run.go(device, queue, 2.0, sweep);
+        let (mut speeds, mut fine, mut least) = (Vec::new(), Vec::new(), u8::MAX);
+        for _ in 0..4 {
+            let flow = run.map(device, queue, 0);
+            let ink = run.map(device, queue, 1);
+            speeds.push(speed(&flow, &ink));
+            fine.push(small_eddies(
+                &flow,
+                f64::from(SMALL_EDDY / run.liquid.cell()),
+            ));
+            let height = run.map(device, queue, 2);
+            let open = height.iter().flatten().zip(ink.iter().flatten());
+            least = least.min(
+                open.filter(|(_, i)| i[3] > 0)
+                    .map(|(t, _)| t[2])
+                    .min()
+                    .unwrap(),
+            );
+            run.go(device, queue, 2.0, |_| None);
+        }
+        (speeds, fine, least)
+    }
+
+    #[test]
+    fn a_deep_layers_own_eddies_break_its_big_swirls_up() {
+        // Olex 2026-12-13: with no swirl keeper the liquid "settles into 2 or 3 big swirls" that
+        // "don't vanish easily": a flow that is only 2D hands its energy to ever bigger swirls
+        // and nothing breaks them. A real layer 30 mm deep is 3D too, and its own eddies mix it
+        // (Elder's eddy viscosity, Turbulence 1): measured, 6.1 against 12.0 eight seconds on.
+        let (device, queue, _turn) = device();
+        let (none, _, _) = deep_layer(&device, &queue, 0.0, 0.0);
+        let (real, _, least) = deep_layer(&device, &queue, 1.0, 0.0);
+        eprintln!("only 2D {none:.1?}, its eddies too {real:.1?}");
+        assert!(
+            real[3] < 0.7 * none[3],
+            "its eddies broke nothing up: {real:?} {none:?}"
+        );
+        assert!(least > 150, "a swirl's middle emptied: {least}");
+    }
+
+    #[test]
+    fn backscatter_gives_back_small_swirls_and_never_runs_away() {
+        // What the eddies take a share comes back as small swirls where the flow tears
+        // (stochastic backscatter), so the liquid stays lively; even at twice what they took
+        // (a cheat) the flow only calms once the stir ends, and no swirl's middle empties.
+        let (device, queue, _turn) = device();
+        let (_, plain, _) = deep_layer(&device, &queue, 1.0, 0.0);
+        let (speeds, fine, least) = deep_layer(&device, &queue, 1.0, 2.0);
+        eprintln!("small eddies {fine:.3?} (none given back {plain:.3?}), speed {speeds:.1?}");
+        assert!(
+            fine[1] > 1.5 * plain[1],
+            "no small swirls came back: {fine:?} {plain:?}"
+        );
+        for pair in speeds.windows(2) {
+            assert!(pair[1] < pair[0], "left alone it sped up: {speeds:?}");
+        }
+        assert!(least > 150, "a swirl's middle emptied: {least}");
+    }
+
     /// How unevenly deep the liquid is: the height map's thickness (blue) over the open cells,
     /// its standard deviation.
     fn unevenness(blue: impl Iterator<Item = u8>) -> f64 {

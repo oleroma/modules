@@ -39,9 +39,10 @@ struct FluidSim {
     // how hard the flow is sheared through its depth: 3 / the layer's depth (a design unit⁻¹;
     // times the speed, the shear rate at the floor; 0: no floor under it), and the time of a
     // fluid that thickens or thins when sheared (seconds: it does so from a shear rate of 1 /
-    // this), and two spare
+    // this), the eddy viscosity's length (design units: ν grows by this × the speed; 0: none),
+    // the share of what it takes that comes back as small swirls
     k8: vec4<f32>,
-    // spare
+    // how wide the backscatter's swirls are (cells), the step's count (its dice), two spare
     k9: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;

@@ -216,8 +216,9 @@ impl Grids {
 }
 
 /// The step's settings for the fluid from the layer it is (real units), on a grid whose design
-/// unit is `mm` millimetres: its waves, viscosity, flow index and depth.
-fn effects(layer: &Layer, mm: f32) -> Effects {
+/// unit is `mm` millimetres, of cells `h` design units: its waves, viscosity, flow index, depth
+/// and its own 3D eddies (turbulence and their backscatter, swirls as wide as it is deep).
+fn effects(layer: &Layer, mm: f32, h: f32) -> Effects {
     Effects {
         share: 1.0,
         wave: layer.wave() / mm,
@@ -225,6 +226,9 @@ fn effects(layer: &Layer, mm: f32) -> Effects {
         flow_index: layer.flow_index,
         depth: layer.depth / mm,
         shear_time: Layer::SHEAR_TIME,
+        turbulence: layer.eddy_mix() / mm,
+        backscatter: layer.backscatter,
+        backscatter_size: (layer.depth / mm / h.max(1e-6)).max(3.0),
         ..Effects::default()
     }
 }
@@ -286,7 +290,7 @@ impl Liquid {
             KEY,
             SOURCE,
             &step,
-            &effects(layer, mm),
+            &effects(layer, mm, h),
             self.t,
         );
         if let Err(e) = stepped {

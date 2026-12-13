@@ -7,6 +7,8 @@
     "flow": 1.4,
     "depth": 1.5,
     "gravity": 0.009,
+    "turbulence": 1,
+    "backscatter": 0.3,
     "sparkles": 0,
     "sparkle_count": 2500,
     "sparkle_size": 1,

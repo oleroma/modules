@@ -246,6 +246,47 @@ fn sim_whirl_y(pos: vec4<f32>) -> vec4<f32> {
     return sim_blur(pos, SIM_Y, 0);
 }
 
+// A number in −1..1 from three (a hash: Jarzynski and Olano's PCG).
+fn sim_hash(p: vec3<u32>) -> f32 {
+    var v = p * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v = v ^ (v >> vec3<u32>(16u));
+    v.x += v.y * v.z;
+    return f32(v.x >> 8u) / 8388607.5 - 1.0;
+}
+// Value noise at `q` (lattice units): the hashes at the lattice's corners, straight-line between.
+fn sim_noise(q: vec2<f32>, seed: u32) -> f32 {
+    let i = floor(q);
+    let f = q - i;
+    let b = vec2<u32>(vec2<i32>(i) + vec2<i32>(1 << 20));
+    let a = mix(sim_hash(vec3<u32>(b, seed)), sim_hash(vec3<u32>(b + vec2<u32>(1u, 0u), seed)), f.x);
+    let d = mix(sim_hash(vec3<u32>(b + vec2<u32>(0u, 1u), seed)), sim_hash(vec3<u32>(b + vec2<u32>(1u, 1u), seed)), f.x);
+    return mix(a, d, f.y);
+}
+// Stochastic backscatter: what the eddies too small for the grid give back to it. Last step they
+// took `taken` of the cell's energy (½ |v|², `sim_thick_add`); a share `k8.w` of that comes back
+// as a random kick, free of divergence (the curl of a noise `k9.x` cells across, new each step),
+// of that energy on average: so it never gives back more than the eddies took. Along the grid's
+// own axes.
+fn sim_backscatter(pos: vec4<f32>, taken: f32) -> vec2<f32> {
+    if (u_sim.k8.w <= 0.0 || u_sim.k8.z <= 0.0) {
+        return vec2<f32>(0.0);
+    }
+    let kick = sqrt(2.0 * u_sim.k8.w * max(taken, 0.0));
+    // The noise's curl over one cell, in lattice units: unit strength on average (straight-line
+    // value noise of hashes even in −1..1 has a mean squared slope of 8/9 a lattice unit).
+    let l = u_sim.k9.x;
+    let q = pos.xy / l;
+    let h = 0.5 / l;
+    let seed = u32(u_sim.k9.y);
+    let dx = sim_noise(q + vec2<f32>(h, 0.0), seed) - sim_noise(q - vec2<f32>(h, 0.0), seed);
+    let dy = sim_noise(q + vec2<f32>(0.0, h), seed) - sim_noise(q - vec2<f32>(0.0, h), seed);
+    let curl = vec2<f32>(dy, -dx) * l / sqrt(8.0 / 9.0);
+    return curl * kick;
+}
+
 // Drag, eddies kept spinning, the app's sources and forces, the gas rising, and grip along walls.
 // a: velocity, b: aux, c: the spin averaged over the whirls' width.
 //
@@ -258,8 +299,12 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     let at = sim_place(pos.xy);
     let here = sim_ld(t_a, c);
     let aux = sim_ld(t_b, c);
-    // Drag (`sim_dragged`).
+    // Drag (`sim_dragged`), and the small swirls the eddies give back (`sim_backscatter`).
     var v = sim_dragged(here.xy);
+    if (here.z <= 0.0) {
+        let back = sim_backscatter(pos, here.w);
+        v += back.x * at.ex + back.y * at.ey;
+    }
     let lost = here.w;
 
     // Which way the spin grows over whirls `k5.w` cells wide: the spin averaged over that width
@@ -369,20 +414,28 @@ fn sim_solved_drag() -> f32 {
 
 // How thick the flow is in each cell, as ν dt / h²: a power-law fluid (Carreau), the viscosity
 // times (1 + (τ × shear rate)²)^((n − 1) / 2), τ its time (`k8.y`), so it thins (n below 1) or
-// thickens (above) where stirred hard and is plain where still. The shear is the flow's own
+// thickens (above) where stirred hard and is plain where still; and the eddies too small for the
+// grid (a layer's 3D eddies, as big as it is deep), which mix it as an eddy viscosity of `k8.z`
+// × its speed (Elder's). The shear is the flow's own
 // across the grid and, for a layer on a floor, the shear through its depth too (3 |v| / depth at
 // the floor). a: velocity (as carried).
 fn sim_thick_by(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
-    let here = sim_ld(t_a, c).xy;
     let size = sim_place(pos.xy).size;
+    let nu = sim_nu(c, size);
+    return vec4<f32>((nu.x + nu.y) * u_sim.grid.z / (size * size), 0.0, 0.0, 0.0);
+}
+// Cell `c`'s viscosity, the fluid's own (x) and its small eddies' (y), design units² a second,
+// from the flow in `t_a`.
+fn sim_nu(c: vec2<i32>, size: f32) -> vec2<f32> {
+    let here = sim_ld(t_a, c).xy;
     let gx = (sim_vel(t_a, c + SIM_X, here) - sim_vel(t_a, c - SIM_X, here)) / (2.0 * size);
     let gy = (sim_vel(t_a, c + SIM_Y, here) - sim_vel(t_a, c - SIM_Y, here)) / (2.0 * size);
     let shear2 = 2.0 * (gx.x * gx.x + gy.y * gy.y) + (gx.y + gy.x) * (gx.y + gy.x);
     let deep = u_sim.k8.x * u_sim.k8.x * dot(here, here);
-    let nu = u_sim.k4.w
+    let own = u_sim.k4.w
         * pow(1.0 + u_sim.k8.y * u_sim.k8.y * (shear2 + deep), 0.5 * (u_sim.k7.z - 1.0));
-    return vec4<f32>(nu * u_sim.grid.z / (size * size), 0.0, 0.0, 0.0);
+    return vec2<f32>(own, u_sim.k8.z * length(here));
 }
 // What the solve starts from: what friction would change in a step taken explicitly (x, y), how
 // thick the cell is (z, `sim_thick_by`) and how open (w: 0 a wall). a: velocity (as carried),
@@ -499,14 +552,23 @@ fn sim_thick_lift(pos: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(here + sum / max(all, 1e-4), 0.0, 0.0);
 }
 // The flow with friction's change. a: velocity (as carried), b: the change.
+// With backscatter (`k8.w`), what the small eddies took from the cell this step (w: their share
+// of the energy friction took, ½ |v|² before less after) is kept for the next step's forces
+// (`sim_backscatter`); else w stays what the carry smoothed away (for the gas's swirl).
 fn sim_thick_add(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let here = sim_ld(t_a, c);
     var v = here.xy + sim_ld(t_b, c).xy;
+    var w = here.w;
+    if (u_sim.k8.w > 0.0) {
+        let nu = sim_nu(c, sim_place(pos.xy).size);
+        let share = nu.y / max(nu.x + nu.y, 1e-12);
+        w = max(0.5 * (dot(here.xy, here.xy) - dot(v, v)), 0.0) * share * (1.0 - step(0.5, here.z));
+    }
     if (here.z > 0.0) {
         v = mix(v, sim_solid_v(pos.xy), here.z);
     }
-    return vec4<f32>(v, here.z, here.w);
+    return vec4<f32>(v, here.z, w);
 }
 
 // A cell's energy: the world's past an open edge.

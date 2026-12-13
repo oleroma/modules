@@ -181,12 +181,31 @@ pub struct Layer {
     /// at all); at 0.01 a tenth as fast, heaping a hundred times as high. 0: sealed (it never
     /// piles up), for a fluid shut between two plates.
     pub gravity: f32,
+    /// How hard the layer's own 3D eddies break its flow up, a share of a real layer's: 1 the
+    /// textbook (Elder's depth-averaged eddy viscosity), 0 none (a flow that is only 2D), more a
+    /// cheat. They thicken the flow the faster and deeper it runs ([`Layer::eddy_mix`]).
+    pub turbulence: f32,
+    /// How much of what those eddies take comes back to the flow as small swirls where it
+    /// shears (stochastic backscatter), 0 to 1: a model's constant, not a measured one.
+    pub backscatter: f32,
 }
 
 impl Layer {
     /// The time of a liquid that thickens or thins when sheared, seconds: it does so from a
     /// shear rate of 4 a second, about a slow stir's.
     pub const SHEAR_TIME: f32 = 0.25;
+    /// Elder's constant (1959): a layer's 3D eddies mix it as an eddy viscosity of this × the
+    /// friction velocity × its depth.
+    pub const ELDER: f32 = 0.067;
+    /// The glass's friction coefficient: the friction velocity is √ this × the layer's speed
+    /// (a smooth bed's, about 0.003).
+    pub const BED_FRICTION: f32 = 0.003;
+
+    /// The eddy viscosity's length, mm: ν_t = this × the layer's speed (Elder's, the friction
+    /// velocity √c_f |v|). The eddies a layer's flow breaks into are as big as it is deep.
+    pub fn eddy_mix(&self) -> f32 {
+        self.turbulence.max(0.0) * Self::ELDER * Self::BED_FRICTION.sqrt() * self.depth.max(0.05)
+    }
 
     /// How fast the glass under it slows it, a second: a layer `depth` deep sliding over a wall
     /// (its flow parabolic, the top free) loses 3 ν / d² of its speed a second.
@@ -253,6 +272,8 @@ mod tests {
             flow_index: 1.0,
             depth: 5.0,
             gravity: 1.0,
+            turbulence: 1.0,
+            backscatter: 0.0,
         };
         // √(9810 × 5) mm a second, and 3 ν / d².
         assert!((water.wave() - 221.47).abs() < 0.01, "{}", water.wave());

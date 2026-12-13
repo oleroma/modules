@@ -23,7 +23,7 @@ fn settings_are_set_by_name() {
 }
 
 #[test]
-fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_four() {
+fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     // Olex 2026-12-13: Goo lab's Grid tab was empty with the liquid on the graphics chip
     // (Feature size and Detail sat under Liquid), and the processor read other settings.
     let names = |group: &str| -> Vec<&str> {
@@ -36,7 +36,14 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_four() {
     assert_eq!(names("Grid"), ["Feature size", "Detail"]);
     assert_eq!(
         names("Liquid"),
-        ["Viscosity", "Flow index", "Layer depth", "Gravity"]
+        [
+            "Viscosity",
+            "Flow index",
+            "Layer depth",
+            "Gravity",
+            "Turbulence",
+            "Backscatter"
+        ]
     );
     // The processor's old settings are gone, by name and by label.
     for old in [

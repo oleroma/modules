@@ -546,6 +546,8 @@ impl Host {
             flow_index: held(S::FLOW),
             depth: held(S::DEPTH),
             gravity: held(S::GRAVITY),
+            turbulence: held(S::TURBULENCE),
+            backscatter: held(S::BACKSCATTER),
         }
     }
 

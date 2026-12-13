@@ -141,9 +141,10 @@ equations with different materials; the plan is the doc "Physically based fluid 
 
 ### The liquid's settings
 
-Six, each a physical quantity, none overlapping another (`host::settings`, `material::Layer`),
-the same six on the graphics chip and on the processor: Feature size and Detail in Goo lab's
-Grid group, the other four in Liquid.
+Eight, each a physical quantity or a named model, none overlapping another (`host::settings`,
+`material::Layer`), the same eight on the graphics chip and on the processor: Feature size and
+Detail in Goo lab's Grid group, the other six in Liquid. The processor's liquid reads neither
+Turbulence nor Backscatter (it is to go).
 
 | Setting | Unit | Range | Default | What it is |
 |---|---|---|---|---|
@@ -153,6 +154,8 @@ Grid group, the other four in Liquid.
 | Flow index (`flow`) | – | 0.5–2 | 2 | n: below 1 thins when stirred (paint), above thickens (starch) |
 | Layer depth (`depth`) | mm | 0.2–30 | 1.5 | d: the drag on the glass 3 ν / d², the shear through the layer 3 \|v\| / d that thickens or thins it, and the waves' speed |
 | Gravity (`gravity`) | share of Earth's, log | 0.001–1 | 0.003 | the waves' speed √(9810 G d) mm/s: 1 a real layer, nearly level; 0.003 heaps up softly, as the processor's liquid does |
+| Turbulence (`turbulence`) | share of the textbook amount | 0–5 | 1 | the layer's own small 3D eddies, which a 2D flow cannot carry, mixing it as a viscosity ν_t = T · 0.067 · √0.003 · d · \|v\| (Elder's, for a layer over a bed): 1 is real physics, 0 a purely 2D flow, **above 1 a cheat** |
+| Backscatter (`backscatter`) | share of the energy taken | 0–2 | 0.3 | how much of the energy those eddies took a step they give back to the flow as small swirls the size of the layer's depth (at least 3 cells), at random: a model (stochastic backscatter), 0 none, **above 1 a cheat** (more back than was taken) |
 
 Sealed (no waves at all) is no setting of the liquid's: `Effects::wave` 0 with `squeeze` 0, as
 Wall's gas can be.
@@ -216,6 +219,20 @@ ends and 1 and 2 s after, at least 0.6 of the processor's surface tilt (its smal
 what the flow differs by from its mean 0.13 radii away, about two thirds of the processor's,
 whose keeper spins them up); a swirl's middle keeps at least half the layer a second and a half
 after a stir; a liquid left alone fills its shape and only drifts.
+
+**Turbulence and Backscatter** (0.35.0, Olex 2026-12-13: "keep grounding in physics … I just
+want to know when I cheat"). A thin layer's flow is 2D only above the size of its depth; below
+that it has small 3D eddies of its own, which take energy from the big swirls (so these break
+up and fade instead of merging into two or three for good) and hand some back, at random, as
+small swirls. On the chip: ν_t is added to the layer's own viscosity in the implicit mix
+(`sim_nu`); the energy it took a cell is kept in the velocity grid's fourth channel, and the
+next step adds a swirl-only (divergence-free) kick of that energy times Backscatter, the curl of
+hashed noise at the depth's scale. The kick takes only what the mix took, so it never runs
+away. Measured at 30 mm, Gravity 1: the big swirls' speed after 8 s falls to half of a purely 2D
+flow's (test `a_deep_layers_own_eddies_break_its_big_swirls_up`), and Backscatter 0.3 brings
+back 3 to 5 times the small swirls, the speed still falling and no cell emptied (test
+`backscatter_gives_back_small_swirls_and_never_runs_away`). In a thin layer (the default
+1.5 mm) both are small, as they are in nature.
 
 ## Safety nets removed
 
