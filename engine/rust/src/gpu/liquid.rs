@@ -12,7 +12,6 @@
 use super::{Effects, Fluid, Step};
 use crate::fluid::{FluidCore, FluidInput};
 use crate::material::{Layer, MM_PER_DIP};
-use crate::tune::{self, K};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
@@ -629,7 +628,7 @@ fn uniforms(i: &FluidInput, size: [u32; 2], h: f32, dt: f32, fresh: bool, depth:
             pour[c] += base[c] * (1.0 - f.ink);
         }
     }
-    let blur = tune::get(K::DIFFUSION) * f.ink_diffusion * f.ink_diffusion * dt / (h * h);
+    let blur = FluidCore::DIFFUSION * f.ink_diffusion * f.ink_diffusion * dt / (h * h);
     let (rx, ry) = (
         (size[0] as f32 - 2.0) * h / 2.0,
         (size[1] as f32 - 2.0) * h / 2.0,

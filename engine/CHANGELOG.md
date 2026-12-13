@@ -1,5 +1,20 @@
 # engine changelog
 
+## 0.37.0
+
+- The liquid's glow is controllable by what lights it, in a Glow group of its own (Olex
+  2026-12-13): Brightness (was Liquid glow), From depth (1 brighter where the liquid heaps, as a
+  fluorescent layer is; 0 even), From stirring (the hidden Flow glow, 3, now a slider: glowing
+  plankton lights up where the water is sheared) and From speed (new, 0 none: brighter where it
+  moves fast, a look). The look takes a new uniform `glw` (x: 1 − From depth, y: From speed);
+  an app that sets none gets today's glow.
+- The settings sit in one list, grouped by what they are: Grid, Liquid, Sparkles, Ink, Glow,
+  Body (Milky, Fullness, Flow clearness, Clear where thin), Skin (Tightness, Skin glow and its
+  thickness and clarity, Edge bloom), Light (was Lamp), Shape, Moving, Surface, Text. The
+  engine knob `liquid.ink_spread` is gone: it multiplied Ink › Spread, the same thing twice.
+- Goo lab runs the liquid on the graphics chip only: the Processor switch and the engine knobs
+  (which drove only the processor's liquid) are off its panel.
+
 ## 0.36.2
 
 - A thick liquid no longer collapses. The graphics chip solves viscosity on coarser grids too,

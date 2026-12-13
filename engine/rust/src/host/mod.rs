@@ -24,10 +24,10 @@ use std::sync::Arc;
 /// Liquid saturation (oryx-win's `BODY_DYE` by default).
 const BODY_ALPHA: f32 = 0.46;
 /// Settings the slider audit (tests/audit.rs) found doing what another does, or nothing seen,
-/// held at Olex's values: Edge focus (as Skin glow), Flow glow and See-through where thin (as
-/// Liquid glow), Soft swirls, the skin's Gloss and the sparkles' Gloss.
+/// held at Olex's values: Edge focus (as Skin glow), See-through where thin (as Liquid glow), Soft
+/// swirls, the skin's Gloss and the sparkles' Gloss. (Flow glow came back as Glow › From stirring,
+/// Olex 2026-12-13.)
 const EDGE_FOCUS: f32 = 3.37;
-const FLOW_GLOW: f32 = 3.0;
 const SEE_THROUGH: f32 = 1.0;
 const EDGE_SOFT: f32 = 1.0;
 const GLOSS: f32 = 0.0;
@@ -712,7 +712,7 @@ impl Host {
             half_y: lamp.half_y(),
             half_z: lamp.half_z(),
             depth_glow: v(S::LIQUID_GLOW) > 0.0,
-            flow_glow: FLOW_GLOW > 0.0,
+            flow_glow: v(S::GLOW_STIR) > 0.0 || v(S::GLOW_SPEED) > 0.0,
             flow_clear: v(S::FLOW_CLEAR) != 0.0,
             soft_edges: EDGE_SOFT,
             cloud: if v(S::FULLNESS) > 0.0 {
@@ -812,7 +812,7 @@ impl Host {
             look,
             st: &self.pushes,
             flow_lit: if v(S::LIQUID_GLOW) > 0.0 && look.flow_glow {
-                FLOW_GLOW
+                v(S::GLOW_STIR).max(0.0)
             } else {
                 0.0
             },
@@ -866,6 +866,12 @@ impl Host {
                 k.fx.thickness.clamp(glow::MIN_SHELL, 1.0),
                 k.fx.tau(),
                 k.flow_lit,
+            ],
+            "glw" => [
+                1.0 - v(S::GLOW_DEPTH).clamp(0.0, 1.0),
+                v(S::GLOW_SPEED).max(0.0),
+                0.0,
+                0.0,
             ],
             "edgeN" => [k.fx.edge_focus, k.fx.edge_focus, 0.0, 0.0],
             "gelM" => [GLOSS, v(S::REFLECT).clamp(0.0, 1.0), 0.0, 0.0],

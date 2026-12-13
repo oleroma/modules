@@ -23,7 +23,8 @@
 // @host uniform float cloud       how milky the gel is
 // @host uniform float clr         Clear where thin
 // @host uniform float2 thk        x: thickness's reach; y: Flow clearness (-1..1)
-// @host uniform float4 lqG        Liquid glow: x strength, y the skin's thickness, w Flow glow
+// @host uniform float4 lqG        Liquid glow: x strength, y the skin's thickness, w Glow from stirring
+// @host uniform float4 glw        Liquid glow: x how little it follows the liquid's depth (1 - Glow from depth: 0 all of it), y Glow from speed
 // @host uniform float2 edgeN      the skin's shell: x its exponent
 // @host uniform float2 gelM       the gel's gloss (x) and metal (y)
 // @host uniform float2 skinK      Skin tightness: x on, y how tight
@@ -864,6 +865,11 @@ float flowStirAt(float2 g) {
     float s = 0.75 * shear / FLOW_SHEAR + 0.25 * spd / (float(FLOW_TAPS) * FLOW_FAST);
     return s;
 }
+// How fast the liquid moves at [g], in FLOW_FAST's (Glow from speed: glw.y).
+float flowSpeedAt(float2 g) {
+    float2 v = (liqSmooth(clamp(g, float2(0.5), flowN2() + 1.5)).rg * 255.0 - 128.0) / 127.0 * 6.0;
+    return length(v) / FLOW_FAST;
+}
 
 // Flow clearness (thk.y, -1..1): what the dye's thickness is multiplied by where the liquid is stirred [s] hard
 // (flowStirAt, eased into its soft ceiling as Flow glow eases it), by the one absorption law (thickAt, passAt). Plus: shear stretches the dye into thin streaks and mixes it
@@ -1055,13 +1061,16 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
             }
             // The liquid's glow comes from all the dye along the way, so it follows the liquid's own depth
             // always (brighter where Compressibility piles it up), whatever See-through where thin says of the body's cover.
-            if (lqG.x > 0.0) gdep = mix(1.0, max(bd, 0.04), inside);
+            if (lqG.x > 0.0) gdep = mix(1.0, max(bd, 0.04), inside * (1.0 - clamp(glw.x, 0.0, 1.0)));
             // Only the liquid's own shapes ([ow]) take its flow's light and clearness; any other dot's liquid is as it is.
             // How hard it is stirred is read once for both.
-            bool fGlow = lqG.x > 0.0 && lqG.w > 0.0;
+            bool fGlow = lqG.x > 0.0 && (lqG.w > 0.0 || glw.y > 0.0);
             if ((fGlow || thk.y != 0.0) && ow > 0.0) {
                 float stir = flowStirAt(g);
-                if (fGlow) fgl = mix(1.0, 1.0 + lqG.w * stir / sqrt(1.0 + stir * stir), ow);
+                if (fGlow) {
+                    float fast = glw.y > 0.0 ? flowSpeedAt(g) : 0.0;
+                    fgl = mix(1.0, 1.0 + lqG.w * stir / sqrt(1.0 + stir * stir) + glw.y * fast / sqrt(1.0 + fast * fast), ow);
+                }
                 if (thk.y != 0.0) fcl = mix(1.0, flowClearAt(stir), ow);
             }
         }

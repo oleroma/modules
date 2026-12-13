@@ -45,6 +45,11 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
             "Backscatter"
         ]
     );
+    // Olex 2026-12-13: the glow controllable by what lights it, in a group of its own.
+    assert_eq!(
+        names("Glow"),
+        ["Brightness", "From depth", "From stirring", "From speed"]
+    );
     // The processor's old settings are gone, by name and by label.
     for old in [
         "cell",

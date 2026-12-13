@@ -30,6 +30,7 @@ pub trait Goo {
     fn clr(&self) -> f32;
     fn thk(&self) -> V2;
     fn lqG(&self) -> V4;
+    fn glw(&self) -> V4;
     fn edgeN(&self) -> V2;
     fn gelM(&self) -> V2;
     fn skinK(&self) -> V2;
@@ -653,6 +654,12 @@ pub trait Goo {
     }
 
     #[inline]
+    fn flowSpeedAt(&self, mut g: V2) -> f32 {
+        let mut v: V2 = (self.liqSmooth(clamp(g, V2::make(0.5f32), self.flowN2() + 1.5f32)).xy() * 255.0f32 - 128.0f32) / 127.0f32 * 6.0f32;
+        return length(v) / FLOW_FAST;
+    }
+
+    #[inline]
     fn flowClearAt(&self, mut s: f32) -> f32 {
         let mut u: f32 = smoothstep(0.0f32, FLOW_CLEAR_FULL, s / sqrt(1.0f32 + s * s));
         return pow(FLOW_CLEAR_MIN, abs(self.thk().y) * (if self.thk().y > 0.0f32 { u } else { 1.0f32 - u }));
@@ -779,13 +786,14 @@ pub trait Goo {
                     cf = V4::make((cf.xyz(), cf.w * (1.0f32 - 0.2f32 * w)));
                 }
                 if self.lqG().x > 0.0f32 {
-                    gdep = mix(1.0f32, max(bd, 0.04f32), inside);
+                    gdep = mix(1.0f32, max(bd, 0.04f32), inside * (1.0f32 - clamp(self.glw().x, 0.0f32, 1.0f32)));
                 }
-                let mut fGlow: bool = self.lqG().x > 0.0f32 && self.lqG().w > 0.0f32;
+                let mut fGlow: bool = self.lqG().x > 0.0f32 && (self.lqG().w > 0.0f32 || self.glw().y > 0.0f32);
                 if (fGlow || self.thk().y != 0.0f32) && ow > 0.0f32 {
                     let mut stir: f32 = self.flowStirAt(g);
                     if fGlow {
-                        fgl = mix(1.0f32, 1.0f32 + self.lqG().w * stir / sqrt(1.0f32 + stir * stir), ow);
+                        let mut fast: f32 = if self.glw().y > 0.0f32 { self.flowSpeedAt(g) } else { 0.0f32 };
+                        fgl = mix(1.0f32, 1.0f32 + self.lqG().w * stir / sqrt(1.0f32 + stir * stir) + self.glw().y * fast / sqrt(1.0f32 + fast * fast), ow);
                     }
                     if self.thk().y != 0.0f32 {
                         fcl = mix(1.0f32, self.flowClearAt(stir), ow);

@@ -1,6 +1,6 @@
 //! Goo lab: the shared engine's liquid (engine-playground's `Goo`) in a native Rune window, drawn
-//! by the shared look's WGSL on the graphics card at an effect slot. Every setting and the
-//! engine's liquid and look knobs are on sliders. Left drag moves the shape as Oryx's window is
+//! by the shared look's WGSL on the graphics card at an effect slot, its liquid on the graphics chip
+//! (`engine::gpu::liquid`). Every setting is on a slider. Left drag moves the shape as Oryx's window is
 //! dragged (a quick tap pours a colour), the right button pours a stream of ink that follows the
 //! mouse, and text typed in the panel sits in the shape, the water over it held shallow.
 // No console window beside the lab on Windows (it only showed the graphics card line).
@@ -33,7 +33,6 @@ pub struct Lab {
     pub gas: Mutex<gas::GasScene>,
     pub showing_gas: AtomicBool,
     /// The liquid runs on the graphics chip (engine::gpu::liquid) instead of the processor.
-    pub gpu_liquid: AtomicBool,
     /// The text in the shape.
     pub words: Mutex<String>,
     pub paused: AtomicBool,
@@ -62,14 +61,11 @@ pub struct Stats {
     pub note: String,
 }
 
-/// The engine knobs on the panel: the liquid's and the look's (tune.json's other parts are sound
-/// and the phone's physics, which the lab doesn't run).
-const KNOB_PARTS: [&str; 2] = ["liquid", "look"];
 const SHAPES: [&str; 4] = ["Circle", "Square", "Pill", "Oryx"];
 /// Swipely's surface patterns, in the order its shader numbers them.
 const SURFACES: [&str; 8] = ["None", "Ripples", "Frosted", "Hammered", "Cells", "Caustics", "Flow", "Bubbles"];
 /// Groups open when the lab starts.
-const OPEN: [&str; 5] = ["Shape", "Text", "Jets", "Gas", "Look"];
+const OPEN: [&str; 5] = ["Shape", "Text", "Jets", "Gas", "Glow"];
 
 pub struct State {
     lab: Arc<Lab>,
@@ -168,7 +164,6 @@ impl State {
             }
         }
         lab.showing_gas.store(saved.gas_shown, Ordering::Relaxed);
-        lab.gpu_liquid.store(saved.gpu_liquid, Ordering::Relaxed);
         let tab = saved.tab.min(apps::TABS.len() - 1);
         let mut s = State {
             lab,
@@ -320,26 +315,8 @@ impl State {
                 })
                 .collect(),
             gas_shown: self.showing_gas(),
-            gpu_liquid: self.lab.gpu_liquid.load(Ordering::Relaxed),
             gas: gas::GAS.iter().zip(&self.lab.gas.lock().unwrap().vals).map(|(g, v)| (g.label.to_string(), *v)).collect(),
         }
-    }
-
-    /// The knobs set away from built-in, as a tune.json.
-    fn tune_json(&self) -> String {
-        let mut parts = Vec::new();
-        for part in engine::tune::PARTS {
-            let set: Vec<String> = KNOBS
-                .iter()
-                .zip(&self.knobs)
-                .filter(|(k, v)| k.part == part && v.is_some())
-                .map(|(k, v)| format!("    \"{}\": {}", k.name, v.unwrap()))
-                .collect();
-            if !set.is_empty() {
-                parts.push(format!("  \"{part}\": {{\n{}\n  }}", set.join(",\n")));
-            }
-        }
-        format!("{{\n{}\n}}", parts.join(",\n"))
     }
 
     fn settings_json(&self) -> String {
@@ -499,22 +476,6 @@ fn app_bar(kit: &Kit, s: &State, t: &tok::Theme) -> Vec<El> {
 
 /// The scenes: the liquid, the gas on the graphics card.
 const SCENES: [&str; 2] = ["Liquid", "Gas"];
-/// Where the liquid runs: the processor or the graphics chip. Both read the same settings.
-const LIQUID_ON: [&str; 2] = ["Processor", "Graphics chip"];
-
-fn liquid_on_picker(kit: &Kit, s: &State) -> El {
-    let on = usize::from(s.lab.gpu_liquid.load(Ordering::Relaxed));
-    SegmentedControl::new(&LIQUID_ON, Some(on))
-        .label("Liquid runs on")
-        .width(Some(278.0))
-        .on_pick(|s: &mut State, i, _| {
-            s.lab.gpu_liquid.store(i == 1, Ordering::Relaxed);
-            s.lab.goo.lock().unwrap().reset();
-            s.dirty = true;
-        })
-        .build(kit)
-}
-
 fn scene_picker(kit: &Kit, s: &State) -> El {
     SegmentedControl::new(&SCENES, Some(usize::from(s.showing_gas())))
         .label("Scene")
@@ -623,7 +584,6 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(text("Goo lab").font(type_::TITLE).color(t.text))
         .child(scene_picker(&kit, s))
-        .child(liquid_on_picker(&kit, s))
         .child(
             SegmentedControl::new(&apps::TABS, Some(s.tab))
                 .label("Profile")
@@ -716,38 +676,12 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             panel = panel.child(group(&kit, s, g, rows));
         }
     }
-    let mut knob_rows = Vec::new();
-    for part in KNOB_PARTS {
-        let mut heading = Some(text(part).font(type_::SECTION).color(t.text_secondary));
-        for (i, k) in KNOBS
-            .iter()
-            .enumerate()
-            .filter(|(_, k)| k.part == part && found(&q, &["engine knobs tune", k.part, k.name, k.about]))
-        {
-            if let Some(h) = heading.take() {
-                knob_rows.push(h);
-            }
-            let range = k.max - k.min;
-            let step = knob_step(range);
-            let v = s.knobs[i].unwrap_or(k.default);
-            knob_rows.push(slider(&kit, s, format!("k-{}-{}", k.part, k.name), &k.name.replace('_', " "), v, (k.min, k.max, step), s.knobs[i].is_some(), move |s, v| s.set_knob(i, Some(v))));
-        }
-    }
-    if !knob_rows.is_empty() {
-        panel = panel.child(group(&kit, s, "Engine knobs (tune.json)", knob_rows));
-    }
     panel = panel
         .child(
-            row()
-                .gap(8.0)
-                .child(button(&kit, "Copy tune.json", |s, tx| {
-                    tx.copy(s.tune_json());
-                    s.status = "tune.json copied.".into();
-                }))
-                .child(button(&kit, "Copy settings", |s, tx| {
-                    tx.copy(s.settings_json());
-                    s.status = "Settings copied.".into();
-                })),
+            row().gap(8.0).child(button(&kit, "Copy settings", |s, tx| {
+                tx.copy(s.settings_json());
+                s.status = "Settings copied.".into();
+            })),
         )
         .child(button(&kit, "Defaults", |s, _| {
             if s.tab > 0 {
@@ -893,7 +827,6 @@ fn lab() -> Arc<Lab> {
             goo: Mutex::new(Goo::default()),
             gas: Mutex::new(gas::GasScene::default()),
             showing_gas: AtomicBool::new(false),
-            gpu_liquid: AtomicBool::new(false),
             words: Mutex::new(String::new()),
             paused: AtomicBool::new(false),
             stats: Mutex::new(Stats::default()),

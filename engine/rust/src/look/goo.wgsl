@@ -8,6 +8,7 @@ struct Goo {
     clr: vec4f, // float
     thk: vec4f, // float2
     lqG: vec4f, // float4
+    glw: vec4f, // float4
     edgeN: vec4f, // float2
     gelM: vec4f, // float2
     skinK: vec4f, // float2
@@ -686,6 +687,12 @@ fn flowStirAt(g_in: vec2f) -> f32 {
     var s: f32 = 0.75 * shear / FLOW_SHEAR + 0.25 * spd / (f32(FLOW_TAPS) * FLOW_FAST);
     return s;
 }
+
+fn flowSpeedAt(g_in: vec2f) -> f32 {
+    var g = g_in;
+    var v: vec2f = (liqSmooth(clamp(g, vec2f(0.5), flowN2() + 1.5)).rg * 255.0 - 128.0) / 127.0 * 6.0;
+    return length(v) / FLOW_FAST;
+}
 const FLOW_CLEAR_MIN: f32 = 0.04;
 const FLOW_CLEAR_FULL: f32 = 0.8;
 
@@ -834,13 +841,14 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
                 cf = vec4f(cf.rgb, cf.a * (1.0 - 0.2 * w));
             }
             if (U.lqG.x > 0.0) {
-                gdep = mix(1.0, max(bd, 0.04), inside);
+                gdep = mix(1.0, max(bd, 0.04), inside * (1.0 - clamp(U.glw.x, 0.0, 1.0)));
             }
-            var fGlow: bool = U.lqG.x > 0.0 && U.lqG.w > 0.0;
+            var fGlow: bool = U.lqG.x > 0.0 && (U.lqG.w > 0.0 || U.glw.y > 0.0);
             if ((fGlow || U.thk.xy.y != 0.0) && ow > 0.0) {
                 var stir: f32 = flowStirAt(g);
                 if (fGlow) {
-                    fgl = mix(1.0, 1.0 + U.lqG.w * stir / sqrt(1.0 + stir * stir), ow);
+                    var fast: f32 = select(0.0, flowSpeedAt(g), U.glw.y > 0.0);
+                    fgl = mix(1.0, 1.0 + U.lqG.w * stir / sqrt(1.0 + stir * stir) + U.glw.y * fast / sqrt(1.0 + fast * fast), ow);
                 }
                 if (U.thk.xy.y != 0.0) {
                     fcl = mix(1.0, flowClearAt(stir), ow);

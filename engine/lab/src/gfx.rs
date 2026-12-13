@@ -290,11 +290,8 @@ impl<St: 'static> Compositor<St> for GooPaint {
         } else if self.time - f.dt < 1.5 {
             goo.stream_at(None);
         }
-        let gpu = lab.gpu_liquid.load(Ordering::Relaxed);
-        goo.host.gpu = gpu;
-        if !gpu {
-            self.liquid = None;
-        } else if self.liquid.as_ref().is_none_or(|(k, _)| *k != f.device_key()) {
+        goo.host.gpu = true;
+        if self.liquid.as_ref().is_none_or(|(k, _)| *k != f.device_key()) {
             self.liquid = Some((f.device_key(), engine::gpu::liquid::Liquid::new(f.device)));
         }
         if !lab.paused.load(Ordering::Relaxed) {

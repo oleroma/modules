@@ -74,38 +74,44 @@ settings! {
         "How fast the ink blurs into the liquid round it.";
     INK_SATURATION = "Ink" "ink_saturation" "Saturation" 0.93, 0.0, 2.0, 0.01,
         "How vivid the ink is.";
-    LIQUID_GLOW = "Look" "liquid_glow" "Liquid glow" 1.29, 0.0, 3.0, 0.01,
-        "How much the liquid glows from inside.";
-    FLOW_CLEAR = "Look" "flow_clear" "Flow clearness" -1.0, -1.0, 1.0, 0.01,
-        "How moving liquid changes its colour's thickness (-1 thicker, 1 clearer).";
-    CLOUD = "Look" "cloud" "Milky" 0.0, 0.0, 1.0, 0.01,
+    LIQUID_GLOW = "Glow" "liquid_glow" "Brightness" 1.29, 0.0, 3.0, 0.01,
+        "How much light the liquid gives off from inside: its ink is fluorescent, so each ink glows in its own colour, as much as there is of it, and the ink and the liquid swallow some on its way out (0 none).";
+    GLOW_DEPTH = "Glow" "glow_depth" "From depth" 1.0, 0.0, 1.0, 0.01,
+        "How much the glow follows the liquid's depth: 1 brighter where it heaps up and dimmer where it thins, as a real fluorescent layer; 0 even, whatever the depth.";
+    GLOW_STIR = "Glow" "glow_stir" "From stirring" 3.0, 0.0, 6.0, 0.01,
+        "How much brighter it glows where the water is stretched and sheared, as glowing plankton lights up where the sea is churned: what the water went through over the last half second, levelling off.";
+    GLOW_SPEED = "Glow" "glow_speed" "From speed" 0.0, 0.0, 6.0, 0.01,
+        "How much brighter it glows where the liquid moves fast, levelling off: a look, not physics (0 none).";
+    CLOUD = "Body" "cloud" "Milky" 0.0, 0.0, 1.0, 0.01,
         "How milky the gel is.";
-    SKIN_TIGHT = "Look" "skin_tight" "Skin tightness" 0.5, 0.0, 1.0, 0.01,
-        "How tight the membrane over the gel is.";
-    FULLNESS = "Look" "fullness" "Fullness" 1.0, 0.0, 1.0, 0.01,
+    FULLNESS = "Body" "fullness" "Fullness" 1.0, 0.0, 1.0, 0.01,
         "How full the gel's dome is.";
-    GLOW = "Look" "glow" "Skin glow" 0.88, 0.0, 2.0, 0.01,
-        "How bright the glowing shell at the skin is.";
-    GLOW_THICKNESS = "Look" "glow_thickness" "Skin glow thickness" 0.005, 0.001, 0.1, 0.001,
-        "How thick that shell is, as a share of the dot's radius.";
-    GLOW_CLARITY = "Look" "glow_clarity" "Skin glow clarity" 1.0, 0.0, 1.0, 0.01,
-        "How clear the shell is (less is hazier along the edge).";
-    BLOOM = "Look" "bloom" "Edge bloom" 0.0, 0.0, 1.0, 0.01,
-        "How much the edge blooms.";
-    LAMP = "Lamp" "lamp" "Lamp" 0.0, 0.0, 100.0, 1.0,
-        "How bright the lamp is, % (0 off: the goo shows only its own light).";
-    LAMP_DIRECTION = "Lamp" "lamp_direction" "Direction" 359.0, 0.0, 359.0, 1.0,
-        "Where the lamp stands round the dot, degrees.";
-    LAMP_HEIGHT = "Lamp" "lamp_height" "Height" 13.0, 0.0, 90.0, 1.0,
-        "How high the lamp stands, degrees.";
-    AMBIENT = "Lamp" "ambient" "Room light" 0.0, 0.0, 100.0, 1.0,
-        "How much light the room gives, %.";
-    REFLECT = "Lamp" "reflect" "Metal" 1.0, 0.0, 1.0, 0.01,
-        "How metallic its reflections are (needs Lamp).";
-    FLAKE_REFLECT = "Lamp" "flake_reflect" "Sparkle mirror" 1.0, 0.0, 1.0, 0.01,
-        "How much the sparkles mirror the lamp (needs Lamp).";
-    CLEAR_THIN = "Lamp" "clear_thin" "Clear where thin" 3.0, 0.0, 3.0, 0.01,
+    FLOW_CLEAR = "Body" "flow_clear" "Flow clearness" -1.0, -1.0, 1.0, 0.01,
+        "How moving liquid changes its colour's thickness (-1 thicker, 1 clearer).";
+    CLEAR_THIN = "Body" "clear_thin" "Clear where thin" 3.0, 0.0, 3.0, 0.01,
         "How see-through the gel is where it is thin, in the lamp's light (needs Lamp).";
+    SKIN_TIGHT = "Skin" "skin_tight" "Tightness" 0.5, 0.0, 1.0, 0.01,
+        "How tight the membrane over the gel is.";
+    GLOW = "Skin" "glow" "Skin glow" 0.88, 0.0, 2.0, 0.01,
+        "How bright the glowing shell at the skin is.";
+    GLOW_THICKNESS = "Skin" "glow_thickness" "Skin glow thickness" 0.005, 0.001, 0.1, 0.001,
+        "How thick that shell is, as a share of the dot's radius.";
+    GLOW_CLARITY = "Skin" "glow_clarity" "Skin glow clarity" 1.0, 0.0, 1.0, 0.01,
+        "How clear the shell is (less is hazier along the edge).";
+    BLOOM = "Skin" "bloom" "Edge bloom" 0.0, 0.0, 1.0, 0.01,
+        "How much the edge blooms.";
+    LAMP = "Light" "lamp" "Lamp" 0.0, 0.0, 100.0, 1.0,
+        "How bright the lamp is, % (0 off: the goo shows only its own light).";
+    LAMP_DIRECTION = "Light" "lamp_direction" "Direction" 359.0, 0.0, 359.0, 1.0,
+        "Where the lamp stands round the dot, degrees.";
+    LAMP_HEIGHT = "Light" "lamp_height" "Height" 13.0, 0.0, 90.0, 1.0,
+        "How high the lamp stands, degrees.";
+    AMBIENT = "Light" "ambient" "Room light" 0.0, 0.0, 100.0, 1.0,
+        "How much light the room gives, %.";
+    REFLECT = "Light" "reflect" "Metal" 1.0, 0.0, 1.0, 0.01,
+        "How metallic its reflections are (needs Lamp).";
+    FLAKE_REFLECT = "Light" "flake_reflect" "Sparkle mirror" 1.0, 0.0, 1.0, 0.01,
+        "How much the sparkles mirror the lamp (needs Lamp).";
     SHAPE = "Shape" "shape" "Shape" 3.0, 0.0, 3.0, 1.0,
         "Circle, rounded square, pill, or Oryx's input as it opens (680 × 56 px, corners 28 px: Size leaves it as it is).";
     ZOOM = "Shape" "zoom" "Zoom" 1.0, 1.0, 8.0, 1.0,
