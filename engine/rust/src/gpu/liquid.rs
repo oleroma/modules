@@ -5,11 +5,13 @@
 //!
 //! What the step's input says (the shape, its walls, what pushes the liquid) is worked out on the
 //! processor ([`FluidCore::feed`]: cheap, and the same as the processor's liquid) and handed to the
-//! card cell by cell ([`Fluid::feed`]). The flow, its depth, the ink and the surface move on the card.
-//! Not here yet: sparkles (the glints map is empty), the shallows under text, and readings for
-//! sound.
+//! card cell by cell ([`Fluid::feed`]), with the shallows under the text: the floor rises there
+//! ([`Effects::shallow`]), the water runs off it and piles round it, and what's left over it is
+//! thin and rubs on the floor. The flow, its depth, the ink and the surface move on the card.
+//! Not here yet: sparkles (the glints map is empty), and readings for sound.
 
 use super::{Effects, Fluid, Step};
+use crate::blocks::push::shallows::{DRAG_RATE, THINNEST};
 use crate::fluid::{FluidCore, FluidInput};
 use crate::material::{Layer, MM_PER_DIP};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -404,11 +406,19 @@ impl Liquid {
         let feed = self.feeder.feed(i);
         let (cols, rows, h) = (feed.cols, feed.rows, feed.h);
         let (rx, ry, dt, fresh) = (feed.rx, feed.ry, feed.dt, feed.fresh);
+        // Each cell: whether it's a wall, what pushes it, and how much of it the text's shallows
+        // cover (the floor risen under it).
+        let cover = |k: usize| feed.cover.map_or(0.0, |c| c[k]);
         let mut cells = Vec::with_capacity(cols * rows * 4);
         for k in 0..cols * rows {
             let wall = if feed.solid[k] { 1.0 } else { 0.0 };
-            cells.extend([wall, feed.push_u[k], feed.push_v[k], 0.0]);
+            cells.extend([wall, feed.push_u[k], feed.push_v[k], cover(k)]);
         }
+        let shallow = if feed.cover.is_some() {
+            1.0 - i.shallow.clamp(THINNEST, 1.0)
+        } else {
+            0.0
+        };
         let size = [cols as u32, rows as u32];
         self.fluid.feed(KEY, size, cells);
         self.grid = [rx, ry, (cols - 2) as f32, (rows - 2) as f32];
@@ -431,10 +441,8 @@ impl Liquid {
         let parts = (crossed.ceil() as usize).clamp(1, MOST_PARTS);
         for k in 0..parts {
             if k > 0 {
-                let still = feed
-                    .solid
-                    .iter()
-                    .flat_map(|&s| [if s { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0])
+                let still = (0..cols * rows)
+                    .flat_map(|k| [if feed.solid[k] { 1.0 } else { 0.0 }, 0.0, 0.0, cover(k)])
                     .collect();
                 self.fluid.feed(KEY, size, still);
             }
@@ -445,7 +453,11 @@ impl Liquid {
                 KEY,
                 SOURCE,
                 &step,
-                &effects(layer, mm, h),
+                &Effects {
+                    shallow,
+                    shallow_drag: DRAG_RATE * i.shallow_drag.clamp(0.0, 1.0),
+                    ..effects(layer, mm, h)
+                },
                 self.t,
             );
             if let Err(e) = stepped {
@@ -455,12 +467,22 @@ impl Liquid {
         }
         let again = fresh || self.base != Some(i.base_color);
         self.base = Some(i.base_color);
-        self.draw(device, queue, i, size, h, layer.depth / mm, dt, again);
+        self.draw(
+            device,
+            queue,
+            i,
+            size,
+            h,
+            layer.depth / mm,
+            shallow,
+            dt,
+            again,
+        );
         Ok(())
     }
 
     /// The ink and surface stepped and the maps drawn, on a grid `size` cells of `h` radii, of a
-    /// layer `depth` radii deep at rest.
+    /// layer `depth` radii deep at rest, its floor risen `shallow` of that under the text.
     #[allow(clippy::too_many_arguments)]
     fn draw(
         &mut self,
@@ -470,6 +492,7 @@ impl Liquid {
         size: [u32; 2],
         h: f32,
         depth: f32,
+        shallow: f32,
         dt: f32,
         mut fresh: bool,
     ) {
@@ -488,7 +511,7 @@ impl Liquid {
         queue.write_buffer(
             &self.passes.uniforms,
             0,
-            &uniforms(i, size, h, dt, fresh, depth),
+            &uniforms(i, size, h, dt, fresh, depth, shallow),
         );
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let (was, now) = (g.now, 1 - g.now);
@@ -616,8 +639,16 @@ impl Liquid {
 }
 
 /// The maps' uniforms (maps.wgsl's `Maps`) for step `i` on a grid `size` cells of `h` radii, of
-/// a layer `depth` radii deep at rest.
-fn uniforms(i: &FluidInput, size: [u32; 2], h: f32, dt: f32, fresh: bool, depth: f32) -> Vec<u8> {
+/// a layer `depth` radii deep at rest, its floor risen `shallow` of that under the text.
+fn uniforms(
+    i: &FluidInput,
+    size: [u32; 2],
+    h: f32,
+    dt: f32,
+    fresh: bool,
+    depth: f32,
+    shallow: f32,
+) -> Vec<u8> {
     let f = i.look;
     let mut base = [0f32; 4];
     FluidCore::dye_of(i.base_color, alpha(i.base_color), &mut base);
@@ -661,7 +692,7 @@ fn uniforms(i: &FluidInput, size: [u32; 2], h: f32, dt: f32, fresh: bool, depth:
         on(f.surface_from_liquid > 0.0),
         depth,
         STIR_MEMORY,
-        0.0,
+        shallow,
         0.0,
     ];
     floats.iter().flat_map(|v| v.to_le_bytes()).collect()

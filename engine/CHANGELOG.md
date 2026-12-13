@@ -1,5 +1,15 @@
 # engine changelog
 
+## 0.38.0
+
+- The liquid on the graphics chip has the shallows under text again (Olex 2026-12-13: "liquid
+  does not interact with it like before"): the floor rises under the text by 1 − Shallows of
+  the depth, the water runs off it and piles round it (the pressure seeks the water's top),
+  thin water over it rubs harder (a layer's floor drag goes as one over its depth squared) and
+  Text › Drag rubs besides; the look sees the shallows through the height map's alpha.
+  `Effects` gains `shallow` and `shallow_drag`; the fed grid's fourth float is the cover; the
+  grid's uniforms gain `k10` (208 bytes).
+
 ## 0.37.0
 
 - The liquid's glow is controllable by what lights it, in a Glow group of its own (Olex

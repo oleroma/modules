@@ -105,6 +105,17 @@ equations with different materials; the plan is the doc "Physically based fluid 
   says at any cell size and step. (Engine 0.26 mixed each cell toward its neighbours once a
   step by min(ν dt / h², 0.24): nothing above about 1 mm²/s was any thicker.) A fluid with no
   viscosity skips the solve and its drag acts with the forces.
+- **A raised floor (shallows under text).** The app may feed each cell how much of it its text
+  covers (the fed grid's fourth float); the floor rises there by `Effects::shallow` of the rest
+  depth (1 − Shallows). The pressure then seeks the water's top, not its depth: it solves for
+  ρ − 1 + floor in place of ρ − 1, so the water runs off the floor, piles round it and settles
+  that much thinner over it, none made or lost (sealed, it can't). The floor's drag goes as one
+  over the depth squared, so the thin water rubs (1 / (1 − floor)²), and a rough floor rubs
+  besides (`Effects::shallow_drag`, Text › Drag: DRAG_RATE over the water's thinness). The
+  surface the look reads is the floor and the water over it; the height map's alpha is what the
+  text doesn't cover. Tests `the_water_runs_off_the_text_and_stays_thin_over_it`,
+  `thin_water_over_the_text_rubs_on_it_and_flows_slower`. (Engine 0.37 and before: the chip's
+  liquid had no shallows.)
 - **The floor's shear counts.** A thin layer shears most through its depth, not across the
   screen: 3 |v| / d between the glass and the surface (`Effects::depth`, the layer's depth in
   cells; 0, as for a gas, leaves it out). The liquid's viscosity follows the whole shear,

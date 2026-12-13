@@ -1,6 +1,6 @@
 //! The liquid's input for the graphics chip's liquid (`engine::gpu::liquid`): the grid fitted to
 //! the shape, which cells are walls, and what pushes the liquid this step, worked out here as the
-//! liquid on the processor does, without moving it.
+//! liquid on the processor does, without moving it, and the shallows under the text.
 
 use super::*;
 
@@ -19,6 +19,9 @@ pub struct Feed<'a> {
     /// What pushes the flow this step, radii a second added to each cell, across and down.
     pub push_u: &'a [f32],
     pub push_v: &'a [f32],
+    /// How much of each cell the text's shallows cover now (0 open, 1 fully), row by row: the
+    /// floor rises there (see [`crate::blocks::push::shallows`]). `None`: no shallows.
+    pub cover: Option<&'a [f32]>,
     /// The liquid starts afresh (new shape size, or asked).
     pub fresh: bool,
     /// The step's length, seconds.
@@ -69,6 +72,8 @@ impl FluidCore {
             self.shaken(i, 0, i.tick_n as i32, dt, rr);
         }
         self.burst(i, dt);
+        // The shallows under the text, risen toward where it lies now.
+        self.shallows_rise(i, dt);
         for k in 0..n {
             self.liquid.flow_u[k] += self.liquid.u0[k] * dt;
             self.liquid.flow_v[k] += self.liquid.v0[k] * dt;
@@ -82,6 +87,8 @@ impl FluidCore {
             solid: &self.g.solid[..n],
             push_u: &self.liquid.flow_u[..n],
             push_v: &self.liquid.flow_v[..n],
+            cover: (self.shallows.on && self.shallows.now.len() >= n)
+                .then(|| &self.shallows.now[..n]),
             fresh,
             dt,
         }

@@ -323,7 +323,7 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     let here = sim_ld(t_a, c);
     let aux = sim_ld(t_b, c);
     // Drag (`sim_dragged`), and the small swirls the eddies give back (`sim_backscatter`).
-    var v = sim_dragged(here.xy);
+    var v = sim_dragged(here.xy, c);
     if (here.z <= 0.0) {
         let back = sim_backscatter(pos);
         v += back.x * at.ex + back.y * at.ey;
@@ -383,10 +383,16 @@ fn sim_held_by(v: vec2<f32>) -> f32 {
 // hold as the layer's shear has it (`sim_held_by`), taken for the end of the step; with no floor
 // the plain drag, unless the flow has viscosity (then both are friction solved together at the
 // end of the step, `sim_thick_set`).
-fn sim_dragged(v: vec2<f32>) -> vec2<f32> {
+//
+// Over a raised floor (`sim_floor`) the water is thinner, and a layer's floor holds it as one
+// over its depth squared; a rough floor rubs besides, as one over its depth (`k10.y`).
+fn sim_dragged(v: vec2<f32>, c: vec2<i32>) -> vec2<f32> {
     let dt = u_sim.grid.z;
     if (u_sim.k8.x > 0.0) {
-        return v / (1.0 + u_sim.k.z * sim_held_by(v) * dt);
+        let bed = sim_floor(c);
+        let thin = 1.0 - bed;
+        let rough = u_sim.k10.y * bed / max(u_sim.k10.x, 1e-6) / thin;
+        return v / (1.0 + (u_sim.k.z * sim_held_by(v) / (thin * thin) + rough) * dt);
     }
     if (u_sim.k7.w < 0.5) {
         return v * exp(-u_sim.k.z * dt);
@@ -616,10 +622,23 @@ fn sim_vel(t: texture_2d<f32>, c: vec2<i32>, own: vec2<f32>) -> vec2<f32> {
     return v.xy;
 }
 
+// How high the floor the app fed (`sim_feed`'s w) stands under cell `c`, of the rest depth: the
+// water at rest is that much thinner there, its top level with the rest (0: none fed).
+fn sim_floor(c: vec2<i32>) -> f32 {
+    if (u_sim.k10.x <= 0.0 || sim_is_ring()) {
+        return 0.0;
+    }
+    let n = vec2<i32>(textureDimensions(t_feed));
+    if (n.x < 2 || any(c < vec2<i32>(0)) || any(c >= n)) {
+        return 0.0;
+    }
+    return clamp(textureLoad(t_feed, c, 0).w, 0.0, 1.0) * u_sim.k10.x;
+}
+
 // Divergence, spin, solid and gas. What the pressure solve takes is the divergence less the mass
 // a cell holds past its rest (ρ − 1, as h² / dt of flow): the pressure then pushes the flow so the
 // cell ends the step with what the material lets it hold (∇²q − (h / c dt)² q = div −
-// (ρ − 1) h² / dt). a: velocity, b: gas, c: mass (ρ − 1).
+// (ρ − 1) h² / dt; over a raised floor ρ − 1 + its height). a: velocity, b: gas, c: mass (ρ − 1).
 fn sim_div(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let here = sim_ld(t_a, c);
@@ -642,7 +661,11 @@ fn sim_div(pos: vec4<f32>) -> vec4<f32> {
     // what the flow would pack.
     var packed = div;
     if (sim_squeezable()) {
-        packed = mix(-sim_ld(t_c, c).x * size * size / max(u_sim.grid.z, 1e-6), div, here.z);
+        // Over a raised floor the water at rest is thinner by the floor's height: what it holds
+        // past that is what the pressure pushes off, so it runs off the floor and piles round
+        // it, its top seeking level (the mass, kept, moves only by the pressure's push).
+        let over = sim_ld(t_c, c).x + sim_floor(c);
+        packed = mix(-over * size * size / max(u_sim.grid.z, 1e-6), div, here.z);
     }
     return vec4<f32>(packed, spin, here.z, sim_ld(t_b, c).x);
 }

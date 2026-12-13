@@ -2828,4 +2828,105 @@ mod liquid {
             "under the Earth's gravity it heaped up: {heaped:.1}"
         );
     }
+
+    /// Text over the middle of the shape, as an app draws it (one spot a px, the shape's size):
+    /// a bar `w` × `h` px, fully covered.
+    fn text_bar(run: &mut Run, w: u32, h: u32) {
+        let (tw, th) = ((2.0 * SHAPE.hx) as u32, (2.0 * SHAPE.hy) as u32);
+        let cover: Vec<u8> = (0..tw * th)
+            .map(|k| {
+                let (x, y) = (
+                    (k % tw) as i32 - tw as i32 / 2,
+                    (k / tw) as i32 - th as i32 / 2,
+                );
+                if x.unsigned_abs() < w / 2 && y.unsigned_abs() < h / 2 {
+                    255
+                } else {
+                    0
+                }
+            })
+            .collect();
+        run.host.set_text(tw, th, &cover);
+    }
+
+    #[test]
+    fn the_water_runs_off_the_text_and_stays_thin_over_it() {
+        // Olex 2026-12-13: "fix liquid shallows on text… currently liquid does not interact with
+        // it like before". The chip's liquid had no shallows: the water stood as deep over the
+        // text as anywhere. The floor rises under the text so the water over it is Shallows
+        // deep (0.4 of its depth); the water it lifts runs off and piles round it, none made or
+        // lost.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[("gravity", 0.1)]);
+        text_bar(&mut run, 100, 30);
+        run.go(&device, &queue, 4.0, |_| None);
+        let height = run.map(&device, &queue, 2);
+        let mass = texels(&device, &queue, run.liquid.mass().unwrap());
+        let (rows, cols) = (height.len(), height[0].len());
+        let (mid, centre) = (rows / 2, cols / 2);
+        let over = height[mid][centre];
+        let beside = height[mid][cols / 8 + 1];
+        let m = |j: usize, i: usize| f32::from_le_bytes(mass[j][i]);
+        eprintln!(
+            "over the text {over:?} (mass {:.3}), beside {beside:?} (mass {:.3}), spare {:.4}",
+            m(mid, centre),
+            m(mid, cols / 8 + 1),
+            spare_mass(&run, &device, &queue)
+        );
+        assert!(
+            over[3] < 40,
+            "the look sees no shallows over the text: {over:?}"
+        );
+        assert_eq!(beside[3], 255, "shallows beside the text: {beside:?}");
+        assert!(
+            (m(mid, centre) + 0.6).abs() < 0.15,
+            "the water over the text isn't Shallows deep: {:.3}",
+            m(mid, centre)
+        );
+        assert!(
+            over[2] + 30 < beside[2],
+            "no thinner over the text: {over:?} {beside:?}"
+        );
+        let spare = spare_mass(&run, &device, &queue);
+        assert!(spare.abs() < MASS_KEPT, "water made or lost: {spare:.4}");
+    }
+
+    #[test]
+    fn thin_water_over_the_text_rubs_on_it_and_flows_slower() {
+        // The thin water over the text rubs on its floor (a layer's floor holds it as one over
+        // its depth squared, and Drag rubs besides): a finger swept across the text moves the
+        // water over it less than it moves the same water with no text there.
+        let (device, queue, _turn) = device();
+        let stirred = |text: bool| {
+            let mut run = Run::new(&device, &[("gravity", 0.1)]);
+            if text {
+                text_bar(&mut run, 140, 40);
+            }
+            run.go(&device, &queue, 1.5, sweep);
+            let flow = run.map(&device, &queue, 0);
+            let (rows, cols) = (flow.len(), flow[0].len());
+            // The cells well inside the text's bar (a third of it each way of the middle).
+            let r = run.host.ripple(&SHAPE);
+            let [rx, ry, nx, ny] = run.liquid.grid();
+            let (di, dj) = (
+                (70.0 / 3.0 / r / (2.0 * rx) * nx) as usize,
+                (20.0 / 3.0 / r / (2.0 * ry) * ny) as usize,
+            );
+            let mut sum = 0.0;
+            let mut n = 0;
+            for row in &flow[rows / 2 - dj..=rows / 2 + dj] {
+                for t in &row[cols / 2 - di..=cols / 2 + di] {
+                    sum += (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0);
+                    n += 1;
+                }
+            }
+            sum / f64::from(n)
+        };
+        let (plain, over) = (stirred(false), stirred(true));
+        eprintln!("flow over the middle: no text {plain:.1}, over the text {over:.1}");
+        assert!(
+            over < 0.7 * plain,
+            "the text doesn't hold the water over it: {over:.1} of {plain:.1}"
+        );
+    }
 }

@@ -337,11 +337,13 @@ const STEP_REF: f64 = 1.0 / 60.0;
 const LONGEST_STEP: f64 = 1.0 / 20.0;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
 pub const APP_UNIFORMS_MAX: usize = 512;
-/// The grid's own uniforms: twelve `vec4<f32>`.
-const SIM_BYTES: usize = 192;
+/// The grid's own uniforms: thirteen `vec4<f32>`.
+const SIM_BYTES: usize = 208;
 const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + SIM_BYTES;
 /// Where the step's length over the last step's goes (`k5.z`), for [`Pass::Rescale`].
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
+/// The thinnest a raised floor ([`Effects::shallow`]) leaves the water over it, of its rest depth.
+const SHALLOW_THINNEST: f32 = crate::blocks::push::shallows::THINNEST;
 /// The widest eddies [`Effects::swirl_size`] keeps, cells.
 const SWIRL_SIZE_MAX: f32 = 128.0;
 /// Cells across, at least and at most; rows out, the same.
@@ -435,6 +437,15 @@ pub struct Effects {
     pub backscatter: f32,
     /// How wide the swirls the backscatter makes are, cells (at least 3).
     pub backscatter_size: f32,
+    /// How far a floor the app feeds rises under a layer, as a share of its rest depth where the
+    /// floor is fully up (what the fed grid's fourth float says of each cell, 0 to 1): the
+    /// layer's water runs off it until its top is level, piling round it, and the water left
+    /// over it is that much thinner, so it rubs on the floor harder (a layer's floor drag goes
+    /// as one over its depth squared). 0: no floor fed.
+    pub shallow: f32,
+    /// How hard the raised floor rubs besides, a second, over water a whole rest depth thin, and
+    /// as one over the water's depth thinner (a rough floor: the text's). 0: none.
+    pub shallow_drag: f32,
 }
 
 impl Default for Effects {
@@ -458,6 +469,8 @@ impl Default for Effects {
             turbulence: 0.0,
             backscatter: 0.0,
             backscatter_size: 3.0,
+            shallow: 0.0,
+            shallow_drag: 0.0,
         }
     }
 }
@@ -625,7 +638,7 @@ impl Step {
         size: [u32; 2],
         dt: f32,
         friction: bool,
-    ) -> [f32; 48] {
+    ) -> [f32; 52] {
         let r = self.rect;
         let (corner, ring_k) = match self.ring() {
             Some([a, b]) => (
@@ -683,6 +696,10 @@ impl Step {
             e.backscatter.clamp(0.0, 2.0),
             e.backscatter_size.max(3.0),
             0.0,
+            0.0,
+            0.0,
+            e.shallow.clamp(0.0, 1.0 - SHALLOW_THINNEST),
+            e.shallow_drag.max(0.0),
             0.0,
             0.0,
         ]

@@ -45,6 +45,9 @@ struct FluidSim {
     // how wide the backscatter's swirls are (cells), its noise's dice, how far the step is from
     // that noise to the next (0..1), and the step's length in the noise's time (dt / SCATTER_TIME)
     k9: vec4<f32>,
+    // how far the floor the app feeds (`sim_feed`'s w, 0 to 1) rises, as a share of the rest
+    // depth (0: none fed), and how hard it rubs besides (a second, over water a rest depth thin)
+    k10: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;
 @group(0) @binding(2) var t_a: texture_2d<f32>;
