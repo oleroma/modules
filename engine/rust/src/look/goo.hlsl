@@ -826,6 +826,13 @@ static const float FLOW_TAP = 1.0;
 // flow's glow and clearness look alike on a finer or coarser grid.
 static const float CELL_REF = 0.13;
 static const int FLOW_TAPS = 6;
+// The shear the liquid remembers (liqMap's alpha, from the liquid on the graphics chip): how hard the
+// water has been stretched lately as it travelled, the shear along its path eased over a moment
+// (engine::gpu::liquid's STIR_MEMORY), square-rooted against STIR_MOST. Ink shows how much it has been
+// stretched on its way, not the shear at one instant: a swirl's water flows on through the spots where
+// its own shear and a neighbour's cancel, and those spots no longer read as still water. 255 (the
+// liquid on the processor, which keeps no memory): the shear read here, now.
+static const float STIR_MOST = 80.0;
 float flowStirAt(float2 g) {
     float2 g0 = ((float2)(0.5));
     float2 g1 = flowN2() + 1.5;
@@ -851,6 +858,11 @@ float flowStirAt(float2 g) {
     // as its whole change, and one that only turns as nothing.
     float slide = dx.y + dy.x;
     float shear = sqrt(2.0 * (dx.x * dx.x + dy.y * dy.y) + slide * slide);
+    float kept = liqSmooth(clamp(g, g0, g1)).a * 255.0;
+    if (kept < 254.5) {
+        float m = kept / 254.0;
+        shear = STIR_MOST * m * m;
+    }
     float s = 0.75 * shear / FLOW_SHEAR + 0.25 * spd / (float(FLOW_TAPS) * FLOW_FAST);
     return s;
 }

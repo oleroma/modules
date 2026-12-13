@@ -1626,6 +1626,8 @@ mod liquid {
         /// How far the shape is shaken to and fro, px each way (as Goo lab's is, dragged by the
         /// mouse): 0 not at all.
         shake: f32,
+        /// Goo lab's stream's nozzle, pushing as the finger holds (ripples a second).
+        jet: (f32, f32),
     }
 
     impl Run {
@@ -1642,6 +1644,7 @@ mod liquid {
                 sealed: false,
                 frames: 60.0,
                 shake: 0.0,
+                jet: (0.0, 0.0),
             }
         }
 
@@ -1662,7 +1665,7 @@ mod liquid {
                 // As Goo lab steps it: as many steps as the host says are due this frame.
                 for j in 0..self.host.due(1.0 / self.frames) {
                     let len = self.host.step_len();
-                    let f = finger(t + j as f32 * len).map(|f| (f, (0.0, 0.0)));
+                    let f = finger(t + j as f32 * len).map(|f| (f, self.jet));
                     self.host.step(len, &SHAPE, f);
                     let mut layer = self.host.layer();
                     if self.sealed {
@@ -2153,6 +2156,92 @@ mod liquid {
         let v: Vec<f64> = blue.map(f64::from).collect();
         let mean = v.iter().sum::<f64>() / v.len() as f64;
         (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+    }
+
+    #[test]
+    fn inside_a_jets_swirls_no_spot_reads_as_still_water() {
+        // Olex 2026-12-13: a jet's two swirls each showed "2 dark dots from left and right". Flow
+        // clear and glow read how stirred the water is from its shear, which a swirl's own and
+        // its neighbour's cancel to nothing at a spot either side of its middle: read at that
+        // instant, those spots were still water. Ink shows the stretch it went through on its
+        // way, and the water flows on through them: the remembered shear (the flow map's alpha)
+        // has no such spots. Measured, the least shear within the swirls over its middle value:
+        // 0.09 read at that instant, 0.54 remembered (2.5 s into the stream).
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(
+            &device,
+            &[
+                ("depth", 30.0),
+                ("nu", 0.107),
+                ("gravity", 1.0),
+                ("feature", 40.0),
+                ("detail", 3.67),
+            ],
+        );
+        // Goo lab's stream at Olex's strength (0.26), held still, its nozzle pointing right.
+        run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+        run.go(&device, &queue, 2.5, |_| {
+            Some(Finger {
+                x: -60.0,
+                y: 0.0,
+                vx: 0.0,
+                vy: 0.0,
+            })
+        });
+        let flow = run.map(&device, &queue, 0);
+        let ink = run.map(&device, &queue, 1);
+        let (rows, cols) = (flow.len(), flow[0].len());
+        // The flow (across, down) and the shear remembered, square-rooted (alpha).
+        let v = |j: usize, i: usize| {
+            let t = flow[j][i];
+            (
+                f64::from(t[0]) - 128.0,
+                f64::from(t[1]) - 128.0,
+                f64::from(t[3]),
+            )
+        };
+        let span = 2;
+        let (mut swirl, mut now, mut kept) = (Vec::new(), Vec::new(), Vec::new());
+        for j in span + 1..rows - span - 1 {
+            for i in span + 1..cols - span - 1 {
+                let open = (j - span - 1..=j + span + 1)
+                    .all(|y| (i - span - 1..=i + span + 1).all(|x| ink[y][x][3] > 0));
+                if !open {
+                    continue;
+                }
+                let (r, l, d, u) = (
+                    v(j, i + span),
+                    v(j, i - span),
+                    v(j + span, i),
+                    v(j - span, i),
+                );
+                let (dx, dy) = ((r.0 - l.0, r.1 - l.1), (d.0 - u.0, d.1 - u.1));
+                swirl.push((dx.1 - dy.0).abs());
+                let slide = dx.1 + dy.0;
+                now.push((2.0 * (dx.0 * dx.0 + dy.1 * dy.1) + slide * slide).sqrt());
+                kept.push(v(j, i).2.powi(2));
+            }
+        }
+        let most = swirl.iter().copied().fold(0.0, f64::max);
+        let least_over_middle = |s: &[f64]| {
+            let mut x: Vec<f64> = s
+                .iter()
+                .zip(&swirl)
+                .filter(|(_, w)| **w > 0.3 * most)
+                .map(|(a, _)| *a)
+                .collect();
+            x.sort_by(f64::total_cmp);
+            x[0] / x[x.len() / 2]
+        };
+        let (now, kept) = (least_over_middle(&now), least_over_middle(&kept));
+        eprintln!(
+            "least over middle within the swirls: at that instant {now:.2}, remembered {kept:.2}"
+        );
+        assert!(
+            now < 0.15,
+            "the jet's swirls had no still spots to remove: {now:.2}"
+        );
+        assert!(kept > 0.4, "still spots within the swirls: {kept:.2}");
     }
 
     #[test]

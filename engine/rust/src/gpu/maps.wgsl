@@ -16,18 +16,19 @@ struct Maps {
     // the grid's reach (radii, open cells), how far the surface reads its tilt (cells), the
     // surface from the liquid (1) or flat
     k2: vec4<f32>,
-    // the layer's depth at rest (radii)
+    // the layer's depth at rest (radii), how long the water remembers the shear it went through
+    // (seconds)
     k3: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: Maps;
 // The flow (depth, flow in radii a second, spin), what was fed (x: wall), the ink and surface
-// as the last step left them (or, for the maps, as this one did).
+// (x: its height, y: the shear the water remembers, a second) as the last step left them (or, for the maps, as this one did).
 @group(0) @binding(1) var t_read: texture_2d<f32>;
 @group(0) @binding(2) var t_fed: texture_2d<f32>;
 @group(0) @binding(3) var t_dye: texture_2d<f32>;
 @group(0) @binding(4) var t_hgt: texture_2d<f32>;
 @group(0) @binding(5) var o_dye: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(6) var o_hgt: texture_storage_2d<r32float, write>;
+@group(0) @binding(6) var o_hgt: texture_storage_2d<rg32float, write>;
 @group(0) @binding(7) var o_flow: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(8) var o_ink: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(9) var o_height: texture_storage_2d<rgba8unorm, write>;
@@ -39,6 +40,9 @@ const SLOPE: f32 = 2.0;
 const H_REF: f32 = 0.13;
 const SOLID: f32 = 6.0;
 const DARKEST: f32 = 0.0005;
+// The shear the flow map's alpha holds at its most (254), a second, read as its square root
+// (the look's STIR_MOST).
+const STIR_MOST: f32 = 80.0;
 
 fn n() -> vec2<i32> {
     return vec2<i32>(u.grid.xy);
@@ -90,9 +94,24 @@ fn between(t: texture_2d<f32>, p: vec2<f32>, own: vec2<i32>) -> vec4<f32> {
     return sum / wt;
 }
 
+// How fast the flow at cell `c` slides past and stretches itself (a second, radii a second per
+// radius), read H_REF across whatever the grid, as the look reads it: its change less its plain
+// turning, so a swirl that only turns stirs nothing.
+fn shear_at(c: vec2<i32>) -> f32 {
+    let at = vec2<f32>(c) + 0.5;
+    let span = u.k2.z;
+    let dx = (between(t_read, at + vec2<f32>(span, 0.0), c).yz - between(t_read, at - vec2<f32>(span, 0.0), c).yz) / (2.0 * span * u.grid.z);
+    let dy = (between(t_read, at + vec2<f32>(0.0, span), c).yz - between(t_read, at - vec2<f32>(0.0, span), c).yz) / (2.0 * span * u.grid.z);
+    let slide = dx.y + dy.x;
+    return sqrt(2.0 * (dx.x * dx.x + dy.y * dy.y) + slide * slide);
+}
+
 // The ink carried by the flow, spread and poured in; the surface where the liquid stands: its
 // depth over the layer's rest depth (radii), flat over the walls. Nothing else moves it: a swirl
-// on a level layer leaves the surface level.
+// on a level layer leaves the surface level. And the shear the water remembers: carried with it,
+// easing toward the shear where it is now over k3.y seconds, as ink stretched on its way still
+// shows it. A swirl's water flows on through the spots where its own shear and a neighbour's
+// cancel, so those spots remember the shear it came through.
 @compute @workgroup_size(8, 8)
 fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = vec2<i32>(id.xy);
@@ -105,9 +124,13 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(o_hgt, c, vec4<f32>(0.0, 0.0, 0.0, 1.0));
         return;
     }
-    // The surface.
+    // The surface, and the shear remembered.
     let h = (textureLoad(t_read, c, 0).x - 1.0) * u.k3.x;
-    textureStore(o_hgt, c, vec4<f32>(h, 0.0, 0.0, 1.0));
+    let flow = textureLoad(t_read, c, 0).yz;
+    let trail = vec2<f32>(c) + 0.5 - flow * dt / u.grid.z;
+    let was = between(t_hgt, trail, c).y;
+    let kept = was + (shear_at(c) - was) * (1.0 - exp(-dt / max(u.k3.y, 1e-3)));
+    textureStore(o_hgt, c, vec4<f32>(h, kept, 0.0, 1.0));
     // The ink.
     if (u.k.x > 0.5) {
         textureStore(o_dye, c, u.base_dye);
@@ -230,7 +253,10 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
         fl *= soft_limit(m, 127.0, soft) / m;
     }
     let rg = clamp(floor(128.0 + fl), vec2<f32>(1.0), vec2<f32>(255.0)) / 255.0;
-    textureStore(o_flow, c, vec4<f32>(rg, 0.0, 1.0));
+    // Its alpha: the shear the water remembers, square-rooted against STIR_MOST, 0 to 254 (255 is
+    // the processor's liquid's: none remembered).
+    let kept = floor(254.0 * sqrt(clamp(textureLoad(t_hgt, s, 0).y / STIR_MOST, 0.0, 1.0)) + 0.5) / 255.0;
+    textureStore(o_flow, c, vec4<f32>(rg, 0.0, kept));
     // The ink: its colour and how solid it is, premultiplied.
     let dye = textureLoad(t_dye, s, 0);
     var ink = vec4<f32>(0.0);

@@ -1,5 +1,19 @@
 # engine changelog
 
+## 0.36.0
+
+- The graphics chip's liquid remembers the shear it went through: carried with the water and
+  eased toward the shear where it is over half a second (`STIR_MEMORY`), kept in the height
+  grid's second channel (now `Rg32Float`) and handed to the look in the flow map's alpha (its
+  square root against 80 a second; 255 still means none, as the processor's liquid gives).
+  Flow clear and Flow glow (`flowStirAt` in `shader/goo.look`) read that instead of the shear at
+  one instant. Olex 2026-12-13: a jet's two swirls each showed "2 dark dots from left and
+  right": where a swirl's own shear and its neighbour's cancel, read at an instant the water was
+  still, and with Flow clear below 0 still water shows clear. Ink shows the stretch it went
+  through on its way, and the water flows on through those spots (test
+  `inside_a_jets_swirls_no_spot_reads_as_still_water`: least over middle 0.09 at an instant,
+  0.54 remembered). The processor's liquid and the apps' looks are unchanged (their alpha is 255).
+
 ## 0.35.0
 
 - Two new liquid settings, the same for every engine (the processor's liquid ignores both):

@@ -234,6 +234,15 @@ back 3 to 5 times the small swirls, the speed still falling and no cell emptied 
 `backscatter_gives_back_small_swirls_and_never_runs_away`). In a thin layer (the default
 1.5 mm) both are small, as they are in nature.
 
+**The shear remembered** (0.36.0). Flow clear and Flow glow show how stirred the water is. Ink
+shows the stretch it went through on its way, not the shear at one instant, so the chip's
+liquid carries that with the water: each step the remembered shear eases toward the shear where
+the water is now over half a second (`STIR_MEMORY`), read H_REF across as the look reads it.
+Read at an instant, a jet's two swirls each had two spots, either side of the middle, where
+their own shear and each other's cancel; the water flows on through them, so remembered they
+are no longer still. The flow map's alpha holds it (square-rooted against 80 a second, 0 to 254;
+255, the processor's, means none remembered and the look reads the shear at that instant).
+
 ## Safety nets removed
 
 The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)

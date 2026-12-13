@@ -17,6 +17,7 @@ pub const FLOW_SHEAR: f32 = 20.0f32;
 pub const FLOW_TAP: f32 = 1.0f32;
 pub const CELL_REF: f32 = 0.13f32;
 pub const FLOW_TAPS: i32 = 6i32;
+pub const STIR_MOST: f32 = 80.0f32;
 pub const FLOW_CLEAR_MIN: f32 = 0.04f32;
 pub const FLOW_CLEAR_FULL: f32 = 0.8f32;
 
@@ -642,6 +643,11 @@ pub trait Goo {
         dy *= sc;
         let mut slide: f32 = dx.y + dy.x;
         let mut shear: f32 = sqrt(2.0f32 * (dx.x * dx.x + dy.y * dy.y) + slide * slide);
+        let mut kept: f32 = self.liqSmooth(clamp(g, g0, g1)).w * 255.0f32;
+        if kept < 254.5f32 {
+            let mut m: f32 = kept / 254.0f32;
+            shear = STIR_MOST * m * m;
+        }
         let mut s: f32 = 0.75f32 * shear / FLOW_SHEAR + 0.25f32 * spd / (to_f32(FLOW_TAPS) * FLOW_FAST);
         return s;
     }

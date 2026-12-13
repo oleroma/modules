@@ -27,7 +27,11 @@ const GROUP: u32 = 8;
 const MAPS_BYTES: u64 = 7 * 16;
 
 const DYE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
+/// How long the water remembers the shear it went through, seconds: about a swirl's own spin
+/// across the spots where its shear and a neighbour's cancel, so the stretch the ink shows stays
+/// smooth through them, short enough that a stirred liquid settles as it does.
+const STIR_MEMORY: f32 = 0.5;
 const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// The liquid, its card's parts and what it was last stepped with.
@@ -490,7 +494,7 @@ fn uniforms(i: &FluidInput, size: [u32; 2], h: f32, dt: f32, fresh: bool, depth:
         FluidCore::H_REF / h,
         on(f.surface_from_liquid > 0.0),
         depth,
-        0.0,
+        STIR_MEMORY,
         0.0,
         0.0,
     ];

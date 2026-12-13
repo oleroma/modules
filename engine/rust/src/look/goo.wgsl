@@ -654,6 +654,7 @@ const FLOW_SHEAR: f32 = 20.0;
 const FLOW_TAP: f32 = 1.0;
 const CELL_REF: f32 = 0.13;
 const FLOW_TAPS: i32 = 6;
+const STIR_MOST: f32 = 80.0;
 
 fn flowStirAt(g_in: vec2f) -> f32 {
     var g = g_in;
@@ -677,6 +678,11 @@ fn flowStirAt(g_in: vec2f) -> f32 {
     dy *= sc;
     var slide: f32 = dx.y + dy.x;
     var shear: f32 = sqrt(2.0 * (dx.x * dx.x + dy.y * dy.y) + slide * slide);
+    var kept: f32 = liqSmooth(clamp(g, g0, g1)).a * 255.0;
+    if (kept < 254.5) {
+        var m: f32 = kept / 254.0;
+        shear = STIR_MOST * m * m;
+    }
     var s: f32 = 0.75 * shear / FLOW_SHEAR + 0.25 * spd / (f32(FLOW_TAPS) * FLOW_FAST);
     return s;
 }
