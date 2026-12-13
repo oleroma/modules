@@ -1893,6 +1893,30 @@ mod liquid {
         );
     }
 
+    #[test]
+    fn a_swirl_on_a_level_layer_leaves_the_surface_level() {
+        // Olex 2026-12-13: swirls left shiny dots that faded only after a very long time. The
+        // surface wasn't the liquid's: it was a made-up height, dipped in every swirl and where
+        // the liquid ran fast, so each small eddy the swirl keeper kept spinning showed as a dot.
+        // Now the surface is where the liquid stands, its depth: sealed, the layer stays level
+        // however it swirls, so the surface does too.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        run.sealed = true;
+        run.go(&device, &queue, 2.0, sweep);
+        let stirred = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        let level = tilt(&run.map(&device, &queue, 2));
+        eprintln!("sealed and swirling (speed {stirred:.1}): tilt {level:.3}");
+        assert!(stirred > 5.0, "the finger stirred it: {stirred:.1}");
+        assert!(level < 0.5, "a swirl tilted the surface: {level:.3}");
+        // Squeezable, the heaps the finger pushes up tilt it.
+        let mut run = Run::new(&device, &[]);
+        run.go(&device, &queue, 2.0, sweep);
+        let heaped = tilt(&run.map(&device, &queue, 2));
+        eprintln!("heaped: tilt {heaped:.3}");
+        assert!(heaped > 2.0, "heaps leave the surface flat: {heaped:.3}");
+    }
+
     /// The ink map's least solid open texel (alpha, 0..255).
     fn least_ink(ink: &[Vec<[u8; 4]>]) -> u8 {
         ink.iter()

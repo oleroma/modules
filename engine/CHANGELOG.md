@@ -1,5 +1,13 @@
 # engine changelog
 
+## 0.31.0
+
+- The graphics chip's liquid surface is the liquid itself: its height is the layer's depth (how
+  far it heaps over its rest depth), its tilt that depth's slope. Before, it was a made-up
+  height, dipped in every swirl and where the liquid ran fast and eased toward that, so each
+  small swirl the keeper kept spinning showed as a shiny dot that lasted. A swirl on a level
+  layer now leaves the surface level (test `a_swirl_on_a_level_layer_leaves_the_surface_level`).
+
 ## 0.30.0
 
 - One set of liquid settings wherever the liquid runs. Goo lab's Grid group holds Feature size

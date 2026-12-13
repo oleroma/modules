@@ -91,6 +91,11 @@ equations with different materials; the plan is the doc "Physically based fluid 
   (v / (1 + drag dt)), not in the viscosity's solve. With the default Flow index 2 a fast
   stream is held hard and a slow one runs on nearly free: the flow calms fast at first and
   slowly after, as the processor's liquid does by its Calm rule.
+- **The surface is the liquid's** (the liquid's maps, `gpu::liquid`). Its height is the layer's
+  depth over its rest depth (× the rest depth), its tilt that height's slope read over the dot's
+  spacing, so it shines only where the liquid really heaps; nothing else moves it, and a swirl on
+  a level layer leaves it level. (Before 0.31 a made-up height dipped in every swirl and where
+  the liquid ran fast, so each kept small swirl showed as a lasting shiny dot.)
 - **The swirl keeper** (`Effects::keeper`, `sim_keep*`; the liquid's only, off for a gas). This
   is the processor's look rule, not physics: Olex (2026-12-13) chose to copy it so the chip's
   liquid looks as the processor's does. Each step, before the forces: the flow first loses to

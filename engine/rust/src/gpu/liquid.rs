@@ -24,7 +24,7 @@ const MAPS: &str = include_str!("maps.wgsl");
 /// liquid's depth over its rest depth.
 const TOP_UP: f32 = 1e4;
 const GROUP: u32 = 8;
-const MAPS_BYTES: u64 = 6 * 16;
+const MAPS_BYTES: u64 = 7 * 16;
 
 const DYE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -333,11 +333,12 @@ impl Liquid {
         }
         let again = fresh || self.base != Some(i.base_color);
         self.base = Some(i.base_color);
-        self.draw(device, queue, i, size, h, dt, again);
+        self.draw(device, queue, i, size, h, layer.depth / mm, dt, again);
         Ok(())
     }
 
-    /// The ink and surface stepped and the maps drawn, on a grid `size` cells of `h` radii.
+    /// The ink and surface stepped and the maps drawn, on a grid `size` cells of `h` radii, of a
+    /// layer `depth` radii deep at rest.
     #[allow(clippy::too_many_arguments)]
     fn draw(
         &mut self,
@@ -346,6 +347,7 @@ impl Liquid {
         i: &FluidInput,
         size: [u32; 2],
         h: f32,
+        depth: f32,
         dt: f32,
         mut fresh: bool,
     ) {
@@ -361,7 +363,11 @@ impl Liquid {
         ) else {
             return;
         };
-        queue.write_buffer(&self.passes.uniforms, 0, &uniforms(i, size, h, dt, fresh));
+        queue.write_buffer(
+            &self.passes.uniforms,
+            0,
+            &uniforms(i, size, h, dt, fresh, depth),
+        );
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let (was, now) = (g.now, 1 - g.now);
         let bind = |layout, views: &[(u32, wgpu::TextureView)]| {
@@ -473,8 +479,9 @@ impl Liquid {
     }
 }
 
-/// The maps' uniforms (maps.wgsl's `Maps`) for step `i` on a grid `size` cells of `h` radii.
-fn uniforms(i: &FluidInput, size: [u32; 2], h: f32, dt: f32, fresh: bool) -> Vec<u8> {
+/// The maps' uniforms (maps.wgsl's `Maps`) for step `i` on a grid `size` cells of `h` radii, of
+/// a layer `depth` radii deep at rest.
+fn uniforms(i: &FluidInput, size: [u32; 2], h: f32, dt: f32, fresh: bool, depth: f32) -> Vec<u8> {
     let f = i.look;
     let mut base = [0f32; 4];
     FluidCore::dye_of(i.base_color, alpha(i.base_color), &mut base);
@@ -491,7 +498,7 @@ fn uniforms(i: &FluidInput, size: [u32; 2], h: f32, dt: f32, fresh: bool) -> Vec
         (size[1] as f32 - 2.0) * h / 2.0,
     );
     let on = |b: bool| if b { 1.0 } else { 0.0 };
-    let floats: [f32; 24] = [
+    let floats: [f32; 28] = [
         size[0] as f32,
         size[1] as f32,
         h,
@@ -516,6 +523,10 @@ fn uniforms(i: &FluidInput, size: [u32; 2], h: f32, dt: f32, fresh: bool) -> Vec
         ry,
         FluidCore::H_REF / h,
         on(f.surface_from_liquid > 0.0),
+        depth,
+        0.0,
+        0.0,
+        0.0,
     ];
     floats.iter().flat_map(|v| v.to_le_bytes()).collect()
 }

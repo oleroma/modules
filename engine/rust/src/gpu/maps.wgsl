@@ -16,6 +16,8 @@ struct Maps {
     // the grid's reach (radii, open cells), how far the surface reads its tilt (cells), the
     // surface from the liquid (1) or flat
     k2: vec4<f32>,
+    // the layer's depth at rest (radii)
+    k3: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: Maps;
 // The flow (depth, flow in radii a second, spin), what was fed (x: wall), the ink and surface
@@ -88,25 +90,9 @@ fn between(t: texture_2d<f32>, p: vec2<f32>, own: vec2<i32>) -> vec4<f32> {
     return sum / wt;
 }
 
-// Where the surface heads in open cell `c`: up where the liquid is deep, down in swirls and
-// where it runs fast.
-fn heading(c: vec2<i32>) -> f32 {
-    let r = textureLoad(t_read, c, 0);
-    let soft = u.k.z;
-    // The spin over the dot's own cell spacing (H_REF), whatever the grid's cells, as the liquid
-    // on the processor reads it (FluidCore::height_target): a swirl either way lowers it.
-    let at = vec2<f32>(c) + 0.5;
-    let span = u.k2.z;
-    let vx = between(t_read, at + vec2<f32>(span, 0.0), c).z - between(t_read, at - vec2<f32>(span, 0.0), c).z;
-    let uy = between(t_read, at + vec2<f32>(0.0, span), c).y - between(t_read, at - vec2<f32>(0.0, span), c).y;
-    let curl = (vx - uy) / (2.0 * H_REF);
-    let swirl = -soft_limit(abs(curl) / 12.0, 1.0, soft) * 0.5;
-    let fast = -soft_limit(dot(r.yz, r.yz) / 4.0, 1.0, soft) * 0.2;
-    return (r.x - 1.0) * 0.6 + swirl + fast;
-}
-
-// The ink carried by the flow, spread and poured in; the surface eased toward its target over
-// the cell and its open neighbours.
+// The ink carried by the flow, spread and poured in; the surface where the liquid stands: its
+// depth over the layer's rest depth (radii), flat over the walls. Nothing else moves it: a swirl
+// on a level layer leaves the surface level.
 @compute @workgroup_size(8, 8)
 fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = vec2<i32>(id.xy);
@@ -114,24 +100,13 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let dt = u.grid.w;
-    let ease = min(1.0, dt * 10.0);
-    let was = textureLoad(t_hgt, c, 0).x;
     if (!open(c)) {
         textureStore(o_dye, c, select(textureLoad(t_dye, c, 0), u.base_dye, u.k.x > 0.5));
-        textureStore(o_hgt, c, vec4<f32>(was * (1.0 - ease), 0.0, 0.0, 1.0));
+        textureStore(o_hgt, c, vec4<f32>(0.0, 0.0, 0.0, 1.0));
         return;
     }
     // The surface.
-    var sum = 2.0 * heading(c);
-    var wt = 2.0;
-    let sides = array<vec2<i32>, 4>(vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 1), vec2<i32>(0, -1));
-    for (var k = 0; k < 4; k++) {
-        if (open(c + sides[k])) {
-            sum += heading(c + sides[k]);
-            wt += 1.0;
-        }
-    }
-    let h = select(was + (sum / wt - was) * ease, 0.0, u.k.x > 0.5);
+    let h = (textureLoad(t_read, c, 0).x - 1.0) * u.k3.x;
     textureStore(o_hgt, c, vec4<f32>(h, 0.0, 0.0, 1.0));
     // The ink.
     if (u.k.x > 0.5) {
@@ -268,7 +243,8 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     // The surface: its tilt (red, green), thickness (blue).
     let at = vec2<f32>(s) + 0.5;
     let span = u.k2.z;
-    let k = 0.35 / (2.0 * H_REF);
+    // The surface's slope, read over the dot's own spacing (H_REF) whatever the grid's cells.
+    let k = 1.0 / (2.0 * H_REF);
     var hx = (between(t_hgt, at + vec2<f32>(span, 0.0), s).x - between(t_hgt, at - vec2<f32>(span, 0.0), s).x) * k;
     var hy = (between(t_hgt, at + vec2<f32>(0.0, span), s).x - between(t_hgt, at - vec2<f32>(0.0, span), s).x) * k;
     let e = 127.0 / SLOPE;
