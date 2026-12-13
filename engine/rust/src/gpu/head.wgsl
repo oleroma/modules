@@ -39,8 +39,13 @@ struct FluidSim {
     // how hard the flow is sheared through its depth: 3 / the layer's depth (a design unit⁻¹;
     // times the speed, the shear rate at the floor; 0: no floor under it), and the time of a
     // fluid that thickens or thins when sheared (seconds: it does so from a shear rate of 1 /
-    // this)
+    // this), the length the swirl keeper's push is scaled by (design units: the processor's
+    // cells' width; 0: no keeper), how hard the keeper spins the flow up
     k8: vec4<f32>,
+    // the keeper's Calm: how fast the whole flow dies away at rest and when stirred (a second),
+    // the fastest cell's speed it counts as fully stirred from (design units a second), and the
+    // share of what Calm took that the keeper may put back
+    k9: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;
 @group(0) @binding(2) var t_a: texture_2d<f32>;

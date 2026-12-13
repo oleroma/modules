@@ -27,9 +27,9 @@ pub struct Feed<'a> {
 
 impl FluidCore {
     /// Step `i`'s input as the graphics chip's liquid takes it: the grid sized and fitted to
-    /// `i`'s shape, its walls, and the pushes of the shape's moving, the finger and bursts (all
-    /// the step's ticks at once). The liquid here doesn't move. `most_turn`: the fastest an eddy
-    /// the finger sheds may turn, radii a second (what the liquid can hold).
+    /// `i`'s shape, its walls, and the pushes of the drift, the shape's moving, the finger and
+    /// bursts (all the step's ticks at once). The liquid here doesn't move. `most_turn`: the
+    /// fastest an eddy the finger sheds may turn, radii a second (what the liquid can hold).
     pub fn feed(&mut self, i: &FluidInput, most_turn: f32) -> Feed<'_> {
         let mut o = std::mem::take(&mut self.feed_out);
         let fresh = self.begin(i, &mut o);
@@ -41,11 +41,33 @@ impl FluidCore {
         let rr = jm::max(i.r, 1.0);
         self.last_vx = i.body_vx / rr;
         self.last_vy = i.body_vy / rr;
+        // The drift, the slow wander that never stops: what it adds to the flow this step.
+        let n = self.g.w * self.g.wy;
+        self.liquid.flow_u[..n].fill(0.0);
+        self.liquid.flow_v[..n].fill(0.0);
+        if i.drift_x != 0.0 || i.drift_y != 0.0 {
+            let l = &mut self.liquid;
+            l.u[..n].fill(0.0);
+            l.v[..n].fill(0.0);
+            self.drift.run(
+                &self.g,
+                l,
+                self.domain.as_deref(),
+                i.drift_x,
+                i.drift_y,
+                i.drift_way,
+                dt,
+            );
+            l.flow_u[..n].copy_from_slice(&l.u[..n]);
+            l.flow_v[..n].copy_from_slice(&l.v[..n]);
+            l.u[..n].fill(0.0);
+            l.v[..n].fill(0.0);
+        }
         self.liquid.u0.fill(0.0);
         self.liquid.v0.fill(0.0);
         // The finger's push, and the eddies it sheds behind it: its work on the liquid goes
         // part into carrying the liquid along and part into its wake. (The liquid on the
-        // processor gets its fine eddies from its swirl keeper instead.)
+        // processor has no wake.)
         let touch = self.driven(i, rr);
         if touch.is_some() {
             for k in 0..self.g.w * self.g.wy {
@@ -76,10 +98,9 @@ impl FluidCore {
             self.shaken(i, 0, i.tick_n as i32, dt, rr);
         }
         self.burst(i, dt);
-        let n = self.g.w * self.g.wy;
         for k in 0..n {
-            self.liquid.flow_u[k] = self.liquid.u0[k] * dt;
-            self.liquid.flow_v[k] = self.liquid.v0[k] * dt;
+            self.liquid.flow_u[k] += self.liquid.u0[k] * dt;
+            self.liquid.flow_v[k] += self.liquid.v0[k] * dt;
         }
         Feed {
             cols: self.g.w,

@@ -50,7 +50,7 @@ settings! {
         "How big what touches the liquid is, px (1 px is 0.159 mm): how far a finger and a pour reach, and the scale of the sparkles and the shine. It never changes the grid or the liquid itself.";
     DETAIL = "Liquid" "detail" "Detail" 1.82, 0.5, 8.0, 0.01,
         "How fine the liquid is worked out, px a cell (smaller is finer and costs more). It doesn't change the liquid, only how sharply it is drawn; held between Feature size / 40 and Feature size / 3.1, and coarser when the shape would need too many cells (the stats show the detail in use).";
-    NU = "Liquid" "nu" "Viscosity" 0.006, 0.005, 5000.0, 0.0,
+    NU = "Liquid" "nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
         "How thick the liquid is, mm² a second: water 1, olive oil 90, honey a few thousand; below 1 thinner than water. A thick liquid's eddies die sooner (one a millimetre wide lasts a tenth of a second in water, seconds only in a liquid a hundred times thinner) and the glass under it holds it harder.";
     FLOW = "Liquid" "flow" "Flow index" 2.0, 0.5, 2.0, 0.01,
         "1 plain (as water or oil); more thickens when stirred hard (as wet starch), less thins (as paint).";
@@ -62,10 +62,10 @@ settings! {
         "How freely it slides against the edge.";
     COMPRESS = "Liquid" "compress" "Compressibility" 1.0, 0.0, 1.0, 0.01,
         "How much it heaps up where pushed and runs back as a wave: 0 sealed, 1 the most.";
-    DEPTH = "Liquid" "depth" "Layer depth" 0.6, 0.2, 30.0, 0.1,
+    DEPTH = "Liquid" "depth" "Layer depth" 1.5, 0.2, 30.0, 0.1,
         "How deep the liquid is at rest, mm: the glass under it slows a thin layer (by 3 × viscosity / depth², and a liquid that thickens when stirred the harder the faster it slides), and a deeper layer's waves run faster.";
-    GRAVITY = "Liquid" "gravity" "Gravity" 0.01, 0.01, 1.0, 0.0,
-        "How hard the liquid is pulled flat, as a share of Earth's gravity: with Layer depth it sets how fast its waves run, √(9.81 m/s² × this × depth). At 1 a real layer, almost flat; at 0.01 soft, heaping high where pushed and sloshing slowly.";
+    GRAVITY = "Liquid" "gravity" "Gravity" 0.003, 0.001, 1.0, 0.0,
+        "How hard the liquid is pulled flat, as a share of Earth's gravity: with Layer depth it sets how fast its waves run, √(9.81 m/s² × this × depth). At 1 a real layer, almost flat; at 0.003 soft, heaping high where pushed and sloshing slowly.";
     RATE = "Liquid" "rate" "Steps a second" 120.0, 30.0, 240.0, 1.0,
         "How many times a second the liquid moves on.";
     SPARKLES = "Sparkles" "sparkles" "Brightness" 1.4, 0.0, 3.0, 0.01,

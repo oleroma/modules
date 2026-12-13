@@ -258,15 +258,10 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     let at = sim_place(pos.xy);
     let here = sim_ld(t_a, c);
     let aux = sim_ld(t_b, c);
-    // Drag. A layer on a floor: the floor's hold, as the layer's shear has it (`sim_held_by`),
-    // taken for the end of the step. With no floor: the plain drag, unless the flow has
-    // viscosity; then both are friction solved together at the end of the step
-    // (`sim_thick_set`).
+    // Drag (`sim_dragged`). (The keeper's way, `sim_kept` has taken it already.)
     var v = here.xy;
-    if (u_sim.k8.x > 0.0) {
-        v /= 1.0 + u_sim.k.z * sim_held_by(v) * dt;
-    } else if (u_sim.k7.w < 0.5) {
-        v *= exp(-u_sim.k.z * dt);
+    if (u_sim.k8.z <= 0.0) {
+        v = sim_dragged(v);
     }
     let lost = here.w;
 
@@ -317,6 +312,122 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
 fn sim_held_by(v: vec2<f32>) -> f32 {
     let shear = u_sim.k8.y * u_sim.k8.x * length(v);
     return pow(1.0 + shear * shear, 0.5 * (u_sim.k7.z - 1.0));
+}
+
+// The flow `v` after the step's drag, where the forces take it: a layer on a floor, the floor's
+// hold as the layer's shear has it (`sim_held_by`), taken for the end of the step; with no floor
+// the plain drag, unless the flow has viscosity (then both are friction solved together at the
+// end of the step, `sim_thick_set`).
+fn sim_dragged(v: vec2<f32>) -> vec2<f32> {
+    let dt = u_sim.grid.z;
+    if (u_sim.k8.x > 0.0) {
+        return v / (1.0 + u_sim.k.z * sim_held_by(v) * dt);
+    }
+    if (u_sim.k7.w < 0.5) {
+        return v * exp(-u_sim.k.z * dt);
+    }
+    return v;
+}
+
+// The swirl keeper and its Calm, the processor's liquid's own (`engine::blocks::push`'s
+// `swirl_keeper` and `calm`), for a box grid, where `k8.z` is above 0. A rule for the look, not
+// physics. Calm: the whole flow keeps e^(−rate dt) of itself, the rate from `k9.x` at rest to
+// `k9.y` when the fastest cell runs at `k9.z` or faster. The keeper: the flow is spun up along
+// its own swirls (toward where the spin is strongest, cell to cell, as the processor measures
+// it), `k8.w` hard, with at most `k9.w` of the energy Calm took from the whole flow this step,
+// wherever the swirls are. So eddies a few cells wide keep turning while the flow as a whole
+// only ever loses energy.
+//
+// The flow's spin, cell to cell. a: velocity.
+fn sim_keep_spin(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let spin = (sim_far(t_a, c + SIM_X, 0.0).y - sim_far(t_a, c - SIM_X, 0.0).y)
+        - (sim_far(t_a, c + SIM_Y, 0.0).x - sim_far(t_a, c - SIM_Y, 0.0).x);
+    return vec4<f32>(spin / (2.0 * u_sim.grid.w), 0.0, 0.0, 0.0);
+}
+// What the keeper would add to each cell's flow at full strength (x, y), that times the flow
+// after its drag (z), and that flow's energy (w). a: velocity, b: the spin (`sim_keep_spin`).
+fn sim_keep(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let n = sim_n();
+    let here = sim_ld(t_a, c);
+    if (here.z > 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let v = sim_dragged(here.xy);
+    let e = dot(v, v);
+    // (As on the processor: not in the cells against the grid's own edge.)
+    if (any(c < vec2<i32>(2)) || any(c > n - 3)) {
+        return vec4<f32>(0.0, 0.0, 0.0, e);
+    }
+    let grad = vec2<f32>(
+        abs(sim_ld(t_b, c + SIM_X).x) - abs(sim_ld(t_b, c - SIM_X).x),
+        abs(sim_ld(t_b, c + SIM_Y).x) - abs(sim_ld(t_b, c - SIM_Y).x),
+    );
+    let k = sim_ld(t_b, c).x * u_sim.k8.w * u_sim.k8.z * u_sim.grid.z / (length(grad) + 1e-5);
+    let dv = vec2<f32>(grad.y, -grad.x) * k;
+    return vec4<f32>(dv, dot(v, dv), e);
+}
+// The keeper's readings of the whole flow, over blocks of 8 × 8 cells and then of 8 × 8 blocks,
+// down to one: the sums of what it adds times the flow (x), of what it adds squared (y) and of
+// the flow's energy (z), and the fastest cell's speed, |x| + |y| as the processor reads it (w).
+// a: `sim_keep`'s grid, b: velocity.
+const SIM_SUM = 8;
+fn sim_keep_sum0(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy)) * SIM_SUM;
+    let n = vec2<i32>(textureDimensions(t_a));
+    var sum = vec4<f32>(0.0);
+    for (var j = 0; j < SIM_SUM; j++) {
+        for (var i = 0; i < SIM_SUM; i++) {
+            let at = c + vec2<i32>(i, j);
+            if (all(at < n)) {
+                let k = textureLoad(t_a, at, 0);
+                let v = textureLoad(t_b, at, 0);
+                let fast = (abs(v.x) + abs(v.y)) * (1.0 - clamp(v.z, 0.0, 1.0));
+                sum = vec4<f32>(sum.xyz + vec3<f32>(k.z, dot(k.xy, k.xy), k.w), max(sum.w, fast));
+            }
+        }
+    }
+    return sum;
+}
+// a: the blocks' readings.
+fn sim_keep_sum(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy)) * SIM_SUM;
+    let n = vec2<i32>(textureDimensions(t_a));
+    var sum = vec4<f32>(0.0);
+    for (var j = 0; j < SIM_SUM; j++) {
+        for (var i = 0; i < SIM_SUM; i++) {
+            let at = c + vec2<i32>(i, j);
+            if (all(at < n)) {
+                let k = textureLoad(t_a, at, 0);
+                sum = vec4<f32>(sum.xyz + k.xyz, max(sum.w, k.w));
+            }
+        }
+    }
+    return sum;
+}
+// The flow after its drag, calmed, and spun up by the keeper as far as its allowance goes: the
+// most `s` of what it adds (dv) that keeps the energy gained, 2 Σv·dv s + Σ|dv|² s², within
+// `k9.w` of what Calm took, the same for every cell. a: velocity, b: `sim_keep`'s grid, c: its
+// readings of the whole flow.
+fn sim_kept(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let here = sim_ld(t_a, c);
+    let sum = textureLoad(t_c, vec2<i32>(0), 0);
+    let stir = clamp(sum.w / max(u_sim.k9.z, 1e-6), 0.0, 1.0);
+    let calm = exp(-u_sim.grid.z * mix(u_sim.k9.x, u_sim.k9.y, stir));
+    let cross = calm * sum.x;
+    let own = sum.y;
+    let allowed = u_sim.k9.w * (1.0 - calm * calm) * sum.z;
+    var much = 0.0;
+    if (own > 1e-12 && allowed > 0.0) {
+        much = 1.0;
+        if (2.0 * cross + own > allowed) {
+            much = clamp((sqrt(max(cross * cross + own * allowed, 0.0)) - cross) / own, 0.0, 1.0);
+        }
+    }
+    let v = calm * sim_dragged(here.xy) + sim_ld(t_b, c).xy * much;
+    return vec4<f32>(v, here.z, here.w);
 }
 
 // The flow carried along itself, sharp: read where it came from through a cubic over the 4 × 4

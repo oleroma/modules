@@ -22,7 +22,7 @@ where it does.
 | Block | Does | Processor | Graphics card |
 |---|---|---|---|
 | `source` | the app's sources: amount added, force, solid (Wall's `gas_source`) | `poke`, `twirl`, `dab` between steps | ✓ (`sim_force`) |
-| `swirl` | keeps eddies spinning | ✓ energy-safe (within `share` of what `calm` took) | ✓ energy-safe per cell (within `share` of what drag and the carry's smoothing took), on whirls `Effects::swirl_size` cells wide (the spin averaged over that width) |
+| `swirl` | keeps eddies spinning | ✓ energy-safe (within `share` of what `calm` took) | ✓ energy-safe per cell (within `share` of what drag and the carry's smoothing took), on whirls `Effects::swirl_size` cells wide (the spin averaged over that width): the gas's. The liquid has the processor's keeper instead (`Effects::keeper`, see "The swirl keeper" below) |
 | `viscosity` | the flow drags on itself (neighbours alike) | ✓ (the liquid's Viscosity) | ✓ (`Effects::viscosity`, solved for the end of the step with the drag, at any thickness: `sim_thick_*`; never put back as swirl) |
 | `calm` | the flow keeps e^(−rate·dt) of itself | ✓ (goo: rate grows with stirring) | ✓ as Drag (`k.z`): with the forces when the fluid has no viscosity, else solved with it |
 | `grip` | flow along a wall is held to the wall's motion | ✓ | ✓ (`Effects::grip`; the grid stays put like the air; a body (`Step::body`) moves, grows and spins by `Effects::spin` through it, so it shoves and drags the gas) |
@@ -91,6 +91,25 @@ equations with different materials; the plan is the doc "Physically based fluid 
   (v / (1 + drag dt)), not in the viscosity's solve. With the default Flow index 2 a fast
   stream is held hard and a slow one runs on nearly free: the flow calms fast at first and
   slowly after, as the processor's liquid does by its Calm rule.
+- **The swirl keeper** (`Effects::keeper`, `sim_keep*`; the liquid's only, off for a gas). This
+  is the processor's look rule, not physics: Olex (2026-12-13) chose to copy it so the chip's
+  liquid looks as the processor's does. Each step, before the forces: the flow first loses to
+  the processor's Calm (every cell keeps e^(−rate dt) of its flow, the rate growing with the
+  fastest cell's speed, 0.7 of the processor's rates: 0.028 /s at rest to 0.37 /s stirred),
+  then a push along the lines of equal spin, 10.5 × the spin (the processor's at its default
+  Eddies 2), spins up the eddies a few cells wide. The whole push is scaled so the flow gains
+  at most 0.95 of the energy Calm took in that step (sums over the whole grid, read down
+  through 8 × 8 blocks to one cell), so the keeper can never add energy: with it a flow only
+  ever loses. The spin is read cell to cell, as on the processor, so the eddies it keeps are
+  as wide as the grid's cells; the push is scaled by a fixed length (`FluidCore::H_REF`), so
+  its strength is the same at every Detail. Fixed, no setting: Eddies stays the processor's.
+  The share is 0.95 and Calm 0.7 where the processor has 0.8 and 1 because the chip's carry,
+  pressure and viscosity wear a small eddy down sooner than the processor's corrected carry;
+  with them the chip's flow, heaps and small eddies follow the processor's after a stir. The
+  per-cell swirl is off for the liquid (beside the keeper it wore the flow down faster).
+- **The liquid wanders.** The chip's feeder feeds the processor's Drift (the slow wander that
+  never stops) as a force, so a liquid left alone moves as the processor's does (flow 0.9 to
+  3.0 over 10 s against 0.9 to 3.1) and is never fully still.
 - **A finger leaves a wake** (`blocks::push::wake`, in the chip's feeder, `FluidCore::feed`).
   The finger's push is smooth and wider than the eddies a real finger sheds, so the feeder
   sheds them: one off each flank in turn for every 0.09 of its reach travelled, 0.22–0.44 of
@@ -98,12 +117,10 @@ equations with different materials; the plan is the doc "Physically based fluid 
   the way the liquid shears there; the push itself keeps 0.7 of its strength. The eddies of
   one step speed no cell up by more than 0.7 of the layer's wave speed (faster eddies empty
   their cores down to the glass) nor by more than a cell a step. A fixed part of the model: no
-  setting. The processor's liquid has no wake: its fine eddies come of its swirl keeper, which
-  spins up eddies a few cells wide with 56 % of the energy its Calm takes from the whole flow
+  setting. The processor's liquid has no wake: its fine eddies come of its swirl keeper alone
   (measured, 0.27.0: without the keeper its small eddies fall from 0.065–0.09 of the motion
-  to 0.002–0.014). That is a pump, not physics, and its eddies are as wide as the grid's
-  cells; the chip's liquid gets the same look from eddies a finger really sheds, and its swirl
-  gives back only what the carry's smoothing took in the same cell (`share` 1, strength 2.4).
+  to 0.002–0.014). The chip's liquid has both: the wake seeds the eddies and the keeper (above)
+  keeps them.
 - **The carry.** The flow is read where it came from through a cubic over 4 × 4 cells, kept
   within those it lies between. A corrected carry (MacCormack, back and forth) and a midpoint
   trace were measured against it on eddies 6 cells across (engine 0.27): each kept within a
@@ -122,10 +139,10 @@ Six, each a physical quantity, none overlapping another (`host::settings`, `mate
 |---|---|---|---|---|
 | Feature size (`feature`) | px (1 px = 0.159 mm) | 4–60 | 14 | the length everything is measured in: the finger's and the pour's reach, the sparkle's and shine's scale (at most half the shape). Never changes the grid |
 | Detail (`detail`) | px a cell | 0.5–8 | 1.82 | how finely the liquid is drawn, not what it is: kept between 3.1 and 40 cells a Feature size; a grid over 250,000 cells is drawn coarser (Goo lab's readout says so) |
-| Viscosity (`nu`) | mm²/s, log | 0.005–5000 | 0.006 (thin enough that eddies 1–2 mm across last seconds, as the processor's liquid shows them) | ν at rest: water 1, oil 50–100, honey 2000–10000 |
+| Viscosity (`nu`) | mm²/s, log | 0.005–5000 | 0.012 (thin enough that small eddies last seconds; at 0.009 and less the stiffest layer on the finest grid, Gravity 1 at Detail 0.5, runs away when stirred dry) | ν at rest: water 1, oil 50–100, honey 2000–10000 |
 | Flow index (`flow`) | – | 0.5–2 | 2 | n: below 1 thins when stirred (paint), above thickens (starch) |
-| Layer depth (`depth`) | mm | 0.2–30 | 0.6 | d: the drag on the glass 3 ν / d², the shear through the layer 3 \|v\| / d that thickens or thins it, and the waves' speed |
-| Gravity (`gravity`) | share of Earth's, log | 0.01–1 | 0.01 | the waves' speed √(9810 G d) mm/s: 1 a real layer, nearly level; 0.01 heaps up softly |
+| Layer depth (`depth`) | mm | 0.2–30 | 1.5 | d: the drag on the glass 3 ν / d², the shear through the layer 3 \|v\| / d that thickens or thins it, and the waves' speed |
+| Gravity (`gravity`) | share of Earth's, log | 0.001–1 | 0.003 | the waves' speed √(9810 G d) mm/s: 1 a real layer, nearly level; 0.003 heaps up softly, as the processor's liquid does |
 
 Sealed (no waves at all) is no setting of the liquid's: `Effects::wave` 0 with `squeeze` 0, as
 Wall's gas can be. The liquid on the processor keeps its own settings (Cell size, Most cells,
@@ -145,9 +162,10 @@ ones; the old capped mix failed the thick one); 6-cell eddies outlive a stir; th
 (1.3, 1.82, 2.6 px) give the same liquid (speed within a tenth, heaps within 15 %); a screen at
 20 frames a second with Feature size 60 never runs away (it did, in single steps of 1/20 s);
 the stiffest layer on the finest grid levels and calms; a liquid stirred 2 s shows, as the stir
-ends and 1 and 2 s after, at least 0.6 of the processor's small eddies (what the flow differs
-by from its mean 0.13 radii away) and at least half its surface tilt (measured 0.68 and 0.64;
-before the wake 0.05 and 0.3).
+ends and 1 and 2 s after, at least 0.75 of the processor's small eddies (what the flow differs
+by from its mean 0.13 radii away) and at least 0.6 of its surface tilt (measured 0.80 and 0.70;
+before the wake 0.05 and 0.3); the keeper makes a flow finer and never adds energy to it; a
+liquid left alone fills its shape and only drifts.
 
 ## Safety nets removed
 

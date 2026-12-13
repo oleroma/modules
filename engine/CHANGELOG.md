@@ -1,5 +1,22 @@
 # engine changelog
 
+## 0.29.0
+
+- The graphics chip's liquid looks as the processor's does: it has the processor's swirl keeper
+  (a look rule, not physics; fixed, no setting, at the processor's default Eddies 2). Each step
+  the flow loses to the processor's Calm (0.7 of its rates) and the keeper spins the small
+  eddies up with at most 0.95 of the energy Calm took, so it can never add energy. The chip's
+  feeder also feeds the processor's Drift, so a liquid left alone wanders as the processor's
+  does and is never fully still. Defaults: Viscosity 0.006 → 0.012 mm²/s, Layer depth 0.6 →
+  1.5 mm, Gravity 0.01 → 0.003 (its range now starts at 0.001); the liquid's per-cell swirl is
+  off. Against the processor at 2, 4, 6 and 8 s of a 2 s stir: flow within 14 %, heaps within
+  24 %, small eddies 0.72–0.89 of its, surface tilt 0.60–0.82 (it stays lower after the stir).
+
+Breaking, what apps change: `engine::gpu::Effects` gains `keeper: Option<Keeper>` (`None`
+leaves a gas as it was; Wall's literal already ends `..Default::default()`, so nothing to
+change). The uniform block is 192 bytes. Apps that show the chip's liquid get the new
+defaults and a liquid that drifts at rest.
+
 ## 0.28.0
 
 - The graphics chip's liquid shows small eddies. A finger now leaves a wake: the chip's feeder
