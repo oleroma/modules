@@ -20,9 +20,6 @@ use crate::slosh::{Grid, Slosh};
 use settings::{S, SETTINGS};
 use std::sync::Arc;
 
-/// How solid the water's own dye is (oryx-win's `BODY_ALPHA`); its colour is Liquid hue and
-/// Liquid saturation (oryx-win's `BODY_DYE` by default).
-const BODY_ALPHA: f32 = 0.46;
 /// Settings the slider audit (tests/audit.rs) found doing what another does, or nothing seen,
 /// held at Olex's values: Edge focus (as Skin glow), See-through where thin (as Liquid glow), Soft
 /// swirls, the skin's Gloss and the sparkles' Gloss. (Flow glow came back as Glow › From stirring,
@@ -678,7 +675,7 @@ impl Host {
         i.shallow_drag = self.vals[S::SHALLOW_DRAG as usize].clamp(0.0, 1.0);
         i.shallow_soft = self.vals[S::SHALLOW_SOFT as usize].clamp(0.0, 1.0);
         i.shallow_rise = self.vals[S::SHALLOW_RISE as usize].max(0.0);
-        i.base_color = argb(body, BODY_ALPHA);
+        i.base_color = argb(body, self.vals[S::LIQUID_DYE as usize].clamp(0.0, 1.0));
         i.sparkles = 1.0;
         let v = |s: S| self.vals[s as usize];
         let lamp = self.lamp();
@@ -870,8 +867,8 @@ impl Host {
             "glw" => [
                 1.0 - v(S::GLOW_DEPTH).clamp(0.0, 1.0),
                 v(S::GLOW_SPEED).max(0.0),
-                0.0,
-                0.0,
+                v(S::GLOW_LIQUID).max(0.0) - 1.0,
+                v(S::GLOW_INK).max(0.0) - 1.0,
             ],
             "edgeN" => [k.fx.edge_focus, k.fx.edge_focus, 0.0, 0.0],
             "gelM" => [GLOSS, v(S::REFLECT).clamp(0.0, 1.0), 0.0, 0.0],
@@ -942,7 +939,12 @@ impl Host {
                 o.glint_cell,
                 on,
             ],
-            [body[0], body[1], body[2], BODY_ALPHA],
+            [
+                body[0],
+                body[1],
+                body[2],
+                self.vals[S::LIQUID_DYE as usize].clamp(0.0, 1.0),
+            ],
             [sa, ia, 1.0, 10.0 * s],
             [EMISSION, EMISSION, EMISSION, 1.0],
             [self.back[0], self.back[1], self.back[2], 0.0],

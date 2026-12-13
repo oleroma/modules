@@ -680,7 +680,7 @@ impl Step {
             if e.depth > 0.0 { 3.0 / e.depth } else { 0.0 },
             e.shear_time.max(0.0),
             e.turbulence.max(0.0),
-            e.backscatter.clamp(0.0, 1.0),
+            e.backscatter.clamp(0.0, 2.0),
             e.backscatter_size.max(3.0),
             0.0,
             0.0,
@@ -688,6 +688,12 @@ impl Step {
         ]
     }
 }
+
+/// How long the backscatter's small swirls keep their way, seconds: its noise drifts from one
+/// to a new one over this, as an eddy a layer's depth across turns over (a few millimetres at a
+/// few centimetres a second). A noise new every step flickered, and kicked hard enough to rip a
+/// deep layer.
+const SCATTER_TIME: f32 = 0.2;
 
 /// One fluid's grids and passes.
 struct Sim {
@@ -716,6 +722,8 @@ struct Sim {
     soft_dt: f32,
     /// Steps taken, for the status.
     steps: u64,
+    /// How far the backscatter's noise has drifted, in [`SCATTER_TIME`]s.
+    scatter: f64,
     /// When the fluid last stepped and where its body was then ([`Step::body`]), to tell how
     /// the body moves.
     was: Option<(f64, [f32; 3])>,
@@ -1103,8 +1111,12 @@ impl Fluid {
         bytes[..n].copy_from_slice(&s.uniforms[..n]);
         let friction = friction(e, s.drag, s.cell(size), dt as f32, sim.levels.len());
         let mut block = s.sim_block(e, &motion, size, dt as f32, friction.is_some());
-        // The backscatter's dice: new each step.
-        block[45] = (sim.steps % 65_536) as f32;
+        // The backscatter's noise drifts on smoothly in time: it is two noises' blend, a new
+        // noise every SCATTER_TIME (their dice), and the share of that time this step is.
+        sim.scatter = (sim.scatter + f64::from(dt as f32) / f64::from(SCATTER_TIME)) % 65_536.0;
+        block[45] = sim.scatter.floor() as f32;
+        block[46] = sim.scatter.fract() as f32;
+        block[47] = dt as f32 / SCATTER_TIME;
         for (i, v) in block.iter().enumerate() {
             let at = APP_UNIFORMS_MAX + i * 4;
             bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
@@ -1217,6 +1229,7 @@ impl Fluid {
             squeezable: false,
             soft_dt: 0.0,
             steps: 0,
+            scatter: 0.0,
             was: None,
             levels,
             passes: 0,

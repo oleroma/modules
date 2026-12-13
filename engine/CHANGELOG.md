@@ -8,10 +8,25 @@
   plankton lights up where the water is sheared) and From speed (new, 0 none: brighter where it
   moves fast, a look). The look takes a new uniform `glw` (x: 1 − From depth, y: From speed);
   an app that sets none gets today's glow.
-- The settings sit in one list, grouped by what they are: Grid, Liquid, Sparkles, Ink, Glow,
+- The liquid's colour and glow and the inks' are set apart (Olex 2026-12-13: "configure it
+  granularly"): a Liquid colour group (Hue, Saturation, and Strength: how strongly the liquid
+  itself is dyed, 0.46 as before, 0 clear water) and in Glow, Liquid's glow and Ink's glow (1
+  each, as before): each dye glows by its own, by its share of the light the dye swallows where
+  it is (`inkShareAt`). The look's `glw` takes them in z and w, less 1 (0 as before).
+- The settings sit in one list, grouped by what they are: Grid, Liquid, Sparkles, Liquid colour, Ink, Glow,
   Body (Milky, Fullness, Flow clearness, Clear where thin), Skin (Tightness, Skin glow and its
   thickness and clarity, Edge bloom), Light (was Lamp), Shape, Moving, Surface, Text. The
   engine knob `liquid.ink_spread` is gone: it multiplied Ink › Spread, the same thing twice.
+- Backscatter no longer rips a deep layer (Olex 2026-12-13: on a layer deeper than about 1 mm it
+  "completely rips the liquid"). Its kick was a new random field every step, as strong as all
+  the energy the eddies took at once: it flickered, its noise kinked along straight lines, and
+  where much was taken it spiked the flow past 100 radii a second. Now the noise drifts smoothly
+  from one to the next over `SCATTER_TIME` (0.2 s, an eddy's turnover), its slope runs on
+  smoothly (quintic), its strength is read over 3 × 3 cells, and each step's push is as weak as
+  a push that keeps its way must be to give the same energy (√(dt / 0.2 s)). It goes to 2 again
+  (above 1 a cheat). Tests
+  `backscatter_at_its_most_never_rips_a_deep_layer` (his settings: 0.0075 of the layer at the
+  height map's ends before, 0 now) and `backscatter_keeps_the_layer_lively_and_never_runs_away`.
 - Goo lab runs the liquid on the graphics chip only: the Processor switch and the engine knobs
   (which drove only the processor's liquid) are off its panel.
 
@@ -30,14 +45,6 @@
   in parts (8 at most), the fastest speed read back from the card a frame late (test
   `a_strong_stream_never_rips_the_layer`: 11.5 % of the layer at the height map's ends before,
   none now).
-- Backscatter goes no further than 1, all the energy the eddies took (Olex 2026-12-13: on a layer
-  deeper than about 1 mm it "completely rips the liquid"). At 2 it gave back twice what it took,
-  energy from nothing, and at his settings (depth 4.6 mm, Viscosity 0.005, Stream 3) the layer
-  emptied in spots and heaped in others; at 1 it stays whole (test
-  `backscatter_at_its_most_never_rips_a_deep_layer`). Turbulence still goes to 5, above 1 a
-  cheat; Olex kept both after first having them taken out: Backscatter "adds texture to idle
-  liquid".
-
 ## 0.36.1
 
 - The graphics chip's ink no longer scatters into specks on a fine grid. Its spread was the spread

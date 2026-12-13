@@ -161,7 +161,7 @@ Turbulence nor Backscatter (it is to go).
 | Layer depth (`depth`) | mm | 0.2–30 | 1.5 | d: the drag on the glass 3 ν / d², the shear through the layer 3 \|v\| / d that thickens or thins it, and the waves' speed |
 | Gravity (`gravity`) | share of Earth's, log | 0.001–1 | 0.003 | the waves' speed √(9810 G d) mm/s: 1 a real layer, nearly level; 0.003 heaps up softly, as the processor's liquid does |
 | Turbulence (`turbulence`) | share of the textbook amount | 0–5 | 1 | the layer's own small 3D eddies, which a 2D flow cannot carry, mixing it as a viscosity ν_t = T · 0.067 · √0.003 · d · \|v\| (Elder's, for a layer over a bed): 1 is real physics, 0 a purely 2D flow, **above 1 a cheat** |
-| Backscatter (`backscatter`) | share of the energy taken | 0–1 | 0.3 | how much of the energy those eddies took a step they give back to the flow as small swirls the size of the layer's depth (at least 3 cells), at random: a model (stochastic backscatter), 0 none, 1 all it took. Never more (0.36.2): giving back more than was taken made energy from nothing, and on a layer a few mm deep it ripped the liquid within a second |
+| Backscatter (`backscatter`) | share of the energy taken | 0–2 | 0.3 | how much of the energy those eddies took they give back to the flow as swirls the size of the layer's depth (at least 3 cells), at random, drifting smoothly over 0.2 s: a model (stochastic backscatter), 0 none, **above 1 a cheat** (more back than was taken) |
 
 Sealed (no waves at all) is no setting of the liquid's: `Effects::wave` 0 with `squeeze` 0, as
 Wall's gas can be.
@@ -232,12 +232,14 @@ that it has small 3D eddies of its own, which take energy from the big swirls (s
 up and fade instead of merging into two or three for good) and hand some back, at random, as
 small swirls. On the chip: ν_t is added to the layer's own viscosity in the implicit mix
 (`sim_nu`); the energy it took a cell is kept in the velocity grid's fourth channel, and the
-next step adds a swirl-only (divergence-free) kick of that energy times Backscatter, the curl of
-hashed noise at the depth's scale. The kick takes only what the mix took, so it never runs
-away. Measured at 30 mm, Gravity 1: the big swirls' speed after 8 s falls to half of a purely 2D
-flow's (test `a_deep_layers_own_eddies_break_its_big_swirls_up`), and Backscatter 0.3 brings
-back 3 to 5 times the small swirls, the speed still falling and no cell emptied (test
-`backscatter_gives_back_small_swirls_and_never_runs_away`). In a thin layer (the default
+next step adds a swirl-only push of that energy times Backscatter, read over 3 × 3 cells: the
+curl of a quintic value noise at the depth's scale that drifts from one noise to the next over
+SCATTER_TIME (0.2 s), each step's push √(dt / 0.2 s) as strong, so it gives back what was taken
+and no more (0.37.0: a new noise every step, at full strength, flickered and ripped deep layers;
+test `backscatter_at_its_most_never_rips_a_deep_layer`). Measured at 30 mm, Gravity 1: the big swirls' speed after 8 s falls to half of a purely 2D
+flow's (test `a_deep_layers_own_eddies_break_its_big_swirls_up`), and Backscatter 2 keeps
+about twice the motion 6 s on, the speed still falling and no cell emptied (test
+`backscatter_keeps_the_layer_lively_and_never_runs_away`). In a thin layer (the default
 1.5 mm) both are small, as they are in nature.
 
 **The shear remembered** (0.36.0). Flow clear and Flow glow show how stirred the water is. Ink

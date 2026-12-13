@@ -1897,8 +1897,10 @@ mod liquid {
     fn stirring_never_washes_the_ink_out() {
         // Carried straight from where it came from, cell by cell, the ink blurred a little every
         // step and lost some at the walls: stirred, the liquid paled and its colours ran into mud.
+        // Without Backscatter: its random swirls move the palest texel by a level or two either
+        // way, by chance (at 0.3 it read 115 of 117, at 2 none paler), which is no carry's loss.
         let (device, queue, _turn) = device();
-        let mut run = Run::new(&device, &[]);
+        let mut run = Run::new(&device, &[("backscatter", 0.0)]);
         run.go(&device, &queue, 0.1, |_| None);
         let before = least_ink(&run.map(&device, &queue, 1));
         run.go(&device, &queue, 3.0, sweep);
@@ -2138,17 +2140,18 @@ mod liquid {
     }
 
     #[test]
-    fn backscatter_gives_back_small_swirls_and_never_runs_away() {
-        // What the eddies take a share comes back as small swirls where the flow tears
-        // (stochastic backscatter), so the liquid stays lively; even at all they took the flow
-        // only calms once the stir ends, and no swirl's middle empties.
+    fn backscatter_keeps_the_layer_lively_and_never_runs_away() {
+        // What the eddies take a share comes back as swirls as wide as the layer is deep
+        // (stochastic backscatter), so the liquid stays lively: left alone it keeps more of its
+        // motion than with none given back. Even at twice what they took (a cheat) the flow only
+        // calms once the stir ends, and no swirl's middle empties.
         let (device, queue, _turn) = device();
-        let (_, plain, _) = deep_layer(&device, &queue, 1.0, 0.0);
-        let (speeds, fine, least) = deep_layer(&device, &queue, 1.0, 1.0);
-        eprintln!("small eddies {fine:.3?} (none given back {plain:.3?}), speed {speeds:.1?}");
+        let (plain, _, _) = deep_layer(&device, &queue, 1.0, 0.0);
+        let (speeds, _, least) = deep_layer(&device, &queue, 1.0, 2.0);
+        eprintln!("speed {speeds:.2?} (none given back {plain:.2?}), shallowest {least}");
         assert!(
-            fine[1] > 1.5 * plain[1],
-            "no small swirls came back: {fine:?} {plain:?}"
+            speeds[3] > 1.1 * plain[3],
+            "it kept no more of its motion: {speeds:?} {plain:?}"
         );
         for pair in speeds.windows(2) {
             assert!(pair[1] < pair[0], "left alone it sped up: {speeds:?}");
@@ -2215,9 +2218,11 @@ mod liquid {
     #[test]
     fn backscatter_at_its_most_never_rips_a_deep_layer() {
         // Olex 2026-12-13: on a layer deeper than about 1 mm Backscatter "completely rips the
-        // liquid". It went to 2, twice the energy the eddies took given back: energy from nothing.
-        // It now stops at 1, all they took, however high it is set. Measured at his settings,
-        // Backscatter 2, the open texels at the map's ends over 3 s: 0.0075 before, 0 now.
+        // liquid". Its kick was a new random field every step, as strong as all the eddies' take
+        // at once: it flickered, and where much was taken it spiked the flow past 100 radii a
+        // second. It now drifts on smoothly over SCATTER_TIME, as weak a step as that makes it.
+        // Measured at his settings, Backscatter 2, the open texels at the map's ends over 3 s:
+        // 0.0075 before, 0 now.
         let (device, queue, _turn) = device();
         let more = [
             ("depth", 4.6),

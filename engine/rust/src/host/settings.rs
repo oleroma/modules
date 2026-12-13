@@ -50,8 +50,8 @@ settings! {
         "How hard the liquid is pulled flat, as a share of Earth's gravity: with Layer depth it sets how fast its waves run, √(9.81 m/s² × this × depth). At 1 a real layer, almost flat; at 0.003 soft, heaping high where pushed and sloshing slowly.";
     TURBULENCE = "Liquid" "turbulence" "Turbulence" 1.0, 0.0, 5.0, 0.01,
         "How hard the layer's own 3D eddies (as big as it is deep) break its flow up, so big swirls fray instead of living on: 1 is real physics (the textbook model, Elder's), 0 a purely 2D flow, more is a cheat.";
-    BACKSCATTER = "Liquid" "backscatter" "Backscatter" 0.3, 0.0, 1.0, 0.01,
-        "How much of what Turbulence takes comes back as small swirls where the flow tears, so it stays lively: a model (stochastic backscatter), real turbulence gives some back, how much is a guess; 0 none, 1 all it took (never more: that would make energy from nothing and rip the liquid).";
+    BACKSCATTER = "Liquid" "backscatter" "Backscatter" 0.3, 0.0, 2.0, 0.01,
+        "How much of what Turbulence takes comes back as small swirls where the flow tears, so it stays lively: a model (stochastic backscatter), real turbulence gives some back, how much is a guess; 0 none, 1 all it took, more a cheat.";
     SPARKLES = "Sparkles" "sparkles" "Brightness" 1.4, 0.0, 3.0, 0.01,
         "How bright the sparkles are.";
     SPARKLE_COUNT = "Sparkles" "sparkle_count" "How many" 2500.0, 0.0, 8000.0, 50.0,
@@ -62,11 +62,13 @@ settings! {
         "How far the liquid tumbles each flake from lying flat.";
     FLAKE_GLOW = "Sparkles" "flake_glow" "Glow" 3.0, 0.0, 6.0, 0.01,
         "How much light they give off themselves.";
-    LIQUID_HUE = "Ink" "liquid_hue" "Liquid hue" 303.2, 0.0, 360.0, 1.0,
+    LIQUID_HUE = "Liquid colour" "liquid_hue" "Hue" 303.2, 0.0, 360.0, 1.0,
         "The water's own colour, degrees round the colour wheel (Oryx's pink 303; swipely: each item's colour).";
-    LIQUID_SATURATION = "Ink" "liquid_saturation" "Liquid saturation" 0.584, 0.0, 1.0, 0.01,
+    LIQUID_SATURATION = "Liquid colour" "liquid_saturation" "Saturation" 0.584, 0.0, 1.0, 0.01,
         "How strong the water's own colour is (Oryx's pink 0.58; 0 white).";
-    INK_HUE = "Ink" "ink_hue" "Ink hue" -1.0, -1.0, 360.0, 1.0,
+    LIQUID_DYE = "Liquid colour" "liquid_dye" "Strength" 0.46, 0.0, 1.0, 0.01,
+        "How strongly the liquid itself is dyed its colour: 0 clear water, where only the inks show (and glow).";
+    INK_HUE = "Ink" "ink_hue" "Hue" -1.0, -1.0, 360.0, 1.0,
         "The colour each pour takes, degrees (as a swipely item's own ink); -1 a new colour every pour.";
     INK_POUR = "Ink" "ink_pour" "Pour" 1.0, 0.0, 2.0, 0.01,
         "How fast a new colour pours in where you tap.";
@@ -76,6 +78,10 @@ settings! {
         "How vivid the ink is.";
     LIQUID_GLOW = "Glow" "liquid_glow" "Brightness" 1.29, 0.0, 3.0, 0.01,
         "How much light the liquid gives off from inside: its ink is fluorescent, so each ink glows in its own colour, as much as there is of it, and the ink and the liquid swallow some on its way out (0 none).";
+    GLOW_LIQUID = "Glow" "glow_liquid" "Liquid's glow" 1.0, 0.0, 3.0, 0.01,
+        "How much the liquid's own dye glows, times Brightness (0: only the inks glow).";
+    GLOW_INK = "Glow" "glow_ink" "Ink's glow" 1.0, 0.0, 3.0, 0.01,
+        "How much the poured inks glow, times Brightness (0: the inks stay dark, only the liquid glows).";
     GLOW_DEPTH = "Glow" "glow_depth" "From depth" 1.0, 0.0, 1.0, 0.01,
         "How much the glow follows the liquid's depth: 1 brighter where it heaps up and dimmer where it thins, as a real fluorescent layer; 0 even, whatever the depth.";
     GLOW_STIR = "Glow" "glow_stir" "From stirring" 3.0, 0.0, 6.0, 0.01,

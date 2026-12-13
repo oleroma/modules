@@ -318,6 +318,20 @@ fn dyeAt(g_in: vec2f, none_in: vec3f) -> vec4f {
     }
     return vec4f(exp(-d.xyz / d.w), clamp((1.0 - exp(-d.w)) / DYE_SHARE, 0.0, 1.0));
 }
+
+fn inkShareAt(g_in: vec2f, c0_in: vec3f, a0_in: f32) -> f32 {
+    var g = g_in;
+    var c0 = c0_in;
+    var a0 = a0_in;
+    var b: vec2f = floor(g - 0.5) + 0.5;
+    var f: vec2f = g - b;
+    var d: vec4f = mix(mix(dyeTap(b), dyeTap(b + vec2f(1.0, 0.0)), vec4f(f.x)), mix(dyeTap(b + vec2f(0.0, 1.0)), dyeTap(b + vec2f(1.0, 1.0)), vec4f(f.x)), vec4f(f.y));
+    var q0: f32 = -log(max(1.0 - clamp(a0, 0.0, 1.0) * DYE_SHARE, 1e-4));
+    var k0: vec3f = -log(clamp(c0, vec3f(0.004), vec3f(1.0))) * q0;
+    var all: f32 = d.x + d.y + d.z + d.w;
+    var mine: f32 = k0.x + k0.y + k0.z + q0;
+    return select(0.0, 1.0 - mine / all, all > mine);
+}
 const LAMP_Z0: f32 = 0.66063;
 const LAMP_FLAT: f32 = 0.75071;
 
@@ -747,6 +761,7 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
     var dep: f32 = 1.0;
     var gdep: f32 = 1.0;
     var fgl: f32 = 1.0;
+    var inkShare: f32 = 0.0;
     var fcl: f32 = 1.0;
     var maps: bool = mapsOn();
     var liq: bool = maps && U.liqK.xy.x + U.liqK.xy.y > 0.0;
@@ -793,6 +808,9 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
             var spd: f32 = length(vel);
             if (U.liqK.xy.x > 0.0 && ow > 0.0) {
                 var dy: vec4f = dyeAt(g, ca.rgb);
+                if (U.glw.z != U.glw.w) {
+                    inkShare = ow * inkShareAt(g, ca.rgb, ca.a);
+                }
                 ca = mix(ca, vec4f(dy.rgb, dy.a * pa), vec4f(ow));
             }
             if (U.liqK.xy.y > 0.0) {
@@ -946,7 +964,8 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
         o = glowOn(o, gF, 0.0);
     }
     if (U.lqG.x > 0.0 && ac > AC_MIN) {
-        var lv: vec3f = burn(toSrgb(toLin(o.rgb) + liquidLight(ca, pa, domeAt(da, wl), tgd, U.cloud.x * U.fullness.x) * (U.lqG.x * fgl * ac)));
+        var own: f32 = mix(1.0 + U.glw.z, 1.0 + U.glw.w, inkShare);
+        var lv: vec3f = burn(toSrgb(toLin(o.rgb) + liquidLight(ca, pa, domeAt(da, wl), tgd, U.cloud.x * U.fullness.x) * (U.lqG.x * fgl * ac * own)));
         o = vec4f(lv, min(max(o.a, max(lv.r, max(lv.g, lv.b))), 1.0));
     }
     return o;

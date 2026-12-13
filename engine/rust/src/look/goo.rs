@@ -334,6 +334,18 @@ pub trait Goo {
     }
 
     #[inline]
+    fn inkShareAt(&self, mut g: V2, mut c0: V3, mut a0: f32) -> f32 {
+        let mut b: V2 = floor(g - 0.5f32) + 0.5f32;
+        let mut f: V2 = g - b;
+        let mut d: V4 = mix(mix(self.dyeTap(b), self.dyeTap(b + V2::make((1.0f32, 0.0f32))), f.x), mix(self.dyeTap(b + V2::make((0.0f32, 1.0f32))), self.dyeTap(b + V2::make((1.0f32, 1.0f32))), f.x), f.y);
+        let mut q0: f32 = -log(max(1.0f32 - clamp(a0, 0.0f32, 1.0f32) * DYE_SHARE, 1e-4f32));
+        let mut k0: V3 = -log(clamp(c0, 0.004f32, 1.0f32)) * q0;
+        let mut all: f32 = d.x + d.y + d.z + d.w;
+        let mut mine: f32 = k0.x + k0.y + k0.z + q0;
+        return if all > mine { 1.0f32 - mine / all } else { 0.0f32 };
+    }
+
+    #[inline]
     fn halfV(&self, ) -> V3 {
         return normalize(self.lamp().xyz() + V3::make((0.0f32, 0.0f32, 1.0f32)));
     }
@@ -692,6 +704,7 @@ pub trait Goo {
         let mut dep: f32 = 1.0f32;
         let mut gdep: f32 = 1.0f32;
         let mut fgl: f32 = 1.0f32;
+        let mut inkShare: f32 = 0.0f32;
         let mut fcl: f32 = 1.0f32;
         let mut maps: bool = self.mapsOn();
         let mut liq: bool = maps && self.liqK().x + self.liqK().y > 0.0f32;
@@ -738,6 +751,9 @@ pub trait Goo {
                 let mut spd: f32 = length(vel);
                 if self.liqK().x > 0.0f32 && ow > 0.0f32 {
                     let mut dy: V4 = self.dyeAt(g, ca.xyz());
+                    if self.glw().z != self.glw().w {
+                        inkShare = ow * self.inkShareAt(g, ca.xyz(), ca.w);
+                    }
                     ca = mix(ca, V4::make((dy.xyz(), dy.w * pa)), ow);
                 }
                 if self.liqK().y > 0.0f32 {
@@ -891,7 +907,8 @@ pub trait Goo {
             o = self.glowOn(o, gF, 0.0f32);
         }
         if self.lqG().x > 0.0f32 && ac > AC_MIN {
-            let mut lv: V3 = self.burn(self.toSrgb(self.toLin(o.xyz()) + self.liquidLight(ca, pa, self.domeAt(da, wl), tgd, self.cloud() * self.fullness()) * (self.lqG().x * fgl * ac)));
+            let mut own: f32 = mix(1.0f32 + self.glw().z, 1.0f32 + self.glw().w, inkShare);
+            let mut lv: V3 = self.burn(self.toSrgb(self.toLin(o.xyz()) + self.liquidLight(ca, pa, self.domeAt(da, wl), tgd, self.cloud() * self.fullness()) * (self.lqG().x * fgl * ac * own)));
             o = V4::make((lv, min(max(o.w, max(lv.x, max(lv.y, lv.z))), 1.0f32)));
         }
         return o;

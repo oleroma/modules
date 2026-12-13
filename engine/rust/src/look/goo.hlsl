@@ -26,7 +26,7 @@
 // @host uniform float clr         Clear where thin
 // @host uniform float2 thk        x: thickness's reach; y: Flow clearness (-1..1)
 // @host uniform float4 lqG        Liquid glow: x strength, y the skin's thickness, w Glow from stirring
-// @host uniform float4 glw        Liquid glow: x how little it follows the liquid's depth (1 - Glow from depth: 0 all of it), y Glow from speed
+// @host uniform float4 glw        Liquid glow: x how little it follows the liquid's depth (1 - Glow from depth: 0 all of it), y Glow from speed, z the liquid's own dye's glow less 1, w the inks' glow less 1
 // @host uniform float2 edgeN      the skin's shell: x its exponent
 // @host uniform float2 gelM       the gel's gloss (x) and metal (y)
 // @host uniform float2 skinK      Skin tightness: x on, y how tight
@@ -365,6 +365,21 @@ float4 dyeAt(float2 g, float3 none) {
         lerp(dyeTap(b + float2(0.0, 1.0)), dyeTap(b + float2(1.0, 1.0)), f.x), f.y);
     if (d.w < 0.0005) return float4(none, 0.0);
     return float4(exp(-d.xyz / d.w), clamp((1.0 - exp(-d.w)) / DYE_SHARE, 0.0, 1.0));
+}
+
+// How much of the dye at [g] is the inks', not the liquid's own (Liquid's and Ink's glow): its
+// share of all the light the dye swallows, past what the liquid's own colour [c0] alone, [a0]
+// solid, swallows (dyeTap's absorbances, summed over the three colours).
+float inkShareAt(float2 g, float3 c0, float a0) {
+    float2 b = floor(g - 0.5) + 0.5;
+    float2 f = g - b;
+    float4 d = lerp(lerp(dyeTap(b), dyeTap(b + float2(1.0, 0.0)), f.x),
+        lerp(dyeTap(b + float2(0.0, 1.0)), dyeTap(b + float2(1.0, 1.0)), f.x), f.y);
+    float q0 = -log(max(1.0 - clamp(a0, 0.0, 1.0) * DYE_SHARE, 1e-4));
+    float3 k0 = -log(clamp(c0, 0.004, 1.0)) * q0;
+    float all = d.x + d.y + d.z + d.w;
+    float mine = k0.x + k0.y + k0.z + q0;
+    return all > mine ? 1.0 - mine / all : 0.0;
 }
 
 // Where the lamp stands is [lamp].xyz, for everything lit: the gel's dome, its surface, the skin's glow.
@@ -934,6 +949,8 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
     float gdep = 1.0;
     // Flow glow's share of the liquid's light here (flowStirAt): 1 none.
     float fgl = 1.0;
+    // How much of the water's dye here is the inks', not the liquid's own (Ink's glow, glw.w).
+    float inkShare = 0.0;
     // Flow clearness's share of the dye's thickness here (flowClearAt): 1 none.
     float fcl = 1.0;
     bool maps = mapsOn();
@@ -1001,6 +1018,8 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
                 // dye over all of the liquid's own shapes, to their very edge and past the liquid's
                 // wall (the map holds the nearest liquid's dye there); nothing below tells the two apart.
                 float4 dy = dyeAt(g, ca.rgb);
+                if (glw.z != glw.w) inkShare = ow * inkShareAt(g, ca.rgb, ca.a);
+                // The flat colour is the liquid's own dye alone: what the dye holds past it is ink.
                 ca = lerp(ca, float4(dy.rgb, dy.a * pa), ow);
             }
             if (liqK.y > 0.0) {
@@ -1213,7 +1232,9 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
     // linear light (so a dark body takes no more of it than it lets out), over the body and the skin's
     // own glow, burning toward white past what the colour can show, and as solid as it is bright where the body is clear.
     if (lqG.x > 0.0 && ac > AC_MIN) {
-        float3 lv = burn(toSrgb(toLin(o.rgb) + liquidLight(ca, pa, domeAt(da, wl), tgd, cloud * fullness) * (lqG.x * fgl * ac)));
+        // The liquid's own dye glows by Liquid's glow and the inks by Ink's glow, each by its share of the dye.
+        float own = lerp(1.0 + glw.z, 1.0 + glw.w, inkShare);
+        float3 lv = burn(toSrgb(toLin(o.rgb) + liquidLight(ca, pa, domeAt(da, wl), tgd, cloud * fullness) * (lqG.x * fgl * ac * own)));
         o = float4(lv, min(max(o.a, max(lv.r, max(lv.g, lv.b))), 1.0));
     }
     return o;

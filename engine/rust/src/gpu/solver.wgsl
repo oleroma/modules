@@ -256,35 +256,58 @@ fn sim_hash(p: vec3<u32>) -> f32 {
     v.x += v.y * v.z;
     return f32(v.x >> 8u) / 8388607.5 - 1.0;
 }
-// Value noise at `q` (lattice units): the hashes at the lattice's corners, straight-line between.
+// Value noise at `q` (lattice units): the hashes at the lattice's corners, blended by a quintic
+// so its slope runs on smoothly across the lattice's lines (straight-line blending kinks there,
+// and its curl jumped along straight lines through the liquid).
 fn sim_noise(q: vec2<f32>, seed: u32) -> f32 {
     let i = floor(q);
-    let f = q - i;
+    let t = q - i;
+    let f = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     let b = vec2<u32>(vec2<i32>(i) + vec2<i32>(1 << 20));
     let a = mix(sim_hash(vec3<u32>(b, seed)), sim_hash(vec3<u32>(b + vec2<u32>(1u, 0u), seed)), f.x);
     let d = mix(sim_hash(vec3<u32>(b + vec2<u32>(0u, 1u), seed)), sim_hash(vec3<u32>(b + vec2<u32>(1u, 1u), seed)), f.x);
     return mix(a, d, f.y);
 }
-// Stochastic backscatter: what the eddies too small for the grid give back to it. Last step they
-// took `taken` of the cell's energy (½ |v|², `sim_thick_add`); a share `k8.w` of that comes back
-// as a random kick, free of divergence (the curl of a noise `k9.x` cells across, new each step),
-// of that energy on average: so it never gives back more than the eddies took. Along the grid's
-// own axes.
-fn sim_backscatter(pos: vec4<f32>, taken: f32) -> vec2<f32> {
+// The noise's curl at `q` (lattice units), over a cell `h` lattice units wide, one dice's.
+fn sim_noise_curl(q: vec2<f32>, h: f32, seed: u32) -> vec2<f32> {
+    let dx = sim_noise(q + vec2<f32>(h, 0.0), seed) - sim_noise(q - vec2<f32>(h, 0.0), seed);
+    let dy = sim_noise(q + vec2<f32>(0.0, h), seed) - sim_noise(q - vec2<f32>(0.0, h), seed);
+    return vec2<f32>(dy, -dx);
+}
+// Stochastic backscatter: what the eddies too small for the grid give back to it. They took
+// energy from the flow last step (½ |v|² a cell, `sim_thick_add`); a share `k8.w` of that comes
+// back as a push free of divergence: the curl of a noise `k9.x` cells across that drifts on
+// smoothly in time (from one dice to the next over SCATTER_TIME, `k9.z` of the way), so the
+// small swirls keep their way a while as real eddies do. A push that keeps its way gives energy
+// at its strength squared times how long it keeps it, so it is that much weaker per step
+// (√(dt / SCATTER_TIME), `k9.w`): it gives back the share of what was taken, no more. How much
+// was taken is read over the cell and its eight neighbours: one cell's own take jumps from cell
+// to cell, and so did the push. Along the grid's own axes.
+fn sim_backscatter(pos: vec4<f32>) -> vec2<f32> {
     if (u_sim.k8.w <= 0.0 || u_sim.k8.z <= 0.0) {
         return vec2<f32>(0.0);
     }
-    let kick = sqrt(2.0 * u_sim.k8.w * max(taken, 0.0));
-    // The noise's curl over one cell, in lattice units: unit strength on average (straight-line
-    // value noise of hashes even in −1..1 has a mean squared slope of 8/9 a lattice unit).
+    let c = vec2<i32>(floor(pos.xy));
+    var taken = 0.0;
+    for (var j = -1; j <= 1; j += 1) {
+        for (var i = -1; i <= 1; i += 1) {
+            let n = sim_ld(t_a, c + vec2<i32>(i, j));
+            taken += max(n.w, 0.0) * (1.0 - step(0.5, n.z));
+        }
+    }
+    let kick = sqrt(u_sim.k8.w * taken / 9.0 * u_sim.k9.w);
     let l = u_sim.k9.x;
     let q = pos.xy / l;
     let h = 0.5 / l;
     let seed = u32(u_sim.k9.y);
-    let dx = sim_noise(q + vec2<f32>(h, 0.0), seed) - sim_noise(q - vec2<f32>(h, 0.0), seed);
-    let dy = sim_noise(q + vec2<f32>(0.0, h), seed) - sim_noise(q - vec2<f32>(0.0, h), seed);
-    let curl = vec2<f32>(dy, -dx) * l / sqrt(8.0 / 9.0);
-    return curl * kick;
+    let f = u_sim.k9.z;
+    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    // Two noises blended, each even and on its own: so the blend's strength stays even.
+    let curl = sim_noise_curl(q, h, seed) * (1.0 - w) + sim_noise_curl(q, h, seed + 1u) * w;
+    let even = sqrt((1.0 - w) * (1.0 - w) + w * w);
+    // Quintic value noise of hashes even in −1..1 has a mean squared slope of 1.51 a lattice
+    // unit: so its curl, over cells, is of unit strength on average.
+    return curl * l / (sqrt(1.51) * even) * kick;
 }
 
 // Drag, eddies kept spinning, the app's sources and forces, the gas rising, and grip along walls.
@@ -302,7 +325,7 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     // Drag (`sim_dragged`), and the small swirls the eddies give back (`sim_backscatter`).
     var v = sim_dragged(here.xy);
     if (here.z <= 0.0) {
-        let back = sim_backscatter(pos, here.w);
+        let back = sim_backscatter(pos);
         v += back.x * at.ex + back.y * at.ey;
     }
     let lost = here.w;

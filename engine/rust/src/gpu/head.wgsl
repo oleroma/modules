@@ -42,7 +42,8 @@ struct FluidSim {
     // this), the eddy viscosity's length (design units: ν grows by this × the speed; 0: none),
     // the share of what it takes that comes back as small swirls
     k8: vec4<f32>,
-    // how wide the backscatter's swirls are (cells), the step's count (its dice), two spare
+    // how wide the backscatter's swirls are (cells), its noise's dice, how far the step is from
+    // that noise to the next (0..1), and the step's length in the noise's time (dt / SCATTER_TIME)
     k9: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;
