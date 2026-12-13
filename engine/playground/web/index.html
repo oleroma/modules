@@ -187,8 +187,6 @@ async function main() {
     for (const i of list) {
       const s = settings[i];
       X.pg_set(i, vals[i]);
-      // The page's liquid runs on the processor: the graphics chip's own settings do nothing here.
-      if (s.on === "chip") continue;
       if (s.options) { settingRows[i] = choice(rows, s, i); continue; }
       settingRows[i] = row(rows, "s-" + s.name, s.label, s.about, s.min, s.max, s.step, vals[i], s.default, (v) => {
         vals[i] = v; X.pg_set(i, v); save();

@@ -117,10 +117,11 @@ equations with different materials; the plan is the doc "Physically based fluid 
   the way the liquid shears there; the push itself keeps 0.7 of its strength. The eddies of
   one step speed no cell up by more than 0.7 of the layer's wave speed (faster eddies empty
   their cores down to the glass) nor by more than a cell a step. A fixed part of the model: no
-  setting. The processor's liquid has no wake: its fine eddies come of its swirl keeper alone
-  (measured, 0.27.0: without the keeper its small eddies fall from 0.065–0.09 of the motion
-  to 0.002–0.014). The chip's liquid has both: the wake seeds the eddies and the keeper (above)
-  keeps them.
+  setting. The apps' own liquid on the processor has no wake: its fine eddies come of its swirl
+  keeper alone (measured, 0.27.0: without the keeper its small eddies fall from 0.065–0.09 of
+  the motion to 0.002–0.014). The chip's liquid has both: the wake seeds the eddies and the
+  keeper (above) keeps them; so has the processor's liquid when it is given a layer
+  (`FluidLook::wake`, as `engine::host` gives it: "The processor's liquid from the six" below).
 - **The carry.** The flow is read where it came from through a cubic over 4 × 4 cells, kept
   within those it lies between. A corrected carry (MacCormack, back and forth) and a midpoint
   trace were measured against it on eddies 6 cells across (engine 0.27): each kept within a
@@ -131,26 +132,70 @@ equations with different materials; the plan is the doc "Physically based fluid 
 - **What rides the flow is carried, not made.** Ink and smoke move with the flow; what the
   picture shows of the gas is its amount times the fluid's mass where it is.
 
-### The liquid's settings on the graphics chip
+### The liquid's settings
 
-Six, each a physical quantity, none overlapping another (`host::settings`, `material::Layer`):
+Six, each a physical quantity, none overlapping another (`host::settings`, `material::Layer`),
+the same six on the graphics chip and on the processor: Feature size and Detail in Goo lab's
+Grid group, the other four in Liquid.
 
 | Setting | Unit | Range | Default | What it is |
 |---|---|---|---|---|
 | Feature size (`feature`) | px (1 px = 0.159 mm) | 4–60 | 14 | the length everything is measured in: the finger's and the pour's reach, the sparkle's and shine's scale (at most half the shape). Never changes the grid |
-| Detail (`detail`) | px a cell | 0.5–8 | 1.82 | how finely the liquid is drawn, not what it is: kept between 3.1 and 40 cells a Feature size; a grid over 250,000 cells is drawn coarser (Goo lab's readout says so) |
+| Detail (`detail`) | px a cell | 0.5–8 | 1.82 | how finely the liquid is drawn, not what it is: kept between 3.1 and 40 cells a Feature size; a grid over 250,000 cells (40,000 on the processor) is drawn coarser (Goo lab's readout says so) |
 | Viscosity (`nu`) | mm²/s, log | 0.005–5000 | 0.012 (thin enough that small eddies last seconds; at 0.009 and less the stiffest layer on the finest grid, Gravity 1 at Detail 0.5, runs away when stirred dry) | ν at rest: water 1, oil 50–100, honey 2000–10000 |
 | Flow index (`flow`) | – | 0.5–2 | 2 | n: below 1 thins when stirred (paint), above thickens (starch) |
 | Layer depth (`depth`) | mm | 0.2–30 | 1.5 | d: the drag on the glass 3 ν / d², the shear through the layer 3 \|v\| / d that thickens or thins it, and the waves' speed |
 | Gravity (`gravity`) | share of Earth's, log | 0.001–1 | 0.003 | the waves' speed √(9810 G d) mm/s: 1 a real layer, nearly level; 0.003 heaps up softly, as the processor's liquid does |
 
 Sealed (no waves at all) is no setting of the liquid's: `Effects::wave` 0 with `squeeze` 0, as
-Wall's gas can be. The liquid on the processor keeps its own settings (Cell size, Most cells,
-Ripple, Density, the old Viscosity, Temperature, Eddies, Slip, Compressibility, Steps a second)
-until it goes; the pushes on the chip (the finger's and pour's strength) use those settings'
-defaults.
+Wall's gas can be.
 
-Tests (`tests/gpu_fluid.rs`): a closed box stirred hard keeps its mass to a thousandth and never
+**The look rules are fixed and the same on both**: Calm, the swirl keeper and how firmly a
+finger grips are Oryx's liquid as it was set (`host`'s `RULES`: Density 1.37, Viscosity step
+-35, Flow index 2, Temperature 100, Slip 1, Eddies 2). No setting moves them.
+
+**The processor's liquid from the six** (`Host::step`, `FluidLook`'s `wave`, `wake`, `drag`,
+`viscosity`, `flow_index`, `shear`, `shear_time`; all 0 for the apps' own liquid, which is then
+bit for bit what it was):
+
+- Its ripple is Feature size, its cell Detail (as many cells a ripple as Feature size / Detail).
+- The glass's drag, 3 ν / d², and the viscosity, both by the chip's law (thicker or thinner by
+  (1 + λ² (3 |v| / d)²)^((n − 1) / 2); `blocks::push::friction`, after Calm, taken for the end
+  of the step). The viscosity's shear is the layer's through its depth only, not the flow's
+  own across the grid.
+- Its waves run at 0.68 of the layer's speed √(9810 G d) mm/s. The processor's squeeze also
+  holds the liquid up (squeezed, it takes 0.1 s to push back), which the chip has none of: at
+  the full speed it heaped two thirds as high as the chip's. Waves faster than half a cell a
+  step are stepped in parts (6 at most: past that they run as fast as the grid carries, about
+  Gravity 0.1 at the default Detail and depth).
+- Its finger sheds the chip's wake, the eddies half as fast (0.35 of the wave speed): the
+  processor's carry keeps a small eddy longer.
+- It steps 120 times a second (its flow 60 times, as ever).
+
+Measured, a 2 s stir on a 240 × 120 px pill read at 2, 4, 6 and 8 s, processor over chip:
+
+| Settings | Flow | Heaps (thickness sd) | Small eddies |
+|---|---|---|---|
+| Defaults | 0.83–1.06 | 0.75–1.38 | 0.59–0.79 |
+| Viscosity × 10 (0.12) | 0.75–1.03 | 0.63–1.15 | 1.1–1.4 (both nearly smooth: 0.01–0.03) |
+| Gravity × 10 (0.03) | 1.02–1.30 | 0.84–1.0 | 0.74–1.13 |
+| Detail 0.9 | 0.80–1.04 | 0.75–1.21 | 1.4–1.9 |
+| Feature size 28 | 0.76–0.84 | 0.81–0.99 | 1.3–1.5 |
+
+Not the same yet: on finer cells (Detail 0.9, Feature size 28) the processor shows more small
+eddies, since its carry keeps cell-sized eddies the chip's wears down; and its heaps fall away
+more slowly after a stir (0.75 of the chip's at 2 s, 1.3 at 6 to 8 s).
+
+**The apps' own settings** (`host::profile`): an app's Viscosity step reads from Viscosity as
+the viscosity whose drag, in a layer of the default depth, calms a liquid at rest as fast as
+the app's step does (Oryx's -35 is the default 0.012; swipely's 37 is 0.23), and its
+Compressibility from Gravity (1 at the default 0.003, 0 at 0.009). Density, Temperature,
+Eddies, Slip and Steps a second are no setting: each app's stay as they are.
+
+Tests (`tests/gpu_fluid.rs`): the same settings are the same liquid on the processor and the
+graphics chip (flow, heaps and small eddies summed at 2, 3 and 4 s of a 2 s stir, the smaller
+at least 0.75 of the bigger, at the defaults, Viscosity × 10 and Gravity × 10), and a setting
+moves both the same way; a closed box stirred hard keeps its mass to a thousandth and never
 goes below empty; a push sloshes back and forth at the wave speed (half a slosh 2 L / c); a
 moving solid pushes the fluid aside; changing Compressibility mid-stir stays bounded; uneven
 frames give what even ones do; the liquid stirred 13 s stays as deep (it sank 159 to 133 before);

@@ -320,7 +320,8 @@ impl<St: 'static> Compositor<St> for GooPaint {
             let mut st = lab.stats.lock().unwrap();
             st.frames += 1;
             st.ripple = goo.ripple();
-            st.cell = goo.cell();
+            st.cell_asked = goo.cell();
+            st.cell = goo.cell_in_use();
             st.asked = goo.ripple_asked();
             st.grid = (goo.out().cells_x, goo.out().cells_y);
             st.chip = false;
@@ -328,7 +329,6 @@ impl<St: 'static> Compositor<St> for GooPaint {
                 let [_, _, nx, ny] = liquid.grid();
                 st.grid = (nx as i32, ny as i32);
                 st.chip = true;
-                st.cell_asked = st.cell;
                 if nx > 0.0 {
                     st.cell = liquid.cell() * st.ripple;
                 }

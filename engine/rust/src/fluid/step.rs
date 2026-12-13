@@ -37,19 +37,29 @@ impl FluidCore {
             };
             self.liquid.u0.fill(0.0);
             self.liquid.v0.fill(0.0);
+            // A layer's finger leaves a wake, as the graphics chip's does (`FluidCore::feed`).
+            let wakes = f.wake > 0.0;
+            if s == 0 && wakes {
+                self.fingered(i, rr, f.wake, dt);
+            }
             if f.motion.slosh > 0.0 {
                 self.shaken(i, lo, hi, dt, rr);
             }
             if s == 0 {
                 self.burst(i, dt);
-                self.driven(i, rr);
+                if !wakes {
+                    self.driven(i, rr);
+                }
             }
             for k in 0..ww {
                 self.liquid.flow_u[k] += self.liquid.u0[k] * dt;
                 self.liquid.flow_v[k] += self.liquid.v0[k] * dt;
             }
             if s < steps {
-                self.flow(i, h, dt, rim_moves);
+                let parts = self.wave_parts(&f, h);
+                for _ in 0..parts {
+                    self.flow(i, h / parts as f32, dt, rim_moves);
+                }
             }
         }
         self.pictures(i, dt, fresh, sheds, o);

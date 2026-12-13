@@ -499,8 +499,7 @@ fn app_bar(kit: &Kit, s: &State, t: &tok::Theme) -> Vec<El> {
 
 /// The scenes: the liquid, the gas on the graphics card.
 const SCENES: [&str; 2] = ["Liquid", "Gas"];
-/// Where the liquid runs: the processor (bit for bit swipely's) or the graphics chip (the one
-/// engine every app moves onto).
+/// Where the liquid runs: the processor or the graphics chip. Both read the same settings.
 const LIQUID_ON: [&str; 2] = ["Processor", "Graphics chip"];
 
 fn liquid_on_picker(kit: &Kit, s: &State) -> El {
@@ -667,7 +666,6 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .build(&kit),
         );
     let q = s.search.text.trim().to_lowercase();
-    let chip = s.lab.gpu_liquid.load(Ordering::Relaxed);
     let mut groups: Vec<&str> = Vec::new();
     for d in SETTINGS {
         if !groups.contains(&d.group) {
@@ -681,7 +679,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             .filter(|(i, d)| {
                 d.group == g
                     && *i != S::SHAPE as usize
-                    && settings::shown(*i, &s.vals, chip)
+                    && settings::shown(*i, &s.vals)
                     && found(&q, &[d.group, d.name, d.label, d.about])
             })
             .map(|(i, d)| {
@@ -860,27 +858,14 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     }
     let st = s.lab.stats.lock().unwrap();
     let (frames, steps, busy) = (st.frames - s.last.1, st.steps - s.last.2, st.busy - s.last.3);
-    let why = if st.ripple < st.asked * 0.99 {
-        " (capped: half the shape)"
-    } else if st.ripple > st.asked * 1.01 {
-        " (grown: Most cells)"
-    } else {
-        ""
-    };
-    let grid = if st.chip {
-        // The graphics chip: Detail as drawn, and why it isn't the Detail asked for.
-        let coarser = if st.cell > st.cell_asked * 1.01 {
-            format!(" (asked {:.2}: at most {} cells)", st.cell_asked, engine::host::CHIP_MOST_CELLS)
-        } else {
-            String::new()
-        };
-        format!(
-            " · grid {}×{} · detail {:.2} px a cell{coarser} · feature {:.1} px{why}",
-            st.grid.0, st.grid.1, st.cell, st.ripple
-        )
-    } else {
-        format!(" · grid {}×{} · cell {:.2} px · ripple {:.1} px{why}", st.grid.0, st.grid.1, st.cell, st.ripple)
-    };
+    let why = if st.ripple < st.asked * 0.99 { " (capped: half the shape)" } else { "" };
+    // Detail as drawn, and why it isn't the Detail asked for: the cost limit where the liquid runs.
+    let most = if st.chip { engine::host::CHIP_MOST_CELLS } else { engine::host::PROCESSOR_MOST_CELLS };
+    let coarser = if st.cell > st.cell_asked * 1.01 { format!(" (asked {:.2}: at most {most} cells)", st.cell_asked) } else { String::new() };
+    let grid = format!(
+        " · grid {}×{} · detail {:.2} px a cell{coarser} · feature {:.1} px{why}",
+        st.grid.0, st.grid.1, st.cell, st.ripple
+    );
     s.last = (now, st.frames, st.steps, st.busy);
     drop(st);
     if s.dirty {

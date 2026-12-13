@@ -1,5 +1,54 @@
 # engine changelog
 
+## 0.30.0
+
+- One set of liquid settings wherever the liquid runs. Goo lab's Grid group holds Feature size
+  (px) and Detail (px a cell); Liquid holds Viscosity (mm²/s), Flow index, Layer depth (mm) and
+  Gravity (share of Earth's). The processor's liquid and the graphics chip's both read these
+  six, so switching between them shows the same liquid. (They read different settings before:
+  Grid was empty with the liquid on the chip, and the two showed two liquids.)
+- Gone from the list: Cell size, Most cells, Swirl size, Density, the old Viscosity step,
+  Temperature, Eddies, Slip, Compressibility and Steps a second, and the list no longer says
+  where a setting does anything (`settings::runs_on`, `On`, the JSON's "on"). The look rules
+  (Calm, the swirl keeper, the finger's grip) are fixed and the same on both: Oryx's liquid as
+  it was set (Density 1.37, Viscosity step -35, Temperature 100, Slip 1, Eddies 2).
+- The processor's liquid takes its numbers from the six: its ripple is Feature size and its
+  cell Detail (coarser past 40,000 cells, the ripple kept); the glass's drag 3 ν / d² and the
+  viscosity even its flow out, thickening or thinning with the Flow index as on the chip (a new
+  block, `blocks::push::friction`); its waves run at 0.68 of √(9810 × Gravity × depth) mm/s
+  (its squeeze holds it up too; at the full speed it heaped two thirds as high as the chip's),
+  stepped in up to 6 parts where they are too fast for the grid; its finger sheds the chip's
+  wake at half the strength. It steps 120 times a second.
+- Processor against chip, a 2 s stir read at 2, 4, 6 and 8 s (processor / chip). Defaults: flow
+  0.83–1.06, heaps 0.75–1.38, small eddies 0.59–0.79. Viscosity × 10: flow 0.75–1.03, heaps
+  0.63–1.15, small eddies 1.1–1.4 (both nearly smooth). Gravity × 10: flow 1.02–1.30, heaps
+  0.84–1.0, small eddies 0.74–1.13. Detail 0.9: flow 0.80–1.04, heaps 0.75–1.21, small eddies
+  1.4–1.9. Feature size 28: flow 0.76–0.84, heaps 0.81–0.99, small eddies 1.3–1.5. So flow and
+  heaps are mostly within a quarter; on finer cells the processor still shows more small eddies
+  (its carry keeps cell-sized eddies the chip's wears down).
+- The processor's liquid at the defaults is not what it was at Oryx's old settings: it flows
+  about a tenth slower after a stir, heaps about as high, and shows 0.45–0.7 of the small eddies
+  (the layer's drag and viscosity are new to it). `FluidCore` itself is unchanged for the apps:
+  with the new `FluidLook` numbers at 0 it is bit for bit what it was (the reference traces
+  pass).
+- App profiles hold the six in place of the old settings (an older profile's old names are
+  passed over). The apps' own settings read from them as before and come out as today: Oryx's
+  and swipely's Viscosity step from Viscosity (the viscosity whose drag calms a liquid at rest
+  as fast as the app's step does: Oryx -35 is 0.012 mm²/s, swipely 37 is 0.23) and their
+  Compressibility from Gravity (1 at 0.003, 0 at 0.009); Density, Temperature, Eddies, Slip
+  and Steps a second are no setting any more and stay at each app's values. Goo lab's Swipely
+  tab is closer to Oryx's liquid than to swipely's own now (swipely's Eddies 1, Slip 0 and
+  sealed liquid are not in the six).
+- Goo lab's saved settings.json: the old names are passed over, the six keep what was saved
+  for the chip (or their defaults).
+
+What apps change: nothing to build. `FluidLook` gains `wave`, `wake`, `drag`, `viscosity`,
+`flow_index`, `shear` and `shear_time` (0 or 1: the liquid as before; a literal needs
+`..Default::default()`). `host::settings::shown` takes no `chip`; `S::CELL`, `MOST_CELLS`,
+`RIPPLE`, `DENSITY`, `VISCOSITY`, `TEMPERATURE`, `EDDIES`, `SLIP`, `COMPRESS` and `RATE` are
+gone (oryx-win reads settings by name: `fullness`, `lamp` and the rest are still there).
+`profile::AppKey` gains `back`.
+
 ## 0.29.0
 
 - The graphics chip's liquid looks as the processor's does: it has the processor's swirl keeper

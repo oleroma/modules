@@ -234,12 +234,6 @@ const KEEPER_SHARE: f32 = 0.95;
 const CALM: f32 = 0.7;
 /// The fastest cell's speed the processor's Calm counts as fully stirred from, radii a second.
 const CALM_STIRRED: f32 = 4.0;
-/// The fastest an eddy the finger sheds turns, as a share of the speed of the layer's waves
-/// (its Froude number): at 1 the eddy's middle runs dry, and a dry cell's mass is no longer kept.
-const EDDY_FROUDE: f32 = 0.7;
-/// The time of a liquid that thickens or thins when sheared ([`Effects::shear_time`]), seconds:
-/// it does so from a shear rate of 4 a second, about a slow stir's.
-const SHEAR_TIME: f32 = 0.25;
 
 /// The step's settings for the fluid from the layer it is (real units), on a grid whose design
 /// unit is `mm` millimetres: its waves, viscosity, flow index and depth.
@@ -260,7 +254,7 @@ fn effects(layer: &Layer, mm: f32, motion: &SurfaceMotion) -> Effects {
         viscosity: layer.nu.max(0.0) / (mm * mm),
         flow_index: layer.flow_index,
         depth: layer.depth / mm,
-        shear_time: SHEAR_TIME,
+        shear_time: Layer::SHEAR_TIME,
         ..Effects::default()
     }
 }
@@ -295,7 +289,7 @@ impl Liquid {
         // sheds none faster than a share of that (sealed, no waves: any).
         let wave = layer.wave() / mm;
         let most_turn = if wave > 0.0 {
-            EDDY_FROUDE * wave
+            Layer::EDDY_FROUDE * wave
         } else {
             f32::INFINITY
         };

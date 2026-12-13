@@ -65,9 +65,33 @@ impl FluidCore {
         }
         self.liquid.u0.fill(0.0);
         self.liquid.v0.fill(0.0);
-        // The finger's push, and the eddies it sheds behind it: its work on the liquid goes
-        // part into carrying the liquid along and part into its wake. (The liquid on the
-        // processor has no wake.)
+        self.fingered(i, rr, most_turn, dt);
+        if i.look.motion.slosh > 0.0 {
+            self.shaken(i, 0, i.tick_n as i32, dt, rr);
+        }
+        self.burst(i, dt);
+        for k in 0..n {
+            self.liquid.flow_u[k] += self.liquid.u0[k] * dt;
+            self.liquid.flow_v[k] += self.liquid.v0[k] * dt;
+        }
+        Feed {
+            cols: self.g.w,
+            rows: self.g.wy,
+            h: self.g.h,
+            rx: self.g.rx,
+            ry: self.g.ry,
+            solid: &self.g.solid[..n],
+            push_u: &self.liquid.flow_u[..n],
+            push_v: &self.liquid.flow_v[..n],
+            fresh,
+            dt,
+        }
+    }
+
+    /// The finger's push, and the eddies it sheds behind it: its work on the liquid goes part
+    /// into carrying the liquid along and part into its wake, no eddy turning faster than
+    /// `most_turn` (radii a second). Into the step's pushes, which hold nothing else yet.
+    pub(super) fn fingered(&mut self, i: &FluidInput, rr: f32, most_turn: f32, dt: f32) {
         let touch = self.driven(i, rr);
         if touch.is_some() {
             for k in 0..self.g.w * self.g.wy {
@@ -93,26 +117,6 @@ impl FluidCore {
             wake::join(
                 &self.g, &mut l.u0, &mut l.v0, &l.u_back, &l.v_back, most_turn, dt,
             );
-        }
-        if i.look.motion.slosh > 0.0 {
-            self.shaken(i, 0, i.tick_n as i32, dt, rr);
-        }
-        self.burst(i, dt);
-        for k in 0..n {
-            self.liquid.flow_u[k] += self.liquid.u0[k] * dt;
-            self.liquid.flow_v[k] += self.liquid.v0[k] * dt;
-        }
-        Feed {
-            cols: self.g.w,
-            rows: self.g.wy,
-            h: self.g.h,
-            rx: self.g.rx,
-            ry: self.g.ry,
-            solid: &self.g.solid[..n],
-            push_u: &self.liquid.flow_u[..n],
-            push_v: &self.liquid.flow_v[..n],
-            fresh,
-            dt,
         }
     }
 }

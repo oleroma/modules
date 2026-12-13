@@ -2110,6 +2110,103 @@ mod liquid {
         );
     }
 
+    /// The same liquid stirred 2 s on the processor and on the graphics chip, with `set` changed
+    /// from the defaults: how fast it flows, how unevenly deep it is and how much of its motion
+    /// is small eddies, each summed over readings at 2, 3 and 4 s. [processor, chip] of each.
+    fn on_both(device: &wgpu::Device, queue: &wgpu::Queue, set: &[(&str, f32)]) -> [[f64; 2]; 3] {
+        let mut run = Run::new(device, set);
+        let mut cpu = Host::default();
+        for (name, v) in set {
+            assert!(cpu.set(name, *v), "no setting {name}");
+        }
+        let mut read = [[0.0; 2]; 3];
+        for second in 0..4 {
+            let finger = |t: f32| (second < 2).then(|| sweep(t + second as f32)).flatten();
+            // The processor as Goo lab steps it: 120 steps a second.
+            let len = cpu.step_len();
+            for k in 0..(1.0 / len).round() as usize {
+                let f = finger(k as f32 * len).map(|f| (f, (0.0, 0.0)));
+                cpu.step(len, &SHAPE, f);
+            }
+            run.go(device, queue, 1.0, finger);
+            if second == 0 {
+                continue;
+            }
+            let o = cpu.out();
+            let across = o.cells_x as usize + 2;
+            let (flow, ink, height) = (
+                rows(&o.liquid, across),
+                rows(&o.ink, across),
+                rows(&o.height, across),
+            );
+            let span = SMALL_EDDY * cpu.ripple(&SHAPE) / cpu.cell_in_use(&SHAPE);
+            let maps = [0, 1, 2].map(|k| run.map(device, queue, k));
+            let chip_span = SMALL_EDDY / run.liquid.cell();
+            let both = [
+                (&flow, &ink, &height, span),
+                (&maps[0], &maps[1], &maps[2], chip_span),
+            ];
+            for (k, (flow, ink, height, span)) in both.into_iter().enumerate() {
+                read[0][k] += speed(flow, ink);
+                let open = height.iter().flatten().zip(ink.iter().flatten());
+                read[1][k] += unevenness(open.filter(|(_, i)| i[3] > 0).map(|(t, _)| t[2]));
+                read[2][k] += small_eddies(flow, f64::from(span));
+            }
+        }
+        read
+    }
+
+    /// How far apart the processor's and the graphics chip's readings of one liquid may be: the
+    /// smaller at least this share of the bigger.
+    const SAME: f64 = 0.75;
+
+    #[test]
+    fn the_same_settings_are_the_same_liquid_on_the_processor_and_the_graphics_chip() {
+        // Olex 2026-12-13: "why our graphics chip and processor settings diverge? don't you
+        // think that this is the reason why I'm seeing it differently?" Each read its own
+        // settings, so switching between them compared two liquids. Now both read the same
+        // six; here the defaults, a liquid ten times as thick, and gravity ten times as strong.
+        let (device, queue, _turn) = device();
+        let sets: [&[(&str, f32)]; 3] = [&[], &[("nu", 0.12)], &[("gravity", 0.03)]];
+        let mut off = Vec::new();
+        for set in sets {
+            let read = on_both(&device, &queue, set);
+            eprintln!("{set:?}: flow, uneven depth, small eddies [processor, chip] {read:.3?}");
+            for (what, [cpu, chip]) in ["flow", "uneven depth", "small eddies"].iter().zip(read) {
+                if cpu.min(chip) < SAME * cpu.max(chip) {
+                    off.push(format!(
+                        "{set:?} {what}: processor {cpu:.3}, chip {chip:.3}"
+                    ));
+                }
+            }
+        }
+        assert!(off.is_empty(), "the two liquids differ: {off:#?}");
+    }
+
+    #[test]
+    fn a_setting_moves_both_liquids_the_same_way() {
+        // Thicker: both flow slower with fewer small eddies. More gravity: both lie flatter.
+        let (device, queue, _turn) = device();
+        let at = on_both(&device, &queue, &[]);
+        let thick = on_both(&device, &queue, &[("nu", 0.12)]);
+        let heavy = on_both(&device, &queue, &[("gravity", 0.03)]);
+        for k in 0..2 {
+            let who = ["processor", "chip"][k];
+            assert!(
+                thick[0][k] < 0.85 * at[0][k],
+                "{who}: thick flows {thick:?} {at:?}"
+            );
+            assert!(
+                thick[2][k] < 0.6 * at[2][k],
+                "{who}: thick's eddies {thick:?} {at:?}"
+            );
+            assert!(
+                heavy[1][k] < 0.6 * at[1][k],
+                "{who}: heavy's heaps {heavy:?} {at:?}"
+            );
+        }
+    }
+
     #[test]
     fn stirred_for_long_the_liquid_stays_as_deep() {
         // Olex 2026-12-12: the liquid on the graphics card went dim after the first stirs. Its

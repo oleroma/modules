@@ -31,7 +31,7 @@ use crate::blocks::push::rim;
 pub use crate::blocks::push::shallows::{self, Floor, Marks, Placed, Shallows};
 use crate::blocks::push::wake::{self, Wake};
 use crate::blocks::push::{
-    calm, carry, grip, pile, sparkle, splat, squeeze, swirl_keeper, tiles, walls,
+    calm, carry, friction, grip, pile, sparkle, splat, squeeze, swirl_keeper, tiles, walls,
 };
 use crate::blocks::shape::{self as dot_shape, DotShape};
 use crate::jm::{self, coerce, coerce_i, JRandom};
@@ -112,6 +112,27 @@ pub struct FluidLook {
     /// dot's look, its reference traces): fast swirls pressed against a limit show flat patches
     /// with hard edges. 1 bends them in from half the limit, so fast swirls stay smooth.
     pub soft_edges: f32,
+    /// The liquid as a real layer, each in the grid's units (radii, seconds), as `engine::host`
+    /// works them out from Viscosity, Flow index, Layer depth and Gravity. All 0: none, the
+    /// liquid is as its `motion` and `compress` have it (the apps' own, their reference traces).
+    ///
+    /// How fast its waves run, radii a second: the pile's weight, in place of `compress`'s own
+    /// (√(10 × (1.5 − compress))). Waves too fast for the grid are stepped in parts
+    /// ([`FluidCore::WAVE_PARTS`] at most; past that they run as fast as the grid carries).
+    pub wave: f32,
+    /// The fastest an eddy the finger sheds behind it turns, radii a second (a share of the
+    /// layer's own wave speed); 0: the finger only pushes, it leaves no wake.
+    pub wake: f32,
+    /// How fast the glass under the layer slows it, a second (3 × viscosity / depth²).
+    pub drag: f32,
+    /// Its viscosity, radii² a second.
+    pub viscosity: f32,
+    /// Its flow index for `drag` and `viscosity`: 1 plain, more thickens when sheared.
+    pub flow_index: f32,
+    /// 3 / its depth, a radius⁻¹: times the speed, how hard the layer is sheared at the glass.
+    pub shear: f32,
+    /// The time of a liquid that thickens or thins, seconds.
+    pub shear_time: f32,
 }
 
 impl Default for FluidLook {
@@ -140,11 +161,28 @@ impl Default for FluidLook {
             flow_clear: false,
             cloud: 0.0,
             soft_edges: 0.0,
+            wave: 0.0,
+            wake: 0.0,
+            drag: 0.0,
+            viscosity: 0.0,
+            flow_index: 1.0,
+            shear: 0.0,
+            shear_time: 0.0,
         }
     }
 }
 
 impl FluidLook {
+    /// How hard the pile's weight pushes the flow down the depth's slope: its waves' speed
+    /// squared, `wave`'s when given, else `compress`'s own.
+    pub fn stiffness(&self) -> f32 {
+        if self.wave > 0.0 {
+            self.wave * self.wave
+        } else {
+            crate::blocks::push::pile::stiffness(self.compress)
+        }
+    }
+
     /// Whether any effect reads the flow and dye maps.
     pub fn reads(&self) -> bool {
         self.ink > 0.0 || self.pearl > 0.0
@@ -472,6 +510,9 @@ impl FluidCore {
     pub const SQUEEZE_S: f32 = squeeze::SQUEEZE_S;
     pub const SQUEEZE_DAMP: f32 = 0.25;
     pub const FLOW_S: f32 = 1.0 / 60.0;
+    /// The most parts one flow step is taken in for waves too fast for the grid
+    /// ([`FluidLook::wave`]: they may cross half a cell a part).
+    pub const WAVE_PARTS: usize = 6;
     pub const SLOPE: f32 = 2.0;
     pub const JIGGLE: f32 = 0.0068;
     pub const INK_SWEEPS: usize = 3;

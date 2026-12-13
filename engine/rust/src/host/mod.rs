@@ -54,6 +54,37 @@ const CHIP_LONGEST_STEP: f32 = 1.0 / 50.0;
 /// (Half a million cells step in a few milliseconds on a desktop chip; the limit keeps the
 /// processor's part, a wall and a push for every cell each frame, under a millisecond or two.)
 pub const CHIP_MOST_CELLS: i32 = 250_000;
+/// The processor's cost limit, as the chip's: a shape that at Detail would need more cells gets
+/// coarser ones. (The processor steps every cell itself: a 240 × 120 px pill at Detail 0.9 is
+/// 37,000 cells; Oryx's input, 680 × 56 px, would be 51,000 there and is drawn at about 1 px.)
+pub const PROCESSOR_MOST_CELLS: i32 = 40_000;
+/// How many times a second the processor's liquid is stepped (its flow moves on 60 times a
+/// second inside, whatever this is).
+const PROCESSOR_RATE: f32 = 120.0;
+/// The liquid's look rules, the same on the processor and the graphics chip and no setting: how
+/// firmly a finger grips, how much a shake churns, its Calm and its swirl keeper. Oryx's liquid
+/// as it was set (Density 1.37, Viscosity step -35, Flow index 2, Temperature 100, Slip 1,
+/// Eddies 2). What the six settings say is the layer's own ([`Host::layer`]).
+const RULES: LiquidPhysics = LiquidPhysics {
+    density: 137,
+    viscosity: -35,
+    flow: 200,
+    temperature: 100,
+    slip: 100,
+    grip: LiquidPhysics::GRIP,
+    eddies: 200,
+};
+/// How fast the processor's waves run, as a share of the layer's own (√(g × Gravity × depth)).
+/// The processor's liquid is also held up by its squeeze (squeezed, it takes a tenth of a second
+/// to push back), which the graphics chip's has none of: with its weight at the layer's full
+/// wave speed it heaped two thirds as high as the chip's. At this share it heaps as high, at
+/// the default Gravity and at ten times it (measured: the thickness map's spread 2 to 4 s into
+/// a 2 s stir, within a tenth).
+const PROCESSOR_WAVE: f32 = 0.68;
+/// How fast the eddies the processor's finger sheds may turn, as a share of the chip's (0.7 of
+/// the layer's wave speed there). The processor's carry keeps a small eddy longer than the
+/// chip's: with the chip's whole wake its flow ran a quarter to a half faster after a stir.
+const PROCESSOR_WAKE: f32 = 0.5;
 /// The cells a ripple the engine's grid takes, fewest and most (its dot is 5.2 ripples across,
 /// [`FluidCore::MIN_N`] to [`FluidCore::MAX_N_SHAPE`] cells).
 const CELLS_A_RIPPLE: (f32, f32) = (3.1, 40.0);
@@ -383,15 +414,11 @@ impl Host {
             .clamp(FluidCore::MIN_N as f32, FluidCore::MAX_N_SHAPE as f32) as i32
     }
 
-    /// The engine's cells across its dot (5.2 ripples) in shape `b`. On the processor: Ripple, in
-    /// cells, times 5.2. On the graphics chip: as many cells a ripple as Feature size holds cells
-    /// of Detail (3.1 to 40).
+    /// The engine's cells across its dot (5.2 ripples) in shape `b`: as many cells a ripple as
+    /// Feature size holds cells of Detail (3.1 to 40).
     pub fn dot_cells(&self, b: &Shape) -> i32 {
-        if self.gpu {
-            let cells = self.ripple(b) / self.get(S::DETAIL).max(0.05);
-            return Self::dot_cells_of(cells.clamp(CELLS_A_RIPPLE.0, CELLS_A_RIPPLE.1));
-        }
-        Self::dot_cells_of(self.get(S::RIPPLE))
+        let cells = self.ripple(b) / self.get(S::DETAIL).max(0.05);
+        Self::dot_cells_of(cells.clamp(CELLS_A_RIPPLE.0, CELLS_A_RIPPLE.1))
     }
 
     /// One cell, in ripples, in shape `b`: as asked, before any cost limit.
@@ -399,38 +426,42 @@ impl Host {
         2.0 * FluidCore::MIN_R / self.dot_cells(b) as f32
     }
 
-    /// One ripple (the engine's radius), CSS px, in shape `b` (at most half of it). On the
-    /// graphics chip: Feature size, whatever the grid. On the processor, from the grid: Cell size
-    /// times Ripple's cells, bigger (cells and ripple together) when the shape would need more
-    /// than Most cells.
+    /// One ripple (the engine's radius), CSS px, in shape `b`: Feature size, whatever the grid
+    /// (at most half the shape).
     pub fn ripple(&self, b: &Shape) -> f32 {
-        if self.gpu {
-            return self.get(S::FEATURE).clamp(0.5, b.half().max(0.5));
-        }
-        let most = self.get(S::MOST_CELLS).max(256.0);
-        let h = 2.0 * FluidCore::MIN_R / Self::dot_cells_of(self.get(S::RIPPLE)) as f32;
-        let mut r = (self.get(S::CELL) / h).clamp(0.5, b.half());
-        while Self::cells_for(b.hx / r, b.hy / r, h) > most && r < b.half() {
-            r = (r * 1.02).min(b.half());
-        }
-        r
+        self.get(S::FEATURE).clamp(0.5, b.half().max(0.5))
     }
 
-    /// The ripple asked for, CSS px, before the shape's size (at most half of it) and, on the
-    /// processor, Most cells change it: Feature size on the graphics chip, Cell size times
-    /// Ripple's cells on the processor.
+    /// The ripple asked for, CSS px, before the shape's size (at most half of it) changes it:
+    /// Feature size.
     pub fn ripple_asked(&self) -> f32 {
-        if self.gpu {
-            return self.get(S::FEATURE);
-        }
-        self.get(S::CELL) * Self::dot_cells_of(self.get(S::RIPPLE)) as f32
-            / (2.0 * FluidCore::MIN_R)
+        self.get(S::FEATURE)
     }
 
-    /// One grid cell, CSS px, as asked. (The graphics chip's cost limit may coarsen it:
-    /// `engine::gpu::liquid::Liquid::cell` is the cell in use.)
+    /// The cost limit: the grid never has more cells than this, on the graphics chip
+    /// ([`CHIP_MOST_CELLS`]) or the processor ([`PROCESSOR_MOST_CELLS`]).
+    pub fn most_cells(&self) -> i32 {
+        if self.gpu {
+            CHIP_MOST_CELLS
+        } else {
+            PROCESSOR_MOST_CELLS
+        }
+    }
+
+    /// One grid cell, CSS px, as asked. (The cost limit may coarsen it: the cell in use is
+    /// [`Host::cell_in_use`] on the processor, `engine::gpu::liquid::Liquid::cell` on the chip.)
     pub fn cell(&self, b: &Shape) -> f32 {
         self.ripple(b) * self.cell_r(b)
+    }
+
+    /// One of the processor's grid's cells as its last step had them, CSS px, the cost limit
+    /// counted; as asked before the first step.
+    pub fn cell_in_use(&self, b: &Shape) -> f32 {
+        let o = &self.out;
+        if self.gpu || self.steps == 0 || o.cells_x <= 0 || o.reach_x <= 0.0 {
+            return self.cell(b);
+        }
+        self.ripple(b) * 2.0 * o.reach_x / o.cells_x as f32
     }
 
     /// The cells the engine's grid has for a shape this many ripples across (half width, half
@@ -481,6 +512,11 @@ impl Host {
         )
     }
 
+    /// What the engine was given last step.
+    pub fn input(&self) -> &FluidInput {
+        &self.input
+    }
+
     /// What the engine gave last step.
     pub fn out(&self) -> &FluidOutput {
         &self.out
@@ -496,35 +532,14 @@ impl Host {
         self.core.in_file()
     }
 
+    /// The liquid's look rules ([`RULES`]): the same wherever it runs.
     fn liquid(&self) -> LiquidPhysics {
-        // On the graphics chip the liquid itself is its layer ([`Host::layer`]). What is left
-        // here is how the processor's settings shape the pushes (how firmly a finger grips, how
-        // much a shake churns): held at their defaults there, where those settings don't show.
-        let d = |s: S| SETTINGS[s as usize].default;
-        if self.gpu {
-            return LiquidPhysics {
-                density: (d(S::DENSITY) * 100.0).round() as i32,
-                viscosity: d(S::VISCOSITY).round() as i32,
-                flow: (d(S::FLOW) * 100.0).round() as i32,
-                temperature: d(S::TEMPERATURE).round() as i32,
-                slip: (d(S::SLIP) * 100.0).round() as i32,
-                grip: LiquidPhysics::GRIP,
-                eddies: (d(S::EDDIES) * 100.0).round() as i32,
-            };
-        }
-        LiquidPhysics {
-            density: (self.get(S::DENSITY) * 100.0).round() as i32,
-            viscosity: self.get(S::VISCOSITY).round() as i32,
-            flow: (self.get(S::FLOW) * 100.0).round() as i32,
-            temperature: self.get(S::TEMPERATURE).round() as i32,
-            slip: (self.get(S::SLIP) * 100.0).round() as i32,
-            grip: LiquidPhysics::GRIP,
-            eddies: (self.get(S::EDDIES) * 100.0).round() as i32,
-        }
+        RULES
     }
 
-    /// The liquid as a real layer, in real units: what the liquid on the graphics card steps by
-    /// (Viscosity, Flow index, Layer depth and Gravity, each held in its range).
+    /// The liquid as a real layer, in real units: what the liquid steps by, on the graphics chip
+    /// and on the processor (Viscosity, Flow index, Layer depth and Gravity, each held in its
+    /// range).
     pub fn layer(&self) -> crate::material::Layer {
         let held = |s: S| {
             let d = &SETTINGS[s as usize];
@@ -561,18 +576,18 @@ impl Host {
         }
     }
 
-    /// One step's length, s: on the processor, at Steps a second; on the graphics chip, the last
-    /// frame's ([`Host::due`]).
+    /// One step's length, s: on the processor, 1/120; on the graphics chip, the last frame's
+    /// ([`Host::due`]).
     pub fn step_len(&self) -> f32 {
         if self.gpu {
             return self.chip_step;
         }
-        1.0 / self.get(S::RATE).clamp(15.0, 480.0)
+        1.0 / PROCESSOR_RATE
     }
 
     /// The clock: `dt` seconds went by; how many steps to take now, each [`Host::step_len`] long.
-    /// Take them with [`Host::step`], then [`Host::make_maps`]. On the processor, steps at Steps
-    /// a second (at most a few: a longer gap jumps). On the graphics chip, one step a frame
+    /// Take them with [`Host::step`], then [`Host::make_maps`]. On the processor, 120 steps a
+    /// second (at most a few: a longer gap jumps). On the graphics chip, one step a frame
     /// shown, as long as the frame took, so the liquid moves in step with the screen (a frame
     /// longer than [`CHIP_LONGEST_STEP`]: two or three equal steps).
     pub fn due(&mut self, dt: f32) -> usize {
@@ -602,7 +617,7 @@ impl Host {
         n
     }
 
-    /// Moves on by `dt` seconds, a step at a time at Steps a second, in `shape`. True when it
+    /// Moves on by `dt` seconds, a step at a time, in `shape`. True when it
     /// stepped (the maps are new).
     pub fn advance(&mut self, dt: f32, shape: &Shape) -> bool {
         let n = self.due(dt);
@@ -646,21 +661,17 @@ impl Host {
         );
         let body = self.body();
         let dot_cells = self.dot_cells(b);
-        let most_cells = if self.gpu {
-            CHIP_MOST_CELLS
-        } else {
-            i32::MAX / 2
-        };
+        let most_cells = self.most_cells();
+        // The layer in the grid's units: a ripple is `r` px on the screen.
+        let layer = self.layer();
+        let mm = r.max(1e-3) * crate::material::MM_PER_DIP;
         let i = &mut self.input;
         if let Some((_, (jx, jy))) = finger {
             i.finger_vx += jx;
             i.finger_vy += jy;
         }
         i.domain = Some(domain);
-        // One grid. On the processor: as many cells a ripple as Ripple asks, never coarsened by
-        // the engine; Most cells is kept by growing the cells, and the ripple with them, instead
-        // (`ripple`). On the graphics chip: cells of Detail, coarsened (the ripple kept) only
-        // past its cost limit.
+        // One grid: cells of Detail, coarsened (the ripple kept) only past the cost limit.
         i.cells = dot_cells;
         i.most_cells = most_cells;
         // The text: the floor rises under it so the water there is Shallows deep.
@@ -687,7 +698,17 @@ impl Host {
             flake_glow: v(S::FLAKE_GLOW),
             ink_pour: (0.5 * v(S::INK_POUR)).clamp(0.0, 1.0),
             ink_diffusion: (0.3 * v(S::INK_SPREAD)).clamp(0.0, 1.0),
-            compress: v(S::COMPRESS).clamp(0.0, 1.0),
+            // The liquid heaps where pushed, as softly as the processor's lets it; how fast its
+            // waves run, how the glass holds it and how thick it is are the layer's, as on the
+            // graphics chip (which reads them from `layer` itself).
+            compress: 1.0,
+            wave: PROCESSOR_WAVE * layer.wave() / mm,
+            wake: PROCESSOR_WAKE * crate::material::Layer::EDDY_FROUDE * layer.wave() / mm,
+            drag: layer.drag(),
+            viscosity: layer.nu.max(0.0) / (mm * mm),
+            flow_index: layer.flow_index,
+            shear: 3.0 * mm / layer.depth.max(0.05),
+            shear_time: crate::material::Layer::SHEAR_TIME,
             see_through: SEE_THROUGH,
             surface_from_liquid: 1.0,
             half_x: lamp.half_x(),

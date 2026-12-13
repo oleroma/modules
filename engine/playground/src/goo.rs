@@ -5,7 +5,7 @@
 
 use engine::host::settings::S;
 use engine::host::{ink_of, Shown};
-pub use engine::host::{Host, Map, Shape, BACK};
+pub use engine::host::{Host, Map, Shape, BACK, PROCESSOR_MOST_CELLS};
 use engine::pushes::Finger;
 
 const JET: f32 = 25.0;
@@ -138,6 +138,11 @@ impl Goo {
     /// One grid cell, CSS px, in the shape now.
     pub fn cell(&self) -> f32 {
         self.host.cell(&self.shape())
+    }
+
+    /// One grid cell as the liquid on the processor has it now, CSS px, the cost limit counted.
+    pub fn cell_in_use(&self) -> f32 {
+        self.host.cell_in_use(&self.shape())
     }
 
     /// A point on the page (CSS px) in the engine's frame: where it is in the shape as it's now.

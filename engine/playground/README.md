@@ -17,8 +17,9 @@ computer or an Android phone (it needs WebGPU).
   shallow (the engine's Shallows: the floor rises under them, the water flows round them), thinned
   to the pixel in the picture as in Oryx's input. **Shake** throws it sideways; **Pause** and
   **Reset liquid** do what they say.
-- **Settings**: the apps' own settings (Liquid, Sparkles, Ink, Look, Lamp) with their default values,
-  so a value found here means the same in the apps. **Shape**: which shape, its size, the ripple size
+- **Settings**: the engine's one list (Grid, Liquid, Sparkles, Ink, Look, Lamp) with its default
+  values: the liquid's six physical settings (Feature size, Detail, Viscosity, Flow index, Layer
+  depth, Gravity), the rest as the apps have them. **Shape**: which shape, its size, the ripple size
   (as big as the circle, it's swipely's dot) and Oryx's "Full detail up to". **Moving**: Oryx's Slosh
   when moved and Swirls when moved, the snap kick, the snap-back's speed and bounce, the stream's
   strength. **Zoom** blows up the finished picture, each pixel a square, as a photo editor zooms:
