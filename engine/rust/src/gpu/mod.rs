@@ -439,8 +439,7 @@ pub struct Effects {
     /// floor is fully up (what the fed grid's fourth float says of each cell, 0 to 1): the
     /// layer's water runs off it until its top is level, piling round it, and the water left
     /// over it is that much thinner, so it rubs on the floor harder (a layer's floor drag goes
-    /// as one over its depth squared). 0: no floor fed; 1: the floor reaches the top (where the
-    /// app makes such cells walls, an island).
+    /// as one over its depth squared). 0: no floor fed.
     pub shallow: f32,
     /// How hard the raised floor rubs besides, a second, over water a whole rest depth thin, and
     /// as one over the water's depth thinner (a rough floor: the text's). 0: none.
@@ -697,7 +696,7 @@ impl Step {
             0.0,
             0.0,
             0.0,
-            e.shallow.clamp(0.0, 1.0),
+            e.shallow.clamp(0.0, 0.98),
             e.shallow_drag.max(0.0),
             0.0,
             0.0,

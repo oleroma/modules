@@ -12,9 +12,9 @@
 - The text keeps the liquid clear round it, so a liquid text field stays readable (Olex
   2026-12-14: "all swirls all motion goes around text with margin", "margin should be
   controllable"): the floor rises under the text's zone, the text widened by a new setting
-  Text › Margin (px, 6), its edge softened. Shallows reaches 0 now: where the floor stands out
-  of the liquid (0.9 of the depth or more) the cells are an island, walls the flow, its swirls
-  and the ink go round. `FluidInput::shallow_margin` (radii).
+  Text › Margin (px, 6), easing off across it. Shallows reaches nearly 0 now (a twentieth of
+  the depth): no hard island, the thin water rubs so hard on its floor that swirls and stirring
+  die down there, and the flow goes round it. `FluidInput::shallow_margin` (radii).
 
 ## 0.37.0
 

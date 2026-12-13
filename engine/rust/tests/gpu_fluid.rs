@@ -2931,53 +2931,48 @@ mod liquid {
     }
 
     #[test]
-    fn at_shallows_0_the_text_and_its_margin_stand_out_of_the_liquid() {
-        // Olex 2026-12-14: in a text field the liquid must never stop the text being read: "all
-        // swirls all motion goes around text with margin", the margin his to set. At Shallows 0
-        // the floor under the text and its margin reaches the top: an island the flow, its
-        // swirls and the ink all go round.
+    fn at_shallows_0_the_water_round_the_text_is_thin_and_calm() {
+        // Olex 2026-12-14: in a text field the liquid must never stop the text being read; the
+        // text's zone (the text and a margin his to set) is "just zone where water never gets
+        // too deep, its shallow and it does not allow too much stirring there", no hard edge.
+        // At Shallows 0 the water over it is a twentieth deep and rubs hard on its floor: a
+        // finger swept across moves it a small share of what it moves with no text, and the
+        // water there is thin, so its ink shows faint.
         let (device, queue, _turn) = device();
-        let mut run = Run::new(
-            &device,
-            &[("gravity", 0.1), ("shallow", 0.0), ("shallow_margin", 10.0)],
+        let stirred = |text: bool| {
+            let mut run = Run::new(
+                &device,
+                &[("gravity", 0.1), ("shallow", 0.0), ("shallow_margin", 10.0)],
+            );
+            if text {
+                text_bar(&mut run, 80, 20);
+            }
+            run.go(&device, &queue, 1.5, sweep);
+            let (flow, height) = (run.map(&device, &queue, 0), run.map(&device, &queue, 2));
+            let (mid, centre) = (flow.len() / 2, flow[0].len() / 2);
+            let row = &flow[mid][centre - 3..=centre + 3];
+            let speed = row
+                .iter()
+                .map(|t| (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0))
+                .sum::<f64>()
+                / row.len() as f64;
+            (speed, height[mid][centre])
+        };
+        let ((plain, _), (calm, height)) = (stirred(false), stirred(true));
+        eprintln!(
+            "flow over the middle: no text {plain:.1}, over the text {calm:.1}; height {height:?}"
         );
-        text_bar(&mut run, 80, 20);
-        run.ink = Some(0xFFFF_2020_u32 as i32);
-        run.go(&device, &queue, 2.0, sweep);
-        let (flow, ink, height) = (
-            run.map(&device, &queue, 0),
-            run.map(&device, &queue, 1),
-            run.map(&device, &queue, 2),
-        );
-        let (rows, cols) = (flow.len(), flow[0].len());
-        let r = run.host.ripple(&SHAPE);
-        let [rx, _, nx, _] = run.liquid.grid();
-        // A cell `px` px right of the middle, on the middle row; and one just past the margin.
-        let at = |px: f32| ((px / r + rx) / (2.0 * rx) * nx + 1.0) as usize;
-        let (mid, edge) = (rows / 2, at(40.0 + 5.0));
-        let inside = [cols / 2, edge];
-        for i in inside {
-            eprintln!(
-                "cell {i}: flow {:?} ink {:?} height {:?}",
-                flow[mid][i], ink[mid][i], height[mid][i]
-            );
-            assert_eq!(
-                ink[mid][i][3], 0,
-                "ink over the text at {i}: {:?}",
-                ink[mid][i]
-            );
-            assert!(
-                flow[mid][i][0].abs_diff(128) <= 1 && flow[mid][i][1].abs_diff(128) <= 1,
-                "flow over the text at {i}: {:?}",
-                flow[mid][i]
-            );
-            assert!(height[mid][i][3] < 255, "the look sees no shallows at {i}");
-        }
-        let far = at(100.0);
         assert!(
-            ink[mid][far][3] > 0,
-            "the ink stirred about elsewhere: {:?}",
-            ink[mid][far]
+            calm < 0.2 * plain,
+            "stirred over the text: {calm:.1} of {plain:.1}"
+        );
+        assert!(
+            height[2] < 80,
+            "the water over the text isn't thin: {height:?}"
+        );
+        assert!(
+            height[3] < 40,
+            "the look sees no shallows over the text: {height:?}"
         );
     }
 }

@@ -44,11 +44,11 @@ const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const MOST_CELLS_A_STEP: f32 = 4.0;
 /// The most parts a frame is stepped in (the cost: each is a whole step).
 const MOST_PARTS: usize = 8;
-/// Where the floor under the text stands this high (of the rest depth) the text is an island:
-/// the cell is a wall, and the flow, its swirls and the ink go round it. (Olex 2026-12-14: in a
-/// text field the liquid must never stop the text being read: "all swirls all motion goes
-/// around text with margin".)
-const ISLAND: f32 = 0.9;
+/// The thinnest the water over the text's zone gets, of the rest depth (Shallows 0). (Olex
+/// 2026-12-14: the zone is no hard island, "just zone where water never gets too deep, its
+/// shallow and it does not allow too much stirring there": thin water rubs hard on its floor,
+/// as one over its depth squared and Drag as one over it, so swirls die down over the text.)
+const THINNEST: f32 = 0.05;
 
 /// The liquid, its card's parts and what it was last stepped with.
 pub struct Liquid {
@@ -420,7 +420,7 @@ impl Liquid {
         // How far the floor rises under the text (of the rest depth), and the text's zone: the
         // cells it covers and its margin round them, softened at the edge.
         let shallow = if feed.cover.is_some() {
-            1.0 - i.shallow.clamp(0.0, 1.0)
+            1.0 - i.shallow.clamp(THINNEST, 1.0)
         } else {
             0.0
         };
@@ -428,9 +428,10 @@ impl Liquid {
         zone.clear();
         if let Some(c) = feed.cover {
             zone.extend_from_slice(c);
+            // Full over the text and a third of the margin, easing off across the rest.
             let reach = (i.shallow_margin / h.max(1e-6)).round() as usize;
-            let soft = (reach / 2).max(1);
-            widen(zone, cols, rows, reach, &mut self.spare);
+            let soft = (2 * reach / 3).max(1);
+            widen(zone, cols, rows, reach - soft.min(reach), &mut self.spare);
             soften(zone, cols, rows, soft, &mut self.spare);
             for (k, z) in zone.iter_mut().enumerate() {
                 if feed.solid[k] {
@@ -438,16 +439,10 @@ impl Liquid {
                 }
             }
         }
-        // Each cell: whether it's a wall (the shape's, or an island where the floor stands out
-        // of the liquid), what pushes it, and how much of it the text's zone covers.
+        // Each cell: whether it's a wall, what pushes it, and how much of it the text's zone
+        // covers.
         let cover = |k: usize| zone.get(k).copied().unwrap_or(0.0);
-        let wall = |k: usize| {
-            if feed.solid[k] || cover(k) * shallow >= ISLAND {
-                1.0
-            } else {
-                0.0
-            }
-        };
+        let wall = |k: usize| if feed.solid[k] { 1.0 } else { 0.0 };
         let mut cells = Vec::with_capacity(cols * rows * 4);
         for k in 0..cols * rows {
             cells.extend([wall(k), feed.push_u[k], feed.push_v[k], cover(k)]);
