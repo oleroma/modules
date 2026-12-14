@@ -27,21 +27,13 @@ const MAPS: &str = include_str!("maps.wgsl");
 /// liquid's depth over its rest depth.
 const TOP_UP: f32 = 1e4;
 const GROUP: u32 = 8;
-const MAPS_BYTES: u64 = 31 * 16;
+const MAPS_BYTES: u64 = 29 * 16;
 /// The most liquids that pour (maps.wgsl's fields 0 on): the base liquid in a colour of its own,
 /// and each bucket there may be.
 const POURED: usize = 1 + FluidInput::BUCKETS;
 /// The fields the water's liquids are carried in (maps.wgsl), a layer each of one texture
-/// array: each poured liquid's share, and last the reagents.
-const FIELDS: usize = POURED + 1;
-const REAGENTS: usize = POURED;
-/// How fast oily and watery liquids pull apart where they meet, cells a second (the phase field's
-/// Γ, with its edge half a cell wide: an edge kept about two cells sharp against the carry and
-/// the spread that would blur it).
-const KEEP_APART: f32 = 30.0;
-/// The most a part-step of keeping apart may move, cells (an explicit step of its half a cell
-/// wide spread stays stable under a quarter): a longer frame is kept apart in more parts.
-const APART_STEP: f32 = 0.5;
+/// array: each poured liquid's share.
+const FIELDS: usize = POURED;
 /// The most cells the flow sweeps through a side of a cell in one substep of the ink's carry
 /// (maps.wgsl's `through`, which reads a cell past it too: fewer is sharper and costs more
 /// substeps), the room left for the flow to have sped up since it was read (a frame late), and
@@ -92,8 +84,6 @@ pub struct Liquid {
     /// to work it out.
     zone: Vec<f32>,
     spare: Vec<f32>,
-    /// Which liquids have poured since the water started afresh (maps.wgsl's fields 0 on).
-    poured: [bool; POURED],
     /// Frames the ink has been carried (which way it goes first takes turns).
     carries: u64,
     /// How many liquids poured last step (the fields in use: a new one starts from none).
@@ -209,22 +199,20 @@ impl Fastest {
 struct Passes {
     step_layout: wgpu::BindGroupLayout,
     ink_layout: wgpu::BindGroupLayout,
-    mix_layout: wgpu::BindGroupLayout,
     maps_layout: wgpu::BindGroupLayout,
     fastest_layout: wgpu::BindGroupLayout,
     step: wgpu::ComputePipeline,
     ink: wgpu::ComputePipeline,
-    mix: wgpu::ComputePipeline,
     maps: wgpu::ComputePipeline,
     fastest: wgpu::ComputePipeline,
-    /// Each field's uniforms (the first's also for mixing and the maps).
+    /// Each field's uniforms (the first's also for the maps).
     uniforms: [wgpu::Buffer; FIELDS],
     /// The glints map: nothing yet.
     glints: wgpu::Texture,
 }
 
 /// The water's liquids' fields and the surface (each twice: the last step's and this one's; each
-/// field's third, carried forward before it's corrected, and room to mix in) and the maps, one
+/// field's third, carried forward before it's corrected) and the maps, one
 /// cell a texel, and what the water is made of for the flow.
 struct Grids {
     size: [u32; 2],
@@ -259,11 +247,10 @@ fn texture(
     })
 }
 
-/// Where cs_mix and cs_maps read every field (maps.wgsl's t_f), and where cs_mix writes them.
+/// Where cs_maps reads every field (maps.wgsl's t_f).
 const EVERY_FIELD: u32 = 20;
-const MIXED: u32 = 30;
 
-/// Every field, as cs_mix and cs_maps read them (maps.wgsl's t_f).
+/// Every field, as cs_maps reads them (maps.wgsl's t_f).
 fn every_entry() -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         ty: wgpu::BindingType::Texture {
@@ -272,18 +259,6 @@ fn every_entry() -> wgpu::BindGroupLayoutEntry {
             multisampled: false,
         },
         ..read_entry(EVERY_FIELD)
-    }
-}
-
-/// Every field, as cs_mix writes them (maps.wgsl's o_m).
-fn mixed_entry() -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        ty: wgpu::BindingType::StorageTexture {
-            access: wgpu::StorageTextureAccess::WriteOnly,
-            format: DYE_FORMAT,
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-        },
-        ..write_entry(MIXED, DYE_FORMAT)
     }
 }
 
@@ -385,18 +360,10 @@ impl Passes {
         };
         let step_layout = layout(
             "liquid step",
-            &[
-                read_entry(12),
-                write_entry(5, DYE_FORMAT),
-                write_entry(6, HEIGHT_FORMAT),
-            ],
+            &[write_entry(5, DYE_FORMAT), write_entry(6, HEIGHT_FORMAT)],
         );
-        let ink_layout = layout(
-            "liquid ink",
-            &[read_entry(10), read_entry(12), write_entry(5, DYE_FORMAT)],
-        );
+        let ink_layout = layout("liquid ink", &[read_entry(10), write_entry(5, DYE_FORMAT)]);
         let every = every_entry();
-        let mix_layout = layout("liquid mix", &[every, mixed_entry()]);
         let maps_layout = layout(
             "liquid maps",
             &[
@@ -444,8 +411,6 @@ impl Passes {
             step: pipeline(&step_layout, "cs_step"),
             ink: pipeline(&ink_layout, "cs_ink"),
             ink_layout,
-            mix: pipeline(&mix_layout, "cs_mix"),
-            mix_layout,
             maps: pipeline(&maps_layout, "cs_maps"),
             fastest: pipeline(&fastest_layout, "cs_fastest"),
             fastest_layout,
@@ -523,7 +488,6 @@ impl Liquid {
             fastest: Fastest::new(device),
             zone: Vec::new(),
             spare: Vec::new(),
-            poured: [false; POURED],
             carries: 0,
             pouring: 0,
         }
@@ -663,37 +627,18 @@ impl Liquid {
             self.made += 1;
             fresh = true;
         }
-        if fresh {
-            self.poured = [false; POURED];
-        }
         // The liquids that pour: the base liquid and each bucket there is. A bucket taken away
         // takes its liquid out of the water (it's the base liquid again), and those after it move
         // down a field; a new one starts from none.
         let pouring = 1 + i.bucket_count.min(FluidInput::BUCKETS);
         let gone = i.removed.filter(|&k| k >= 1 && k < self.pouring && !fresh);
-        if let Some(k) = gone {
-            self.poured.copy_within(k + 1.., k);
-            self.poured[POURED - 1] = false;
-        }
         let new = |f: usize| f < pouring && f >= self.pouring;
-        if i.ink_color != 0 {
-            self.poured[i.pour_from.min(POURED - 1)] = true;
-        }
-        // Oily and watery liquids are kept apart once an oily one is in the water.
-        let oily =
-            i.base.oily > 0.5 || (0..POURED).any(|k| self.poured[k] && liquid(i, k).oily > 0.5);
         let (Some(read), Some(fed), Some(g)) = (
             self.fluid.read(KEY),
             self.fluid.fed(KEY),
             self.grids.as_mut(),
         ) else {
             return;
-        };
-        // Kept apart in parts no longer than APART_STEP cells each.
-        let parts = if oily {
-            ((KEEP_APART * dt / APART_STEP).ceil() as usize).max(1)
-        } else {
-            1
         };
         if let Some(k) = gone {
             remove(device, queue, g, k, self.pouring);
@@ -706,8 +651,6 @@ impl Liquid {
         for (f, buffer) in self.passes.uniforms.iter().enumerate() {
             let k = Field {
                 index: f,
-                parts,
-                oily,
                 pouring,
                 fresh: fresh || new(f),
                 substeps,
@@ -716,16 +659,9 @@ impl Liquid {
             queue.write_buffer(buffer, 0, &uniforms(i, size, h, dt, depth, shallow, k));
         }
         self.pouring = pouring;
-        let fields: Vec<usize> = (0..pouring).chain([REAGENTS]).collect();
+        let fields: Vec<usize> = (0..pouring).collect();
         let now = 1 - g.now;
-        let (steps, at) = record(
-            device,
-            &self.passes,
-            g,
-            [read, fed],
-            &fields,
-            [substeps, parts],
-        );
+        let (steps, at) = record(device, &self.passes, g, [read, fed], &fields, substeps);
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let groups = [size[0].div_ceil(GROUP), size[1].div_ceil(GROUP)];
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -741,9 +677,9 @@ impl Liquid {
             }
         }
         drop(steps);
-        // The fields this step left are where the last part mixed them into.
+        // The fields this step left are where the last substep carried them.
         if at != now {
-            g.dye.swap(now, 2);
+            g.dye.swap(now, at);
         }
         // The fastest it flows, read back for the next frame's parts (one reading at a time).
         let asking = self.fastest.state.load(Ordering::Acquire) == 0;
@@ -803,15 +739,15 @@ impl Liquid {
 }
 
 /// Each pass of a step of the maps, and the bind group it runs with: on grids `g`, the fluid's
-/// flow and walls `fluid`, oily and watery kept apart in `parts`. And which of each field's
-/// textures the step leaves its fields in.
+/// flow and walls `fluid`, the ink carried in `substeps`. And which of each field's textures the
+/// step leaves its fields in.
 fn record<'a>(
     device: &wgpu::Device,
     passes: &'a Passes,
     g: &Grids,
     fluid: [&wgpu::Texture; 2],
     fields: &[usize],
-    [substeps, parts]: [usize; 2],
+    substeps: usize,
 ) -> (Vec<(&'a wgpu::ComputePipeline, wgpu::BindGroup)>, usize) {
     let [read, fed] = fluid;
     let view = |t: &wgpu::Texture| t.create_view(&Default::default());
@@ -837,7 +773,6 @@ fn record<'a>(
                         (2, view(fed)),
                         (3, layer(&g.dye[from], f)),
                         (4, view(&g.height[was])),
-                        (12, view(&g.phys)),
                         (5, layer(&g.dye[2], f)),
                         (6, view(&g.height[now])),
                     ],
@@ -856,7 +791,6 @@ fn record<'a>(
                         (3, layer(&g.dye[from], f)),
                         (4, view(&g.height[was])),
                         (10, layer(&g.dye[2], f)),
-                        (12, view(&g.phys)),
                         (5, layer(&g.dye[into], f)),
                     ],
                 ),
@@ -864,27 +798,15 @@ fn record<'a>(
         }
         from = into;
     }
-    // Every field at `at`, where cs_mix and cs_maps read them, and those of the fluid and surface.
-    let every = |at: usize| {
-        vec![
-            (1, view(read)),
-            (2, view(fed)),
-            (3, layer(&g.dye[at], 0)),
-            (4, view(&g.height[now])),
-            (EVERY_FIELD, layers(&g.dye[at])),
-        ]
-    };
-    // Reagents react and oily liquids keep apart, in parts, from this step's fields (where the
-    // carry left them) into the spare ones and back.
-    let mut at = from;
-    for _ in 0..parts {
-        let into = if at == now { 2 } else { now };
-        let mut views = every(at);
-        views.push((MIXED, layers(&g.dye[into])));
-        steps.push((&passes.mix, bind(&passes.mix_layout, 0, &views)));
-        at = into;
-    }
-    let mut views = every(at);
+    // The maps, from every field where the carry left them, and the fluid and surface.
+    let at = from;
+    let mut views = vec![
+        (1, view(read)),
+        (2, view(fed)),
+        (3, layer(&g.dye[at], 0)),
+        (4, view(&g.height[now])),
+        (EVERY_FIELD, layers(&g.dye[at])),
+    ];
     views.extend([
         (7, view(&g.maps[0])),
         (8, view(&g.maps[1])),
@@ -917,15 +839,11 @@ fn bind_group(
     })
 }
 
-/// Which field a pass of the maps carries (maps.wgsl's `k4`), in how many parts oily and watery
-/// liquids are kept apart a step, and whether any is oily.
-/// How many liquids pour (the fields 0 to that less 1 in use), and whether the field starts
+/// Which field a pass of the maps carries (maps.wgsl's `k4`). How many liquids pour (the fields 0 to that less 1 in use), and whether the field starts
 /// afresh (all base liquid: the water does, or it's a new bucket's).
 #[derive(Clone, Copy)]
 struct Field {
     index: usize,
-    parts: usize,
-    oily: bool,
     pouring: usize,
     fresh: bool,
     /// In how many substeps the ink is carried, and whether down first this frame.
@@ -954,11 +872,11 @@ fn remove(device: &wgpu::Device, queue: &wgpu::Queue, g: &mut Grids, k: usize, p
             },
         );
     };
-    for f in (0..pouring).chain([REAGENTS]) {
+    for f in 0..pouring {
         if f < k {
             copy(&mut encoder, f, f);
         } else if f > k {
-            copy(&mut encoder, f, if f == REAGENTS { f } else { f - 1 });
+            copy(&mut encoder, f, f - 1);
         }
     }
     queue.submit([encoder.finish()]);
@@ -974,29 +892,16 @@ fn liquid(i: &FluidInput, k: usize) -> &Bucket {
     }
 }
 
-/// What the maps read of liquid `b`: its dye, dye times glow, how oily (1) or watery (0).
+/// What the maps read of liquid `b`: its dye, dye times glow.
 fn looks(b: &Bucket) -> [f32; 4] {
     let dye = b.dye.clamp(0.0, 1.0);
-    let oily = if b.oily > 0.5 { 1.0 } else { 0.0 };
-    [dye, dye * b.glow.max(0.0), oily, 0.0]
+    [dye, dye * b.glow.max(0.0), 0.0, 0.0]
 }
 
 /// What of liquid `b` pushes the flow: its weight (density less 1, g/cm³) and its viscosity's
 /// log (mm²/s).
 fn makeup(b: &Bucket) -> [f32; 2] {
     [b.density - 1.0, b.nu.max(1e-4).ln()]
-}
-
-/// How much of reagents 1 and 2 liquid `b` is.
-fn reagents(b: &Bucket) -> [f32; 2] {
-    let is = |k: f32| {
-        if (b.reacts.round() - k).abs() < 0.5 {
-            1.0
-        } else {
-            0.0
-        }
-    };
-    [is(1.0), is(2.0)]
 }
 
 /// The maps' uniforms (maps.wgsl's `Maps`) for step `i` on a grid `size` cells of `h` radii, of
@@ -1014,8 +919,7 @@ fn uniforms(
 ) -> Vec<u8> {
     let f = i.look;
     // A pour brings in as much of its liquid as the colour's alpha says, in place of what was
-    // there: its share toward that, in its colour, every other's toward none, and the reagents
-    // toward its own (what they made: none).
+    // there: its share toward that, in its colour, every other's toward none.
     let mut pour = [0f32; 4];
     if i.ink_color != 0 {
         let a = alpha(i.ink_color);
@@ -1024,9 +928,6 @@ fn uniforms(
             let c = i.ink_color as u32;
             let ch = |shift: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
             pour = [a * ch(16), a * ch(8), a * ch(0), a];
-        } else if k.index == POURED {
-            let [r1, r2] = reagents(liquid(i, from));
-            pour = [a * r1, a * r2, 0.0, 0.0];
         }
     }
     let pouring = if i.ink_color != 0 { 1.0 } else { 0.0 };
@@ -1042,13 +943,9 @@ fn uniforms(
         (size[1] as f32 - 2.0) * h / 2.0,
     );
     let on = |b: bool| if b { 1.0 } else { 0.0 };
-    let part = dt / k.parts as f32;
     let base = &i.base;
     let dye = base.dye.clamp(0.0, 1.0);
     let [w, _] = makeup(base);
-    let [r1, r2] = reagents(base);
-    let r = &i.reaction;
-    let made = r.dye.clamp(0.0, 1.0);
     let mut floats: Vec<f32> = vec![
         size[0] as f32,
         size[1] as f32,
@@ -1076,15 +973,15 @@ fn uniforms(
         fade,
         on(k.index == 0),
         k.index as f32,
-        if k.oily { KEEP_APART * part } else { 0.0 },
-        on(k.oily),
+        0.0,
+        0.0,
         k.pouring as f32,
         k.substeps as f32,
         on(k.down_first),
         0.0,
     ];
     floats.extend(base.colour.map(|v| v.clamp(0.0, 1.0) * dye));
-    floats.extend([0.0, w, r1, r2, 0.0]);
+    floats.extend([0.0, w, 0.0, 0.0, 0.0]);
     floats.extend(looks(base));
     for j in 0..POURED {
         floats.extend(looks(liquid(i, j)));
@@ -1095,14 +992,6 @@ fn uniforms(
         let m = makeup(liquid(i, j));
         floats.extend([m[0] - own[0], m[1] - own[1], 0.0, 0.0]);
     }
-    floats.extend(r.colour.map(|v| v.clamp(0.0, 1.0) * made));
-    floats.extend([
-        made,
-        r.speed.max(0.0),
-        r.glow.max(0.0),
-        1.0 / r.light.max(0.01),
-        part,
-    ]);
     debug_assert_eq!(floats.len() * 4, MAPS_BYTES as usize);
     floats.iter().flat_map(|v| v.to_le_bytes()).collect()
 }

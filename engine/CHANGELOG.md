@@ -2,6 +2,17 @@
 
 ## 0.38.0
 
+- Liquids only mix (Olex 2026-12-14: "lets take them out and focus on mixing just liquids";
+  "base liquid should not be different from any other buckets liquid"). Oily liquids and
+  reagents are gone: `Bucket::oily`, `Bucket::reacts`, `Reaction`, `FluidInput::reaction`,
+  `Host::reaction`, the settings Oily, Reagent and the Reaction group, and the passes that kept
+  oily liquids apart and made reagents react (cs_mix). The base liquid's settings are a bucket's:
+  Liquid › Viscosity moved to Base liquid › Viscosity (key `nu` as before).
+- A pour takes the place of what flows through it (Olex 2026-12-14: "when i pour one bucket
+  and then other one, first one does not change"): at Pour's rate and, besides, at the rate the
+  water flows through the pour, so what a stream carries off is the poured liquid. Before, a
+  stream sucked the water round the pour through it faster than the pour took its place, and
+  about a quarter of what it carried was the liquid that was there.
 - Each bucket has its own Random colours tick (Olex 2026-12-14: "each bucket then should have
   its own random colours tick"): Bucket › Random colours (off as made; its Hue is hidden while
   it's on), `Host::random_colours(k)`. Pouring › Random colours is gone; the Oryx and Swipely

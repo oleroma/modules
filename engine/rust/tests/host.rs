@@ -37,7 +37,6 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     assert_eq!(
         names("Liquid"),
         [
-            "Viscosity",
             "Flow index",
             "Layer depth",
             "Gravity",
@@ -57,13 +56,13 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
         "Glow",
         "Viscosity",
         "Density",
-        "Oily",
-        "Reagent",
         "Random colours",
     ];
     // Olex 2026-12-14: each bucket has its own Random colours tick, not one for every pour.
     let mut base = bucket.to_vec();
-    base.retain(|l| *l != "Viscosity" && *l != "Random colours");
+    // Olex 2026-12-14: "base liquid should not be different from any other buckets liquid":
+    // its viscosity is the liquid's (Viscosity, `nu`), among its own settings.
+    base.retain(|l| *l != "Random colours");
     assert_eq!(names("Base liquid"), base);
     // Olex 2026-12-14: buckets added and taken away, up to eight.
     for k in 1..=8 {
@@ -71,18 +70,11 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     }
     assert_eq!(
         names("Pouring"),
-        [
-            "Buckets",
-            "From bucket",
-            "Pour",
-            "Spread",
-            "Fade"
-        ]
+        ["Buckets", "From bucket", "Pour", "Spread", "Fade"]
     );
-    assert_eq!(
-        names("Reaction"),
-        ["Hue", "Vividness", "Dye", "Glow", "Speed", "Glow time"]
-    );
+    // Olex 2026-12-14: "lets take them out and focus on mixing just liquids": no oily liquids,
+    // reagents or reaction.
+    assert!(names("Reaction").is_empty());
     // The processor's old settings are gone, by name and by label.
     for old in [
         "cell",
@@ -397,7 +389,10 @@ fn each_bucket_takes_random_colours_by_its_own_tick() {
     assert!(!h.random_colours(1), "bucket 1 keeps its own Hue");
     assert!(h.random_colours(2));
     let hue = S::B2_HUE as usize;
-    assert!(!settings::shown(hue, &h.vals), "bucket 2's Hue does nothing while random");
+    assert!(
+        !settings::shown(hue, &h.vals),
+        "bucket 2's Hue does nothing while random"
+    );
     assert!(settings::shown(S::B1_HUE as usize, &h.vals));
     assert!(h.remove_bucket(1));
     assert!(h.random_colours(1), "its tick moves down with it");

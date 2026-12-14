@@ -4,7 +4,7 @@
 // x how solid (a wall), y and z what pushes the flow this step (design units a second).
 //
 // What the water is made of (`sim_mixture`, maps.wgsl's cs_maps, a step late): x its weight
-// (density less 1, g/cm³), y its viscosity's log over the base liquid's, z how oily.
+// (density less 1, g/cm³), y its viscosity's log over the base liquid's.
 struct LiquidIn {
     // x: how fast the gas is topped up to one unit (a share a second; Step::fade alike)
     k: vec4<f32>,

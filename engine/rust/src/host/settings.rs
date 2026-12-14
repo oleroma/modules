@@ -40,8 +40,6 @@ settings! {
         "How big what touches the liquid is, px (1 px is 0.159 mm): how far a finger and a pour reach, and the scale of the sparkles and the shine. It never changes the grid or the liquid itself.";
     DETAIL = "Grid" "detail" "Detail" 1.82, 0.5, 8.0, 0.01,
         "How fine the liquid is worked out, px a cell (smaller is finer and costs more). It doesn't change the liquid, only how sharply it is drawn; held between Feature size / 40 and Feature size / 3.1, and coarser when the shape would need too many cells (the stats show the detail in use).";
-    NU = "Liquid" "nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
-        "How thick the liquid is, mm² a second: water 1, olive oil 90, honey a few thousand; below 1 thinner than water. A thick liquid's eddies die sooner (one a millimetre wide lasts a tenth of a second in water, seconds only in a liquid a hundred times thinner) and the glass under it holds it harder.";
     FLOW = "Liquid" "flow" "Flow index" 2.0, 0.5, 2.0, 0.01,
         "1 plain (as water or oil); more thickens when stirred hard (as wet starch), less thins (as paint).";
     DEPTH = "Liquid" "depth" "Layer depth" 1.5, 0.2, 30.0, 0.1,
@@ -70,12 +68,10 @@ settings! {
         "How much dye it holds, %: 0 clear water, 100 full ink (its colour, solid).";
     GLOW_LIQUID = "Base liquid" "glow_liquid" "Glow" 1.29, 0.0, 4.0, 0.01,
         "How much its dye glows: it is fluorescent and gives off light in its colour as much as there is of it (0 none; with Dye 0 there is no dye to glow).";
+    NU = "Base liquid" "nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
+        "How thick the liquid is, mm² a second: water 1, olive oil 90, honey a few thousand; below 1 thinner than water. A thick liquid's eddies die sooner (one a millimetre wide lasts a tenth of a second in water, seconds only in a liquid a hundred times thinner) and the glass under it holds it harder.";
     LIQUID_DENSITY = "Base liquid" "liquid_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1, oil 0.9, salt water 1.2, syrup 1.4). A heavier liquid presses outward along the floor and slumps under a lighter one (more so with more Gravity).";
-    LIQUID_OILY = "Base liquid" "liquid_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
-        "On: oily, it never mixes with watery liquids, they only meet at a sharp edge (oily ones mix with each other).";
-    LIQUID_REACTS = "Base liquid" "liquid_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
-        "Which of the two reagents it is (0 none, 1 or 2): where reagents 1 and 2 meet they turn into what Reaction says, glowing as they do.";
     B1_HUE = "Bucket 1" "b1_hue" "Hue" 190.0, 0.0, 360.0, 1.0,
         "Bucket 1's colour, degrees round the colour wheel. As made: Plain ink: thin, mixes freely.";
     B1_VIVID = "Bucket 1" "b1_vivid" "Vividness" 0.8, 0.0, 1.0, 0.01,
@@ -85,13 +81,9 @@ settings! {
     B1_GLOW = "Bucket 1" "b1_glow" "Glow" 1.3, 0.0, 4.0, 0.01,
         "How much its dye glows (fluorescent; 0 none).";
     B1_NU = "Bucket 1" "b1_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
-        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+        "How thick it is, mm² a second (as the base liquid's Viscosity): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B1_DENSITY = "Bucket 1" "b1_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B1_OILY = "Bucket 1" "b1_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
-        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
-    B1_REACTS = "Bucket 1" "b1_reacts" "Reagent" 1.0, 0.0, 2.0, 1.0,
-        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
     B1_RANDOM = "Bucket 1" "b1_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
         "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B2_HUE = "Bucket 2" "b2_hue" "Hue" 38.0, 0.0, 360.0, 1.0,
@@ -103,17 +95,13 @@ settings! {
     B2_GLOW = "Bucket 2" "b2_glow" "Glow" 0.4, 0.0, 4.0, 0.01,
         "How much its dye glows (fluorescent; 0 none).";
     B2_NU = "Bucket 2" "b2_nu" "Viscosity" 1.5, 0.005, 5000.0, 0.0,
-        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+        "How thick it is, mm² a second (as the base liquid's Viscosity): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B2_DENSITY = "Bucket 2" "b2_density" "Density" 1.35, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B2_OILY = "Bucket 2" "b2_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
-        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
-    B2_REACTS = "Bucket 2" "b2_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
-        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
     B2_RANDOM = "Bucket 2" "b2_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
         "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B3_HUE = "Bucket 3" "b3_hue" "Hue" 110.0, 0.0, 360.0, 1.0,
-        "Bucket 3's colour, degrees round the colour wheel. As made: Oil: light and oily, stays in drops with sharp edges.";
+        "Bucket 3's colour, degrees round the colour wheel. As made: Light ink: lighter than water, spreads out over it.";
     B3_VIVID = "Bucket 3" "b3_vivid" "Vividness" 0.75, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue.";
     B3_DYE = "Bucket 3" "b3_dye" "Dye" 55.0, 0.0, 100.0, 1.0,
@@ -121,17 +109,13 @@ settings! {
     B3_GLOW = "Bucket 3" "b3_glow" "Glow" 2.2, 0.0, 4.0, 0.01,
         "How much its dye glows (fluorescent; 0 none).";
     B3_NU = "Bucket 3" "b3_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
-        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+        "How thick it is, mm² a second (as the base liquid's Viscosity): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B3_DENSITY = "Bucket 3" "b3_density" "Density" 0.9, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B3_OILY = "Bucket 3" "b3_oily" "Oily" 1.0, 0.0, 1.0, 1.0,
-        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
-    B3_REACTS = "Bucket 3" "b3_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
-        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
     B3_RANDOM = "Bucket 3" "b3_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
         "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B4_HUE = "Bucket 4" "b4_hue" "Hue" 280.0, 0.0, 360.0, 1.0,
-        "Bucket 4's colour, degrees round the colour wheel. As made: Reagent 2: glows where it meets reagent 1.";
+        "Bucket 4's colour, degrees round the colour wheel. As made: Violet ink: thin, mixes freely.";
     B4_VIVID = "Bucket 4" "b4_vivid" "Vividness" 0.6, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue.";
     B4_DYE = "Bucket 4" "b4_dye" "Dye" 40.0, 0.0, 100.0, 1.0,
@@ -139,13 +123,9 @@ settings! {
     B4_GLOW = "Bucket 4" "b4_glow" "Glow" 1.0, 0.0, 4.0, 0.01,
         "How much its dye glows (fluorescent; 0 none).";
     B4_NU = "Bucket 4" "b4_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
-        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+        "How thick it is, mm² a second (as the base liquid's Viscosity): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B4_DENSITY = "Bucket 4" "b4_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B4_OILY = "Bucket 4" "b4_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
-        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
-    B4_REACTS = "Bucket 4" "b4_reacts" "Reagent" 2.0, 0.0, 2.0, 1.0,
-        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
     B4_RANDOM = "Bucket 4" "b4_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
         "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B5_HUE = "Bucket 5" "b5_hue" "Hue" 0.0, 0.0, 360.0, 1.0,
@@ -157,13 +137,9 @@ settings! {
     B5_GLOW = "Bucket 5" "b5_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
         "How much its dye glows (fluorescent; 0 none).";
     B5_NU = "Bucket 5" "b5_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
-        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+        "How thick it is, mm² a second (as the base liquid's Viscosity): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B5_DENSITY = "Bucket 5" "b5_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B5_OILY = "Bucket 5" "b5_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
-        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
-    B5_REACTS = "Bucket 5" "b5_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
-        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
     B5_RANDOM = "Bucket 5" "b5_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
         "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B6_HUE = "Bucket 6" "b6_hue" "Hue" 140.0, 0.0, 360.0, 1.0,
@@ -175,13 +151,9 @@ settings! {
     B6_GLOW = "Bucket 6" "b6_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
         "How much its dye glows (fluorescent; 0 none).";
     B6_NU = "Bucket 6" "b6_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
-        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+        "How thick it is, mm² a second (as the base liquid's Viscosity): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B6_DENSITY = "Bucket 6" "b6_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B6_OILY = "Bucket 6" "b6_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
-        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
-    B6_REACTS = "Bucket 6" "b6_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
-        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
     B6_RANDOM = "Bucket 6" "b6_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
         "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B7_HUE = "Bucket 7" "b7_hue" "Hue" 225.0, 0.0, 360.0, 1.0,
@@ -193,13 +165,9 @@ settings! {
     B7_GLOW = "Bucket 7" "b7_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
         "How much its dye glows (fluorescent; 0 none).";
     B7_NU = "Bucket 7" "b7_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
-        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+        "How thick it is, mm² a second (as the base liquid's Viscosity): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B7_DENSITY = "Bucket 7" "b7_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B7_OILY = "Bucket 7" "b7_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
-        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
-    B7_REACTS = "Bucket 7" "b7_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
-        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
     B7_RANDOM = "Bucket 7" "b7_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
         "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B8_HUE = "Bucket 8" "b8_hue" "Hue" 55.0, 0.0, 360.0, 1.0,
@@ -211,13 +179,9 @@ settings! {
     B8_GLOW = "Bucket 8" "b8_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
         "How much its dye glows (fluorescent; 0 none).";
     B8_NU = "Bucket 8" "b8_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
-        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+        "How thick it is, mm² a second (as the base liquid's Viscosity): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B8_DENSITY = "Bucket 8" "b8_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B8_OILY = "Bucket 8" "b8_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
-        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
-    B8_REACTS = "Bucket 8" "b8_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
-        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
     B8_RANDOM = "Bucket 8" "b8_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
         "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     BUCKETS = "Pouring" "buckets" "Buckets" 4.0, 1.0, 8.0, 1.0,
@@ -227,21 +191,9 @@ settings! {
     INK_POUR = "Pouring" "ink_pour" "Pour" 1.0, 0.0, 2.0, 0.01,
         "How fast a pour comes in where you tap.";
     INK_SPREAD = "Pouring" "ink_spread" "Spread" 1.0, 0.0, 3.0, 0.01,
-        "How fast the liquids blur into each other where they meet (oily and watery ones never do).";
+        "How fast the liquids blur into each other where they meet.";
     INK_FADE = "Pouring" "ink_fade" "Fade" 0.0, 0.0, 60.0, 0.1,
         "How long what's poured takes to turn back into base liquid, seconds (0 never: it only spreads).";
-    REACT_HUE = "Reaction" "react_hue" "Hue" 330.0, 0.0, 360.0, 1.0,
-        "The colour of what reagents 1 and 2 make where they meet, degrees round the colour wheel.";
-    REACT_VIVID = "Reaction" "react_vivid" "Vividness" 0.9, 0.0, 1.0, 0.01,
-        "How vivid its colour is.";
-    REACT_DYE = "Reaction" "react_dye" "Dye" 80.0, 0.0, 100.0, 1.0,
-        "How much dye it holds, %.";
-    REACT_GLOW = "Reaction" "react_glow" "Glow" 3.0, 0.0, 4.0, 0.01,
-        "How bright it glows as it forms (as a glow stick does), fading over Glow time.";
-    REACT_SPEED = "Reaction" "react_speed" "Speed" 3.0, 0.0, 50.0, 0.1,
-        "How fast the reagents react where both are, a second (0 never).";
-    REACT_LIGHT = "Reaction" "react_light" "Glow time" 1.5, 0.05, 20.0, 0.05,
-        "How long what they make keeps glowing after it forms, seconds.";
     GLOW_DEPTH = "Glow" "glow_depth" "From depth" 1.0, 0.0, 1.0, 0.01,
         "How much the glow follows the liquid's depth: 1 brighter where it heaps up and dimmer where it thins, as a real fluorescent layer; 0 even, whatever the depth.";
     GLOW_STIR = "Glow" "glow_stir" "From stirring" 3.0, 0.0, 6.0, 0.01,
@@ -323,9 +275,9 @@ settings! {
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
-pub const BUCKET_SETTINGS: usize = 9;
+pub const BUCKET_SETTINGS: usize = 7;
 /// Where a bucket's Random colours sits among its settings (after its Hue).
-pub const RANDOM: usize = 8;
+pub const RANDOM: usize = 6;
 /// The most buckets there may be (each has its settings, Bucket 1 to 8).
 pub const MOST_BUCKETS: usize = 8;
 

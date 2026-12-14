@@ -11,7 +11,7 @@ pub mod profile;
 pub mod settings;
 
 use crate::fluid::FluidCore;
-use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput, Reaction};
+use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput};
 use crate::frame::{glow, lamp::Lamp};
 use crate::link::{Fluid, LinkedPushes};
 use crate::material::LiquidPhysics;
@@ -515,7 +515,7 @@ impl Host {
         (self.get(S::LIQUID_DYE) / 100.0).clamp(0.0, 1.0)
     }
 
-    /// The base liquid, as a bucket (its viscosity is Liquid › Viscosity's).
+    /// The base liquid, as a bucket (its viscosity is its own Viscosity, `nu`).
     pub fn base_bucket(&self) -> Bucket {
         Bucket {
             colour: self.body(),
@@ -523,8 +523,6 @@ impl Host {
             glow: self.get(S::GLOW_LIQUID).max(0.0),
             nu: self.layer().nu,
             density: self.get(S::LIQUID_DENSITY),
-            oily: self.get(S::LIQUID_OILY),
-            reacts: self.get(S::LIQUID_REACTS),
         }
     }
 
@@ -543,8 +541,6 @@ impl Host {
             glow: at(3),
             nu: at(4),
             density: at(5),
-            oily: at(6),
-            reacts: at(7),
         }
     }
 
@@ -606,20 +602,6 @@ impl Host {
         true
     }
 
-    /// What reagents 1 and 2 make where they meet (Reaction).
-    pub fn reaction(&self) -> Reaction {
-        Reaction {
-            colour: hsv(
-                self.get(S::REACT_HUE) / 360.0,
-                self.get(S::REACT_VIVID).clamp(0.0, 1.0),
-            ),
-            dye: (self.get(S::REACT_DYE) / 100.0).clamp(0.0, 1.0),
-            glow: self.get(S::REACT_GLOW).max(0.0),
-            speed: self.get(S::REACT_SPEED).max(0.0),
-            light: self.get(S::REACT_LIGHT).max(0.01),
-        }
-    }
-
     /// Bucket `k` pours in at `at` (from the shape's middle) from the next step on, its hue `hue`
     /// (0..1) if given.
     pub fn pour_from(&mut self, shape: &Shape, at: (f32, f32), k: usize, hue: Option<f32>) {
@@ -628,25 +610,19 @@ impl Host {
         self.input.pour_from = k.clamp(1, self.buckets());
     }
 
-    /// The liquids into the next step's input: the base liquid, the buckets, what reagents make,
-    /// and the bucket taken away since the last step.
+    /// The liquids into the next step's input: the base liquid, the buckets, and the bucket taken
+    /// away since the last step.
     fn liquids_in(&mut self) {
         let i = FluidInput {
             base: self.base_bucket(),
             buckets: std::array::from_fn(|k| self.bucket(k + 1, None)),
             bucket_count: self.buckets(),
             removed: self.removed.take(),
-            reaction: self.reaction(),
             ..FluidInput::default()
         };
         let to = &mut self.input;
-        (
-            to.base,
-            to.buckets,
-            to.bucket_count,
-            to.removed,
-            to.reaction,
-        ) = (i.base, i.buckets, i.bucket_count, i.removed, i.reaction);
+        (to.base, to.buckets, to.bucket_count, to.removed) =
+            (i.base, i.buckets, i.bucket_count, i.removed);
     }
 
     /// What the engine was given last step.

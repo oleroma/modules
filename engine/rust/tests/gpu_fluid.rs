@@ -3022,10 +3022,8 @@ mod liquid {
             ("gravity".into(), 0.05),
             ("b1_dye".into(), 100.0),
             ("b1_glow".into(), 0.0),
-            ("b1_reacts".into(), 0.0),
             ("b1_nu".into(), 0.012),
             ("b1_density".into(), 1.0),
-            ("b1_oily".into(), 0.0),
         ];
         for (k, v) in more {
             set.retain(|(n, _)| n != k);
@@ -3190,85 +3188,6 @@ mod liquid {
             .sqrt()
     }
 
-    /// The strongest bucket 1's dye is (as `more` makes it) right after it's poured and 2 s later.
-    fn kept(device: &wgpu::Device, queue: &wgpu::Queue, more: &[(&str, f32)]) -> (u8, u8) {
-        let mut run = clear_and_bucket(device, more);
-        run.go(device, queue, 0.1, |_| None);
-        pour_bucket(&mut run, 1, (0.0, 0.0));
-        run.go(device, queue, 0.4, |_| None);
-        run.host.pour(&SHAPE, (0.0, 0.0), 0);
-        let most = |run: &Run| {
-            opened(run, device, queue, 1)
-                .iter()
-                .map(|t| t[3])
-                .max()
-                .unwrap()
-        };
-        let first = most(&run);
-        run.go(device, queue, 2.0, |_| None);
-        (first, most(&run))
-    }
-
-    #[test]
-    fn oil_keeps_apart_from_water_at_a_sharp_edge() {
-        // Oily and watery liquids never mix: they only meet at an edge kept about two cells sharp
-        // (a conservative phase field), so a drop of oil stays as strong as it was poured, where
-        // a drop of watery ink blurs out into the water round it.
-        let (device, queue, _turn) = device();
-        let water = kept(&device, &queue, &[]);
-        let oil = kept(&device, &queue, &[("b1_oily", 1.0)]);
-        eprintln!("strongest dye poured, then 2 s later: ink {water:?}, oil {oil:?}");
-        assert!(
-            f64::from(water.1) < 0.6 * f64::from(water.0),
-            "the ink didn't blur: {water:?}"
-        );
-        assert!(
-            f64::from(oil.1) > 0.9 * f64::from(oil.0),
-            "the oil blurred into the water: {oil:?}"
-        );
-    }
-
-    #[test]
-    fn two_reagents_glow_where_they_meet() {
-        // Reagents 1 and 2 react where both are, into what Reaction says, which glows as it forms
-        // (a glow stick's light) and fades; neither glows alone.
-        let (device, queue, _turn) = device();
-        let glow = |speed: f32| {
-            let mut run = clear_and_bucket(
-                &device,
-                &[
-                    ("liquid_reacts", 1.0),
-                    ("b1_reacts", 2.0),
-                    ("b1_dye", 0.0),
-                    ("react_speed", speed),
-                    ("react_glow", 3.0),
-                    ("react_dye", 80.0),
-                ],
-            );
-            run.go(&device, &queue, 0.1, |_| None);
-            pour_bucket(&mut run, 1, (0.0, 0.0));
-            run.go(&device, &queue, 0.6, sweep);
-            let flow = opened(&run, &device, &queue, 0);
-            let ink = opened(&run, &device, &queue, 1);
-            (
-                flow.iter().map(|t| t[2]).max().unwrap(),
-                ink.iter().map(|t| t[3]).max().unwrap(),
-            )
-        };
-        let (none, none_dye) = glow(0.0);
-        let (lit, made) = glow(5.0);
-        eprintln!("glow: no reaction {none} (dye {none_dye}), reacting {lit} (dye {made})");
-        assert_eq!(
-            (none, none_dye),
-            (0, 0),
-            "clear reagents that don't react show"
-        );
-        assert!(
-            lit > 40 && made > 40,
-            "where they meet nothing glows: {lit}, dye {made}"
-        );
-    }
-
     /// How fast the flow runs in the poured liquid's cells and outside them, the water stirred
     /// beside it, with bucket 1 as `more` makes it.
     fn speeds(device: &wgpu::Device, queue: &wgpu::Queue, more: &[(&str, f32)]) -> (f64, f64) {
@@ -3333,10 +3252,181 @@ mod liquid {
     }
 
     #[test]
+    fn a_stream_poured_over_other_liquids_carries_only_its_own() {
+        // Olex 2026-12-14: "when i pour one bucket and then other one, first one does not
+        // change". A stream rushes the water round the pour through it: until 2026-12-14 the pour
+        // took its place only at Pour's rate, and a quarter of what the stream carried off was
+        // what was there before. Blue base liquid, then red bucket 1 and green bucket 2 poured
+        // by the same stream: along the stream only green.
+        let (device, queue, _turn) = device();
+        let mut run = clear_and_bucket(
+            &device,
+            &[
+                ("liquid_dye", 100.0),
+                ("liquid_hue", 240.0),
+                ("liquid_saturation", 1.0),
+                ("b1_hue", 0.0),
+                ("b1_vivid", 1.0),
+                ("b2_hue", 120.0),
+                ("b2_vivid", 1.0),
+                ("b2_dye", 100.0),
+                ("b2_glow", 0.0),
+                ("b2_nu", 0.012),
+                ("b2_density", 1.0),
+                ("ink_pour", 2.0),
+                ("ink_spread", 1.0),
+                ("gravity", 1.0),
+                ("depth", 1.0),
+                ("nu", 0.005),
+            ],
+        );
+        run.jet = (0.26 * 25.0 * 3.0 * run.host.ripple(&SHAPE), 0.0);
+        run.go(&device, &queue, 0.1, |_| None);
+        let stream = |_| {
+            Some(Finger {
+                x: -60.0,
+                y: 0.0,
+                vx: 0.0,
+                vy: 0.0,
+            })
+        };
+        for (k, secs) in [(1, 0.5), (2, 1.0)] {
+            for _ in 0..(secs * 60.0) as usize {
+                pour_bucket(&mut run, k, (-60.0, 0.0));
+                run.go(&device, &queue, 1.0 / 60.0, stream);
+            }
+        }
+        // Along the stream just past the pour (further on it blends with the water by its sides).
+        let ink = run.map(&device, &queue, 1);
+        let (rows, cols) = (ink.len(), ink[0].len());
+        let along: Vec<[u8; 4]> = (cols * 35 / 100..cols * 45 / 100)
+            .map(|i| ink[rows / 2][i])
+            .collect();
+        let other = along
+            .iter()
+            .map(|t| f64::from(t[0].max(t[2])) / f64::from(t[1]).max(1.0))
+            .fold(0.0, f64::max);
+        eprintln!("along the stream {along:?}: the most of other liquids {other:.3} of its green");
+        assert!(
+            other < 0.15,
+            "the stream carries other liquids: {other:.3} of its own"
+        );
+    }
+
+    /// Bucket 1 and bucket 2 poured side by side into the base (each as `one` and `two` make it,
+    /// past `clear_and_bucket`'s), stirred together and left: how fast the water still runs at
+    /// rest (the flow map's most, of 127), the sharpest step in colour between two cells next to
+    /// each other (of 255), and the share of dyed cells unlike all four round them (specks).
+    fn met(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        one: &[(&str, f32)],
+        two: &[(&str, f32)],
+    ) -> (u8, u8, f64) {
+        let mut set: Vec<(&str, f32)> = vec![
+            ("liquid_dye", 60.0),
+            ("liquid_hue", 240.0),
+            ("b1_hue", 0.0),
+            ("b2_hue", 120.0),
+            ("b2_dye", 100.0),
+            ("b2_glow", 0.0),
+            ("b2_nu", 0.012),
+            ("b2_density", 1.0),
+            ("gravity", 1.0),
+        ];
+        set.extend(one.iter().map(|&(k, v)| (k, v)));
+        set.extend(two.iter().map(|&(k, v)| (k, v)));
+        let mut run = clear_and_bucket(device, &set);
+        run.go(device, queue, 0.1, |_| None);
+        for (k, x) in [(1, -40.0), (2, 40.0)] {
+            for _ in 0..20 {
+                pour_bucket(&mut run, k, (x, 0.0));
+                run.go(device, queue, 1.0 / 60.0, |_| None);
+            }
+        }
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        run.go(device, queue, 1.0, sweep);
+        run.go(device, queue, 3.0, |_| None);
+        let open = run.open(device, queue);
+        let flow = run.map(device, queue, 0);
+        let ink = run.map(device, queue, 1);
+        let (rows, cols) = (ink.len(), ink[0].len());
+        let inside = |j: usize, i: usize| open[j][i][3] > 0;
+        let (mut fastest, mut step, mut specks, mut dyed) = (0u8, 0u8, 0usize, 0usize);
+        for j in 1..rows - 1 {
+            for i in 1..cols - 1 {
+                if !inside(j, i) {
+                    continue;
+                }
+                let f = flow[j][i];
+                fastest = fastest.max(f[0].abs_diff(128)).max(f[1].abs_diff(128));
+                let here = ink[j][i];
+                let near = [(j - 1, i), (j + 1, i), (j, i - 1), (j, i + 1)];
+                for &(y, x) in &near[1..] {
+                    if inside(y, x) {
+                        for k in 0..4 {
+                            step = step.max(here[k].abs_diff(ink[y][x][k]));
+                        }
+                    }
+                }
+                if here[3] > 32 {
+                    dyed += 1;
+                    let unlike =
+                        |t: [u8; 4]| (0..3).map(|k| t[k].abs_diff(here[k])).max().unwrap() > 48;
+                    if near.iter().all(|&(y, x)| unlike(ink[y][x])) {
+                        specks += 1;
+                    }
+                }
+            }
+        }
+        (fastest, step, specks as f64 / dyed.max(1) as f64)
+    }
+
+    #[test]
+    fn any_two_liquids_meet_without_a_seam_and_come_to_rest() {
+        // Olex 2026-12-14: "your goal now, come to set of parameters that mix well", "proven to
+        // interact smoothly and with no problem"; "bucket liquids should also mix with each
+        // other". Two buckets and the base, poured side by side, stirred and left, for each way
+        // a liquid may differ from another: they blend into each other without a seam or specks,
+        // and the water comes to rest as still as with liquids that differ only in colour.
+        let (device, queue, _turn) = device();
+        let alike = met(&device, &queue, &[], &[]);
+        eprintln!(
+            "alike: at rest {}, sharpest step {}, specks {:.4}",
+            alike.0, alike.1, alike.2
+        );
+        type Set<'a> = &'a [(&'a str, f32)];
+        let ways: [(&str, Set, Set); 4] = [
+            ("dyes", &[("b1_dye", 20.0)], &[("b2_dye", 100.0)]),
+            ("glows", &[("b1_glow", 3.0)], &[("b2_glow", 0.0)]),
+            (
+                "heavy and light",
+                &[("b1_density", 1.4)],
+                &[("b2_density", 0.8)],
+            ),
+            ("thick and thin", &[("b1_nu", 5.0)], &[("b2_nu", 0.005)]),
+        ];
+        for (name, one, two) in ways {
+            let (rest, step, specks) = met(&device, &queue, one, two);
+            eprintln!("{name}: at rest {rest}, sharpest step {step}, specks {specks:.4}");
+            assert!(
+                rest <= alike.0 + 2,
+                "{name}: the water doesn't come to rest: {rest} (alike {})",
+                alike.0
+            );
+            assert!(
+                step < 48,
+                "{name}: a seam where they meet: a step of {step}"
+            );
+            assert!(specks < 0.002, "{name}: specks: {specks:.4}");
+        }
+    }
+
+    #[test]
     fn fade_turns_every_pour_back_into_the_base_liquid() {
         // Pouring › Fade: what's poured turns back into the base liquid, whatever it was.
         let (device, queue, _turn) = device();
-        let mut run = clear_and_bucket(&device, &[("b1_oily", 1.0), ("b1_density", 1.5)]);
+        let mut run = clear_and_bucket(&device, &[("b1_density", 1.5)]);
         run.go(&device, &queue, 0.1, |_| None);
         pour_bucket(&mut run, 1, (0.0, 0.0));
         run.go(&device, &queue, 0.5, sweep);
@@ -3353,13 +3443,13 @@ mod liquid {
     }
 
     #[test]
-    fn a_drop_of_oil_keeps_all_of_itself_however_the_water_moves() {
+    fn a_pour_keeps_all_of_itself_however_the_water_moves() {
         // Olex 2026-12-14: what's poured stays in the water: it moves, mixes and changes shape,
-        // and only Fade takes it away. A drop of oil (its edge kept sharp, so none of it hides in
-        // a haze too faint for the map) stirred and left: until 2026-12-14 the ink was carried by
-        // tracing back in half floats and a drop drained, about 5 % a second.
+        // and only Fade takes it away. A pour (not spread, so none of it hides in a haze too
+        // faint for the map) stirred and left: until 2026-12-14 the ink was carried by tracing
+        // back in half floats and a pour drained, about 5 % a second.
         let (device, queue, _turn) = device();
-        let mut run = clear_and_bucket(&device, &[("b1_oily", 1.0), ("gravity", 1.0)]);
+        let mut run = clear_and_bucket(&device, &[("ink_spread", 0.0), ("gravity", 1.0)]);
         run.go(&device, &queue, 0.1, |_| None);
         for k in 0..90 {
             let a = k as f32 * 0.7;
@@ -3379,11 +3469,11 @@ mod liquid {
         run.go(&device, &queue, 1.0, sweep);
         run.go(&device, &queue, 2.0, |_| None);
         let left = all(&run);
-        eprintln!("oil poured {poured:.0}, after stirring and 2 s at rest {left:.0}");
+        eprintln!("poured {poured:.0}, after stirring and 2 s at rest {left:.0}");
         assert!(poured > 1000.0, "too little poured: {poured}");
         assert!(
             left > 0.97 * poured,
-            "the oil drained: {poured:.0} -> {left:.0}"
+            "the pour drained: {poured:.0} -> {left:.0}"
         );
     }
 }

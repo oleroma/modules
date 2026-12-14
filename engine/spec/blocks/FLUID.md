@@ -270,10 +270,10 @@ are no longer still. The flow map's alpha holds it (square-rooted against 80 a s
 255, the processor's, means none remembered and the look reads the shear at that instant).
 
 **Liquids mixed: buckets** (0.38.0). The water holds the base liquid and up to eight buckets,
-each a `Bucket` (the base liquid too): colour, dye (0 clear water to 1 full ink), glow,
-viscosity, density, oily or not, reagent. The water carries only how much of it
-each poured liquid is, its share, one layer of a texture array each (with the colour it was
-poured in, times its share), and the reagents; the rest of the water is the base liquid. What
+each a `Bucket` (the base liquid too, with the same settings): colour, dye (0 clear water to 1
+full ink), glow, viscosity, density. The water carries only how much of it each poured liquid
+is, its share, one layer of a texture array each (with the colour it was poured in, times its
+share); the rest of the water is the base liquid. What
 each cell is made of is worked out from those shares where it is used, from what each liquid is
 now (read live: changing a bucket changes all of it in the water), each property against the
 base liquid's, in full floats. So liquids that are the same are the same in the water whatever
@@ -291,7 +291,11 @@ through it, read off a limited slope, Lin and Rood's flux-form semi-Lagrangian, 
 other, in substeps of at most two cells) leaves one cell and enters the next, so what's poured
 stays in the water; only Fade and pours take it out. (Until 2026-12-14 the ink was traced back to
 where it came from, in half floats: every pour drained, a drop of oil about 5 % a second even in
-still water. Test `a_drop_of_oil_keeps_all_of_itself_however_the_water_moves`.) How each mixes:
+still water. Test `a_pour_keeps_all_of_itself_however_the_water_moves`.) A pour takes the place
+of what's under it at Pour's rate and at the rate the water flows through it, so a stream carries
+off only the poured liquid (until 2026-12-14 only at Pour's rate: a stream sucked the water round
+the pour through it, and a bucket poured over another never washed it out; test
+`a_stream_poured_over_other_liquids_carries_only_its_own`). How each mixes:
 - colour: a straight blend by how much dye each brings (premultiplied, sRGB); dye and glow by
   share (glow by dye);
 - viscosity: by its logarithm (Arrhenius: ln ν = Σ φ ln ν), times both the friction solve's
@@ -303,20 +307,17 @@ still water. Test `a_drop_of_oil_keeps_all_of_itself_however_the_water_moves`.) 
   kept the water churning in cell-sized noise long after it spread (at Goo lab's thin
   viscosities for seconds on end), and an oily one ran away for good: the phase field kept
   rebuilding the sharp tension step the pull fed on);
-- oily against watery: never mixed. The oily share φ is kept about two cells sharp by a
-  conservative phase field (Chiu and Lin 2011: ∂φ/∂t = ∇·Γ(ε∇φ − φ(1 − φ) n), Γ 30 cells a
-  second, ε half a cell), which moves oily water one way across the edge and watery the other,
-  each with its own phase's fields; and the spread never crosses the edge. Not yet: the
-  interfacial tension that rounds oil into drops (explicit, it needs steps far shorter than a
-  frame);
-- reagents 1 and 2 react where both are (rate × share of each), each used up as much, into a
-  product that is that much of the water, its own colour and dye, glowing as it forms and
-  fading (chemiluminescence).
+- oily liquids and reagents: none (0.38.0 had oily liquids kept apart by a phase field and two
+  reagents that reacted into a glowing product; Olex 2026-12-14: "lets take them out and focus
+  on mixing just liquids").
 Tests: `a_pour_of_the_base_liquid_itself_cannot_be_seen`,
 `clear_water_poured_into_ink_dilutes_it_and_keeps_its_colour`,
-`a_heavy_liquid_slumps_and_spreads_along_the_floor`, `oil_keeps_apart_from_water_at_a_sharp_edge`,
-`two_reagents_glow_where_they_meet`, `a_thick_pour_holds_while_the_thin_water_round_it_runs`,
-`fade_turns_every_pour_back_into_the_base_liquid`.
+`a_heavy_liquid_slumps_and_spreads_along_the_floor`,
+`a_thick_pour_holds_while_the_thin_water_round_it_runs`,
+`fade_turns_every_pour_back_into_the_base_liquid`, and
+`any_two_liquids_meet_without_a_seam_and_come_to_rest` (two buckets and the base, differing in
+dye, glow, weight or thickness, stirred and left: no seam, no specks, the water as still as with
+liquids alike).
 
 ## Safety nets removed
 

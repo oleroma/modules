@@ -202,10 +202,6 @@ pub struct Bucket {
     pub nu: f32,
     /// How heavy it is, g/cm³ (water 1).
     pub density: f32,
-    /// 1: oily, it keeps apart from watery liquids (mixes with oily ones only); 0 watery.
-    pub oily: f32,
-    /// Which of a reaction's two reagents it is: 1 or 2, 0 none.
-    pub reacts: f32,
 }
 
 impl Bucket {
@@ -216,32 +212,6 @@ impl Bucket {
         glow: 0.0,
         nu: 1.0,
         density: 1.0,
-        oily: 0.0,
-        reacts: 0.0,
-    };
-}
-
-/// What two reagents make where they meet (each [`Bucket::reacts`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Reaction {
-    /// The product's dye: its colour (sRGB), amount (0 to 1), and how much it glows.
-    pub colour: [f32; 3],
-    pub dye: f32,
-    pub glow: f32,
-    /// How fast they react where both are, a second (for each share of each).
-    pub speed: f32,
-    /// How long the product glows after it forms, seconds (chemiluminescence: a glow stick's).
-    pub light: f32,
-}
-
-impl Reaction {
-    /// None.
-    pub const NONE: Reaction = Reaction {
-        colour: [1.0, 1.0, 1.0],
-        dye: 0.0,
-        glow: 0.0,
-        speed: 0.0,
-        light: 1.0,
     };
 }
 
@@ -326,12 +296,11 @@ pub struct FluidInput {
     /// How long the inks take to fade back to clear water, seconds (the liquid on the graphics
     /// chip; 0 never).
     pub ink_fade: f32,
-    /// The base liquid, the buckets, and what reagents make (the liquid on the graphics chip). The
+    /// The base liquid and the buckets (the liquid on the graphics chip). The
     /// water carries how much of each bucket each spot holds; what the liquids are is read from
     /// these each step, so a change to one changes all of it in the water.
     pub base: Bucket,
     pub buckets: [Bucket; FluidInput::BUCKETS],
-    pub reaction: Reaction,
     /// How many of `buckets` there are (the first so many), up to [`FluidInput::BUCKETS`].
     pub bucket_count: usize,
     /// Which liquid pours in (in `ink_color`'s colour, as much of it as its alpha says): 0 the
@@ -396,7 +365,6 @@ impl Default for FluidInput {
             ink_fade: 0.0,
             base: Bucket::WATER,
             buckets: [Bucket::WATER; FluidInput::BUCKETS],
-            reaction: Reaction::NONE,
             bucket_count: 0,
             pour_from: 0,
             removed: None,
