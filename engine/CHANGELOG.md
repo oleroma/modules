@@ -15,6 +15,12 @@
   could give all its water in a substep, its shares running away into a lattice of dots.
 - Each carry pass moves every liquid at once (one dispatch a pass, not one a liquid), so the finer
   substeps cost no more dispatches than before (Olex 2026-12-14, Goo lab build 9: "it lags").
+- A squeezable gas's pressure, carried from step to step, starts each step from the smaller of
+  its two scalings (by the step's length over the last's for what spans many cells, and the
+  other way for what spans a cell), never from more than it comes to. Since 0.32.0 a step of
+  25 ms after one of 0.2 ms took 125 times the push in near-empty cells beside a swiped record,
+  and Squeeze about 0.3 ran away on Olex's PC (test
+  `gas_squeezed_or_not_survives_frames_that_come_unevenly`, now at seven squeezes round 0.3).
 - Goo lab: the right panel's category tabs wrap onto as many lines as they take; past the
   panel's edge they could be reached only by searching.
 - Liquids only mix (Olex 2026-12-14: "lets take them out and focus on mixing just liquids";

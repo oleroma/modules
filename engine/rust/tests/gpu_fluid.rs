@@ -749,8 +749,10 @@ fn gas_squeezed_or_not_survives_frames_that_come_unevenly() {
         }
         densities(&device, &queue, fluid.read("jets").unwrap())
     };
-    // Sealed or squeezable, the gas comes out about as it does with even frames.
-    for squeeze in [0.0, 0.3, 1.0] {
+    // Sealed or squeezable, the gas comes out about as it does with even frames. (Olex's PC,
+    // 2026-12-14: from engine 0.32.0 a squeeze about 0.3 ran away on one graphics card and
+    // tipped over on another a ten-thousandth away; around it every squeeze must hold.)
+    for squeeze in [0.0, 0.29, 0.2999, 0.3, 0.3001, 0.31, 1.0] {
         let grid = film(squeeze, &uneven);
         assert!(grid.iter().flatten().all(|d| d.is_finite() && *d >= 0.0));
         let (most, all) = most_and_all(&grid);

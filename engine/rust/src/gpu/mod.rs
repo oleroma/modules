@@ -1124,13 +1124,21 @@ impl Fluid {
         // Sealed, the pressure is what takes the flow's packing away, whatever the step; a fluid
         // that turns from sealed to squeezable or back starts its pressure afresh. Squeezable, it
         // is how packed the fluid is, ρ' c² dt (`softness` is (h / c dt)², so c² dt = h² /
-        // (softness dt)): a step of another length, or at another softness, rescales it.
+        // (softness dt)): a step of another length, or at another softness, rescales it. That
+        // holds for what spans many cells; what spans a cell or two the sweeps settle as the
+        // packing's own push, ρ' h² / dt, which scales the other way (dt before over dt now). Each
+        // part of the pressure lies between those two scalings, so it starts from the smaller of
+        // them: never more than it will come to anywhere, so a short step's pressure is never
+        // read as a long one's push. (Started from the first alone, a step of 25 ms after one of
+        // 0.2 ms took 125 times the pressure its cell-sized parts come to, and in near-empty
+        // cells beside a swiped record the push threw the gas at 15,000 units a second; at times
+        // it never came back.)
         let soft = softness(e, s.rect[2] / size[0] as f32, dt as f32);
         let squeezable = soft > 0.0;
         let soft_dt = soft * dt as f32;
         let rescale = match sim.dt {
             Some(_) if squeezable != sim.squeezable => 0.0,
-            Some(_) if squeezable => sim.soft_dt / soft_dt,
+            Some(last) if squeezable => (sim.soft_dt / soft_dt).min(last as f32 / dt as f32),
             _ => 1.0,
         };
         sim.soft_dt = soft_dt;
