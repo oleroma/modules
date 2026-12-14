@@ -108,11 +108,12 @@ mod tests {
         let dir = std::env::temp_dir().join("goo-lab-apps-test");
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("config.json");
-        std::fs::write(&p, r#"{"gooDensity": 150, "gooRipple": 20, "theme": "dark"}"#).unwrap();
+        // Its Density is no setting here any more; its Compressibility reads as Gravity.
+        std::fs::write(&p, r#"{"gooDensity": 150, "gooCompress": 50, "gooRipple": 20, "theme": "dark"}"#).unwrap();
         let got = oryx(&p).unwrap();
         assert_eq!(got.len(), 1);
-        assert_eq!(SETTINGS[got[0].0].name, "density");
-        assert!((got[0].1 - 1.5).abs() < 1e-6);
+        assert_eq!(SETTINGS[got[0].0].name, "gravity");
+        assert!((got[0].1 - 0.006).abs() < 1e-6);
     }
 
     #[test]

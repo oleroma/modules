@@ -290,11 +290,8 @@ impl<St: 'static> Compositor<St> for GooPaint {
         } else if self.time - f.dt < 1.5 {
             goo.stream_at(None);
         }
-        let gpu = lab.gpu_liquid.load(Ordering::Relaxed);
-        goo.host.gpu = gpu;
-        if !gpu {
-            self.liquid = None;
-        } else if self.liquid.as_ref().is_none_or(|(k, _)| *k != f.device_key()) {
+        goo.host.gpu = true;
+        if self.liquid.as_ref().is_none_or(|(k, _)| *k != f.device_key()) {
             self.liquid = Some((f.device_key(), engine::gpu::liquid::Liquid::new(f.device)));
         }
         if !lab.paused.load(Ordering::Relaxed) {
@@ -302,8 +299,9 @@ impl<St: 'static> Compositor<St> for GooPaint {
             goo.advance(f.dt as f32);
             let mut note = String::new();
             if let Some((_, liquid)) = self.liquid.as_mut() {
+                let layer = goo.host.layer();
                 for i in goo.host.take_fed() {
-                    if let Err(e) = liquid.step(f.device, f.queue, &i) {
+                    if let Err(e) = liquid.step(f.device, f.queue, &i, &layer) {
                         note = e;
                     }
                 }
@@ -319,12 +317,18 @@ impl<St: 'static> Compositor<St> for GooPaint {
             let mut st = lab.stats.lock().unwrap();
             st.frames += 1;
             st.ripple = goo.ripple();
-            st.cell = goo.cell();
+            st.cell_asked = goo.cell();
+            st.cell = goo.cell_in_use();
             st.asked = goo.ripple_asked();
             st.grid = (goo.out().cells_x, goo.out().cells_y);
+            st.chip = false;
             if let Some((_, liquid)) = &self.liquid {
                 let [_, _, nx, ny] = liquid.grid();
                 st.grid = (nx as i32, ny as i32);
+                st.chip = true;
+                if nx > 0.0 {
+                    st.cell = liquid.cell() * st.ripple;
+                }
             }
         }
         self.words(&mut goo);

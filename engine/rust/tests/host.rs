@@ -1,6 +1,6 @@
 //! The host part: the liquid in a shape on a fixed clock, and what the look's shader takes.
 
-use engine::host::settings::{S, SETTINGS};
+use engine::host::settings::{self, S, SETTINGS};
 use engine::host::{Host, Shape, Shown};
 
 fn pill() -> Shape {
@@ -16,10 +16,174 @@ fn pill() -> Shape {
 #[test]
 fn settings_are_set_by_name() {
     let mut h = Host::default();
-    assert!(h.set("viscosity", 12.0));
-    assert_eq!(h.get(S::VISCOSITY), 12.0);
+    assert!(h.set("nu", 12.0));
+    assert_eq!(h.get(S::NU), 12.0);
     assert!(!h.set("no such setting", 1.0));
     assert_eq!(h.vals.len(), SETTINGS.len());
+}
+
+#[test]
+fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
+    // Olex 2026-12-13: Goo lab's Grid tab was empty with the liquid on the graphics chip
+    // (Feature size and Detail sat under Liquid), and the processor read other settings.
+    let names = |group: &str| -> Vec<&str> {
+        SETTINGS
+            .iter()
+            .filter(|s| s.group == group)
+            .map(|s| s.label)
+            .collect()
+    };
+    assert_eq!(names("Grid"), ["Feature size", "Detail"]);
+    assert_eq!(
+        names("Liquid"),
+        [
+            "Viscosity",
+            "Flow index",
+            "Layer depth",
+            "Gravity",
+            "Turbulence",
+            "Backscatter"
+        ]
+    );
+    // Olex 2026-12-13: the glow controllable by what lights it, in a group of its own; 2026-12-14:
+    // how bright each dye glows is that dye's own (each liquid's Glow).
+    assert_eq!(names("Glow"), ["From depth", "From stirring", "From speed"]);
+    // Olex 2026-12-14: buckets of liquids, each dyed 0 (clear water) to 100 (full ink), each with
+    // its own properties; the base liquid is described as a bucket is.
+    let bucket = ["Hue", "Vividness", "Dye", "Glow", "Random colours"];
+    // Olex 2026-12-14: each bucket has its own Random colours tick, not one for every pour.
+    let mut base = bucket.to_vec();
+    // Olex 2026-12-14: "base liquid should not be different from any other buckets liquid", "it
+    // should be just very nice effect of dyed liquid mixing": every liquid only looks different
+    // (no weight or thickness of its own); the base isn't poured from a bucket.
+    base.retain(|l| *l != "Random colours");
+    assert_eq!(names("Base liquid"), base);
+    // Olex 2026-12-14: buckets added and taken away, up to eight.
+    for k in 1..=8 {
+        assert_eq!(names(&format!("Bucket {k}")), bucket);
+    }
+    assert_eq!(
+        names("Pouring"),
+        ["Buckets", "From bucket", "Pour", "Spread", "Fade"]
+    );
+    // Olex 2026-12-14: "lets take them out and focus on mixing just liquids": no oily liquids,
+    // reagents or reaction.
+    assert!(names("Reaction").is_empty());
+    // The processor's old settings are gone, by name and by label.
+    for old in [
+        "cell",
+        "most_cells",
+        "ripple",
+        "density",
+        "viscosity",
+        "temperature",
+        "eddies",
+        "slip",
+        "compress",
+        "rate",
+    ] {
+        assert!(SETTINGS.iter().all(|s| s.name != old), "{old}");
+        assert!(!Host::default().set(old, 1.0), "{old}");
+    }
+    // Every setting shows wherever the liquid runs: none says where it does anything.
+    assert!(!engine::host::settings::json().contains("\"on\""));
+    let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
+    for (i, s) in SETTINGS.iter().enumerate() {
+        if matches!(s.group, "Grid" | "Liquid") {
+            assert!(engine::host::settings::shown(i, &vals), "{}", s.name);
+        }
+    }
+}
+
+/// One step's input as the engine takes it, the liquid on the processor or the graphics chip.
+fn fed(chip: bool, set: &[(&str, f32)], b: &Shape) -> engine::fluid::FluidInput {
+    let mut h = Host::default();
+    h.gpu = chip;
+    for (name, v) in set {
+        assert!(h.set(name, *v), "{name}");
+    }
+    let len = if chip { 1.0 / 60.0 } else { h.step_len() };
+    h.step(len, b, None);
+    if chip {
+        h.take_fed().pop().unwrap()
+    } else {
+        h.input().clone()
+    }
+}
+
+#[test]
+fn the_processor_and_the_graphics_chip_read_the_same_settings() {
+    let b = pill();
+    let sets: [&[(&str, f32)]; 5] = [
+        &[],
+        &[("nu", 0.12), ("flow", 1.0)],
+        &[("gravity", 0.03), ("depth", 3.0)],
+        &[("detail", 0.9)],
+        &[("feature", 28.0)],
+    ];
+    for set in sets {
+        let mut hosts = [Host::default(), Host::default()];
+        hosts[1].gpu = true;
+        for h in &mut hosts {
+            for (name, v) in set {
+                assert!(h.set(name, *v));
+            }
+        }
+        // The same layer, ripple and grid asked for.
+        assert_eq!(hosts[0].layer(), hosts[1].layer(), "{set:?}");
+        assert_eq!(hosts[0].ripple(&b), hosts[1].ripple(&b), "{set:?}");
+        assert_eq!(hosts[0].dot_cells(&b), hosts[1].dot_cells(&b), "{set:?}");
+        assert_eq!(hosts[0].cell(&b), hosts[1].cell(&b), "{set:?}");
+        // And the same look rules (Calm, the keeper, the finger's grip) and ripple go in.
+        let (cpu, chip) = (fed(false, set, &b), fed(true, set, &b));
+        assert_eq!(cpu.r, chip.r, "{set:?}");
+        assert_eq!(cpu.cells, chip.cells, "{set:?}");
+        assert_eq!(cpu.look.motion, chip.look.motion, "{set:?}");
+    }
+}
+
+#[test]
+fn the_processor_takes_its_numbers_from_the_six_settings() {
+    use engine::material::MM_PER_DIP;
+    let b = pill();
+    let at = fed(false, &[], &b);
+    // Feature size is the ripple, Detail the cell: 14 px and 1.82 px, 40 cells across a dot.
+    assert_eq!(at.r, 14.0);
+    assert_eq!(at.cells, 40);
+    let mm = 14.0 * MM_PER_DIP;
+    // The glass's drag is 3 ν / d², a second; the viscosity in ripples² a second; the shear
+    // at the glass 3 / depth, a ripple⁻¹.
+    assert!((at.look.drag - 3.0 * 0.012 / (1.5 * 1.5)).abs() < 1e-6);
+    assert!((at.look.viscosity - 0.012 / (mm * mm)).abs() < 1e-6);
+    assert!((at.look.shear - 3.0 * mm / 1.5).abs() < 1e-5);
+    assert_eq!(at.look.flow_index, 2.0);
+    // Its waves: a share of the layer's own, √(9810 × 0.003 × 1.5) mm a second (the
+    // processor's squeeze holds it up too).
+    let wave = (9810.0f32 * 0.003 * 1.5).sqrt() / mm;
+    assert!(
+        (at.look.wave - 0.68 * wave).abs() < 1e-3,
+        "{}",
+        at.look.wave
+    );
+    assert_eq!(at.look.compress, 1.0);
+    // Ten times the gravity, or the depth: waves √10 times as fast. Twice the Feature size:
+    // half as fast in ripples (the same in mm).
+    for (set, times) in [
+        (("gravity", 0.03), 10f32.sqrt()),
+        (("depth", 15.0), 10f32.sqrt()),
+        (("feature", 28.0), 0.5),
+    ] {
+        let more = fed(false, &[set], &b);
+        let was = at.look.wave * times;
+        assert!((more.look.wave - was).abs() < 1e-3 * was, "{set:?}");
+    }
+    // Ten times the viscosity: ten times the drag and the evening out.
+    let thick = fed(false, &[("nu", 0.12)], &b);
+    assert!((thick.look.drag - 10.0 * at.look.drag).abs() < 1e-6);
+    assert!((thick.look.viscosity - 10.0 * at.look.viscosity).abs() < 1e-6);
+    // Detail 0.9: finer cells, the same ripple.
+    let fine = fed(false, &[("detail", 0.9)], &b);
+    assert_eq!((fine.r, fine.cells), (14.0, 81));
 }
 
 #[test]
@@ -48,6 +212,25 @@ fn it_steps_on_its_clock_and_gives_maps_and_uniforms() {
     h.uniforms(&names, &b, &at, &mut u);
     assert_eq!(u.len(), 4 * names.len() + 4 * 8);
     assert!(u.iter().all(|x| x.is_finite()));
+}
+
+#[test]
+fn on_the_graphics_chip_it_steps_once_a_frame_and_a_long_frame_in_parts() {
+    let mut host = Host::default();
+    host.gpu = true;
+    // A frame of a 60 or 120 a second screen: one step as long as the frame.
+    for frame in [1.0 / 60.0, 1.0 / 120.0] {
+        assert_eq!(host.due(frame), 1);
+        assert!((host.step_len() - frame).abs() < 1e-6);
+    }
+    // A slow screen's frame: equal parts of at most 1/50 s (one long step ran away).
+    assert_eq!(host.due(1.0 / 30.0), 2);
+    assert!((host.step_len() - 1.0 / 60.0).abs() < 1e-6);
+    assert_eq!(host.due(1.0 / 20.0), 3);
+    assert!((host.step_len() - 1.0 / 60.0).abs() < 1e-6);
+    // A stall counts as 1/20 s.
+    assert_eq!(host.due(2.0), 3);
+    assert!((host.step_len() - 1.0 / 60.0).abs() < 1e-6);
 }
 
 #[test]
@@ -86,10 +269,25 @@ fn each_app_has_a_profile_saved_as_goo_lab_writes_it() {
 fn oryx_reads_its_own_settings_from_its_profile() {
     use engine::host::profile;
     let vals = profile::values("oryx-win").unwrap();
-    assert_eq!(
-        profile::app_value("oryx-win", "gooDensity", &vals),
-        Some(137.0)
-    );
+    // Oryx's liquid as it is today: its Viscosity step and Compressibility read from
+    // Viscosity and Gravity, what is no setting any more stays as Oryx has it.
+    for (key, v) in [
+        ("gooDensity", 137.0),
+        ("gooViscosity", -35.0),
+        ("gooFlowIndex", 200.0),
+        ("gooCompress", 100.0),
+        ("gooTemperature", 100.0),
+        ("gooSlip", 100.0),
+        ("gooLiquidEddies", 200.0),
+        ("gooRate", 120.0),
+    ] {
+        assert_eq!(profile::app_value("oryx-win", key, &vals), Some(v), "{key}");
+    }
+    // Its liquid is the list's defaults.
+    for name in ["feature", "detail", "nu", "flow", "depth", "gravity"] {
+        let i = SETTINGS.iter().position(|s| s.name == name).unwrap();
+        assert_eq!(vals[i], SETTINGS[i].default, "{name}");
+    }
     assert_eq!(
         profile::app_value("oryx-win", "gooShallowRise", &vals),
         Some(150.0)
@@ -101,6 +299,55 @@ fn oryx_reads_its_own_settings_from_its_profile() {
     assert_eq!(profile::app_value("oryx-win", "gooOvershoot", &vals), None);
     let (i, v) = profile::from_app("oryx-win", "gooShallowRise", 150.0).unwrap();
     assert_eq!((SETTINGS[i].name, v), ("shallow_rise", 0.15));
+    assert_eq!(profile::from_app("oryx-win", "gooDensity", 137.0), None);
+}
+
+#[test]
+fn an_apps_viscosity_step_and_compressibility_read_to_the_new_settings_and_back() {
+    use engine::host::profile;
+    let at = |name: &str| SETTINGS.iter().position(|s| s.name == name).unwrap();
+    for (app, step_key, compress_key) in [
+        ("oryx-win", "gooViscosity", "gooCompress"),
+        ("swipely", "goo_viscosity_step", "goo_compress_pct"),
+    ] {
+        let mut vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
+        // A thicker step is a thicker liquid, and reads back as the same step (from the
+        // thinnest a layer's drag still tells apart).
+        let mut last = 0.0;
+        for step in [-35, -20, 0, 20, 37, 60, 100] {
+            let (i, nu) = profile::from_app(app, step_key, step as f32).unwrap();
+            assert_eq!(i, at("nu"));
+            assert!(nu > last, "{app} {step}: {nu}");
+            last = nu;
+            vals[i] = nu;
+            let back = profile::app_value(app, step_key, &vals);
+            assert_eq!(back, Some(step as f32), "{app}");
+        }
+        // Compressibility 1 is the default Gravity; less is more of it.
+        for (pct, gravity) in [(100.0, 0.003), (50.0, 0.006), (0.0, 0.009)] {
+            let (i, g) = profile::from_app(app, compress_key, pct).unwrap();
+            assert_eq!(i, at("gravity"));
+            assert!((g - gravity).abs() < 1e-6, "{app} {pct}: {g}");
+            vals[i] = g;
+            assert_eq!(profile::app_value(app, compress_key, &vals), Some(pct));
+        }
+    }
+    // Oryx's own step is the default viscosity.
+    let (_, nu) = profile::from_app("oryx-win", "gooViscosity", -35.0).unwrap();
+    assert_eq!(nu, 0.012);
+}
+
+#[test]
+fn a_profile_from_an_older_engine_still_reads() {
+    // Its old liquid settings are passed over; the new ones take the list's defaults.
+    use engine::host::profile;
+    let old = r#"{"app": "oryx-win", "settings": {"cell": 1.82, "most_cells": 16000,
+        "ripple": 7.7, "density": 1.37, "viscosity": -35, "temperature": 100, "eddies": 2,
+        "slip": 1, "compress": 1, "rate": 120, "flow": 1.5, "sparkles": 0.5}}"#;
+    let vals = profile::read(old).unwrap();
+    let v = |name: &str| vals[SETTINGS.iter().position(|s| s.name == name).unwrap()];
+    assert_eq!((v("flow"), v("sparkles")), (1.5, 0.5));
+    assert_eq!((v("nu"), v("gravity"), v("feature")), (0.012, 0.003, 14.0));
 }
 
 #[test]
@@ -120,9 +367,55 @@ fn swipelys_profile_is_swipelys_defaults_today() {
             "\"goo_skin_glow_pct\":0,\"skin_glow_thickness_pm\":80,\"skin_clarity_pct\":70,",
             "\"selector_inner_bloom_pct\":0,\"goo_liquid_glow_pct\":0,\"goo_sparkle_pct\":0,",
             "\"goo_sparkle_size_pct\":100,\"goo_sparkle_twinkle_pct\":60,\"goo_ink_pour_pct\":50,",
-            "\"goo_ink_diffusion_pct\":30,\"goo_ink_saturation_pct\":100,\"lamp\":1,",
+            "\"goo_ink_diffusion_pct\":30,\"lamp\":1,",
             "\"lamp_brightness_pct\":100,\"lamp_direction_deg\":323,\"lamp_height_deg\":41,",
             "\"lamp_ambient_pct\":100}"
         )
     );
+}
+
+#[test]
+fn each_bucket_takes_random_colours_by_its_own_tick() {
+    // Olex 2026-12-14: "each bucket then should have its own random colours tick".
+    let mut h = Host::default();
+    assert!(!h.random_colours(1) && !h.random_colours(2), "off as made");
+    assert!(h.set("b2_random", 1.0));
+    assert!(!h.random_colours(1), "bucket 1 keeps its own Hue");
+    assert!(h.random_colours(2));
+    let hue = S::B2_HUE as usize;
+    assert!(
+        !settings::shown(hue, &h.vals),
+        "bucket 2's Hue does nothing while random"
+    );
+    assert!(settings::shown(S::B1_HUE as usize, &h.vals));
+    assert!(h.remove_bucket(1));
+    assert!(h.random_colours(1), "its tick moves down with it");
+}
+
+#[test]
+fn a_bucket_taken_away_moves_those_after_it_down_and_one_added_is_as_made() {
+    // Olex 2026-12-14: buckets can be added and taken away.
+    let mut h = Host::default();
+    assert_eq!(h.buckets(), 4);
+    h.set("b3_hue", 12.0);
+    h.set("b4_hue", 34.0);
+    h.set("ink_bucket", 4.0);
+    assert!(h.remove_bucket(2));
+    assert_eq!(h.buckets(), 3);
+    assert_eq!(h.get(S::B2_HUE), 12.0, "bucket 3 moved down to 2");
+    assert_eq!(h.get(S::B3_HUE), 34.0, "bucket 4 moved down to 3");
+    assert_eq!(
+        h.get(S::INK_BUCKET),
+        3.0,
+        "pouring keeps to the bucket it was"
+    );
+    assert_eq!(h.add_bucket(), Some(4));
+    assert_eq!(h.get(S::B4_HUE), SETTINGS[S::B4_HUE as usize].default);
+    for _ in 0..4 {
+        h.add_bucket();
+    }
+    assert_eq!(h.buckets(), 8);
+    assert_eq!(h.add_bucket(), None, "eight at most");
+    while h.remove_bucket(1) {}
+    assert_eq!(h.buckets(), 1, "one is always left");
 }

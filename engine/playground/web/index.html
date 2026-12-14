@@ -226,7 +226,7 @@ async function main() {
   $("copyTune").onclick = () => copy(tuneText(), "tune.json");
   $("copySettings").onclick = () => copy(JSON.stringify(Object.fromEntries(settings.map((s, i) => [s.name, vals[i]])), null, 2), "Settings");
   $("defaults").onclick = () => {
-    settings.forEach((s, i) => { vals[i] = s.default; X.pg_set(i, s.default); settingRows[i].set(s.default); });
+    settings.forEach((s, i) => { vals[i] = s.default; X.pg_set(i, s.default); settingRows[i]?.set(s.default); });
     for (const part of Object.keys(tune)) tune[part] = {};
     for (const kr of knobRows) kr.r.set(kr.k.built_in);
     applyTune();

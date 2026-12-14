@@ -9,6 +9,17 @@ app: swipely's phone (AGSL), oryx-win's graphics card (HLSL) and processor (Rust
   (`particleGlints`), the dye (`dyeAt`), the gel (`gelLit`), the skin's glow (`shellGlow`), the liquid's
   own light (`liquidLight`), Flow glow and clearness (`flowStirAt`, `flowClearAt`), and `look`, which
   puts them together over one pixel.
+- **The liquid's glow** (Goo lab, 0.38.0): only dyes glow. The fluorescent dye's light (on when
+  `lqG.x` > 0) follows the liquid's depth by From depth (`glw.x` holds 1 − it: 0, the apps' value
+  when they set none, is all of it), times 1 + From stirring (`lqG.w`) × the stir eased + From
+  speed (`glw.y`, `flowSpeedAt`, 0 none) × the speed eased, each eased as s / √(1 + s²); and by
+  whose dye it is: 1 + `glw.z` (Liquid colour › Glow − 1) where the dye is the liquid's own,
+  1 + `glw.w` (Ink › Glow − 1) where it is the inks', blended by the inks' share of what the dye
+  swallows. With `wdy` = 1 (the chip liquid) the ink map holds the water's liquids already mixed:
+  alpha their dye (0 clear water, 1 full ink), rgb their colours times it (premultiplied, sRGB: a
+  straight blend by how much dye each brings), read between cells as the map is (`liquidsAt`), and
+  the flow map's blue how much that dye glows (a quarter of Bucket › Glow, mixed by dye), in place of
+  `glw.zw`. With 0 the map holds the mix (`dyeAt`, `inkShareAt`).
 - **Each app's own, the shapes:** swipely works out its dot, panels, icons, rings and holes from its list
   of shapes; oryx-win reads its frame's distance field. Each hands `look` the shape at the pixel
   (distance, colour, skin glow, middle, radius, coverage) and gives it, by the `@host` lines at the top

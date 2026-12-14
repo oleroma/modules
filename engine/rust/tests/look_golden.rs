@@ -87,7 +87,7 @@ macro_rules! uniforms {
 }
 
 impl Goo for Dot {
-    uniforms!(lightCol: V4, lamp: V4, emitCol: V3, cloud: f32, clr: f32, thk: V2, lqG: V4, edgeN: V2, gelM: V2,
+    uniforms!(lightCol: V4, lamp: V4, emitCol: V3, cloud: f32, clr: f32, thk: V2, lqG: V4, glw: V4, edgeN: V2, gelM: V2,
         skinK: V2, surf: V4, surfF: V2, surfM: V3, surfK: V2, surfD: V4, surfW: V4, flowK: V3, flowS: V3,
         flowAge: f32, flake: V3, liqK: V2, hgtK: V2, fullness: f32, fxA: V2, fxB: f32, fxF: V2, glowOver: f32);
     fn flowN2(&self) -> V2 {
@@ -128,6 +128,10 @@ impl Goo for Dot {
     }
     fn mapsOn(&self) -> bool {
         true
+    }
+    // Optional: 0 unless a scene sets it.
+    fn wdy(&self) -> f32 {
+        self.v.vals.get("wdy").map_or(0.0, |v| v[0])
     }
 }
 
@@ -303,4 +307,160 @@ fn an_apps_pictures_match_the_golden_ones() {
     }
     println!("look check of {dir}:\n{}", lines.join("\n"));
     assert!(ok, "{}", lines.join("\n"));
+}
+
+/// The base scene's dot over a liquid of even depth, evenly dyed, with no sparkles, its flow as `flow` gives it at
+/// each cell (the place from the middle, radii; radii a second).
+fn dot_over(flow: impl Fn(f32, f32) -> (f32, f32)) -> Dot {
+    let v = scenes().remove(0);
+    let cells = v.f("cells") as usize;
+    let cell = 2.0 * v.n("flowS", 3)[2] / cells as f32;
+    let n = cells + 2;
+    let byte = |s: f32| (128.0 + s / 6.0 * 127.0).round().clamp(0.0, 255.0) as u8;
+    let mut maps = golden::maps(cells, 1);
+    for (k, map) in maps.iter_mut().enumerate() {
+        for (i, px) in map.px.iter_mut().enumerate() {
+            let at = |c: usize| (c as f32 - 0.5 * n as f32 + 0.5) * cell;
+            let (x, y) = flow(at(i % n), at(i / n));
+            *px = match k {
+                0 => [byte(x), byte(y), 0, 255],
+                2 => [128, 128, 159, 255],
+                1 => [40, 90, 160, 200],
+                _ => [0; 4],
+            };
+        }
+    }
+    Dot { v, maps }
+}
+
+/// A swirl about the middle: its core, `SWIRL_CORE` radii wide, turning as one piece, `SWIRL_FAST`
+/// radii a second at its edge, and slower the farther out past it.
+const SWIRL_CORE: f32 = 0.39;
+const SWIRL_FAST: f32 = 3.0;
+fn swirl(x: f32, y: f32) -> (f32, f32) {
+    let r = x.hypot(y);
+    let turn = SWIRL_FAST / SWIRL_CORE * (SWIRL_CORE / r.max(SWIRL_CORE)).powi(2);
+    (-y * turn, x * turn)
+}
+
+#[test]
+fn the_middle_of_a_swirl_is_not_lit_as_stirred() {
+    // Olex 2026-12-13: bright dots at the middle of swirls, lasting as long as the swirls did,
+    // on a black background where the dip there should read darker. Flow glow and Flow
+    // clearness measured how hard the liquid is stirred by all of the flow's change from place
+    // to place, its plain turning too, and that peaks at a swirl's very middle (0.49 here, the
+    // ring round it 0.30), which so lit up 2.3 times and lost its clearness. A swirl's middle
+    // only spins: nothing there slides past anything. Now only the shear counts (the middle
+    // 0.08, from the flow's speed a cell off; lit 1.05 times still liquid's light, the edge
+    // 1.31).
+    let still = dot_over(|_, _| (0.0, 0.0));
+    let swirled = dot_over(swirl);
+    let middle = swirled.gridAt(V2::new(0.0, 0.0));
+    let edge = swirled.gridAt(V2::new(1.5 * SWIRL_CORE, 0.0));
+    let (core, ring) = (swirled.flowStirAt(middle), swirled.flowStirAt(edge));
+    assert!(
+        core < 0.1 && ring > 3.0 * core,
+        "stirred {core} at the swirl's middle, {ring} at its edge"
+    );
+    let light = |dot: &Dot, off: f32| {
+        let c = dot.pixel(dot.middle() + V2::new(off * dot.f("shape.r"), 0.0));
+        (0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z) * c.w
+    };
+    let lit = |off: f32| light(&swirled, off) / light(&still, off);
+    let (core, ring) = (lit(0.0), lit(1.5 * SWIRL_CORE));
+    assert!(
+        core < 1.5 && ring > 1.2 * core,
+        "against still liquid the swirl's middle is {core} times as bright, its edge {ring}"
+    );
+}
+
+/// The base scene's still dot with the chip liquid's maps (wdy), the water's liquids mixed to
+/// sRGB colour `colour` holding `dye` of dye (0 clear water, 1 full ink) everywhere, glowing
+/// `glow` for its dye. Its colour at the middle, premultiplied.
+fn mixed(colour: [f32; 3], dye: f32, glow: f32) -> V4 {
+    let mut dot = dot_over(|_, _| (0.0, 0.0));
+    let b = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    for px in dot.maps[1].px.iter_mut() {
+        *px = [
+            b(colour[0] * dye),
+            b(colour[1] * dye),
+            b(colour[2] * dye),
+            b(dye),
+        ];
+    }
+    for px in dot.maps[0].px.iter_mut() {
+        px[2] = b(glow / 4.0);
+    }
+    dot.v.vals.insert("wdy".into(), vec![1.0]);
+    dot.v
+        .vals
+        .insert("shape.ca".into(), vec![0.9, 0.3, 0.8, 0.46]);
+    dot.pixel(dot.middle())
+}
+
+#[test]
+fn two_liquids_mix_as_a_straight_blend_without_a_seam() {
+    // Olex 2026-12-14: liquids dyed 0 (clear water) to 100 (full ink), mixed clean (his choice:
+    // a straight blend, no muddy dye mixing). Where a liquid's cells meet another's, the look
+    // reads every channel of the colour between the two liquids' own, and the dye between theirs:
+    // no darker rim where they meet. Clear water beside ink dilutes it, its colour kept.
+    for (a, b) in [
+        (([0.1, 0.8, 0.9], 0.7), ([0.95, 0.6, 0.1], 0.85)),
+        (([0.1, 0.8, 0.9], 0.7), ([1.0, 1.0, 1.0], 0.0)),
+    ] {
+        let mut dot = dot_over(|_, _| (0.0, 0.0));
+        let w = dot.maps[1].w;
+        let px = |c: ([f32; 3], f32)| {
+            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            [q(c.0[0] * c.1), q(c.0[1] * c.1), q(c.0[2] * c.1), q(c.1)]
+        };
+        for (i, p) in dot.maps[1].px.iter_mut().enumerate() {
+            *p = if i % w < w / 2 { px(a) } else { px(b) };
+        }
+        dot.v.vals.insert("wdy".into(), vec![1.0]);
+        let mid = (w / 2) as f32;
+        let none = V3::new(0.5, 0.5, 0.5);
+        let y = dot.maps[1].h as f32 / 2.0;
+        for k in 0..=40 {
+            let g = V2::new(mid - 4.0 + k as f32 * 0.2, y);
+            let m = dot.liquidsAt(g, none);
+            assert!(
+                m.w >= a.1.min(b.1) - 0.01 && m.w <= a.1.max(b.1) + 0.01,
+                "the dye where they meet is {}, outside {}..{}",
+                m.w,
+                a.1,
+                b.1
+            );
+            if b.1 > 0.0 {
+                for (c, lo, hi) in [
+                    (m.x, a.0[0], b.0[0]),
+                    (m.y, a.0[1], b.0[1]),
+                    (m.z, a.0[2], b.0[2]),
+                ] {
+                    assert!(
+                        c >= lo.min(hi) - 0.01 && c <= lo.max(hi) + 0.01,
+                        "a channel where they meet is {c}, outside {lo}..{hi}: a seam"
+                    );
+                }
+            } else if m.w > 0.01 {
+                for (c, own) in [(m.x, a.0[0]), (m.y, a.0[1]), (m.z, a.0[2])] {
+                    assert!((c - own).abs() < 0.02, "diluted ink changed colour: {m:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_liquid_glows_as_much_as_its_map_says() {
+    // Each liquid glows by its own Glow (the flow map's blue, mixed by the dye each brings):
+    // none, the body alone; more, brighter.
+    let (dark, lit) = (
+        mixed([0.2, 0.9, 0.3], 0.6, 0.0),
+        mixed([0.2, 0.9, 0.3], 0.6, 3.0),
+    );
+    assert!(
+        lit.y > dark.y + 0.02,
+        "a glowing liquid ({lit:?}) is no brighter than one that doesn't ({dark:?})"
+    );
 }

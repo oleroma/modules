@@ -1,5 +1,438 @@
 # engine changelog
 
+## 0.38.0
+
+- Liquids only look different; they all move alike (Olex 2026-12-14: "it should be just very
+  nice effect of dyed liquid mixing"). `Bucket::nu` and `Bucket::density` are gone with the
+  settings Base liquid › Viscosity, Density and Bucket › Viscosity, Density; Viscosity is back
+  in the Liquid group (key `nu`). Each liquid's weight shook the flow a cell at a time (a grain
+  in the colours). The liquid no longer hands the flow a mixture texture.
+- A little poured stays a little (Olex 2026-12-14: "poured liquid eventually wins over base one
+  even if i poured a little"). The water's amount is carried too (a layer of its own) and each
+  liquid moves as its share of that water, in substeps of at most a quarter of a cell: shares
+  stay between none and all and the amounts are kept exactly. Before, each liquid was carried on
+  its own and set back to none where it went below, which made liquid from nothing; and a cell
+  could give all its water in a substep, its shares running away into a lattice of dots.
+- Each carry pass moves every liquid at once (one dispatch a pass, not one a liquid), so the finer
+  substeps cost no more dispatches than before (Olex 2026-12-14, Goo lab build 9: "it lags").
+- A squeezable gas's pressure, carried from step to step, starts each step from the smaller of
+  its two scalings (by the step's length over the last's for what spans many cells, and the
+  other way for what spans a cell), never from more than it comes to. Since 0.32.0 a step of
+  25 ms after one of 0.2 ms took 125 times the push in near-empty cells beside a swiped record,
+  and Squeeze about 0.3 ran away on Olex's PC (test
+  `gas_squeezed_or_not_survives_frames_that_come_unevenly`, now at seven squeezes round 0.3).
+- Goo lab: the right panel's category tabs wrap onto as many lines as they take; past the
+  panel's edge they could be reached only by searching.
+- Liquids only mix (Olex 2026-12-14: "lets take them out and focus on mixing just liquids";
+  "base liquid should not be different from any other buckets liquid"). Oily liquids and
+  reagents are gone: `Bucket::oily`, `Bucket::reacts`, `Reaction`, `FluidInput::reaction`,
+  `Host::reaction`, the settings Oily, Reagent and the Reaction group, and the passes that kept
+  oily liquids apart and made reagents react (cs_mix). The base liquid's settings are a bucket's.
+- A pour takes the place of what flows through it (Olex 2026-12-14: "when i pour one bucket
+  and then other one, first one does not change"): at Pour's rate and, besides, at the rate the
+  water flows through the pour, so what a stream carries off is the poured liquid. Before, a
+  stream sucked the water round the pour through it faster than the pour took its place, and
+  about a quarter of what it carried was the liquid that was there.
+- Each bucket has its own Random colours tick (Olex 2026-12-14: "each bucket then should have
+  its own random colours tick"): Bucket › Random colours (off as made; its Hue is hidden while
+  it's on), `Host::random_colours(k)`. Pouring › Random colours is gone; the Oryx and Swipely
+  profiles turn it on for bucket 1, as they had it for every pour.
+- What's poured stays in the water (Olex 2026-12-14). The liquids' layers are carried cell by
+  cell, as much leaving one cell as enters the next (flux-form semi-Lagrangian with a limited
+  slope, one way then the other, in substeps of at most two cells), in full floats (the texture
+  array is Rgba32Float). Before, they were traced back to where they came from in half floats,
+  and every pour drained: a drop of oil about 5 % a second even in still water. Only Fade and
+  pours take a liquid out now. The liquid's maps take twice the graphics memory for the layers.
+- No surface tension (Olex 2026-12-14: buckets of lower surface tension "spreads into boiling
+  manner", "fractal noise that can start glitching uncontrollably"; "give me either clean mixing
+  effect or nothing"). The Marangoni pull is gone, with `Bucket::tension` and the settings
+  Base liquid › Surface tension and Bucket › Surface tension: a drop of lower tension kept the
+  water churning in cell-sized noise long after it spread, and an oily one ran away. The
+  mixture texture is now weight, thickness's log, how oily. Goo lab: the right button pours only
+  while held, and the left button never pours.
+- Liquids alike mix as one liquid (Olex 2026-12-14: with every bucket set as the base, where
+  they met the water kept "boiling", even after it settled). The water carries only each poured
+  liquid's share (and the colour it came in, and the reagents), a layer each of one texture
+  array; what a cell is made of (weight, surface tension, thickness, how oily, dye, glow) is
+  worked out from the shares and what each liquid is now, against the base liquid, in full
+  floats (`Fluid::mixture`'s texture is Rgba32Float; its surface tension is against clean
+  water's). Before, each property was carried as its own field beside the share, corrected on
+  its own and stored in half floats, and where they drifted apart the surface was pulled a cell
+  at a time. Up to eight buckets (`FluidInput::buckets`, `bucket_count`, `pour_from`,
+  `removed`; `FluidInput::bucket` is gone); a bucket taken away turns its liquid back into base
+  liquid. Settings Pouring › Buckets (1 to 8) and Bucket 5 to 8; `Host::buckets`,
+  `add_bucket`, `remove_bucket`. Goo lab: the base liquid and the buckets in a left panel
+  (add, remove), the other settings' categories as tabs in a row that scrolls sideways, and a
+  panel over the liquid to pick the bucket that pours.
+- The liquid on the graphics chip has the shallows under text again (Olex 2026-12-13: "liquid
+  does not interact with it like before"): the floor rises under the text by 1 − Shallows of
+  the depth, the water runs off it and piles round it (the pressure seeks the water's top),
+  thin water over it rubs harder (a layer's floor drag goes as one over its depth squared) and
+  Text › Drag rubs besides; the look sees the shallows through the height map's alpha.
+  `Effects` gains `shallow` and `shallow_drag`; the fed grid's fourth float is the cover; the
+  grid's uniforms gain `k10` (208 bytes).
+- The text keeps the liquid clear round it, so a liquid text field stays readable (Olex
+  2026-12-14: "all swirls all motion goes around text with margin", "margin should be
+  controllable"): the floor rises under the text's zone, the text widened by a new setting
+  Text › Margin (px, 6), easing off across it. Shallows reaches nearly 0 now (a twentieth of
+  the depth): no hard island, the thin water rubs so hard on its floor that swirls and stirring
+  die down there, and the flow goes round it. `FluidInput::shallow_margin` (radii). The zone is a box round each line of text (its first
+  letter to its last), widened by the margin, so lines near each other merge into one zone; the
+  look no longer thins the water to the letters' exact outlines on the chip (Olex: "we dont need
+  exact outlines of text"). Shallows is now Text › Text depth (key `shallow`, 0.4): 1 the
+  water is as deep over the text as elsewhere, 0 it keeps out (a fiftieth of the depth stays),
+  never a hard edge. New Text › Edge softness (0.3): how far the zone eases from the text's
+  depth to the liquid's across the margin (0 a step at the margin's end, 1 all the way).
+- One liquid, and a pour is more of it in another colour (Olex 2026-12-14: the liquid and the ink
+  "have some kind of boundary" where they mix; "lets start from single liquid with same strength
+  and other settings. what would change is only colour we pour"). On the chip the ink map holds
+  how much of the water is poured liquid (alpha) and its colour; the rest is the liquid as it
+  started. The look (new optional uniforms `wdy`, 1 the map holds shares, and `wdq`, the dye a
+  poured share holds) gives every share the same dye, the liquid's own Strength, and adds them as
+  dyes in one water add, so a pour can differ in nothing but colour: a pour in the liquid's own
+  colour can't be seen. (A first build gave pours their own Strength, 1 against the liquid's 0.46:
+  a first pour into the liquid went from near solid to see-through at its edge, a hard edge.)
+  Settings: Liquid colour › Hue, Saturation, Strength, Glow, for the liquid poured or not; the Ink
+  group is Pouring › Hue, Random colours (new checkbox: a new colour each pour; was Hue -1),
+  Pour, Spread, Fade (new, seconds, 0 never: poured colour goes back to the liquid's). Ink
+  Saturation and Ink's glow are gone, and Glow › Brightness; the Glow group keeps From depth,
+  From stirring and From speed. A pour's colour is the liquid's, its hue turned
+  (`Host::pour_colour`, since replaced by buckets, below). Goo lab shows an on/off setting as a checkbox. Swipely's
+  `goo_liquid_glow_pct` maps to `glow_liquid`; its `goo_ink_saturation_pct` is no setting now.
+- Buckets: any number of liquids, each its own (Olex 2026-12-14: "versatile and powerful mixing
+  of different liquids dyed to different degrees of intensity", "a bucket system"). Every
+  liquid, the base one too, is a `Bucket`: Colour (Hue, Vividness), Dye (0 clear water to 100 full
+  ink, %), Glow, Viscosity (mm²/s), Density (g/cm³), Surface tension (mN/m), Oily, Reagent. The
+  water carries what is poured as shares of it, in four fields (linear in the shares, so any
+  number of pours costs the same; the rest is the base liquid, read live), and mixes as real
+  mixtures do: colour a straight blend by dye (Olex chose it: clean, no mud), glow by dye,
+  viscosity by its logarithm (Arrhenius), weight and tension by share.
+  - Weight: a heavier spot presses outward along the floor (Ripa's depth-averaged layer,
+    − g h ∇ρ / 2ρ), so a heavy pour slumps and spreads under the lighter water.
+  - Surface tension: the surface pulls toward higher tension (Marangoni, ∇σ / ρ h), so soap
+    bursts out over water. What lowers the tension is on the surface, as much as the water under
+    it brings, so where the layer thins the pull eases (without it a soap's pull, never diluted,
+    ran away).
+  - Oily liquids keep apart from watery ones at an edge about two cells sharp (a conservative
+    phase field, Chiu and Lin 2011, moving each phase's fields with it) and never spread into them.
+  - Reagents 1 and 2 react where both are (second order) into Reaction's colour, glowing as it
+    forms and fading over Glow time (chemiluminescence).
+  - Thickness: each cell's viscosity and floor drag times its mixture's (`gas_thickness`).
+  Settings: Liquid colour is Base liquid (Hue, Vividness, Dye in %, Glow, Density, Surface
+  tension, Oily, Reagent; its viscosity is Liquid › Viscosity); Bucket 1 to 4 (as made: ink,
+  syrup, oil, soap); Pouring › From bucket, Random colours (now a new hue for the bucket's
+  liquid), Pour, Spread, Fade; Reaction › Hue, Vividness, Dye, Glow, Speed, Glow time. Pouring ›
+  Hue and `Host::pour_colour` are gone: `Host::pour_from(shape, at, bucket, hue)`, `Host::bucket`,
+  `Host::base_bucket`, `Host::reaction`; `Host::pour` pours the base liquid in another colour.
+  `FluidInput` gains `base`, `bucket`, `reaction`. `gpu::Fluid::mixture` hands a fluid what it is
+  made of (`sim_mixture`, binding 12) and an app's WGSL may give `gas_thickness`. The look drops
+  `wdq`; with `wdy` the ink map holds the mixed liquids (colour × dye, dye) and the flow map's
+  blue their glow. `liquid_dye` is now 0 to 100 (profiles 46).
+- Goo lab builds and installs through the pipeline (Pipe): modules gains `.agents/hooks/quick-test`,
+  `build` (Goo lab, version 0.1.0-<build>) and `install` (closes Goo lab, installs, starts it).
+
+## 0.37.0
+
+- The liquid's glow is controllable by what lights it, in a Glow group of its own (Olex
+  2026-12-13): Brightness (was Liquid glow), From depth (1 brighter where the liquid heaps, as a
+  fluorescent layer is; 0 even), From stirring (the hidden Flow glow, 3, now a slider: glowing
+  plankton lights up where the water is sheared) and From speed (new, 0 none: brighter where it
+  moves fast, a look). The look takes a new uniform `glw` (x: 1 − From depth, y: From speed);
+  an app that sets none gets today's glow.
+- The liquid's colour and glow and the inks' are set apart (Olex 2026-12-13: "configure it
+  granularly"): a Liquid colour group (Hue, Saturation, and Strength: how strongly the liquid
+  itself is dyed, 0.46 as before, 0 clear water) and in Glow, Liquid's glow and Ink's glow (1
+  each, as before): each dye glows by its own, by its share of the light the dye swallows where
+  it is (`inkShareAt`). The look's `glw` takes them in z and w, less 1 (0 as before).
+- The settings sit in one list, grouped by what they are: Grid, Liquid, Sparkles, Liquid colour, Ink, Glow,
+  Body (Milky, Fullness, Flow clearness, Clear where thin), Skin (Tightness, Skin glow and its
+  thickness and clarity, Edge bloom), Light (was Lamp), Shape, Moving, Surface, Text. The
+  engine knob `liquid.ink_spread` is gone: it multiplied Ink › Spread, the same thing twice.
+- Backscatter no longer rips a deep layer (Olex 2026-12-13: on a layer deeper than about 1 mm it
+  "completely rips the liquid"). Its kick was a new random field every step, as strong as all
+  the energy the eddies took at once: it flickered, its noise kinked along straight lines, and
+  where much was taken it spiked the flow past 100 radii a second. Now the noise drifts smoothly
+  from one to the next over `SCATTER_TIME` (0.2 s, an eddy's turnover), its slope runs on
+  smoothly (quintic), its strength is read over 3 × 3 cells, and each step's push is as weak as
+  a push that keeps its way must be to give the same energy (√(dt / 0.2 s)). It goes to 2 again
+  (above 1 a cheat). Tests
+  `backscatter_at_its_most_never_rips_a_deep_layer` (his settings: 0.0075 of the layer at the
+  height map's ends before, 0 now) and `backscatter_keeps_the_layer_lively_and_never_runs_away`.
+- Goo lab runs the liquid on the graphics chip only: the Processor switch and the engine knobs
+  (which drove only the processor's liquid) are off its panel.
+
+## 0.36.2
+
+- A thick liquid no longer collapses. The graphics chip solves viscosity on coarser grids too,
+  and a coarser cell counted as open when half the cells it stands for were: beside a wall it
+  pushed back too hard, and at a high Viscosity (Olex 2026-12-13: "high values break the liquid
+  and make it collapse entirely") the flow grew each step until all the liquid was in a few
+  cells. Now a coarser cell is open only where all its cells are (test
+  `a_stream_into_a_thick_deep_liquid_never_runs_away`: fastest flow 127 radii a second before,
+  3.2 now).
+- A strong stream no longer rips the liquid into bursts. At Stream 3 the flow crossed about 25
+  cells in one step, more than carrying the mass and pressing it back can hold, and spots emptied
+  where fast flows met. A frame the fastest flow would cross more than 4 cells in is now stepped
+  in parts (8 at most), the fastest speed read back from the card a frame late (test
+  `a_strong_stream_never_rips_the_layer`: 11.5 % of the layer at the height map's ends before,
+  none now).
+## 0.36.1
+
+- The graphics chip's ink no longer scatters into specks on a fine grid. Its spread was the spread
+  of the ink that was in a cell, added to the ink the flow had carried in from elsewhere: on a
+  fine grid (Olex 2026-12-13: Detail 1) the flow moves the ink several cells a step, and a
+  stream's ink "glitches out of that spot and fills the whole shape" with specks of every
+  colour. Now it is the spread of the ink where the cell's ink came from (test
+  `ink_a_jet_pours_on_a_fine_grid_stays_whole_not_specks`: 56 % of the inked texels were specks,
+  none now).
+
+## 0.36.0
+
+- The graphics chip's liquid remembers the shear it went through: carried with the water and
+  eased toward the shear where it is over half a second (`STIR_MEMORY`), kept in the height
+  grid's second channel (now `Rg32Float`) and handed to the look in the flow map's alpha (its
+  square root against 80 a second; 255 still means none, as the processor's liquid gives).
+  Flow clear and Flow glow (`flowStirAt` in `shader/goo.look`) read that instead of the shear at
+  one instant. Olex 2026-12-13: a jet's two swirls each showed "2 dark dots from left and
+  right": where a swirl's own shear and its neighbour's cancel, read at an instant the water was
+  still, and with Flow clear below 0 still water shows clear. Ink shows the stretch it went
+  through on its way, and the water flows on through those spots (test
+  `inside_a_jets_swirls_no_spot_reads_as_still_water`: least over middle 0.09 at an instant,
+  0.54 remembered). The processor's liquid and the apps' looks are unchanged (their alpha is 255).
+
+## 0.35.0
+
+- Two new liquid settings, the same for every engine (the processor's liquid ignores both):
+  **Turbulence** (1 = real physics: a thin layer's own small 3D eddies mixing it, Elder's
+  ν_t = 0.067 · √0.003 · depth · speed; 0 = a purely 2D flow; above 1 a cheat) and
+  **Backscatter** (0.3: the share of the energy those eddies took that comes back as small
+  random swirls the size of the depth; above 1 a cheat). Olex 2026-12-13: richer motion
+  grounded in physics, with every cheat labelled and on a slider. In a deep layer the big swirls
+  now break up and fade instead of settling into two or three; in a thin one both are small.
+- `material::Layer` gains `turbulence` and `backscatter` (`Layer::eddy_mix`), `gpu::Effects`
+  gains `turbulence`, `backscatter`, `backscatter_size` (additive; defaults off). The apps'
+  profiles gain both at their defaults.
+
+## 0.34.0
+
+- A finger (and Goo lab's right-button stream) only pushes the liquid: the wake that stamped
+  small eddies off its flanks is gone (`blocks::push::wake`, `FluidLook::wake`), on the graphics
+  chip and on the processor when it is given a layer (the apps' own liquid never had it). Olex
+  2026-12-13: the stream was "too turbulent, granular". A steady stream now leaves a fifth of the
+  small eddies (test `a_steady_stream_pushes_a_smooth_flow_not_a_spray_of_small_swirls`), and
+  its push is whole (the wake took 0.3 of it), so the stream pushes harder at the same Stream
+  strength.
+- Goo lab's stream points steadily: out from the shape's middle where it is pressed, then the
+  way the pointer moves (it wandered at random).
+- The test that held the processor's and the chip's liquids within a quarter of each other is
+  gone (the chip's has no Calm, keeper or wake now; the processor's keeps its look rules until it
+  goes); a setting still moves both the same way.
+
+## 0.33.0
+
+- The graphics chip's liquid has no swirl keeper and no Calm any more (Olex 2026-12-13): its
+  flow is physics alone. The keeper, a look rule copied from the processor's liquid, spun small
+  swirls up about 2.4 times; a spinning layer's middle sinks with its spin squared, so each
+  emptied to a twentieth of the layer and a sloshed liquid filled with dark dots, "like chia
+  seeds in water". Now a swirl's middle keeps about 0.65 of the layer a second and a half
+  after a stir at the default Viscosity, 0.88 at 0.3 (test `a_swirls_middle_dips_only_as_deep_as_its_spin_asks`). `gpu::Keeper`, `Effects::keeper`
+  and its five passes are gone (breaking only for code that set it: no app does).
+- With no Calm, the chip's liquid at the default Viscosity (0.012 mm²/s, Oryx's own, which its
+  profile depends on) settles only slowly after a stir; 0.3 to 1 (water) settles in seconds.
+- The chip's small eddies are now about two thirds of the processor's (whose keeper spins them
+  up), and its heaps up to a third bigger; the tests that compare the two compare flow and heaps.
+
+## 0.32.0
+
+- The graphics chip's liquid no longer makes mass from nothing. Where the flow pulled apart by
+  more than a cell a step (a shape shaken hard, a fast stir on a slow screen), the carry asked
+  cells for more liquid than they held and filled the gap from nowhere. Shaking Goo lab's shape
+  at Gravity 0.003 left 3.5 times the liquid's mass over; putting Gravity to 1 after that made
+  the stiff layer throw it about until the mass had grown 6e10 times and the flow map was full
+  ("it freaks out very violently and then it breaks"). The carry now goes one way across the
+  grid and then the other, each side's sweep held between its neighbours', so a cell gives what
+  it holds and no more: the open cells' total moves by less than 1e-6 in every case measured
+  (tests `gravity_turned_up_on_a_shaken_liquid_makes_no_mass`,
+  `a_heavy_liquid_stirred_behind_another_window_makes_no_mass`).
+- The pressure pushes the flow by the mass it moved. Next to a dry or thin cell under a stiff
+  layer, the plain pressure slope is a whole layer's weight across one cell: the flow there
+  jumped to 4238 radii a second (362 cells a step, 30 times the wave speed) while only a film
+  crossed. Now it is at most about 17 cells a step in the same runs. Where the layer is even,
+  and in a sealed fluid, nothing changes.
+- A liquid that can't be squeezed (Wall's gas when sealed) skips the mass carry altogether.
+  Squeezable, the carry reads more cells than before (about 130 texel reads a cell a step).
+- The look: Flow glow and Flow clearness count the flow's shear only, not its turning. The
+  middle of a swirl, which spins as one piece and stirs nothing, was lit as the hardest-stirred
+  place (2.3 times the glow, and its clearness gone), so every swirl the keeper kept spinning
+  showed a bright dot at its middle for as long as it lasted, though the liquid is thinnest
+  there. Now the middle stays as calm liquid and reads darker on black, as a dip should; the
+  swirl's edge and wakes light up as before (a flow sliding past itself counts the same as it
+  did, a flow stretching 1.4 times as much). Every app's flow glow changes with it, and the
+  golden pictures are drawn anew (test `the_middle_of_a_swirl_is_not_lit_as_stirred`).
+
+## 0.31.0
+
+- The graphics chip's liquid surface is the liquid itself: its height is the layer's depth (how
+  far it heaps over its rest depth), its tilt that depth's slope. Before, it was a made-up
+  height, dipped in every swirl and where the liquid ran fast and eased toward that, so each
+  small swirl the keeper kept spinning showed as a shiny dot that lasted. A swirl on a level
+  layer now leaves the surface level (test `a_swirl_on_a_level_layer_leaves_the_surface_level`).
+
+## 0.30.0
+
+- One set of liquid settings wherever the liquid runs. Goo lab's Grid group holds Feature size
+  (px) and Detail (px a cell); Liquid holds Viscosity (mm²/s), Flow index, Layer depth (mm) and
+  Gravity (share of Earth's). The processor's liquid and the graphics chip's both read these
+  six, so switching between them shows the same liquid. (They read different settings before:
+  Grid was empty with the liquid on the chip, and the two showed two liquids.)
+- Gone from the list: Cell size, Most cells, Swirl size, Density, the old Viscosity step,
+  Temperature, Eddies, Slip, Compressibility and Steps a second, and the list no longer says
+  where a setting does anything (`settings::runs_on`, `On`, the JSON's "on"). The look rules
+  (Calm, the swirl keeper, the finger's grip) are fixed and the same on both: Oryx's liquid as
+  it was set (Density 1.37, Viscosity step -35, Temperature 100, Slip 1, Eddies 2).
+- The processor's liquid takes its numbers from the six: its ripple is Feature size and its
+  cell Detail (coarser past 40,000 cells, the ripple kept); the glass's drag 3 ν / d² and the
+  viscosity even its flow out, thickening or thinning with the Flow index as on the chip (a new
+  block, `blocks::push::friction`); its waves run at 0.68 of √(9810 × Gravity × depth) mm/s
+  (its squeeze holds it up too; at the full speed it heaped two thirds as high as the chip's),
+  stepped in up to 6 parts where they are too fast for the grid; its finger sheds the chip's
+  wake at half the strength. It steps 120 times a second.
+- Processor against chip, a 2 s stir read at 2, 4, 6 and 8 s (processor / chip). Defaults: flow
+  0.83–1.06, heaps 0.75–1.38, small eddies 0.59–0.79. Viscosity × 10: flow 0.75–1.03, heaps
+  0.63–1.15, small eddies 1.1–1.4 (both nearly smooth). Gravity × 10: flow 1.02–1.30, heaps
+  0.84–1.0, small eddies 0.74–1.13. Detail 0.9: flow 0.80–1.04, heaps 0.75–1.21, small eddies
+  1.4–1.9. Feature size 28: flow 0.76–0.84, heaps 0.81–0.99, small eddies 1.3–1.5. So flow and
+  heaps are mostly within a quarter; on finer cells the processor still shows more small eddies
+  (its carry keeps cell-sized eddies the chip's wears down).
+- The processor's liquid at the defaults is not what it was at Oryx's old settings: it flows
+  about a tenth slower after a stir, heaps about as high, and shows 0.45–0.7 of the small eddies
+  (the layer's drag and viscosity are new to it). `FluidCore` itself is unchanged for the apps:
+  with the new `FluidLook` numbers at 0 it is bit for bit what it was (the reference traces
+  pass).
+- App profiles hold the six in place of the old settings (an older profile's old names are
+  passed over). The apps' own settings read from them as before and come out as today: Oryx's
+  and swipely's Viscosity step from Viscosity (the viscosity whose drag calms a liquid at rest
+  as fast as the app's step does: Oryx -35 is 0.012 mm²/s, swipely 37 is 0.23) and their
+  Compressibility from Gravity (1 at 0.003, 0 at 0.009); Density, Temperature, Eddies, Slip
+  and Steps a second are no setting any more and stay at each app's values. Goo lab's Swipely
+  tab is closer to Oryx's liquid than to swipely's own now (swipely's Eddies 1, Slip 0 and
+  sealed liquid are not in the six).
+- Goo lab's saved settings.json: the old names are passed over, the six keep what was saved
+  for the chip (or their defaults).
+
+What apps change: nothing to build. `FluidLook` gains `wave`, `wake`, `drag`, `viscosity`,
+`flow_index`, `shear` and `shear_time` (0 or 1: the liquid as before; a literal needs
+`..Default::default()`). `host::settings::shown` takes no `chip`; `S::CELL`, `MOST_CELLS`,
+`RIPPLE`, `DENSITY`, `VISCOSITY`, `TEMPERATURE`, `EDDIES`, `SLIP`, `COMPRESS` and `RATE` are
+gone (oryx-win reads settings by name: `fullness`, `lamp` and the rest are still there).
+`profile::AppKey` gains `back`.
+
+## 0.29.0
+
+- The graphics chip's liquid looks as the processor's does: it has the processor's swirl keeper
+  (a look rule, not physics; fixed, no setting, at the processor's default Eddies 2). Each step
+  the flow loses to the processor's Calm (0.7 of its rates) and the keeper spins the small
+  eddies up with at most 0.95 of the energy Calm took, so it can never add energy. The chip's
+  feeder also feeds the processor's Drift, so a liquid left alone wanders as the processor's
+  does and is never fully still. Defaults: Viscosity 0.006 → 0.012 mm²/s, Layer depth 0.6 →
+  1.5 mm, Gravity 0.01 → 0.003 (its range now starts at 0.001); the liquid's per-cell swirl is
+  off. Against the processor at 2, 4, 6 and 8 s of a 2 s stir: flow within 14 %, heaps within
+  24 %, small eddies 0.72–0.89 of its, surface tilt 0.60–0.82 (it stays lower after the stir).
+
+Breaking, what apps change: `engine::gpu::Effects` gains `keeper: Option<Keeper>` (`None`
+leaves a gas as it was; Wall's literal already ends `..Default::default()`, so nothing to
+change). The uniform block is 192 bytes. Apps that show the chip's liquid get the new
+defaults and a liquid that drifts at rest.
+
+## 0.28.0
+
+- The graphics chip's liquid shows small eddies. A finger now leaves a wake: the chip's feeder
+  sheds small eddies off each flank behind it (`blocks::push::wake`), none faster than 0.7 of the
+  layer's wave speed. The layer's shear through its depth (3 |v| / d) now thickens or thins the
+  liquid and its drag on the glass, so a fast stream is held and a slow one runs on. Defaults:
+  Viscosity 0.3 → 0.006 mm²/s, Layer depth 5 → 0.6 mm; the swirl gives back only what the carry
+  smoothed (strength 2.4). Against the processor after a 2 s stir: small eddies 0.6–1.3 of its
+  (were 0.05), surface tilt 0.56–0.72 (was 0.3), flow within 18 %. The processor's fine eddies
+  come from its swirl keeper, which the chip does not copy.
+
+Breaking, what apps change: `engine::gpu::Effects` gains `depth` and `shear_time` (Wall's
+literal in `core/wall/src/direct.rs` adds `..Default::default()`; 0 depth leaves the gas as it
+was). `FluidCore::feed` takes the fastest a shed eddy may turn (`f32::INFINITY` for none). The
+uniform block is 176 bytes.
+
+## 0.27.0
+
+- The liquid on the graphics chip has six physical settings: Feature size (px), Detail (px a
+  cell), Viscosity (mm²/s, default 0.3: it calms as the processor's liquid did), Flow index, Layer
+  depth (mm) and Gravity (share of Earth's). Goo lab shows them when the liquid runs on the
+  graphics chip, and the processor's old settings when it runs there; app profiles keep their old
+  keys and gain the new ones at defaults.
+- Viscosity is real across its range: solved with the glass drag for the end of each step
+  (multigrid for thick fluids), so oil and honey are as thick as their number says, where before
+  nothing above about 1 mm²/s was any thicker.
+- Detail only changes how finely the liquid is drawn; a grid over 250,000 cells is drawn coarser
+  and Goo lab's readout says so.
+- The chip's liquid steps once a frame shown, and a frame longer than 1/50 s in two or three
+  parts: single long steps made a fast-stirred layer run away, which the old limit on stiffness
+  (waves of ten cells a step) had hidden; that limit is gone.
+- Steps a second, Most cells, Compressibility and Sealed are no longer settings of the chip's
+  liquid (`Effects::wave` 0 still seals a fluid, as Wall's gas uses). A corrected carry
+  (MacCormack) kept no more of the small eddies than the cubic carry, so the carry is unchanged.
+
+Breaking: `material::Layer` is now `{ nu, flow_index, depth, gravity }`.
+
+## 0.26.1
+
+- Sealed (Compressibility 0) no longer runs away on some grid sizes. The pressure solve's coarser
+  grids halved rounding down, so an odd grid's last row or column had no coarser cell; along a
+  wall there the sweeps' leftovers never settled, and from the last step's pressure they grew step
+  by step until the flow filled the shape with noise. Each coarser grid now rounds up, an odd
+  count's last cell part inside the grid. Wall's gas grids (640 × 81) get the new coarser sizes.
+
+## 0.26.0
+
+The fluid on the graphics card keeps its mass, one physical model (Olex: "bring our engine to
+physically based structure"; `spec/blocks/FLUID.md`, "The physical model").
+
+- Each cell holds its mass (a new grid, `Fluid::mass`), carried across cell sides by the flow as
+  swept-mass fluxes at any speed and moved by the pressure's push, never made, lost or below
+  empty. The liquid no longer goes dim after the first stirs: its depth sank from 159 to 133 in
+  13 s of stirring, and the glow that follows it with it.
+- Pressure from the material: `Effects::wave` (design units a second, the speed of its pressure
+  waves; 0 sealed) replaces the held pressure (`Hold`) and the gas re-packed from it (`Pack`).
+  The solve weighs each side by its mass (shallow water, Casulli). `Effects::squeeze` still works
+  and maps onto a wave speed. Changing it while the fluid runs no longer glitches it out.
+- `Effects::flow_index`: thinning or thickening when stirred (Carreau).
+- What the read grid shows of the gas is its amount times the mass where it is.
+- `material::Layer` (density, centipoise, flow index, °C, depth mm, Compressibility) and
+  `Host::layer()`; `gpu::liquid::Liquid::step` takes the layer. Liquid settings: "Layer depth"
+  (mm), and Compressibility now runs its waves at √(g depth / (1 + 99 c)): 1 heaps as the
+  processor's liquid did, 0 sealed. The liquid's swirl keeper is off.
+- The pressure solve is no longer singular at walls for squeezable fluids, and a moving wall packs
+  the fluid before it.
+
+Breaking, what each app changes: `Effects { .. }` written out in full needs `..Default::default()`
+(or `wave` and `flow_index`); `Liquid::step` takes `&Layer` (`host.layer()`).
+
+## 0.25.4
+
+- The liquid on the graphics chip heaps up as the processor's does: `Effects::squeeze` now goes up
+  to 4 (`SQUEEZE_MOST`: pressure waves half a cell a step), and the liquid's full Squeeze is that.
+  At the gas's softest (1) its piles were a third as high, so its shine and the glow that follows
+  how deep it is faded after the first stirs. The gas's own range (0 to 1) is unchanged.
+
+## 0.25.3
+
+- The liquid on the graphics chip (`gpu::liquid`) behaves as the processor's does after a stir:
+  - Its ink is carried as the processor carries it (forward, traced back, corrected and kept within
+    what it came from: a new `cs_ink` pass), so stirring no longer pales it or runs its colours
+    into mud.
+  - Its swirl keeps eddies half a radius wide (`Effects::swirl_size` from the cell size) instead of
+    single cells, which broke the stirred flow up into grain.
+  - Its surface reads the spin over the dot's own cell spacing, either way round, as the processor's
+    does (it read each cell's own, signed).
+- Goo lab opens without a console window on Windows.
+
 ## 0.25.2
 
 - `Effects::cling` settles the gas (and its colour) in passes of their own after the carry. Worked

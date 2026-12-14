@@ -82,7 +82,7 @@ fn densities(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) ->
 /// The read grid's cells (density, flow x and y, spin), row by row.
 fn cells(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) -> Vec<Vec<[f32; 4]>> {
     let (w, h) = (tex.width(), tex.height());
-    let row = (w * 8).div_ceil(256) * 256;
+    let row = (w * 16).div_ceil(256) * 256;
     let buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: u64::from(row * h),
@@ -663,7 +663,8 @@ fn unsqueezable_gas_stirred_and_swiped_never_packs_anywhere() {
     let grid = densities(&device, &queue, fluid.read("even").unwrap());
     let (most, _) = most_and_all(&grid);
     let full = 1.0 - (-200.0f32 / 60.0).exp();
-    assert!(most < full * 1.01, "{most}, unsqueezed at most {full}");
+    // The stiffest fluid still gives a little (its waves cross ten cells a step).
+    assert!(most < full * 1.02, "{most}, unsqueezed at most {full}");
 }
 
 #[test]
@@ -717,8 +718,8 @@ fn gas_squeezed_or_not_survives_frames_that_come_unevenly() {
     // times too big: the gas packed without bound and vanished. Frames here come 0.2 ms to 25 ms
     // apart, the record swiped meanwhile.
     let (device, queue, _turn) = device();
-    let gaps = [0.0083, 0.0005, 0.0078, 0.001, 0.016, 0.0002, 0.025, 0.0083];
-    let film = |squeeze: f32| {
+    let uneven = [0.0083, 0.0005, 0.0078, 0.001, 0.016, 0.0002, 0.025, 0.0083];
+    let film = |squeeze: f32, gaps: &[f64]| {
         let mut fluid = Fluid::new(&device);
         let e = Effects {
             grip: 2.0,
@@ -748,14 +749,17 @@ fn gas_squeezed_or_not_survives_frames_that_come_unevenly() {
         }
         densities(&device, &queue, fluid.read("jets").unwrap())
     };
-    let (stiff_most, stiff_all) = most_and_all(&film(0.0));
-    for squeeze in [0.3, 1.0] {
-        let grid = film(squeeze);
+    // Sealed or squeezable, the gas comes out about as it does with even frames. (Olex's PC,
+    // 2026-12-14: from engine 0.32.0 a squeeze about 0.3 ran away on one graphics card and
+    // tipped over on another a ten-thousandth away; around it every squeeze must hold.)
+    for squeeze in [0.0, 0.29, 0.2999, 0.3, 0.3001, 0.31, 1.0] {
+        let grid = film(squeeze, &uneven);
         assert!(grid.iter().flatten().all(|d| d.is_finite() && *d >= 0.0));
         let (most, all) = most_and_all(&grid);
+        let (even_most, even_all) = most_and_all(&film(squeeze, &[1.0 / 60.0]));
         assert!(
-            most < 2.0 * stiff_most && all > 0.5 * stiff_all && all < 2.0 * stiff_all,
-            "squeeze {squeeze}: thickest {most}, all {all}; unsqueezable {stiff_most}, {stiff_all}"
+            most < 2.0 * even_most && all > 0.5 * even_all && all < 2.0 * even_all,
+            "squeeze {squeeze}: thickest {most}, all {all}; at even frames {even_most}, {even_all}"
         );
     }
 }
@@ -1162,6 +1166,395 @@ fn a_body_that_clings_draws_its_gas_in_round_its_edge() {
     }
 }
 
+/// The physical model's textbook cases: a closed box of fluid, walls all round, with a push the
+/// app turns on and off (its uniforms: the push across, design units a second², and a stir round
+/// the middle).
+const BOX: &str = r#"
+struct App { k: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let wall = select(0.0, 1.0, p.x < 2.0 || p.x > 98.0 || p.y < 2.0 || p.y > 18.0);
+    let q = p - vec2<f32>(50.0, 10.0);
+    let stir = u_app.k.y * vec2<f32>(-q.y, q.x) * exp(-dot(q, q) / 200.0);
+    return vec4<f32>(0.0, vec2<f32>(u_app.k.x, 0.0) + stir, wall);
+}
+"#;
+
+/// The box 100 × 20 design units, one unit a cell, pushed across by `push` and stirred by `stir`.
+fn closed_box(push: f32, stir: f32) -> Step {
+    Step {
+        uniforms: [push, stir, 0.0, 0.0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect(),
+        rect: [0.0, 0.0, 100.0, 20.0],
+        ring: None,
+        cells: 100,
+        swirl: 0.0,
+        fade: 0.0,
+        drag: 2.0,
+        body: None,
+    }
+}
+
+/// A one-channel full-float grid (the mass), row by row.
+fn floats(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) -> Vec<Vec<f32>> {
+    let (w, h) = (tex.width(), tex.height());
+    let row = (w * 4).div_ceil(256) * 256;
+    let buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(row * h),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        tex.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        },
+        tex.size(),
+    );
+    queue.submit([enc.finish()]);
+    buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buf.slice(..).get_mapped_range().unwrap();
+    (0..h as usize)
+        .map(|j| {
+            (0..w as usize)
+                .map(|i| {
+                    let k = j * row as usize + i * 4;
+                    f32::from_le_bytes([data[k], data[k + 1], data[k + 2], data[k + 3]])
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The box's open cells (2..98 across, 2..18 down).
+fn box_open(i: usize, j: usize) -> bool {
+    let (x, y) = (i as f32 + 0.5, j as f32 + 0.5);
+    (2.0..=98.0).contains(&x) && (2.0..=18.0).contains(&y)
+}
+
+#[test]
+fn a_closed_box_keeps_its_mass_while_stirred_hard() {
+    // Olex 2026-12-12: the liquid on the graphics chip went dim after a few stirs. It had no mass
+    // of its own: its depth was made anew each step from a pressure whose level drifted, and
+    // stirred for 13 s it lost a sixth. Now each cell's mass moves across its sides as a flux.
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    let e = Effects {
+        share: 0.0,
+        wave: 60.0,
+        ..Effects::default()
+    };
+    let mut t = 0.0;
+    let mut spread = 0f32;
+    for k in 0..600 {
+        let stir = if k < 400 {
+            40.0 * (1.0 + (k as f32 * 0.07).sin())
+        } else {
+            0.0
+        };
+        let push = if (100..140).contains(&k) { 600.0 } else { 0.0 };
+        fluid
+            .step_with(&device, &queue, "box", BOX, &closed_box(push, stir), &e, t)
+            .unwrap();
+        t += 1.0 / 60.0;
+        if k == 139 {
+            let mass = floats(&device, &queue, fluid.mass("box").unwrap());
+            let open = || {
+                mass.iter()
+                    .enumerate()
+                    .flat_map(|(j, row)| row.iter().enumerate().map(move |(i, m)| (i, j, *m)))
+                    .filter(|(i, j, _)| box_open(*i, *j))
+                    .map(|(_, _, m)| m)
+            };
+            spread = open().fold(f32::MIN, f32::max) - open().fold(f32::MAX, f32::min);
+        }
+    }
+    let mass = floats(&device, &queue, fluid.mass("box").unwrap());
+    let (mut sum, mut n, mut most, mut least) = (0f64, 0f64, f32::MIN, f32::MAX);
+    for (j, row) in mass.iter().enumerate() {
+        for (i, m) in row.iter().enumerate() {
+            if box_open(i, j) {
+                assert!(m.is_finite());
+                sum += f64::from(*m);
+                n += 1.0;
+                most = most.max(*m);
+                least = least.min(*m);
+            }
+        }
+    }
+    assert!(
+        spread > 0.05,
+        "the push piles it up: {spread} from end to end"
+    );
+    assert!(least >= -1.0, "never below empty: {least}");
+    // Kept to a thousandth: only where the flow outruns a cell a step and empties one can the
+    // sweeps' sum come short of it, and the cell is then empty, not below.
+    assert!(
+        (sum / n).abs() < 1e-3,
+        "mass kept: off by {} a cell",
+        sum / n
+    );
+}
+
+#[test]
+fn a_push_sloshes_back_and_forth_at_the_wave_speed() {
+    // A layer pushed to one end piles up there and runs back as a wave: it crosses the box (96
+    // units between its walls) and back in 2 L / c. The pile at the far end peaks, then empties
+    // half a period later.
+    let (device, queue, _turn) = device();
+    let c = 48.0;
+    let mut fluid = Fluid::new(&device);
+    let e = Effects {
+        share: 0.0,
+        wave: c,
+        ..Effects::default()
+    };
+    let mut t = 0.0;
+    let mut end = Vec::new();
+    for k in 0..360 {
+        let push = if k < 6 { 60.0 } else { 0.0 };
+        // Barely dragged: drag slows a slosh as well as calming it.
+        let slow = Step {
+            drag: 0.1,
+            ..closed_box(push, 0.0)
+        };
+        fluid
+            .step_with(&device, &queue, "slosh", BOX, &slow, &e, t)
+            .unwrap();
+        t += 1.0 / 60.0;
+        let mass = floats(&device, &queue, fluid.mass("slosh").unwrap());
+        // How much of the layer is heaped toward the far end: the box's longest wave.
+        let mut at = 0.0;
+        for row in &mass[2..18] {
+            for (i, m) in row.iter().enumerate().take(98).skip(2) {
+                at -= m * (std::f32::consts::PI * (i as f32 - 1.5) / 96.0).cos();
+            }
+        }
+        end.push(at / (16.0 * 48.0));
+    }
+    // Pushed right, the pile starts at the far end; half a slosh later it is at the near end (the
+    // far end at its lowest), and a whole slosh later back.
+    let when = |from: f32, to: f32, high: bool| {
+        let (a, b) = ((from * 60.0) as usize, (to * 60.0) as usize);
+        let pick = (a..b).map(|k| (k, end[k]));
+        let k = if high {
+            pick.max_by(|x, y| x.1.total_cmp(&y.1))
+        } else {
+            pick.min_by(|x, y| x.1.total_cmp(&y.1))
+        };
+        k.unwrap().0 as f32 / 60.0
+    };
+    let want = 96.0 / c;
+    let high = when(0.0, 0.5 * want, true);
+    let low = when(0.5 * want, 1.5 * want, false);
+    let back = when(1.5 * want, 2.5 * want, true);
+    let half = low - high;
+    assert!(
+        end[(high * 60.0) as usize] > 0.02,
+        "the push piles the layer at the far end"
+    );
+    assert!(
+        (half - want).abs() < 0.15 * want && (back - low - want).abs() < 0.15 * want,
+        "half a slosh took {half} s and the next {} s, a wave at {c} crosses in {want} s",
+        back - low
+    );
+}
+
+#[test]
+fn changing_compressibility_mid_stir_never_blows_up() {
+    // Olex 2026-12-12: moving Squeeze while the liquid ran glitched it out. The pressure carried
+    // from step to step meant one thing sealed and another squeezable; now the mass is the same
+    // thing at any wave speed.
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    let mut t = 0.0;
+    for k in 0..480 {
+        let wave = [0.0, 20.0, 0.0, 200.0, 8.0, 0.0][(k / 80) % 6];
+        let e = Effects {
+            share: 0.0,
+            wave,
+            ..Effects::default()
+        };
+        // Stirred about as fast as the slowest wave runs: hard, but not a shock wave.
+        let stir = 1.0 + (k as f32 * 0.05).sin();
+        fluid
+            .step_with(
+                &device,
+                &queue,
+                "switch",
+                BOX,
+                &closed_box(0.0, stir),
+                &e,
+                t,
+            )
+            .unwrap();
+        t += 1.0 / 60.0;
+        if k % 40 == 39 {
+            let mass = floats(&device, &queue, fluid.mass("switch").unwrap());
+            for (j, row) in mass.iter().enumerate() {
+                for (i, m) in row.iter().enumerate() {
+                    if box_open(i, j) {
+                        assert!(m.is_finite() && *m >= -1.0 && *m < 10.0, "step {k}: {m}");
+                    }
+                }
+            }
+            let flow = cells(&device, &queue, fluid.read("switch").unwrap());
+            assert!(flow
+                .iter()
+                .flatten()
+                .all(|c| c[1].is_finite() && c[1].abs() < 1000.0));
+        }
+    }
+}
+
+/// A chessboard of eddies turning opposite ways (Taylor and Green's vortices), each `k.x` design
+/// units across, in a box 256 units wide: pushed up to speed `k.y` while `k.z` is 1. With `k.w`
+/// above 0 they fade out that far from the middle, so none reach the edges.
+const EDDIES: &str = r#"
+struct App { k: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let q = p * 3.14159265 / u_app.k.x;
+    var push = vec2<f32>(sin(q.x) * cos(q.y), -cos(q.x) * sin(q.y)) * u_app.k.y * u_app.k.z;
+    if (u_app.k.w > 0.0) {
+        let d = (p - vec2<f32>(128.0)) / u_app.k.w;
+        push *= exp(-dot(d, d));
+    }
+    return vec4<f32>(0.0, push / max(u_sim.grid.z, 1e-6), 0.0);
+}
+"#;
+
+/// The box of eddies `size` across at `speed`, pushed (`on`) or left alone.
+fn eddies(size: f32, speed: f32, on: bool, fade: f32) -> Step {
+    Step {
+        uniforms: [size, speed, if on { 1.0 } else { 0.0 }, fade]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect(),
+        rect: [0.0, 0.0, 256.0, 256.0],
+        ring: None,
+        cells: 256,
+        swirl: 0.0,
+        fade: 0.0,
+        drag: 0.0,
+        body: None,
+    }
+}
+
+/// The flow's energy in the box's middle half.
+fn middle_energy(grid: &[Vec<[f32; 4]>]) -> f64 {
+    grid[64..192]
+        .iter()
+        .flat_map(|row| &row[64..192])
+        .map(|c| f64::from(c[1] * c[1] + c[2] * c[2]))
+        .sum()
+}
+
+/// How fast eddies `size` across die in a fluid of viscosity `nu`, a second (their speed's
+/// share), over `steps` steps of 1/60 s after the push.
+fn eddies_die(device: &wgpu::Device, queue: &wgpu::Queue, nu: f32, size: f32, steps: usize) -> f64 {
+    let mut fluid = Fluid::new(device);
+    let e = Effects {
+        share: 0.0,
+        viscosity: nu,
+        ..Effects::default()
+    };
+    let dt = 1.0 / 60.0;
+    // Slow eddies: carrying them hardly moves them, so what is left is their friction alone.
+    let mut go = |on: bool, t: f64| {
+        fluid
+            .step_with(
+                device,
+                queue,
+                "eddies",
+                EDDIES,
+                &eddies(size, 0.5, on, 0.0),
+                &e,
+                t,
+            )
+            .unwrap();
+        middle_energy(&cells(device, queue, fluid.read("eddies").unwrap()))
+    };
+    let first = go(true, 0.0);
+    let mut last = first;
+    for k in 1..=steps {
+        last = go(false, k as f64 * dt);
+    }
+    assert!(first > 0.0 && last > 0.0, "{first} then {last}");
+    // Energy goes as the speed squared.
+    let rate = 0.5 * (first / last).ln() / (steps as f64 * dt);
+    println!("viscosity {nu}: eddies {size} across die at {rate:.4} a second");
+    rate
+}
+
+#[test]
+fn eddies_die_as_fast_as_the_viscosity_says() {
+    // The textbook case (Taylor and Green): a chessboard of eddies L across keeps its shape and
+    // slows as e^(−2 ν (π / L)² t). The explicit step this replaces held ν dt / h² under a
+    // quarter: a liquid 400 times as thick as the thin one here was no thicker than 5 times.
+    let (device, queue, _turn) = device();
+    let k2 = |size: f64| (std::f64::consts::PI / size).powi(2);
+    // Thin: ν dt / h² = 0.05, eddies 8 cells across.
+    let thin = eddies_die(&device, &queue, 3.0, 8.0, 60);
+    let want = 2.0 * 3.0 * k2(8.0);
+    assert!(
+        (thin / want - 1.0).abs() < 0.1,
+        "thin: {thin} a second, by the book {want}"
+    );
+    // Thick: ν dt / h² = 20, eddies 64 cells across.
+    let thick = eddies_die(&device, &queue, 1200.0, 64.0, 20);
+    let want = 2.0 * 1200.0 * k2(64.0);
+    assert!(
+        (thick / want - 1.0).abs() < 0.1,
+        "thick: {thick} a second, by the book {want}"
+    );
+}
+
+#[test]
+fn small_eddies_outlive_a_stir() {
+    // Eddies 6 cells across in a fluid with no friction at all: nothing should slow them, and
+    // nothing may speed them up. What wears them down is the step itself (the carry's reading
+    // between cells, and carrying and pressing in turn): turning gently (a seventh of a cell a
+    // step) they keep three quarters of their energy two seconds on. (A flow carried by a
+    // straight-line read between cells, as the first gas was, keeps under a tenth.)
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    let e = Effects {
+        share: 0.0,
+        ..Effects::default()
+    };
+    let dt = 1.0 / 60.0;
+    let mut energies = Vec::new();
+    for k in 0..=120 {
+        let s = eddies(6.0, 8.0, k == 0, 60.0);
+        fluid
+            .step_with(&device, &queue, "eddies", EDDIES, &s, &e, k as f64 * dt)
+            .unwrap();
+        if k % 30 == 0 {
+            energies.push(energy(&cells(
+                &device,
+                &queue,
+                fluid.read("eddies").unwrap(),
+            )));
+        }
+    }
+    assert!(
+        energies.windows(2).all(|w| w[1] <= w[0] * 1.001),
+        "the eddies' energy grew: {energies:?}"
+    );
+    assert!(energies[4] > 0.75 * energies[0], "after 2 s: {energies:?}");
+}
+
 /// The liquid on the graphics card (`engine::gpu::liquid`), fed by the host as Goo lab feeds it:
 /// it fills its shape and rests, a finger stirs it, ink pours where it's poured, and squeezed it
 /// piles up.
@@ -1214,6 +1607,64 @@ mod liquid {
             .collect()
     }
 
+    /// Layer `layer` of a Rgba32Float texture array, texel by texel, row by row.
+    fn layer_texels(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tex: &wgpu::Texture,
+        layer: u32,
+    ) -> Vec<Vec<[f32; 4]>> {
+        let (w, h) = (tex.width(), tex.height());
+        let row = (w * 16).div_ceil(256) * 256;
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = buf.slice(..).get_mapped_range().unwrap();
+        let f = |k: usize| f32::from_le_bytes([data[k], data[k + 1], data[k + 2], data[k + 3]]);
+        (0..h as usize)
+            .map(|j| {
+                (0..w as usize)
+                    .map(|i| {
+                        let k = j * row as usize + i * 16;
+                        [f(k), f(k + 4), f(k + 8), f(k + 12)]
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// A pill 240 × 120 px.
     const SHAPE: Shape = Shape {
         cx: 200.0,
@@ -1223,21 +1674,40 @@ mod liquid {
         rc: 60.0,
     };
 
-    /// The host and the liquid, stepped `secs` at 60 a second, the finger as `finger` has it at each
-    /// time.
+    /// The host and the liquid, stepped `secs` at 60 frames a second (or `frames`), the finger as
+    /// `finger` has it at each time.
     struct Run {
         host: Host,
         liquid: Liquid,
+        /// Sealed: the layer can't be squeezed at all (no setting makes it; Wall's gas is).
+        sealed: bool,
+        /// Frames a second.
+        frames: f32,
+        /// How far the shape is shaken to and fro, px each way (as Goo lab's is, dragged by the
+        /// mouse): 0 not at all.
+        shake: f32,
+        /// Goo lab's stream's nozzle, pushing as the finger holds (ripples a second).
+        jet: (f32, f32),
+        /// Ink of this colour (ARGB) poured where the finger is, as Goo lab's stream pours it.
+        ink: Option<i32>,
     }
 
     impl Run {
-        fn new(device: &wgpu::Device, compress: f32) -> Run {
+        /// The liquid at its default settings, but for `set`.
+        fn new(device: &wgpu::Device, set: &[(&str, f32)]) -> Run {
             let mut host = Host::default();
             host.gpu = true;
-            host.set("compress", compress);
+            for (name, v) in set {
+                assert!(host.set(name, *v), "no setting {name}");
+            }
             Run {
                 host,
                 liquid: Liquid::new(device),
+                sealed: false,
+                frames: 60.0,
+                shake: 0.0,
+                jet: (0.0, 0.0),
+                ink: None,
             }
         }
 
@@ -1248,12 +1718,28 @@ mod liquid {
             secs: f32,
             finger: impl Fn(f32) -> Option<Finger>,
         ) {
-            let n = (secs * 60.0) as usize;
+            let n = (secs * self.frames) as usize;
             for k in 0..n {
-                let f = finger(k as f32 / 60.0).map(|f| (f, (0.0, 0.0)));
-                self.host.step(1.0 / 60.0, &SHAPE, f);
-                for i in self.host.take_fed() {
-                    self.liquid.step(device, queue, &i).unwrap();
+                let t = k as f32 / self.frames;
+                if self.shake > 0.0 {
+                    let dx = self.shake * (SHAKE_TURN * t).cos() * SHAKE_TURN / self.frames;
+                    self.host.moved(dx, 0.3 * dx);
+                }
+                // As Goo lab steps it: as many steps as the host says are due this frame.
+                for j in 0..self.host.due(1.0 / self.frames) {
+                    let len = self.host.step_len();
+                    let f = finger(t + j as f32 * len).map(|f| (f, self.jet));
+                    if let (Some(c), Some((f, _))) = (self.ink, f) {
+                        self.host.pour(&SHAPE, (f.x, f.y), c);
+                    }
+                    self.host.step(len, &SHAPE, f);
+                    let mut layer = self.host.layer();
+                    if self.sealed {
+                        layer.gravity = 0.0;
+                    }
+                    for i in self.host.take_fed() {
+                        self.liquid.step(device, queue, &i, &layer).unwrap();
+                    }
                 }
             }
         }
@@ -1261,7 +1747,37 @@ mod liquid {
         fn map(&self, device: &wgpu::Device, queue: &wgpu::Queue, k: usize) -> Vec<Vec<[u8; 4]>> {
             texels(device, queue, self.liquid.maps().unwrap()[k])
         }
+
+        /// Where the liquid is, a texel a cell: alpha 255 where the height map has liquid (its
+        /// open cells, and the walls beside them, which hold their open neighbours'), else 0.
+        /// (The ink map held the liquid's own dye everywhere and told the same; since 0.38 it
+        /// holds the inks alone.)
+        fn open(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<Vec<[u8; 4]>> {
+            self.map(device, queue, 2)
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|t| [0, 0, 0, if t[2] > 0 { 255 } else { 0 }])
+                        .collect()
+                })
+                .collect()
+        }
     }
+
+    /// A finger run fast round the shape, 3000 px a second (a mouse thrown about).
+    fn round_fast(t: f32) -> Option<Finger> {
+        let (rx, ry) = (0.7 * SHAPE.hx, 0.6 * SHAPE.hy);
+        let w = 3000.0 / rx;
+        Some(Finger {
+            x: rx * (w * t).cos(),
+            y: ry * (w * t).sin(),
+            vx: -rx * w * (w * t).sin(),
+            vy: ry * w * (w * t).cos(),
+        })
+    }
+
+    /// How fast a shaken shape goes to and fro, radians a second (about two shakes a second).
+    const SHAKE_TURN: f32 = 12.0;
 
     /// A finger swept to and fro across the middle.
     fn sweep(t: f32) -> Option<Finger> {
@@ -1275,9 +1791,11 @@ mod liquid {
     }
 
     #[test]
-    fn the_liquid_fills_its_shape_and_rests_when_nothing_moves_it() {
+    fn the_liquid_fills_its_shape_and_only_drifts_when_nothing_moves_it() {
+        // Left alone the liquid is never quite still: it drifts, slowly, as the processor's
+        // does (its fastest cell under a twentieth of what the flow map holds after a second).
         let (device, queue, _turn) = device();
-        let mut run = Run::new(&device, 1.0);
+        let mut run = Run::new(&device, &[]);
         run.go(&device, &queue, 1.0, |_| None);
         let [_, _, nx, ny] = run.liquid.grid();
         let flow = run.map(&device, &queue, 0);
@@ -1286,7 +1804,7 @@ mod liquid {
         for row in &flow {
             for t in row {
                 assert!(
-                    t[0].abs_diff(128) <= 1 && t[1].abs_diff(128) <= 1,
+                    t[0].abs_diff(128) <= 5 && t[1].abs_diff(128) <= 5,
                     "still: {t:?}"
                 );
             }
@@ -1296,7 +1814,7 @@ mod liquid {
     #[test]
     fn a_finger_stirs_the_flow() {
         let (device, queue, _turn) = device();
-        let mut run = Run::new(&device, 1.0);
+        let mut run = Run::new(&device, &[]);
         run.go(&device, &queue, 1.0, sweep);
         let flow = run.map(&device, &queue, 0);
         let most = flow
@@ -1311,7 +1829,7 @@ mod liquid {
     #[test]
     fn ink_pours_where_it_is_poured() {
         let (device, queue, _turn) = device();
-        let mut run = Run::new(&device, 1.0);
+        let mut run = Run::new(&device, &[]);
         run.go(&device, &queue, 0.1, |_| None);
         run.host.pour(&SHAPE, (-80.0, 0.0), 0xFFFF_2020_u32 as i32);
         run.go(&device, &queue, 1.0, |_| None);
@@ -1334,8 +1852,9 @@ mod liquid {
     #[test]
     fn squeezed_liquid_piles_up_where_it_is_pushed() {
         let (device, queue, _turn) = device();
-        let spread = |compress: f32| {
-            let mut run = Run::new(&device, compress);
+        let spread = |sealed: bool, gravity: f32| {
+            let mut run = Run::new(&device, &[("gravity", gravity)]);
+            run.sealed = sealed;
             run.go(&device, &queue, 1.0, sweep);
             let height = run.map(&device, &queue, 2);
             let deep: Vec<u8> = height
@@ -1344,11 +1863,1673 @@ mod liquid {
                 .map(|t| t[2])
                 .filter(|b| *b > 0)
                 .collect();
-            deep.iter().max().unwrap() - deep.iter().min().unwrap()
+            (
+                deep.iter().max().unwrap() - deep.iter().min().unwrap(),
+                unevenness(deep.iter().copied()),
+            )
         };
-        let stiff = spread(0.0);
-        let soft = spread(1.0);
-        assert!(stiff <= 1, "unsqueezable stays level: {stiff}");
-        assert!(soft >= 4, "squeezed piles up: {soft}");
+        let (sealed, _) = spread(true, 0.01);
+        let (soft, soft_heaps) = spread(false, 0.01);
+        let (_, earth_heaps) = spread(false, 1.0);
+        eprintln!("piles: sealed {sealed}, gravity 0.01 {soft} ({soft_heaps:.1}), gravity 1 {earth_heaps:.1}");
+        assert!(sealed <= 1, "unsqueezable stays level: {sealed}");
+        assert!(soft >= 4, "in weak gravity it piles up: {soft}");
+        // Under the Earth's whole gravity the layer levels a hundred times as hard. (Its heaps
+        // are told by how unevenly deep it is over all, not by its deepest and shallowest cell:
+        // the cores of the eddies the finger sheds stay dimpled while they spin.)
+        assert!(
+            earth_heaps <= soft_heaps / 2.0,
+            "gravity levels it: {earth_heaps:.1} against {soft_heaps:.1}"
+        );
+    }
+
+    /// How fast the flow map's open texels run, on average (128 still: 0).
+    fn speed(flow: &[Vec<[u8; 4]>], ink: &[Vec<[u8; 4]>]) -> f64 {
+        let open: Vec<f64> = flow
+            .iter()
+            .flatten()
+            .zip(ink.iter().flatten())
+            .filter(|(_, i)| i[3] > 0)
+            .map(|(t, _)| (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0))
+            .collect();
+        open.iter().sum::<f64>() / open.len() as f64
+    }
+
+    #[test]
+    fn sealed_liquid_stirred_calms_and_never_runs_away() {
+        // Olex 2026-12-12: "putting compressibility to 0 breaks everything". Sealed, the liquid
+        // sped up on its own once stirred, until every cell ran as fast as the flow map holds,
+        // and never calmed (23 of 127 after a two-second stir, 105 two seconds later, left
+        // alone). The pressure solve's coarsest grid had
+        // no cell for the grid's last rows (72 rows halve to 36, 18, 9, and 9 to 4 with one
+        // left over), which here held liquid along the pill's lower wall: the coarser answer no
+        // longer fitted what the walls shut in, and started from the last step's pressure the
+        // error grew step by step. (Squeezable, the pressure's own softness hid it.)
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        run.sealed = true;
+        run.go(&device, &queue, 2.0, sweep);
+        let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+        run.go(&device, &queue, 2.0, |_| None);
+        let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+        eprintln!("sealed: stirred {stirred:.1}, two seconds on {later:.1}");
+        assert!(stirred < 40.0, "the stirred flow ran away: {stirred:.1}");
+        assert!(
+            later < stirred,
+            "left alone it sped up: {stirred:.1} to {later:.1}"
+        );
+        // Sealed, it never piles up: the mass stays at rest everywhere.
+        let height = run.map(&device, &queue, 2);
+        let ink = run.open(&device, &queue);
+        let deep: Vec<u8> = height
+            .iter()
+            .flatten()
+            .zip(ink.iter().flatten())
+            .filter(|(_, i)| i[3] > 0)
+            .map(|(t, _)| t[2])
+            .collect();
+        assert!(
+            deep.iter().max().unwrap() - deep.iter().min().unwrap() <= 1,
+            "sealed stays level"
+        );
+    }
+
+    #[test]
+    fn a_swirl_on_a_level_layer_leaves_the_surface_level() {
+        // Olex 2026-12-13: swirls left shiny dots that faded only after a very long time. The
+        // surface wasn't the liquid's: it was a made-up height, dipped in every swirl and where
+        // the liquid ran fast, so each small eddy the swirl keeper kept spinning showed as a dot.
+        // Now the surface is where the liquid stands, its depth: sealed, the layer stays level
+        // however it swirls, so the surface does too.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        run.sealed = true;
+        run.go(&device, &queue, 2.0, sweep);
+        let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+        let level = tilt(&run.map(&device, &queue, 2));
+        eprintln!("sealed and swirling (speed {stirred:.1}): tilt {level:.3}");
+        assert!(stirred > 5.0, "the finger stirred it: {stirred:.1}");
+        assert!(level < 0.5, "a swirl tilted the surface: {level:.3}");
+        // Squeezable, the heaps the finger pushes up tilt it.
+        let mut run = Run::new(&device, &[]);
+        run.go(&device, &queue, 2.0, sweep);
+        let heaped = tilt(&run.map(&device, &queue, 2));
+        eprintln!("heaped: tilt {heaped:.3}");
+        assert!(heaped > 2.0, "heaps leave the surface flat: {heaped:.3}");
+    }
+
+    /// The ink map's least solid open texel (alpha, 0..255).
+    /// All the ink there is: the ink map's alpha, summed (mixing never lowers it: two inks mixed
+    /// cover at least as much as each did alone).
+    fn all_ink(ink: &[Vec<[u8; 4]>]) -> f64 {
+        ink.iter().flatten().map(|t| f64::from(t[3])).sum()
+    }
+
+    #[test]
+    fn stirring_never_washes_the_ink_out() {
+        // Carried straight from where it came from, cell by cell, the ink blurred a little every
+        // step and lost some at the walls: stirred, the liquid paled and its colours ran into mud.
+        // Without Backscatter: its random swirls move ink about by chance, which is no carry's
+        // loss. Ink poured all round, then stirred without pouring: it keeps what it had.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[("backscatter", 0.0), ("ink_spread", 0.0)]);
+        run.ink = Some(0xFF20_C0E0_u32 as i32);
+        run.go(&device, &queue, 1.0, round_fast);
+        run.ink = None;
+        run.go(&device, &queue, 0.1, |_| None);
+        let before = all_ink(&run.map(&device, &queue, 1));
+        run.go(&device, &queue, 3.0, sweep);
+        let after = all_ink(&run.map(&device, &queue, 1));
+        eprintln!("ink {before:.0} to {after:.0}");
+        assert!(before > 0.0, "no ink poured");
+        assert!(
+            after >= 0.97 * before,
+            "the ink paled from {before:.0} to {after:.0}"
+        );
+    }
+
+    /// How much of the flow map's motion is grain: what each texel differs from its neighbours'
+    /// mean, against the motion itself.
+    fn grain(flow: &[Vec<[u8; 4]>]) -> f64 {
+        let v = |j: usize, i: usize| {
+            let t = flow[j][i];
+            (f64::from(t[0]) - 128.0, f64::from(t[1]) - 128.0)
+        };
+        let (mut rough, mut all) = (0.0, 0.0);
+        for j in 2..flow.len() - 2 {
+            for i in 2..flow[0].len() - 2 {
+                let (x, y) = v(j, i);
+                let n = [v(j - 1, i), v(j + 1, i), v(j, i - 1), v(j, i + 1)];
+                let mx = n.iter().map(|p| p.0).sum::<f64>() / 4.0;
+                let my = n.iter().map(|p| p.1).sum::<f64>() / 4.0;
+                rough += (x - mx).powi(2) + (y - my).powi(2);
+                all += x * x + y * y;
+            }
+        }
+        rough / all.max(1.0)
+    }
+
+    #[test]
+    fn stirred_liquid_keeps_whole_eddies_not_grain() {
+        // The swirl kept spinning the finest eddies, cell by cell, fed by what the carry smoothed
+        // there: after a stir the flow broke up into grain and the liquid looked muddy.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        run.go(&device, &queue, 1.5, sweep);
+        run.go(&device, &queue, 2.5, |_| None);
+        let g = grain(&run.map(&device, &queue, 0));
+        eprintln!("grain {g:.3}");
+        assert!(g < GRAIN_MOST, "the flow is grainy: {g:.3}");
+    }
+
+    /// How much of the flow map's motion is small eddies: what each texel differs from the mean
+    /// of the four places `span` texels from it, against the motion itself.
+    fn small_eddies(flow: &[Vec<[u8; 4]>], span: f64) -> f64 {
+        let v = |j: usize, i: usize| {
+            let t = flow[j][i];
+            (f64::from(t[0]) - 128.0, f64::from(t[1]) - 128.0)
+        };
+        let at = |y: f64, x: f64| {
+            let (j, i) = (y as usize, x as usize);
+            let (fy, fx) = (y - j as f64, x - i as f64);
+            let mix = |a: f64, b: f64, c: f64, d: f64| {
+                (a * (1.0 - fx) + b * fx) * (1.0 - fy) + (c * (1.0 - fx) + d * fx) * fy
+            };
+            let (a, b, c, d) = (v(j, i), v(j, i + 1), v(j + 1, i), v(j + 1, i + 1));
+            (mix(a.0, b.0, c.0, d.0), mix(a.1, b.1, c.1, d.1))
+        };
+        let edge = span.ceil() as usize + 1;
+        let (mut rough, mut all) = (0.0, 0.0);
+        for j in edge..flow.len() - edge {
+            for i in edge..flow[0].len() - edge {
+                let (x, y) = v(j, i);
+                let (fj, fi) = (j as f64, i as f64);
+                let n = [
+                    at(fj - span, fi),
+                    at(fj + span, fi),
+                    at(fj, fi - span),
+                    at(fj, fi + span),
+                ];
+                let mx = n.iter().map(|p| p.0).sum::<f64>() / 4.0;
+                let my = n.iter().map(|p| p.1).sum::<f64>() / 4.0;
+                rough += (x - mx).powi(2) + (y - my).powi(2);
+                all += x * x + y * y;
+            }
+        }
+        rough / all.max(1.0)
+    }
+
+    /// How steeply the liquid's surface tilts, on average: the height map's slope (red and
+    /// green, 128 level) over its texels. The shine is drawn from it.
+    fn tilt(height: &[Vec<[u8; 4]>]) -> f64 {
+        let slopes: Vec<f64> = height
+            .iter()
+            .flatten()
+            .filter(|t| t[2] > 0)
+            .map(|t| (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0))
+            .collect();
+        slopes.iter().sum::<f64>() / slopes.len() as f64
+    }
+
+    /// One of the processor's maps as rows of texels (red, green, blue, alpha).
+    fn rows(map: &[i32], across: usize) -> Vec<Vec<[u8; 4]>> {
+        map.chunks(across)
+            .map(|row| {
+                row.iter()
+                    .map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, (c >> 24) as u8])
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The size of the eddies [`small_eddies`] is asked for, in the shape's radii.
+    const SMALL_EDDY: f32 = 0.13;
+    /// The least of the processor's surface tilt the graphics chip's liquid must show.
+    const TILT_LEAST: f64 = 0.6;
+
+    #[test]
+    fn a_stirred_liquid_shines_as_much_as_the_processors() {
+        // Olex 2026-12-12: the graphics chip's liquid's surface tilted a third as much as the
+        // processor's, so it shone less. Now the finger sheds eddies in its wake. Read as the stir
+        // ends and one and two seconds after. (Its small eddies are fewer than the processor's,
+        // about two thirds: the processor's swirl keeper spins its up, a look rule the chip
+        // dropped, Olex 2026-12-13, as it emptied the swirls' middles into dark dots.)
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        let mut cpu = Host::default();
+        let (mut eddies, mut tilts) = ([0.0; 2], [0.0; 2]);
+        for second in 0..4 {
+            let finger = |t: f32| (second < 2).then(|| sweep(t + second as f32)).flatten();
+            for k in 0..60 {
+                let f = finger(k as f32 / 60.0).map(|f| (f, (0.0, 0.0)));
+                cpu.step(1.0 / 60.0, &SHAPE, f);
+            }
+            run.go(&device, &queue, 1.0, finger);
+            if second == 0 {
+                continue;
+            }
+            let o = cpu.out();
+            let across = o.cells_x as usize + 2;
+            let span = SMALL_EDDY * cpu.ripple(&SHAPE) / cpu.cell(&SHAPE);
+            eddies[0] += small_eddies(&rows(&o.liquid, across), f64::from(span));
+            tilts[0] += tilt(&rows(&o.height, across));
+            let span = SMALL_EDDY / run.liquid.cell();
+            eddies[1] += small_eddies(&run.map(&device, &queue, 0), f64::from(span));
+            tilts[1] += tilt(&run.map(&device, &queue, 2));
+        }
+        eprintln!("processor, chip: small eddies {eddies:.3?}, tilt {tilts:.2?}");
+        assert!(
+            tilts[1] >= TILT_LEAST * tilts[0],
+            "tilt: graphics chip {:.2}, processor {:.2}",
+            tilts[1],
+            tilts[0]
+        );
+    }
+
+    /// The most of a stirred flow's motion that may be grain: whole eddies measure about 0.1,
+    /// the grain the finest swirl made about 0.3.
+    const GRAIN_MOST: f64 = 0.2;
+
+    #[test]
+    fn a_steady_stream_pushes_a_smooth_flow_not_a_spray_of_small_swirls() {
+        // Olex 2026-12-13: the right button's jet "creates too much turbulence and looks quite
+        // granular". The finger stamped small eddies off each flank as it went (its wake, a look
+        // rule matching the processor's small eddies), a constant spray of them under a jet.
+        // Now a finger only pushes, and the eddies are what the liquid makes of the push
+        // (measured: 0.0027 with the wake, 0.0006 without).
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[("nu", 0.3)]);
+        // Goo lab's stream: held near the middle, its nozzle pushing at 25 ripples a second.
+        let jet = 25.0 * run.host.ripple(&SHAPE);
+        run.go(&device, &queue, 1.5, |t| {
+            Some(Finger {
+                x: -60.0 + 20.0 * t,
+                y: 0.0,
+                vx: jet + 20.0,
+                vy: 0.0,
+            })
+        });
+        let flow = run.map(&device, &queue, 0);
+        let fine = small_eddies(&flow, f64::from(SMALL_EDDY / run.liquid.cell()));
+        eprintln!("a steady stream's small eddies: {fine:.4}");
+        assert!(fine < 0.0012, "a spray of small swirls: {fine:.4}");
+    }
+
+    /// A deep, thin-running layer (Olex's Goo lab settings, 2026-12-13) with `turbulence` and
+    /// `backscatter`, stirred 2 s and left: its speed and small eddies as the stir ends and every
+    /// 2 s after, and its shallowest open texel on the way (the height map's thickness).
+    fn deep_layer(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        turbulence: f32,
+        backscatter: f32,
+    ) -> (Vec<f64>, Vec<f64>, u8) {
+        let mut run = Run::new(
+            device,
+            &[
+                ("depth", 30.0),
+                ("nu", 0.107),
+                ("gravity", 1.0),
+                ("feature", 40.0),
+                ("detail", 3.67),
+                ("turbulence", turbulence),
+                ("backscatter", backscatter),
+            ],
+        );
+        run.go(device, queue, 2.0, sweep);
+        let (mut speeds, mut fine, mut least) = (Vec::new(), Vec::new(), u8::MAX);
+        for _ in 0..4 {
+            let flow = run.map(device, queue, 0);
+            let ink = run.open(device, queue);
+            speeds.push(speed(&flow, &ink));
+            fine.push(small_eddies(
+                &flow,
+                f64::from(SMALL_EDDY / run.liquid.cell()),
+            ));
+            let height = run.map(device, queue, 2);
+            let open = height.iter().flatten().zip(ink.iter().flatten());
+            least = least.min(
+                open.filter(|(_, i)| i[3] > 0)
+                    .map(|(t, _)| t[2])
+                    .min()
+                    .unwrap(),
+            );
+            run.go(device, queue, 2.0, |_| None);
+        }
+        (speeds, fine, least)
+    }
+
+    #[test]
+    fn a_deep_layers_own_eddies_break_its_big_swirls_up() {
+        // Olex 2026-12-13: with no swirl keeper the liquid "settles into 2 or 3 big swirls" that
+        // "don't vanish easily": a flow that is only 2D hands its energy to ever bigger swirls
+        // and nothing breaks them. A real layer 30 mm deep is 3D too, and its own eddies mix it
+        // (Elder's eddy viscosity, Turbulence 1): measured, 6.1 against 12.0 eight seconds on.
+        let (device, queue, _turn) = device();
+        let (none, _, _) = deep_layer(&device, &queue, 0.0, 0.0);
+        let (real, _, least) = deep_layer(&device, &queue, 1.0, 0.0);
+        eprintln!("only 2D {none:.1?}, its eddies too {real:.1?}");
+        assert!(
+            real[3] < 0.7 * none[3],
+            "its eddies broke nothing up: {real:?} {none:?}"
+        );
+        assert!(least > 150, "a swirl's middle emptied: {least}");
+    }
+
+    #[test]
+    fn backscatter_keeps_the_layer_lively_and_never_runs_away() {
+        // What the eddies take a share comes back as swirls as wide as the layer is deep
+        // (stochastic backscatter), so the liquid stays lively: left alone it keeps more of its
+        // motion than with none given back. Even at twice what they took (a cheat) the flow only
+        // calms once the stir ends, and no swirl's middle empties.
+        let (device, queue, _turn) = device();
+        let (plain, _, _) = deep_layer(&device, &queue, 1.0, 0.0);
+        let (speeds, _, least) = deep_layer(&device, &queue, 1.0, 2.0);
+        eprintln!("speed {speeds:.2?} (none given back {plain:.2?}), shallowest {least}");
+        assert!(
+            speeds[3] > 1.1 * plain[3],
+            "it kept no more of its motion: {speeds:?} {plain:?}"
+        );
+        for pair in speeds.windows(2) {
+            assert!(pair[1] < pair[0], "left alone it sped up: {speeds:?}");
+        }
+        assert!(least > 150, "a swirl's middle emptied: {least}");
+    }
+
+    /// How unevenly deep the liquid is: the height map's thickness (blue) over the open cells,
+    /// its standard deviation.
+    fn unevenness(blue: impl Iterator<Item = u8>) -> f64 {
+        let v: Vec<f64> = blue.map(f64::from).collect();
+        let mean = v.iter().sum::<f64>() / v.len() as f64;
+        (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+    }
+
+    /// The share of the open texels whose thickness hit the height map's ends, over 3 s of a
+    /// stream at Stream 3 (25 radii a second times the ripple) on Olex's Goo lab layer
+    /// (2026-12-13) with `more` settings: a ripped layer, emptied in spots and heaped in others.
+    fn ripped(device: &wgpu::Device, queue: &wgpu::Queue, more: &[(&str, f32)]) -> f64 {
+        let mut set = vec![
+            ("detail", 1.89),
+            ("feature", 31.7),
+            ("flow", 0.5),
+            ("gravity", 1.0),
+        ];
+        set.extend_from_slice(more);
+        let mut run = Run::new(device, &set);
+        run.jet = (3.0 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+        let (mut ends, mut open) = (0usize, 0usize);
+        for _ in 0..6 {
+            run.go(device, queue, 0.5, round_fast);
+            let height = run.map(device, queue, 2);
+            let ink = run.open(device, queue);
+            for (t, i) in height.iter().flatten().zip(ink.iter().flatten()) {
+                if i[3] > 0 {
+                    open += 1;
+                    if t[2] <= 65 || t[2] >= 254 {
+                        ends += 1;
+                    }
+                }
+            }
+        }
+        ends as f64 / open as f64
+    }
+
+    #[test]
+    fn a_strong_stream_never_rips_the_layer() {
+        // Olex 2026-12-13: a strong stream "rips into bursts where high velocity areas meet".
+        // At Stream 3 the flow crossed about 25 cells a step, past what carrying the mass across
+        // cells and pressing it back hold. A frame the flow would cross more than 4 cells in is
+        // now stepped in parts. Measured: 0.115 of the layer at the map's ends before, 0 now.
+        let (device, queue, _turn) = device();
+        let more = [
+            ("depth", 26.7),
+            ("nu", 1.285),
+            ("turbulence", 0.0),
+            ("backscatter", 0.0),
+        ];
+        let share = ripped(&device, &queue, &more);
+        eprintln!("a strong stream: {share:.4} of the layer at the map's ends");
+        assert!(share < 0.001, "the layer ripped: {share:.4}");
+    }
+
+    #[test]
+    fn backscatter_at_its_most_never_rips_a_deep_layer() {
+        // Olex 2026-12-13: on a layer deeper than about 1 mm Backscatter "completely rips the
+        // liquid". Its kick was a new random field every step, as strong as all the eddies' take
+        // at once: it flickered, and where much was taken it spiked the flow past 100 radii a
+        // second. It now drifts on smoothly over SCATTER_TIME, as weak a step as that makes it.
+        // Measured at his settings, Backscatter 2, the open texels at the map's ends over 3 s:
+        // 0.0075 before, 0 now.
+        let (device, queue, _turn) = device();
+        let more = [
+            ("depth", 4.6),
+            ("nu", 0.005),
+            ("turbulence", 5.0),
+            ("backscatter", 2.0),
+        ];
+        let share = ripped(&device, &queue, &more);
+        eprintln!("backscatter at its most: {share:.4} of the layer at the map's ends");
+        assert!(share < 0.001, "the layer ripped: {share:.4}");
+    }
+
+    #[test]
+    fn a_stream_into_a_thick_deep_liquid_never_runs_away() {
+        // Olex 2026-12-13: "high values [of Viscosity] break the liquid and make it collapse
+        // entirely". Friction is solved on the pressure's coarser grids too, and a coarser cell
+        // counted as liquid where half its finer cells were walls: so thick (ν dt / h² in the
+        // hundreds) the coarser grids' answer beside the walls overshot, more each cycle, and the
+        // flow there grew by half again a step. A coarser cell is now liquid only where all its
+        // finer cells are. Measured, the fastest texel of the flow map a second on: 127 (all it
+        // holds) before, 3.2 now.
+        let (device, queue, _turn) = device();
+        for nu in [1000.0, 5000.0] {
+            let mut run = Run::new(
+                &device,
+                &[
+                    ("depth", 30.0),
+                    ("nu", nu),
+                    ("gravity", 1.0),
+                    ("feature", 40.0),
+                    ("detail", 3.67),
+                    ("backscatter", 0.0),
+                ],
+            );
+            run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+            run.go(&device, &queue, 1.0, |_| {
+                Some(Finger {
+                    x: -60.0,
+                    y: 0.0,
+                    vx: 0.0,
+                    vy: 0.0,
+                })
+            });
+            let flow = run.map(&device, &queue, 0);
+            let fastest = flow
+                .iter()
+                .flatten()
+                .map(|t| (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0))
+                .fold(0.0, f64::max);
+            let height = run.map(&device, &queue, 2);
+            let ink = run.open(&device, &queue);
+            let thick: Vec<u8> = height
+                .iter()
+                .flatten()
+                .zip(ink.iter().flatten())
+                .filter(|(_, i)| i[3] > 0)
+                .map(|(t, _)| t[2])
+                .collect();
+            let (lo, hi) = (thick.iter().min().unwrap(), thick.iter().max().unwrap());
+            eprintln!("Viscosity {nu}: fastest {fastest:.1}, thickness {lo}..{hi}");
+            assert!(fastest < 60.0, "Viscosity {nu} ran away: {fastest:.1}");
+            assert!(hi - lo < 20, "Viscosity {nu} heaped up: {lo}..{hi}");
+        }
+    }
+
+    #[test]
+    fn ink_a_jet_pours_on_a_fine_grid_stays_whole_not_specks() {
+        // Olex 2026-12-13: at Detail 1 a stream's ink "glitches out of that spot and fills the
+        // whole shape". The ink's spread was the old ink's, added where the flow had carried
+        // other ink to: on a fine grid the flow moves it several cells a step, and it scattered
+        // into specks of every colour. Measured, texels unlike all their neighbours: 0.000 now,
+        // 0.56 before.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(
+            &device,
+            &[
+                ("depth", 30.0),
+                ("nu", 0.107),
+                ("gravity", 1.0),
+                ("feature", 40.0),
+                ("detail", 1.0),
+                ("ink_spread", 1.0),
+                ("ink_pour", 1.0),
+                ("b1_random", 1.0),
+            ],
+        );
+        run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+        run.ink = Some(0xFF20_C0E0_u32 as i32);
+        run.go(&device, &queue, 2.0, |_| {
+            Some(Finger {
+                x: -60.0,
+                y: 0.0,
+                vx: 0.0,
+                vy: 0.0,
+            })
+        });
+        let ink = run.map(&device, &queue, 1);
+        let (rows, cols) = (ink.len(), ink[0].len());
+        let (mut specks, mut inked) = (0usize, 0usize);
+        for j in 1..rows - 1 {
+            for i in 1..cols - 1 {
+                let here = ink[j][i];
+                if here[3] < 64 {
+                    continue;
+                }
+                inked += 1;
+                let unlike = |t: [u8; 4]| {
+                    (0..3)
+                        .map(|k| (i32::from(t[k]) - i32::from(here[k])).abs())
+                        .max()
+                        .unwrap()
+                        > 48
+                };
+                if [ink[j - 1][i], ink[j + 1][i], ink[j][i - 1], ink[j][i + 1]]
+                    .into_iter()
+                    .all(unlike)
+                {
+                    specks += 1;
+                }
+            }
+        }
+        let share = specks as f64 / inked.max(1) as f64;
+        eprintln!("a jet's ink on a fine grid: {inked} inked texels, specks {share:.4}");
+        assert!(inked > 100, "the jet poured no ink: {inked}");
+        assert!(share < 0.002, "the ink scattered into specks: {share:.4}");
+    }
+
+    #[test]
+    fn inside_a_jets_swirls_no_spot_reads_as_still_water() {
+        // Olex 2026-12-13: a jet's two swirls each showed "2 dark dots from left and right". Flow
+        // clear and glow read how stirred the water is from its shear, which a swirl's own and
+        // its neighbour's cancel to nothing at a spot either side of its middle: read at that
+        // instant, those spots were still water. Ink shows the stretch it went through on its
+        // way, and the water flows on through them: the remembered shear (the flow map's alpha)
+        // has no such spots. Measured, the least shear within the swirls over its middle value:
+        // 0.09 read at that instant, 0.54 remembered (2.5 s into the stream).
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(
+            &device,
+            &[
+                ("depth", 30.0),
+                ("nu", 0.107),
+                ("gravity", 1.0),
+                ("feature", 40.0),
+                ("detail", 3.67),
+            ],
+        );
+        // Goo lab's stream at Olex's strength (0.26), held still, its nozzle pointing right.
+        run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+        run.go(&device, &queue, 2.5, |_| {
+            Some(Finger {
+                x: -60.0,
+                y: 0.0,
+                vx: 0.0,
+                vy: 0.0,
+            })
+        });
+        let flow = run.map(&device, &queue, 0);
+        let ink = run.open(&device, &queue);
+        let (rows, cols) = (flow.len(), flow[0].len());
+        // The flow (across, down) and the shear remembered, square-rooted (alpha).
+        let v = |j: usize, i: usize| {
+            let t = flow[j][i];
+            (
+                f64::from(t[0]) - 128.0,
+                f64::from(t[1]) - 128.0,
+                f64::from(t[3]),
+            )
+        };
+        let span = 2;
+        let (mut swirl, mut now, mut kept) = (Vec::new(), Vec::new(), Vec::new());
+        for j in span + 1..rows - span - 1 {
+            for i in span + 1..cols - span - 1 {
+                let open = (j - span - 1..=j + span + 1)
+                    .all(|y| (i - span - 1..=i + span + 1).all(|x| ink[y][x][3] > 0));
+                if !open {
+                    continue;
+                }
+                let (r, l, d, u) = (
+                    v(j, i + span),
+                    v(j, i - span),
+                    v(j + span, i),
+                    v(j - span, i),
+                );
+                let (dx, dy) = ((r.0 - l.0, r.1 - l.1), (d.0 - u.0, d.1 - u.1));
+                swirl.push((dx.1 - dy.0).abs());
+                let slide = dx.1 + dy.0;
+                now.push((2.0 * (dx.0 * dx.0 + dy.1 * dy.1) + slide * slide).sqrt());
+                kept.push(v(j, i).2.powi(2));
+            }
+        }
+        let most = swirl.iter().copied().fold(0.0, f64::max);
+        let least_over_middle = |s: &[f64]| {
+            let mut x: Vec<f64> = s
+                .iter()
+                .zip(&swirl)
+                .filter(|(_, w)| **w > 0.3 * most)
+                .map(|(a, _)| *a)
+                .collect();
+            x.sort_by(f64::total_cmp);
+            x[0] / x[x.len() / 2]
+        };
+        let (now, kept) = (least_over_middle(&now), least_over_middle(&kept));
+        eprintln!(
+            "least over middle within the swirls: at that instant {now:.2}, remembered {kept:.2}"
+        );
+        assert!(
+            now < 0.15,
+            "the jet's swirls had no still spots to remove: {now:.2}"
+        );
+        assert!(kept > 0.4, "still spots within the swirls: {kept:.2}");
+    }
+
+    #[test]
+    fn stirred_liquid_heaps_up_as_the_processors_does() {
+        // At the gas's softest squeeze the liquid piled a third as high as the processor's: its
+        // shine and the glow that follows how deep it is faded after the first stirs.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        let mut cpu = Host::default();
+        for k in 0..120 {
+            let f = sweep(k as f32 / 60.0).map(|f| (f, (0.0, 0.0)));
+            cpu.step(1.0 / 60.0, &SHAPE, f);
+        }
+        run.go(&device, &queue, 2.0, sweep);
+        let ink = run.open(&device, &queue);
+        let gpu = run.map(&device, &queue, 2);
+        let open = gpu
+            .iter()
+            .flatten()
+            .zip(ink.iter().flatten())
+            .filter(|(_, i)| i[3] > 0)
+            .map(|(t, _)| t[2]);
+        let on_card = unevenness(open);
+        let on_cpu = unevenness(
+            cpu.out()
+                .height
+                .iter()
+                .filter(|v| (*v & 0xff) > 0)
+                .map(|v| (*v & 0xff) as u8),
+        );
+        assert!(
+            on_card > 0.6 * on_cpu,
+            "piles: graphics chip {on_card:.1}, processor {on_cpu:.1}"
+        );
+    }
+
+    /// The same liquid stirred 2 s on the processor and on the graphics chip, with `set` changed
+    /// from the defaults: how fast it flows, how unevenly deep it is and how much of its motion
+    /// is small eddies, each summed over readings at 2, 3 and 4 s. [processor, chip] of each.
+    fn on_both(device: &wgpu::Device, queue: &wgpu::Queue, set: &[(&str, f32)]) -> [[f64; 2]; 3] {
+        let mut run = Run::new(device, set);
+        let mut cpu = Host::default();
+        for (name, v) in set {
+            assert!(cpu.set(name, *v), "no setting {name}");
+        }
+        let mut read = [[0.0; 2]; 3];
+        for second in 0..4 {
+            let finger = |t: f32| (second < 2).then(|| sweep(t + second as f32)).flatten();
+            // The processor as Goo lab steps it: 120 steps a second.
+            let len = cpu.step_len();
+            for k in 0..(1.0 / len).round() as usize {
+                let f = finger(k as f32 * len).map(|f| (f, (0.0, 0.0)));
+                cpu.step(len, &SHAPE, f);
+            }
+            run.go(device, queue, 1.0, finger);
+            if second == 0 {
+                continue;
+            }
+            let o = cpu.out();
+            let across = o.cells_x as usize + 2;
+            let (flow, ink, height) = (
+                rows(&o.liquid, across),
+                rows(&o.ink, across),
+                rows(&o.height, across),
+            );
+            let span = SMALL_EDDY * cpu.ripple(&SHAPE) / cpu.cell_in_use(&SHAPE);
+            // The chip's ink map holds the inks alone: its liquid is where its height map is.
+            let maps = [
+                run.map(device, queue, 0),
+                run.open(device, queue),
+                run.map(device, queue, 2),
+            ];
+            let chip_span = SMALL_EDDY / run.liquid.cell();
+            let both = [
+                (&flow, &ink, &height, span),
+                (&maps[0], &maps[1], &maps[2], chip_span),
+            ];
+            for (k, (flow, ink, height, span)) in both.into_iter().enumerate() {
+                read[0][k] += speed(flow, ink);
+                let open = height.iter().flatten().zip(ink.iter().flatten());
+                read[1][k] += unevenness(open.filter(|(_, i)| i[3] > 0).map(|(t, _)| t[2]));
+                read[2][k] += small_eddies(flow, f64::from(span));
+            }
+        }
+        read
+    }
+
+    #[test]
+    fn a_setting_moves_both_liquids_the_same_way() {
+        // Thicker: both flow slower. More gravity: both lie flatter.
+        let (device, queue, _turn) = device();
+        let at = on_both(&device, &queue, &[]);
+        let thick = on_both(&device, &queue, &[("nu", 0.12)]);
+        let heavy = on_both(&device, &queue, &[("gravity", 0.03)]);
+        for k in 0..2 {
+            let who = ["processor", "chip"][k];
+            assert!(
+                thick[0][k] < 0.85 * at[0][k],
+                "{who}: thick flows {thick:?} {at:?}"
+            );
+            assert!(
+                heavy[1][k] < 0.6 * at[1][k],
+                "{who}: heavy's heaps {heavy:?} {at:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn stirred_for_long_the_liquid_stays_as_deep() {
+        // Olex 2026-12-12: the liquid on the graphics card went dim after the first stirs. Its
+        // depth was made anew each step from a pressure whose level drifted: stirred 13 s, it
+        // lost a sixth (the depth map's 160 at rest fell to 135), and the glow that follows the
+        // depth faded with it. Now the liquid's mass moves and is never made or lost.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        run.go(&device, &queue, 0.5, |_| None);
+        let deep = |run: &Run| {
+            let ink = run.open(&device, &queue);
+            let height = run.map(&device, &queue, 2);
+            let open: Vec<f32> = height
+                .iter()
+                .flatten()
+                .zip(ink.iter().flatten())
+                .filter(|(_, i)| i[3] > 0)
+                .map(|(t, _)| f32::from(t[2]))
+                .collect();
+            open.iter().sum::<f32>() / open.len() as f32
+        };
+        let at_rest = deep(&run);
+        run.go(&device, &queue, 13.0, sweep);
+        run.go(&device, &queue, 2.0, |_| None);
+        let stirred = deep(&run);
+        assert!(
+            (stirred - at_rest).abs() < 0.03 * at_rest,
+            "deep {at_rest} at rest, {stirred} after 13 s stirred"
+        );
+    }
+
+    /// The liquid's open cells' thickness (the height map's blue), mean and standard deviation.
+    fn thickness(run: &Run, device: &wgpu::Device, queue: &wgpu::Queue) -> (f64, f64) {
+        let ink = run.open(device, queue);
+        let height = run.map(device, queue, 2);
+        let open: Vec<f64> = height
+            .iter()
+            .flatten()
+            .zip(ink.iter().flatten())
+            .filter(|(_, i)| i[3] > 0)
+            .map(|(t, _)| f64::from(t[2]))
+            .collect();
+        let mean = open.iter().sum::<f64>() / open.len() as f64;
+        let sd = (open.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / open.len() as f64).sqrt();
+        (mean, sd)
+    }
+
+    #[test]
+    fn detail_draws_the_same_liquid_finer_or_coarser() {
+        // Detail is how finely the liquid is drawn, not what it is: stirred the same way on
+        // cells 1.3, 1.82 and 2.6 px across, it runs as fast, stays as deep and heaps up alike.
+        let (device, queue, _turn) = device();
+        let read = |detail: f32| {
+            let mut run = Run::new(&device, &[("detail", detail)]);
+            run.go(&device, &queue, 1.5, sweep);
+            let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            let (_, heaped) = thickness(&run, &device, &queue);
+            run.go(&device, &queue, 1.5, |_| None);
+            let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            let (deep, _) = thickness(&run, &device, &queue);
+            let [_, _, nx, ny] = run.liquid.grid();
+            eprintln!(
+                "detail {detail}: {nx}×{ny} cells, speed {stirred:.1} stirred, {later:.1} later, \
+                 heaped {heaped:.1}, deep {deep:.1}"
+            );
+            (stirred, later, heaped, deep, nx)
+        };
+        let fine = read(1.3);
+        let usual = read(1.82);
+        let coarse = read(2.6);
+        assert!(fine.4 > usual.4 && usual.4 > coarse.4, "the grids differ");
+        for other in [fine, coarse] {
+            let near = |a: f64, b: f64, by: f64| (a - b).abs() <= by * b;
+            assert!(
+                near(other.0, usual.0, DETAIL_APART),
+                "stirred speed {:.1} against {:.1}",
+                other.0,
+                usual.0
+            );
+            assert!(
+                near(other.1, usual.1, DETAIL_APART),
+                "later speed {:.1} against {:.1}",
+                other.1,
+                usual.1
+            );
+            assert!(
+                near(other.2, usual.2, DETAIL_HEAPS_APART),
+                "heaped {:.1} against {:.1}",
+                other.2,
+                usual.2
+            );
+            assert!(
+                near(other.3, usual.3, 0.02),
+                "deep {:.1} against {:.1}",
+                other.3,
+                usual.3
+            );
+        }
+    }
+
+    /// How far apart two Details' flows may be (a share of the usual Detail's).
+    const DETAIL_APART: f64 = 0.1;
+    /// How far apart two Details' heaps may be.
+    const DETAIL_HEAPS_APART: f64 = 0.15;
+
+    #[test]
+    fn a_slow_screen_never_makes_the_liquid_run_away() {
+        // Stepped once a frame shown, a screen at 20 frames a second made steps of 1/20 s:
+        // stirred with a wide reach (Feature size 60) the layer emptied patches of cells in one
+        // step, its mass grew a thousandfold and every cell ran as fast as the flow map holds
+        // (121 of 127 a second after the stir began), at any Gravity. A frame that long is now
+        // stepped in parts.
+        let (device, queue, _turn) = device();
+        for gravity in [0.01, 1.0] {
+            let mut run = Run::new(&device, &[("feature", 60.0), ("gravity", gravity)]);
+            run.frames = 20.0;
+            run.go(&device, &queue, 3.0, sweep);
+            let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            let (deep, _) = thickness(&run, &device, &queue);
+            run.go(&device, &queue, 2.0, |_| None);
+            let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            eprintln!("gravity {gravity}: stirred {stirred:.1}, later {later:.1}, deep {deep:.1}");
+            assert!(stirred < 70.0, "the stirred flow ran away: {stirred:.1}");
+            assert!(
+                later < stirred,
+                "left alone it sped up: {stirred:.1} to {later:.1}"
+            );
+        }
+    }
+
+    /// The mass the liquid holds past its rest, a cell: the mean of ρ − 1 where the ink's map
+    /// has liquid, which stays what it was at rest (about 0) in a liquid that makes and loses
+    /// none.
+    fn spare_mass(run: &Run, device: &wgpu::Device, queue: &wgpu::Queue) -> f64 {
+        let mass = texels(device, queue, run.liquid.mass().unwrap());
+        let ink = run.open(device, queue);
+        let (mut sum, mut open) = (0.0, 0usize);
+        for (j, row) in mass.iter().enumerate() {
+            for (i, m) in row.iter().enumerate() {
+                if ink[j][i][3] > 0 {
+                    sum += f64::from(f32::from_le_bytes(*m));
+                    open += 1;
+                }
+            }
+        }
+        sum / open as f64
+    }
+
+    /// How far the mean mass may read off in a level liquid, and in a torn or sloshing one.
+    /// (The ink's map marks the walls beside the liquid as open too, and each of those holds its
+    /// open neighbours' mean: over the open cells alone the total moves by less than 1e-6.)
+    const MASS_KEPT: f64 = 0.01;
+    const MASS_KEPT_TORN: f64 = 0.1;
+
+    /// Olex's settings in Goo lab on 2026-12-13, but Gravity.
+    const OLEXS: [(&str, f32); 5] = [
+        ("feature", 24.8),
+        ("detail", 2.0),
+        ("nu", 0.3),
+        ("flow", 2.0),
+        ("depth", 30.0),
+    ];
+
+    #[test]
+    fn gravity_turned_up_on_a_shaken_liquid_makes_no_mass() {
+        // Olex 2026-12-13: "putting Gravity at 1 makes it freak out very violently and then it
+        // breaks in the end". Shaken at Gravity 0.003 the layer tears (dry patches, heaps of
+        // four to six times its depth); where the flow pulled apart by more than a cell a step,
+        // the carry asked cells for more than they held and filled the gap from nothing: this
+        // shake left 3.5 times the liquid's mass over, and with Gravity then put to 1 the stiff
+        // layer threw that about and it grew to 6e10 times, the flow map full. Now the carry
+        // can't ask a cell for more than it holds, and the pressure pushes the flow by the
+        // mass it moved.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &OLEXS);
+        run.frames = 144.0;
+        run.go(&device, &queue, 0.1, |_| None);
+        let rest = spare_mass(&run, &device, &queue);
+        run.shake = 300.0;
+        run.go(&device, &queue, 1.0, |_| None);
+        let shaken = spare_mass(&run, &device, &queue) - rest;
+        let (_, heaped) = thickness(&run, &device, &queue);
+        for k in 0..20 {
+            assert!(run.host.set(
+                "gravity",
+                0.003 * (1.0f32 / 0.003).powf((k + 1) as f32 / 20.0)
+            ));
+            run.go(&device, &queue, 0.015, |_| None);
+        }
+        run.shake = 0.0;
+        run.go(&device, &queue, 1.0, |_| None);
+        let heavy = spare_mass(&run, &device, &queue) - rest;
+        let fast = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+        let (_, level) = thickness(&run, &device, &queue);
+        eprintln!(
+            "shaken: mass {shaken:+.4}, heaped {heaped:.1}; heavy: mass {heavy:+.4}, speed \
+             {fast:.1}, heaped {level:.1}"
+        );
+        assert!(heaped > 30.0, "the shake hardly heaped it: {heaped:.1}");
+        assert!(
+            shaken.abs() < MASS_KEPT_TORN,
+            "shaken, its mass is off by {shaken:+.3}"
+        );
+        assert!(
+            heavy.abs() < MASS_KEPT,
+            "made heavy, its mass is off by {heavy:+.4}"
+        );
+        assert!(fast < 100.0, "made heavy, it runs away: {fast:.1}");
+        assert!(level < 5.0, "made heavy, it never levels: {level:.1}");
+    }
+
+    #[test]
+    fn a_heavy_liquid_stirred_behind_another_window_makes_no_mass() {
+        // The same fault with nothing shaken: at Gravity 1, behind another window (4 frames a
+        // second, each three steps of 1/60 s), a fast stir tore the layer and it ended with 28
+        // times its mass over, heaped and the flow map full.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &OLEXS);
+        assert!(run.host.set("gravity", 1.0));
+        run.go(&device, &queue, 0.1, |_| None);
+        let rest = spare_mass(&run, &device, &queue);
+        run.frames = 4.0;
+        run.go(&device, &queue, 3.0, round_fast);
+        let stirred = spare_mass(&run, &device, &queue) - rest;
+        run.go(&device, &queue, 1.0, |_| None);
+        let later = spare_mass(&run, &device, &queue) - rest;
+        let fast = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+        let (_, level) = thickness(&run, &device, &queue);
+        eprintln!(
+            "stirred: mass {stirred:+.4}; later: mass {later:+.4}, speed {fast:.1}, heaped \
+             {level:.1}"
+        );
+        assert!(
+            stirred.abs() < MASS_KEPT_TORN && later.abs() < MASS_KEPT_TORN,
+            "its mass is off by {stirred:+.4} stirred, {later:+.4} later"
+        );
+        assert!(level < 10.0, "left alone it never levels: {level:.1}");
+    }
+
+    #[test]
+    fn a_swirls_middle_dips_only_as_deep_as_its_spin_asks() {
+        // Olex 2026-12-13: a sloshed liquid filled with dark dots, "like chia seeds in water".
+        // Each was a swirl's middle emptied almost dry (5 % of the layer left a second and a
+        // half after a stir): the swirl keeper, a look rule copied from the processor's liquid,
+        // spun small eddies up to about 2.4 times what the stir left them, and a spinning
+        // layer's middle sinks with its spin squared. Gone, a swirl turns only as fast as the
+        // stir and the liquid's own physics leave it, and its middle dips a little.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        run.go(&device, &queue, 2.0, sweep);
+        run.go(&device, &queue, 1.5, |_| None);
+        let ink = run.open(&device, &queue);
+        let least = run
+            .map(&device, &queue, 2)
+            .iter()
+            .flatten()
+            .zip(ink.iter().flatten())
+            .filter(|(_, i)| i[3] > 0)
+            .map(|(t, _)| t[2])
+            .min()
+            .unwrap();
+        // The height map's thickness: 64 + 191 × (0.5 + 0.8 × (depth − 1)) eased into 64..255,
+        // so 72 is 0.4 of the layer left (measured 0.49; with the keeper 0.05, the map's floor).
+        eprintln!("shallowest a second and a half after a stir: {least} (rest 159)");
+        assert!(least >= 72, "a swirl's middle emptied: {least}");
+    }
+
+    #[test]
+    fn a_stiff_layer_on_a_fine_grid_stays_whole() {
+        // The stiffest layer the settings make on the finest grid (Gravity 1, cells 0.5 px, the
+        // waves crossing 60 cells a step and more), stirred on a slow screen: with nothing
+        // holding it softer than it is, it levels and calms.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[("detail", 0.5), ("gravity", 1.0)]);
+        run.frames = 30.0;
+        run.go(&device, &queue, 2.0, sweep);
+        let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+        let (_, heaped) = thickness(&run, &device, &queue);
+        run.go(&device, &queue, 1.0, |_| None);
+        let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+        eprintln!("stiff and fine: stirred {stirred:.1}, heaped {heaped:.1}, later {later:.1}");
+        assert!(stirred < 60.0, "the stirred flow ran away: {stirred:.1}");
+        assert!(
+            later < stirred,
+            "left alone it sped up: {stirred:.1} to {later:.1}"
+        );
+        assert!(
+            heaped < 4.0,
+            "under the Earth's gravity it heaped up: {heaped:.1}"
+        );
+    }
+
+    /// Text over the middle of the shape, as an app draws it (one spot a px, the shape's size):
+    /// a bar `w` × `h` px, fully covered.
+    fn text_bar(run: &mut Run, w: u32, h: u32) {
+        let (tw, th) = ((2.0 * SHAPE.hx) as u32, (2.0 * SHAPE.hy) as u32);
+        let cover: Vec<u8> = (0..tw * th)
+            .map(|k| {
+                let (x, y) = (
+                    (k % tw) as i32 - tw as i32 / 2,
+                    (k / tw) as i32 - th as i32 / 2,
+                );
+                if x.unsigned_abs() < w / 2 && y.unsigned_abs() < h / 2 {
+                    255
+                } else {
+                    0
+                }
+            })
+            .collect();
+        run.host.set_text(tw, th, &cover);
+    }
+
+    #[test]
+    fn the_water_runs_off_the_text_and_stays_thin_over_it() {
+        // Olex 2026-12-13: "fix liquid shallows on text… currently liquid does not interact with
+        // it like before". The chip's liquid had no shallows: the water stood as deep over the
+        // text as anywhere. The floor rises under the text so the water over it is Shallows
+        // deep (0.4 of its depth); the water it lifts runs off and piles round it, none made or
+        // lost.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[("gravity", 0.1)]);
+        text_bar(&mut run, 100, 30);
+        run.go(&device, &queue, 4.0, |_| None);
+        let height = run.map(&device, &queue, 2);
+        let mass = texels(&device, &queue, run.liquid.mass().unwrap());
+        let (rows, cols) = (height.len(), height[0].len());
+        let (mid, centre) = (rows / 2, cols / 2);
+        let over = height[mid][centre];
+        let beside = height[mid][cols / 8 + 1];
+        let m = |j: usize, i: usize| f32::from_le_bytes(mass[j][i]);
+        eprintln!(
+            "over the text {over:?} (mass {:.3}), beside {beside:?} (mass {:.3}), spare {:.4}",
+            m(mid, centre),
+            m(mid, cols / 8 + 1),
+            spare_mass(&run, &device, &queue)
+        );
+        assert!(
+            over[3] < 40,
+            "the look sees no shallows over the text: {over:?}"
+        );
+        assert_eq!(beside[3], 255, "shallows beside the text: {beside:?}");
+        assert!(
+            (m(mid, centre) + 0.6).abs() < 0.15,
+            "the water over the text isn't Shallows deep: {:.3}",
+            m(mid, centre)
+        );
+        assert!(
+            over[2] + 30 < beside[2],
+            "no thinner over the text: {over:?} {beside:?}"
+        );
+        let spare = spare_mass(&run, &device, &queue);
+        assert!(spare.abs() < MASS_KEPT, "water made or lost: {spare:.4}");
+    }
+
+    #[test]
+    fn thin_water_over_the_text_rubs_on_it_and_flows_slower() {
+        // The thin water over the text rubs on its floor (a layer's floor holds it as one over
+        // its depth squared, and Drag rubs besides): a finger swept across the text moves the
+        // water over it less than it moves the same water with no text there.
+        let (device, queue, _turn) = device();
+        let stirred = |text: bool| {
+            let mut run = Run::new(&device, &[("gravity", 0.1)]);
+            if text {
+                text_bar(&mut run, 140, 40);
+            }
+            run.go(&device, &queue, 1.5, sweep);
+            let flow = run.map(&device, &queue, 0);
+            let (rows, cols) = (flow.len(), flow[0].len());
+            // The cells well inside the text's bar (a third of it each way of the middle).
+            let r = run.host.ripple(&SHAPE);
+            let [rx, ry, nx, ny] = run.liquid.grid();
+            let (di, dj) = (
+                (70.0 / 3.0 / r / (2.0 * rx) * nx) as usize,
+                (20.0 / 3.0 / r / (2.0 * ry) * ny) as usize,
+            );
+            let mut sum = 0.0;
+            let mut n = 0;
+            for row in &flow[rows / 2 - dj..=rows / 2 + dj] {
+                for t in &row[cols / 2 - di..=cols / 2 + di] {
+                    sum += (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0);
+                    n += 1;
+                }
+            }
+            sum / f64::from(n)
+        };
+        let (plain, over) = (stirred(false), stirred(true));
+        eprintln!("flow over the middle: no text {plain:.1}, over the text {over:.1}");
+        assert!(
+            over < 0.7 * plain,
+            "the text doesn't hold the water over it: {over:.1} of {plain:.1}"
+        );
+    }
+
+    #[test]
+    fn at_shallows_0_the_water_round_the_text_is_thin_and_calm() {
+        // Olex 2026-12-14: in a text field the liquid must never stop the text being read; the
+        // text's zone (the text and a margin his to set) is "just zone where water never gets
+        // too deep, its shallow and it does not allow too much stirring there", no hard edge.
+        // At Shallows 0 the water over it is a twentieth deep and rubs hard on its floor: a
+        // finger swept across moves it a small share of what it moves with no text, and the
+        // water there is thin, so its ink shows faint.
+        let (device, queue, _turn) = device();
+        let stirred = |text: bool| {
+            let mut run = Run::new(
+                &device,
+                &[("gravity", 0.1), ("shallow", 0.0), ("shallow_margin", 10.0)],
+            );
+            if text {
+                text_bar(&mut run, 80, 20);
+            }
+            run.go(&device, &queue, 1.5, sweep);
+            let (flow, height) = (run.map(&device, &queue, 0), run.map(&device, &queue, 2));
+            let (mid, centre) = (flow.len() / 2, flow[0].len() / 2);
+            let row = &flow[mid][centre - 3..=centre + 3];
+            let speed = row
+                .iter()
+                .map(|t| (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0))
+                .sum::<f64>()
+                / row.len() as f64;
+            (speed, height[mid][centre])
+        };
+        let ((plain, _), (calm, height)) = (stirred(false), stirred(true));
+        eprintln!(
+            "flow over the middle: no text {plain:.1}, over the text {calm:.1}; height {height:?}"
+        );
+        assert!(
+            calm < 0.2 * plain,
+            "stirred over the text: {calm:.1} of {plain:.1}"
+        );
+        assert!(
+            height[2] < 80,
+            "the water over the text isn't thin: {height:?}"
+        );
+        assert!(
+            height[3] < 40,
+            "the look sees no shallows over the text: {height:?}"
+        );
+    }
+
+    /// Bucket `k` (Pouring › From bucket's) poured where the finger is, from the next step on.
+    fn pour_bucket(run: &mut Run, k: usize, at: (f32, f32)) {
+        run.host.pour_from(&SHAPE, at, k, None);
+    }
+
+    /// The open cells' texels of map `m` of `run` (where the height map has liquid).
+    fn opened(run: &Run, device: &wgpu::Device, queue: &wgpu::Queue, m: usize) -> Vec<[u8; 4]> {
+        let open = run.open(device, queue);
+        run.map(device, queue, m)
+            .into_iter()
+            .flatten()
+            .zip(open.into_iter().flatten())
+            .filter(|(_, o)| o[3] > 0)
+            .map(|(t, _)| t)
+            .collect()
+    }
+
+    /// Clear base water, and bucket 1 as the base is but for `set` (its keys without `b1_`).
+    fn clear_and_bucket(device: &wgpu::Device, more: &[(&str, f32)]) -> Run {
+        let mut set: Vec<(String, f32)> = vec![
+            ("liquid_dye".into(), 0.0),
+            ("glow_liquid".into(), 0.0),
+            ("gravity".into(), 0.05),
+            ("b1_dye".into(), 100.0),
+            ("b1_glow".into(), 0.0),
+        ];
+        for (k, v) in more {
+            set.retain(|(n, _)| n != k);
+            set.push(((*k).into(), *v));
+        }
+        let named: Vec<(&str, f32)> = set.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        Run::new(device, &named)
+    }
+
+    /// How many of the open cells hold poured dye (the ink map's alpha over `least`).
+    fn dyed(run: &Run, device: &wgpu::Device, queue: &wgpu::Queue, least: u8) -> usize {
+        opened(run, device, queue, 1)
+            .iter()
+            .filter(|t| t[3] > least)
+            .count()
+    }
+
+    #[test]
+    fn a_pour_of_the_base_liquid_itself_cannot_be_seen() {
+        // Olex 2026-12-14: a liquid poured into the same liquid must mix seamlessly. Poured and
+        // stirred in, the base liquid poured into itself leaves the water as it was: every open
+        // cell the same colour and dye.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        run.go(&device, &queue, 0.1, |_| None);
+        let body = run.host.body();
+        run.ink = Some(engine::host::argb(body, 1.0));
+        run.go(&device, &queue, 1.0, sweep);
+        let ink = opened(&run, &device, &queue, 1);
+        for k in 0..4 {
+            let (lo, hi) = (
+                ink.iter().map(|t| t[k]).min().unwrap(),
+                ink.iter().map(|t| t[k]).max().unwrap(),
+            );
+            assert!(hi - lo <= 3, "channel {k} runs {lo}..{hi}: the pour shows");
+        }
+    }
+
+    #[test]
+    fn liquids_alike_but_for_their_colour_move_the_water_as_one_liquid_does() {
+        // Olex 2026-12-14: with every bucket setting as the base's, where they met the water kept
+        // "boiling", even long after it settled. A liquid as heavy, as thick and with the same
+        // surface tension as the base pushes the water not at all: stirred in and left, the water
+        // flows and stands exactly as it does with nothing poured, to the bit (a heavy, thick
+        // pair, so each of what pushes is there to differ).
+        let (device, queue, _turn) = device();
+        let alike = [("nu", 0.5), ("b1_hue", 20.0), ("b1_dye", 100.0)];
+        let run = |pour: bool| {
+            let mut run = clear_and_bucket(&device, &alike);
+            run.go(&device, &queue, 0.1, |_| None);
+            if pour {
+                pour_bucket(&mut run, 1, (0.0, 0.0));
+            }
+            run.go(&device, &queue, 1.0, sweep);
+            run.host.pour(&SHAPE, (0.0, 0.0), 0);
+            run.go(&device, &queue, 1.5, |_| None);
+            let (flow, height) = (run.map(&device, &queue, 0), run.map(&device, &queue, 2));
+            let ink = dyed(&run, &device, &queue, 40);
+            (flow, height, ink)
+        };
+        let (flow, height, _) = run(false);
+        let (poured_flow, poured_height, ink) = run(true);
+        assert!(ink > 100, "the pour doesn't show: {ink} cells dyed");
+        let mut apart = 0;
+        for (a, b) in flow.iter().flatten().zip(poured_flow.iter().flatten()) {
+            if a[0] != b[0] || a[1] != b[1] {
+                apart += 1;
+            }
+        }
+        assert_eq!(apart, 0, "the pour moved the water at {apart} cells");
+        assert_eq!(height, poured_height, "the pour moved the surface");
+    }
+
+    #[test]
+    fn clear_water_poured_into_ink_dilutes_it_and_keeps_its_colour() {
+        // Dye 0 is clear water, 100 full ink: clear water poured into an inked liquid thins its
+        // dye where it goes, and what dye is left there is still the ink's own colour.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[("liquid_dye", 100.0), ("b1_dye", 0.0)]);
+        run.go(&device, &queue, 0.1, |_| None);
+        let full = opened(&run, &device, &queue, 1)[0];
+        pour_bucket(&mut run, 1, (0.0, 0.0));
+        run.go(&device, &queue, 1.0, |_| None);
+        let ink = opened(&run, &device, &queue, 1);
+        let thinnest = ink.iter().min_by_key(|t| t[3]).unwrap();
+        assert!(
+            thinnest[3] < full[3] / 3,
+            "clear water poured in left {thinnest:?} of {full:?}"
+        );
+        for t in ink.iter().filter(|t| t[3] > 60) {
+            for k in 0..3 {
+                let (own, here) = (
+                    f32::from(full[k]) / f32::from(full[3]),
+                    f32::from(t[k]) / f32::from(t[3]),
+                );
+                assert!(
+                    (own - here).abs() < 0.08,
+                    "diluted ink {t:?} is not the ink {full:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_stream_poured_over_other_liquids_carries_only_its_own() {
+        // Olex 2026-12-14: "when i pour one bucket and then other one, first one does not
+        // change". A stream rushes the water round the pour through it: until 2026-12-14 the pour
+        // took its place only at Pour's rate, and a quarter of what the stream carried off was
+        // what was there before. Blue base liquid, then red bucket 1 and green bucket 2 poured
+        // by the same stream: along the stream only green.
+        let (device, queue, _turn) = device();
+        let mut run = clear_and_bucket(
+            &device,
+            &[
+                ("liquid_dye", 100.0),
+                ("liquid_hue", 240.0),
+                ("liquid_saturation", 1.0),
+                ("b1_hue", 0.0),
+                ("b1_vivid", 1.0),
+                ("b2_hue", 120.0),
+                ("b2_vivid", 1.0),
+                ("b2_dye", 100.0),
+                ("b2_glow", 0.0),
+                ("ink_pour", 2.0),
+                ("ink_spread", 1.0),
+                ("gravity", 1.0),
+                ("depth", 1.0),
+                ("nu", 0.005),
+            ],
+        );
+        run.jet = (0.26 * 25.0 * 3.0 * run.host.ripple(&SHAPE), 0.0);
+        run.go(&device, &queue, 0.1, |_| None);
+        let stream = |_| {
+            Some(Finger {
+                x: -60.0,
+                y: 0.0,
+                vx: 0.0,
+                vy: 0.0,
+            })
+        };
+        for (k, secs) in [(1, 0.5), (2, 1.0)] {
+            for _ in 0..(secs * 60.0) as usize {
+                pour_bucket(&mut run, k, (-60.0, 0.0));
+                run.go(&device, &queue, 1.0 / 60.0, stream);
+            }
+        }
+        // Along the stream just past the pour (further on it blends with the water by its sides).
+        let ink = run.map(&device, &queue, 1);
+        let (rows, cols) = (ink.len(), ink[0].len());
+        let along: Vec<[u8; 4]> = (cols * 35 / 100..cols * 45 / 100)
+            .map(|i| ink[rows / 2][i])
+            .collect();
+        let other = along
+            .iter()
+            .map(|t| f64::from(t[0].max(t[2])) / f64::from(t[1]).max(1.0))
+            .fold(0.0, f64::max);
+        eprintln!("along the stream {along:?}: the most of other liquids {other:.3} of its green");
+        assert!(
+            other < 0.15,
+            "the stream carries other liquids: {other:.3} of its own"
+        );
+    }
+
+    /// Bucket 1 and bucket 2 poured side by side into the base (each as `one` and `two` make it,
+    /// past `clear_and_bucket`'s), stirred together and left: how fast the water still runs at
+    /// rest (the flow map's most, of 127), the sharpest step in colour between two cells next to
+    /// each other (of 255), and the share of dyed cells unlike all four round them (specks).
+    fn met(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        one: &[(&str, f32)],
+        two: &[(&str, f32)],
+    ) -> (u8, u8, f64) {
+        let mut set: Vec<(&str, f32)> = vec![
+            ("liquid_dye", 60.0),
+            ("liquid_hue", 240.0),
+            ("b1_hue", 0.0),
+            ("b2_hue", 120.0),
+            ("b2_dye", 100.0),
+            ("b2_glow", 0.0),
+            ("gravity", 1.0),
+        ];
+        set.extend(one.iter().map(|&(k, v)| (k, v)));
+        set.extend(two.iter().map(|&(k, v)| (k, v)));
+        let mut run = clear_and_bucket(device, &set);
+        run.go(device, queue, 0.1, |_| None);
+        for (k, x) in [(1, -40.0), (2, 40.0)] {
+            for _ in 0..20 {
+                pour_bucket(&mut run, k, (x, 0.0));
+                run.go(device, queue, 1.0 / 60.0, |_| None);
+            }
+        }
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        run.go(device, queue, 1.0, sweep);
+        run.go(device, queue, 3.0, |_| None);
+        let open = run.open(device, queue);
+        let flow = run.map(device, queue, 0);
+        let ink = run.map(device, queue, 1);
+        let (rows, cols) = (ink.len(), ink[0].len());
+        let inside = |j: usize, i: usize| open[j][i][3] > 0;
+        let (mut fastest, mut step, mut specks, mut dyed) = (0u8, 0u8, 0usize, 0usize);
+        for j in 1..rows - 1 {
+            for i in 1..cols - 1 {
+                if !inside(j, i) {
+                    continue;
+                }
+                let f = flow[j][i];
+                fastest = fastest.max(f[0].abs_diff(128)).max(f[1].abs_diff(128));
+                let here = ink[j][i];
+                let near = [(j - 1, i), (j + 1, i), (j, i - 1), (j, i + 1)];
+                for &(y, x) in &near[1..] {
+                    if inside(y, x) {
+                        for k in 0..4 {
+                            step = step.max(here[k].abs_diff(ink[y][x][k]));
+                        }
+                    }
+                }
+                if here[3] > 32 {
+                    dyed += 1;
+                    let unlike =
+                        |t: [u8; 4]| (0..3).map(|k| t[k].abs_diff(here[k])).max().unwrap() > 48;
+                    if near.iter().all(|&(y, x)| unlike(ink[y][x])) {
+                        specks += 1;
+                    }
+                }
+            }
+        }
+        (fastest, step, specks as f64 / dyed.max(1) as f64)
+    }
+
+    #[test]
+    fn any_two_liquids_meet_without_a_seam_and_come_to_rest() {
+        // Olex 2026-12-14: "your goal now, come to set of parameters that mix well", "proven to
+        // interact smoothly and with no problem"; "bucket liquids should also mix with each
+        // other". Two buckets and the base, poured side by side, stirred and left, for each way
+        // a liquid may differ from another: they blend into each other without a seam or specks,
+        // and the water comes to rest as still as with liquids that differ only in colour.
+        let (device, queue, _turn) = device();
+        let alike = met(&device, &queue, &[], &[]);
+        eprintln!(
+            "alike: at rest {}, sharpest step {}, specks {:.4}",
+            alike.0, alike.1, alike.2
+        );
+        type Set<'a> = &'a [(&'a str, f32)];
+        let ways: [(&str, Set, Set); 2] = [
+            ("dyes", &[("b1_dye", 20.0)], &[("b2_dye", 100.0)]),
+            ("glows", &[("b1_glow", 3.0)], &[("b2_glow", 0.0)]),
+        ];
+        for (name, one, two) in ways {
+            let (rest, step, specks) = met(&device, &queue, one, two);
+            eprintln!("{name}: at rest {rest}, sharpest step {step}, specks {specks:.4}");
+            assert!(
+                rest <= alike.0 + 2,
+                "{name}: the water doesn't come to rest: {rest} (alike {})",
+                alike.0
+            );
+            assert!(
+                step < 48,
+                "{name}: a seam where they meet: a step of {step}"
+            );
+            assert!(specks < 0.002, "{name}: specks: {specks:.4}");
+        }
+    }
+
+    #[test]
+    fn a_little_poured_stays_a_little_however_long_it_mixes() {
+        // Olex 2026-12-14: "poured liquied eventually wins over base one even if i poured a
+        // little"; "we want so that poured liquid jsut mixes". A short pour into clear water,
+        // stirred and spread for seconds on end (Goo lab's own thin water, stream and Spread):
+        // there is as much of it at the end as was poured, never more.
+        let (device, queue, _turn) = device();
+        let mut run = clear_and_bucket(
+            &device,
+            &[
+                ("ink_spread", 3.0),
+                ("nu", 0.005),
+                ("detail", 2.0),
+                ("gravity", 1.0),
+                ("depth", 1.0),
+            ],
+        );
+        run.go(&device, &queue, 0.1, |_| None);
+        for _ in 0..6 {
+            pour_bucket(&mut run, 1, (-40.0, 0.0));
+            run.go(&device, &queue, 1.0 / 60.0, |_| None);
+        }
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        // The poured liquid's own amount, cell by cell, as the liquid holds it.
+        let all = |run: &Run| -> f64 {
+            let tex = run.liquid.fields().unwrap();
+            layer_texels(&device, &queue, tex, 1)
+                .iter()
+                .flatten()
+                .map(|t| f64::from(t[3]))
+                .sum()
+        };
+        run.go(&device, &queue, 0.2, |_| None);
+        let poured = all(&run);
+        let mut most: f64 = poured;
+        for _ in 0..4 {
+            run.go(&device, &queue, 1.0, sweep);
+            run.go(&device, &queue, 1.0, |_| None);
+            most = most.max(all(&run));
+        }
+        let left = all(&run);
+        eprintln!("poured {poured:.2}, most since {most:.2}, at the end {left:.2}");
+        assert!(poured > 1.0, "too little poured: {poured}");
+        assert!(
+            most < 1.05 * poured && left > 0.9 * poured,
+            "what was poured grew or shrank: {poured:.2}, most {most:.2}, at the end {left:.2}"
+        );
+    }
+
+    #[test]
+    fn buckets_poured_into_thin_stirred_water_stay_within_the_water() {
+        // Olex 2026-12-14, Goo lab with his settings (thin water, strong Spread, a fine grid):
+        // "grainy glitch", a lattice of dots over the liquid. The carry moved a cell's water out
+        // across both its sides at once, up to two cells a substep: where the flow pulled apart,
+        // a cell gave all its water and was left with a crumb, its liquids' shares (what each
+        // holds over that crumb) ran to millions, and spread from there. Three buckets poured
+        // in turn by a stream: in every cell each liquid's share stays between
+        // none and all, and all of them together never more than the water.
+        let (device, queue, _turn) = device();
+        let mut run = clear_and_bucket(
+            &device,
+            &[
+                ("buckets", 3.0),
+                ("b2_dye", 100.0),
+                ("b3_dye", 100.0),
+                ("ink_pour", 2.0),
+                ("ink_spread", 3.0),
+                ("nu", 0.005),
+                ("flow", 1.51),
+                ("feature", 30.0),
+                ("detail", 2.0),
+                ("gravity", 1.0),
+                ("depth", 1.0),
+            ],
+        );
+        run.go(&device, &queue, 0.1, |_| None);
+        // Goo lab's stream (Stream 3), its nozzle drawn round the shape as Olex's mouse went,
+        // pouring each bucket in turn for a second.
+        let jet = 75.0 * run.host.ripple(&SHAPE);
+        let at = |t: f32| {
+            let (w, rx, ry) = (1.3, 70.0, 30.0);
+            let v = (-rx * w * (w * t).sin(), ry * 1.7 * w * (1.7 * w * t).cos());
+            let n = (v.0 * v.0 + v.1 * v.1).sqrt().max(1e-3);
+            Finger {
+                x: rx * (w * t).cos(),
+                y: ry * (1.7 * w * t).sin(),
+                vx: v.0 + jet * v.0 / n,
+                vy: v.1 + jet * v.1 / n,
+            }
+        };
+        for f in 0..180 {
+            let t = f as f32 / 60.0;
+            let p = at(t);
+            pour_bucket(&mut run, 1 + f / 60, (p.x, p.y));
+            run.go(&device, &queue, 1.0 / 60.0, |_| Some(at(t)));
+        }
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        run.go(&device, &queue, 1.0, sweep);
+        let tex = run.liquid.fields().unwrap();
+        let water = layer_texels(&device, &queue, tex, 9);
+        let layers: Vec<_> = (0..4)
+            .map(|k| layer_texels(&device, &queue, tex, k))
+            .collect();
+        let open = run.open(&device, &queue);
+        let (mut most, mut all_most, mut bad) = (0.0f32, 0.0f32, 0usize);
+        for (j, row) in water.iter().enumerate() {
+            for (i, w) in row.iter().enumerate() {
+                if open[j][i][3] == 0 {
+                    continue;
+                }
+                let mut all = 0.0;
+                for l in &layers {
+                    let a = l[j][i][3];
+                    if !a.is_finite() || a < -1e-4 {
+                        bad += 1;
+                    }
+                    most = most.max(a / w[3].max(1e-6));
+                    all += a;
+                }
+                all_most = all_most.max(all / w[3].max(1e-6));
+            }
+        }
+        eprintln!(
+            "most share {most:.4}, all liquids at most {all_most:.4} of the water, bad {bad}"
+        );
+        assert_eq!(bad, 0, "cells with liquid below none or no number");
+        assert!(
+            most < 1.01 && all_most < 1.01,
+            "a share past all the water: {most}, {all_most}"
+        );
+    }
+
+    #[test]
+    fn fade_turns_every_pour_back_into_the_base_liquid() {
+        // Pouring › Fade: what's poured turns back into the base liquid, whatever it was.
+        let (device, queue, _turn) = device();
+        let mut run = clear_and_bucket(&device, &[]);
+        run.go(&device, &queue, 0.1, |_| None);
+        pour_bucket(&mut run, 1, (0.0, 0.0));
+        run.go(&device, &queue, 0.5, sweep);
+        let poured = all_ink(&run.map(&device, &queue, 1));
+        assert!(run.host.set("ink_fade", 0.3));
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        run.go(&device, &queue, 4.0, |_| None);
+        let faded = all_ink(&run.map(&device, &queue, 1));
+        eprintln!("poured {poured:.0}, after 4 s fading over 0.3 s {faded:.0}");
+        assert!(
+            faded < 0.05 * poured,
+            "Fade left the pour: {faded:.0} of {poured:.0}"
+        );
+    }
+
+    #[test]
+    fn a_pour_keeps_all_of_itself_however_the_water_moves() {
+        // Olex 2026-12-14: what's poured stays in the water: it moves, mixes and changes shape,
+        // and only Fade takes it away. A pour (not spread, so none of it hides in a haze too
+        // faint for the map) stirred and left: until 2026-12-14 the ink was carried by tracing
+        // back in half floats and a pour drained, about 5 % a second.
+        let (device, queue, _turn) = device();
+        let mut run = clear_and_bucket(&device, &[("ink_spread", 0.0), ("gravity", 1.0)]);
+        run.go(&device, &queue, 0.1, |_| None);
+        for k in 0..90 {
+            let a = k as f32 * 0.7;
+            let r = 10.0 * (k as f32 / 90.0).sqrt();
+            pour_bucket(&mut run, 1, (r * a.cos(), r * a.sin()));
+            run.go(&device, &queue, 1.0 / 60.0, |_| None);
+        }
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        let all = |run: &Run| -> f64 {
+            opened(run, &device, &queue, 1)
+                .iter()
+                .map(|t| f64::from(t[3]))
+                .sum()
+        };
+        run.go(&device, &queue, 0.2, |_| None);
+        let poured = all(&run);
+        run.go(&device, &queue, 1.0, sweep);
+        run.go(&device, &queue, 2.0, |_| None);
+        let left = all(&run);
+        eprintln!("poured {poured:.0}, after stirring and 2 s at rest {left:.0}");
+        assert!(poured > 1000.0, "too little poured: {poured}");
+        assert!(
+            left > 0.97 * poured,
+            "the pour drained: {poured:.0} -> {left:.0}"
+        );
     }
 }

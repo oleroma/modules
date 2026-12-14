@@ -33,11 +33,7 @@ fn kept(g: &Goo) -> f64 {
 /// Olex's settings when the colour went in Goo lab (2026-12-02).
 fn olex(g: &mut Goo) {
     let saved = [
-        ("density", 1.37),
-        ("eddies", 2.0),
         ("flow", 2.0),
-        ("temperature", 100.0),
-        ("viscosity", -35.0),
         ("clear_thin", 3.0),
         ("flow_clear", -1.0),
         ("flow_glow", 3.0),
@@ -95,7 +91,7 @@ fn hunt(seed: u32, steps: usize) -> f64 {
         } else if e < 0.05 {
             let i = (roll() * SETTINGS.len() as f32) as usize;
             let d = &SETTINGS[i];
-            if d.name == "rate" || d.name == "zoom" || d.name == "detail" {
+            if d.name == "zoom" || d.name == "detail" {
                 continue;
             }
             g.vals[i] = d.min + roll() * (d.max - d.min);

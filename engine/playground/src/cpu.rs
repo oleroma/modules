@@ -131,10 +131,10 @@ macro_rules! u {
 }
 
 impl Look for Cpu {
-    u!(lightCol: V4, lamp: V4, emitCol: V3, cloud: f32, clr: f32, thk: V2, lqG: V4, edgeN: V2, gelM: V2,
+    u!(lightCol: V4, lamp: V4, emitCol: V3, cloud: f32, clr: f32, thk: V2, lqG: V4, glw: V4, edgeN: V2, gelM: V2,
         skinK: V2, surf: V4, surfF: V2, surfM: V3, surfK: V2, surfD: V4, surfW: V4, flowK: V3, flowS: V3,
         flowAge: f32, flake: V3, liqK: V2, hgtK: V2, fullness: f32, fxA: V2, fxB: f32, fxF: V2, glowOver: f32,
-        mapSmooth: f32, shoal: f32);
+        mapSmooth: f32, shoal: f32, wdy: f32);
     fn flowN2(&self) -> V2 {
         let d = self.dot(1);
         V2::new(d[2], d[3])

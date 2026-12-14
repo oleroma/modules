@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Full checks: every module's shared test cases against each of its implementations, with
 # warnings as errors. Run once per feature before the merge by agent-check (in the cloud session
-# or the fallback with checks). modules has no build hook, so this is its only test run.
+# or the fallback with checks). The build hook builds Goo lab (engine/lab) only; these are the full tests.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export CARGO_TARGET_DIR="$PWD/build/target"

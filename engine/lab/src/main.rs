@@ -1,8 +1,10 @@
 //! Goo lab: the shared engine's liquid (engine-playground's `Goo`) in a native Rune window, drawn
-//! by the shared look's WGSL on the graphics card at an effect slot. Every setting and the
-//! engine's liquid and look knobs are on sliders. Left drag moves the shape as Oryx's window is
-//! dragged (a quick tap pours a colour), the right button pours a stream of ink that follows the
-//! mouse, and text typed in the panel sits in the shape, the water over it held shallow.
+//! by the shared look's WGSL on the graphics card at an effect slot, its liquid on the graphics chip
+//! (`engine::gpu::liquid`). Every setting is on a slider. Left drag moves the shape as Oryx's window is
+//! dragged (it never pours), the right button pours a stream that follows the mouse while it's
+//! held, and text typed in the panel sits in the shape, the water over it held shallow.
+// No console window beside the lab on Windows (it only showed the graphics card line).
+#![windows_subsystem = "windows"]
 
 mod apps;
 mod gas;
@@ -22,7 +24,7 @@ use rune::{App, AppSpec, Cx, Drag, El, Phase, PointerButton, TextEdit, Tx, col, 
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune_kit::{Button, ButtonVariant, Collapsible, Kit, NumberField, NumberFieldState, SegmentedControl, Select, SelectAppearance, Slider, TextInput, root};
+use rune_kit::{Button, ButtonVariant, Checkbox, Collapsible, Kit, NumberField, NumberFieldState, SegmentedControl, Select, SelectAppearance, Slider, TextInput, root};
 
 /// What the window and the compositor share.
 pub struct Lab {
@@ -31,7 +33,6 @@ pub struct Lab {
     pub gas: Mutex<gas::GasScene>,
     pub showing_gas: AtomicBool,
     /// The liquid runs on the graphics chip (engine::gpu::liquid) instead of the processor.
-    pub gpu_liquid: AtomicBool,
     /// The text in the shape.
     pub words: Mutex<String>,
     pub paused: AtomicBool,
@@ -48,6 +49,10 @@ pub struct Stats {
     /// The ripple in use (px) and the liquid's grid, cells across and down.
     pub ripple: f32,
     pub cell: f32,
+    /// The liquid is on the graphics chip, and the cell its Detail asks for, px (`cell` is
+    /// coarser when the chip's most cells cap it).
+    pub chip: bool,
+    pub cell_asked: f32,
     /// The ripple the grid asks for, px: more than `ripple` when the shape caps it.
     pub asked: f32,
     pub grid: (i32, i32),
@@ -56,14 +61,11 @@ pub struct Stats {
     pub note: String,
 }
 
-/// The engine knobs on the panel: the liquid's and the look's (tune.json's other parts are sound
-/// and the phone's physics, which the lab doesn't run).
-const KNOB_PARTS: [&str; 2] = ["liquid", "look"];
 const SHAPES: [&str; 4] = ["Circle", "Square", "Pill", "Oryx"];
 /// Swipely's surface patterns, in the order its shader numbers them.
 const SURFACES: [&str; 8] = ["None", "Ripples", "Frosted", "Hammered", "Cells", "Caustics", "Flow", "Bubbles"];
 /// Groups open when the lab starts.
-const OPEN: [&str; 5] = ["Shape", "Text", "Jets", "Gas", "Look"];
+const OPEN: [&str; 7] = ["Shape", "Text", "Jets", "Gas", "Glow", "Base liquid", "Bucket 1"];
 
 pub struct State {
     lab: Arc<Lab>,
@@ -82,13 +84,14 @@ pub struct State {
     /// Each slider's value box, by the slider's key.
     fields: HashMap<String, NumberFieldState>,
     open: Vec<String>,
-    /// The left button: pointer travel already handed to the shape, and when and where it went down.
+    /// The left button: pointer travel already handed to the shape.
     dragged: (f32, f32),
-    pressed: Option<(Instant, f32)>,
     /// The right button's stream: where it was, its speed, when.
     ink: Option<(f32, f32, f32, f32, Instant)>,
     /// The surface pattern's list is open.
     picking: bool,
+    /// The settings' category shown on the right (its tab in the top row).
+    category: String,
     readout: String,
     status: String,
     last: (Instant, u32, u64, f64),
@@ -144,25 +147,24 @@ impl State {
         *lab.words.lock().unwrap() = words.clone();
         let mut fields = HashMap::new();
         for (d, v) in SETTINGS.iter().zip(&vals) {
-            fields.insert(format!("s-{}", d.name), boxed(*v, d.step, d.max - d.min));
+            fields.insert(format!("s-{}", d.name), boxed(*v, fine_of(d)));
         }
         for (k, v) in KNOBS.iter().zip(&knobs) {
-            fields.insert(format!("k-{}-{}", k.part, k.name), boxed(v.unwrap_or(k.default), knob_step(k.max - k.min), k.max - k.min));
+            fields.insert(format!("k-{}-{}", k.part, k.name), boxed(v.unwrap_or(k.default), knob_step(k.max - k.min)));
         }
         for (i, g) in gas::GAS.iter().enumerate() {
-            fields.insert(format!("g-{i}"), boxed(g.default, g.step, g.max - g.min));
+            fields.insert(format!("g-{i}"), boxed(g.default, if g.step > 0.0 { g.step } else { (g.max - g.min) / 1000.0 }));
         }
         {
             let mut g = lab.gas.lock().unwrap();
             for (i, d) in gas::GAS.iter().enumerate() {
                 if let Some((_, v)) = saved.gas.iter().find(|(n, _)| n == d.label) {
                     g.vals[i] = v.clamp(d.min, d.max);
-                    fields.insert(format!("g-{i}"), boxed(g.vals[i], d.step, d.max - d.min));
+                    fields.insert(format!("g-{i}"), boxed(g.vals[i], if d.step > 0.0 { d.step } else { (d.max - d.min) / 1000.0 }));
                 }
             }
         }
         lab.showing_gas.store(saved.gas_shown, Ordering::Relaxed);
-        lab.gpu_liquid.store(saved.gpu_liquid, Ordering::Relaxed);
         let tab = saved.tab.min(apps::TABS.len() - 1);
         let mut s = State {
             lab,
@@ -177,9 +179,9 @@ impl State {
             fields,
             open: OPEN.iter().map(|s| s.to_string()).collect(),
             dragged: (0.0, 0.0),
-            pressed: None,
             ink: None,
             picking: false,
+            category: SETTINGS[0].group.to_string(),
             readout: String::new(),
             status: String::new(),
             last: (Instant::now(), 0, 0, 0.0),
@@ -267,7 +269,7 @@ impl State {
         self.lab.goo.lock().unwrap().vals[i] = v;
         self.dirty = true;
         let d = &SETTINGS[i];
-        self.show(format!("s-{}", d.name), v, if d.step > 0.0 { d.step } else { (d.max - d.min) / 1000.0 });
+        self.show(format!("s-{}", d.name), v, fine_of(d));
     }
 
     fn set_knob(&mut self, i: usize, v: Option<f32>) {
@@ -314,26 +316,8 @@ impl State {
                 })
                 .collect(),
             gas_shown: self.showing_gas(),
-            gpu_liquid: self.lab.gpu_liquid.load(Ordering::Relaxed),
             gas: gas::GAS.iter().zip(&self.lab.gas.lock().unwrap().vals).map(|(g, v)| (g.label.to_string(), *v)).collect(),
         }
-    }
-
-    /// The knobs set away from built-in, as a tune.json.
-    fn tune_json(&self) -> String {
-        let mut parts = Vec::new();
-        for part in engine::tune::PARTS {
-            let set: Vec<String> = KNOBS
-                .iter()
-                .zip(&self.knobs)
-                .filter(|(k, v)| k.part == part && v.is_some())
-                .map(|(k, v)| format!("    \"{}\": {}", k.name, v.unwrap()))
-                .collect();
-            if !set.is_empty() {
-                parts.push(format!("  \"{part}\": {{\n{}\n  }}", set.join(",\n")));
-            }
-        }
-        format!("{{\n{}\n}}", parts.join(",\n"))
     }
 
     fn settings_json(&self) -> String {
@@ -352,6 +336,25 @@ impl State {
         self.lab.showing_gas.load(Ordering::Relaxed)
     }
 
+    /// The buckets changed by `f` (one added or taken away): the sliders take the settings it
+    /// changed.
+    fn buckets_changed(&mut self, f: impl FnOnce(&mut Goo) -> bool) {
+        let (done, vals) = {
+            let mut g = self.lab.goo.lock().unwrap();
+            let done = f(&mut g);
+            (done, g.vals.clone())
+        };
+        if !done {
+            return;
+        }
+        for (i, v) in vals.iter().enumerate() {
+            if *v != self.vals[i] {
+                self.set(i, *v);
+            }
+        }
+        self.dirty = true;
+    }
+
     fn ink_end(&mut self) {
         if self.ink.take().is_some() {
             self.lab.goo.lock().unwrap().stream_at(None);
@@ -359,9 +362,24 @@ impl State {
     }
 }
 
-/// A value box holding `v`, written with as many decimals as the slider's step needs.
-fn boxed(v: f32, step: f32, range: f32) -> NumberFieldState {
-    let fine = if step > 0.0 { step } else { range / 1000.0 };
+/// The finest change a setting's slider and value box show: its step, a thousandth of its range
+/// when it has none, and for a setting on a log slider (a range of many times over) a negative
+/// number: its values are written to three figures.
+fn fine_of(d: &settings::Setting) -> f32 {
+    if settings::log_scale(d.name) {
+        LOG
+    } else if d.step > 0.0 {
+        d.step
+    } else {
+        (d.max - d.min) / 1000.0
+    }
+}
+
+/// The `fine` of a value on a log slider.
+const LOG: f32 = -1.0;
+
+/// A value box holding `v`, written with as many decimals as the slider's finest change needs.
+fn boxed(v: f32, fine: f32) -> NumberFieldState {
     let mut f = NumberFieldState::new(None);
     f.set_value_formatted(Some(v as f64), shown(v, fine));
     f
@@ -374,14 +392,24 @@ fn knob_step(range: f32) -> f32 {
 
 /// A value as the slider shows it: as many decimals as its step needs.
 fn shown(v: f32, step: f32) -> String {
+    if step < 0.0 {
+        // A log slider's value, to three figures: 0.0082, 1.25, 340.
+        let places = (2 - v.abs().max(1e-9).log10().floor() as i32).clamp(0, 4) as usize;
+        return format!("{v:.places$}");
+    }
     let places = if step <= 0.0 || step < 0.01 { 3 } else if step < 0.1 { 2 } else if step < 1.0 { 1 } else { 0 };
     format!("{v:.places$}")
 }
 
 fn slider(kit: &Kit, s: &State, key: String, label: &str, v: f32, (lo, hi, step): (f32, f32, f32), changed: bool, set: impl Fn(&mut State, f32) + 'static) -> El {
-    let fine = if step > 0.0 { step } else { (hi - lo) / 1000.0 };
+    // A log slider (`step` below 0) moves over the value's logarithm, a hundredth of a tenfold a
+    // step; its value box takes the value itself.
+    let log = step < 0.0;
+    let fine = if log { 0.0001 } else if step > 0.0 { step } else { (hi - lo) / 1000.0 };
     let places = shown(fine, fine).split('.').nth(1).map_or(0, |d| d.len()) as u8;
     let set = Rc::new(set);
+    let slid = set.clone();
+    let (at, from, to, by) = if log { (v.max(lo).log10(), lo.log10(), hi.log10(), 0.01) } else { (v, lo, hi, fine) };
     let typed = set.clone();
     let lens = key.clone();
     let field = s.fields.get(&key).cloned().unwrap_or_else(|| NumberFieldState::new(Some(v as f64)));
@@ -389,13 +417,13 @@ fn slider(kit: &Kit, s: &State, key: String, label: &str, v: f32, (lo, hi, step)
         .gap(8.0)
         .items_center()
         .child(
-            Slider::new(key.clone(), v)
-                .range(lo..=hi)
-                .step(fine)
+            Slider::new(key.clone(), at)
+                .range(from..=to)
+                .step(by)
                 .label(if changed { format!("{label} •") } else { label.to_string() })
-                .value_text(shown(v, fine))
+                .value_text(shown(v, if log { LOG } else { fine }))
                 .width(180.0)
-                .on_change(move |s: &mut State, v, _| set(s, v))
+                .on_change(move |s: &mut State, v, _| slid(s, if log { 10f32.powf(v).clamp(lo, hi) } else { v }))
                 .build(kit),
         )
         .child(
@@ -468,23 +496,6 @@ fn app_bar(kit: &Kit, s: &State, t: &tok::Theme) -> Vec<El> {
 
 /// The scenes: the liquid, the gas on the graphics card.
 const SCENES: [&str; 2] = ["Liquid", "Gas"];
-/// Where the liquid runs: the processor (bit for bit swipely's) or the graphics chip (the one
-/// engine every app moves onto).
-const LIQUID_ON: [&str; 2] = ["Processor", "Graphics chip"];
-
-fn liquid_on_picker(kit: &Kit, s: &State) -> El {
-    let on = usize::from(s.lab.gpu_liquid.load(Ordering::Relaxed));
-    SegmentedControl::new(&LIQUID_ON, Some(on))
-        .label("Liquid runs on")
-        .width(Some(278.0))
-        .on_pick(|s: &mut State, i, _| {
-            s.lab.gpu_liquid.store(i == 1, Ordering::Relaxed);
-            s.lab.goo.lock().unwrap().reset();
-            s.dirty = true;
-        })
-        .build(kit)
-}
-
 fn scene_picker(kit: &Kit, s: &State) -> El {
     SegmentedControl::new(&SCENES, Some(usize::from(s.showing_gas())))
         .label("Scene")
@@ -576,13 +587,99 @@ fn gas_view(s: &State, kit: &Kit, t: &tok::Theme) -> El {
     root(row().w_full().h_full().fill(t.bg).child(left).child(gas_panel(kit, s, t)), Vec::new())
 }
 
-fn view(s: &State, _: &mut Cx<State>) -> El {
-    let t = tok::theme(true);
-    let kit = Kit::neutral(true);
-    if s.showing_gas() {
-        return gas_view(s, &kit, &t);
+/// The settings on the right: none of the liquids' (the left panel's), nor how many buckets
+/// there are and which one pours (the panel over the liquid's).
+fn on_the_right(d: &settings::Setting) -> bool {
+    !liquid_group(d.group) && d.name != "buckets" && d.name != "ink_bucket"
+}
+
+/// The base liquid's and the buckets' groups, shown in the left panel.
+fn liquid_group(g: &str) -> bool {
+    g == "Base liquid" || g.starts_with("Bucket ")
+}
+
+/// Setting `i`'s row: a slider, a checkbox for an on/off one, or the surface pattern's list.
+fn setting_row(kit: &Kit, s: &State, i: usize, layer: &mut Vec<El>) -> El {
+    let d = &SETTINGS[i];
+    let v = s.vals[i];
+    if i == S::SURFACE as usize {
+        let now = SURFACES[(v.round() as usize).min(SURFACES.len() - 1)];
+        return Select::new("surface", &SURFACES)
+            .label(d.label)
+            .appearance(SelectAppearance::Field)
+            .width(278.0)
+            .current(Some(now))
+            .open(s.picking)
+            .on_toggle(|s: &mut State| s.picking = !s.picking)
+            .on_close(|s: &mut State| s.picking = false)
+            .on_choose(move |s: &mut State, v, _| {
+                s.picking = false;
+                if let Some(k) = SURFACES.iter().position(|n| *n == v) {
+                    s.set(i, k as f32);
+                }
+            })
+            .build(kit, layer);
     }
-    let mut layer = Vec::new();
+    let base = if s.tab == 0 { d.default } else { s.profiles[s.tab][i] };
+    let own = s.current[s.tab].as_ref().and_then(|c| c.iter().find(|(k, _)| *k == i)).map(|(_, v)| *v);
+    let label = match own {
+        Some(o) => format!("{} (app: {})", d.label, shown(o, if settings::log_scale(d.name) { LOG } else if d.step > 0.0 { d.step } else { 0.001 })),
+        None => d.label.to_string(),
+    };
+    // An on/off setting (0 or 1, step 1): a checkbox.
+    if d.min == 0.0 && d.max == 1.0 && d.step == 1.0 {
+        let on = v > 0.5;
+        let text = if (v - base).abs() > 1e-6 { format!("{label} •") } else { label };
+        return Checkbox::new(on).label(text).on_toggle(move |s: &mut State| s.set(i, if on { 0.0 } else { 1.0 })).build(kit);
+    }
+    let step = if settings::log_scale(d.name) { LOG } else { d.step };
+    slider(kit, s, format!("s-{}", d.name), &label, v, (d.min, d.max, step), (v - base).abs() > 1e-6, move |s, v| s.set(i, v))
+}
+
+/// The rows of group `g` that are shown and match the search `q`.
+fn group_rows(kit: &Kit, s: &State, g: &str, q: &str, layer: &mut Vec<El>) -> Vec<El> {
+    (0..SETTINGS.len())
+        .filter(|&i| {
+            let d = &SETTINGS[i];
+            d.group == g && i != S::SHAPE as usize && on_the_right_or_liquid(d) && settings::shown(i, &s.vals) && found(q, &[d.group, d.name, d.label, d.about])
+        })
+        .map(|i| setting_row(kit, s, i, layer))
+        .collect()
+}
+
+/// Every setting that has a row somewhere (all but how many buckets there are and which pours).
+fn on_the_right_or_liquid(d: &settings::Setting) -> bool {
+    on_the_right(d) || liquid_group(d.group)
+}
+
+/// Bucket `k`'s colour (1 on; 0 the base liquid's), for its swatch.
+fn liquid_colour(s: &State, k: usize) -> rune::Color {
+    let (hue, vivid) = if k == 0 {
+        (s.vals[S::LIQUID_HUE as usize], s.vals[S::LIQUID_SATURATION as usize])
+    } else {
+        let at = S::B1_HUE as usize + (k - 1) * settings::BUCKET_SETTINGS;
+        (s.vals[at], s.vals[at + 1])
+    };
+    let [r, g, b] = engine::host::hsv(hue / 360.0, vivid);
+    let lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    rune::Color { r: lin(r), g: lin(g), b: lin(b), a: 1.0 }
+}
+
+/// A round swatch of colour `c`, `size` across.
+fn swatch(c: rune::Color, size: f32, t: &tok::Theme) -> El {
+    rune::el().size(size, size).radius(size / 2.0).fill(c).border(1.0, t.card_border)
+}
+
+/// How many buckets there are.
+fn bucket_count(s: &State) -> usize {
+    (s.vals[S::BUCKETS as usize].round() as usize).clamp(1, settings::MOST_BUCKETS)
+}
+
+/// The left panel: the base liquid and every bucket, each with its settings, and a bucket added
+/// or taken away.
+fn liquids_panel(kit: &Kit, s: &State, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    let q = s.search.text.trim().to_lowercase();
+    let n = bucket_count(s);
     let mut panel = col()
         .w(310.0)
         .min_w(310.0)
@@ -591,9 +688,98 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .padding(16.0)
         .fill(t.card)
         .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(text("Liquids").font(type_::TITLE).color(t.text))
+        .child(
+            text("The base liquid the shape holds, and the buckets you pour from: each mixes into the water by its share.")
+                .font(type_::BODY)
+                .color(t.text_secondary)
+                .wrap()
+                .w(278.0),
+        );
+    let base = group_rows(kit, s, "Base liquid", &q, layer);
+    if !base.is_empty() {
+        panel = panel.child(row().gap(8.0).items_center().child(swatch(liquid_colour(s, 0), 16.0, t)).child(text("Base liquid").font(type_::LABEL).color(t.text)));
+        panel = panel.child(group(kit, s, "Base liquid", base));
+    }
+    for k in 1..=n {
+        let title = format!("Bucket {k}");
+        let rows = group_rows(kit, s, &title, &q, layer);
+        if rows.is_empty() {
+            continue;
+        }
+        let mut head = row().w(278.0).gap(8.0).items_center().child(swatch(liquid_colour(s, k), 16.0, t)).child(text(title.clone()).font(type_::LABEL).color(t.text)).child(rune::spacer());
+        if n > 1 {
+            head = head.child(
+                Button::new("Remove")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press_tx(move |s: &mut State, _| {
+                        s.buckets_changed(|g| g.remove_bucket(k));
+                        s.status = format!("Bucket {k} taken away: its liquid in the water is base liquid again.");
+                    })
+                    .build(kit),
+            );
+        }
+        panel = panel.child(head).child(group(kit, s, &title, rows));
+    }
+    if n < settings::MOST_BUCKETS {
+        panel = panel.child(button(kit, "Add bucket", |s, _| {
+            s.buckets_changed(|g| g.add_bucket().is_some());
+            let n = bucket_count(s);
+            s.open.push(format!("Bucket {n}"));
+            s.status = format!("Bucket {n} added.");
+        }));
+    }
+    panel
+}
+
+/// Over the liquid: the buckets to pour from, the one that pours marked.
+fn bucket_picker(s: &State, t: &tok::Theme) -> El {
+    let from = (s.vals[S::INK_BUCKET as usize].round() as usize).clamp(1, bucket_count(s));
+    let mut bar = row()
+        .gap(8.0)
+        .padding(8.0)
+        .radius(12.0)
+        .items_center()
+        .fill(t.card.alpha(0.88))
+        .border(1.0, t.card_border)
+        .child(text("Pour from").font(type_::LABEL).color(t.text_secondary));
+    for k in 1..=bucket_count(s) {
+        let c = liquid_colour(s, k);
+        let on = k == from;
+        let ink = if c.luminance() > 0.35 { rune::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { rune::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } };
+        bar = bar.child(
+            row()
+                .key(format!("pour-{k}"))
+                .size(30.0, 30.0)
+                .radius(15.0)
+                .items_center()
+                .justify_center()
+                .fill(c)
+                .border(if on { 3.0 } else { 1.0 }, if on { t.text } else { t.card_border })
+                .child(text(k.to_string()).font(type_::LABEL).color(ink))
+                .on_press(move |s: &mut State| s.set(S::INK_BUCKET as usize, k as f32)),
+        );
+    }
+    bar
+}
+
+fn view(s: &State, _: &mut Cx<State>) -> El {
+    let t = tok::theme(true);
+    let kit = Kit::neutral(true);
+    if s.showing_gas() {
+        return gas_view(s, &kit, &t);
+    }
+    let mut layer = Vec::new();
+    let mut panel = col()
+        .w(330.0)
+        .min_w(330.0)
+        .h_full()
+        .gap(12.0)
+        .padding(16.0)
+        .fill(t.card)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(text("Goo lab").font(type_::TITLE).color(t.text))
         .child(scene_picker(&kit, s))
-        .child(liquid_on_picker(&kit, s))
         .child(
             SegmentedControl::new(&apps::TABS, Some(s.tab))
                 .label("Profile")
@@ -602,7 +788,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .build(&kit),
         )
         .child(
-            text("Left drag moves the shape, a tap pours a colour. Right drag pours a stream of ink.")
+            text("Left drag moves the shape. Right drag pours a stream from the bucket picked over the liquid, while it's held.")
                 .font(type_::BODY)
                 .color(t.text_secondary)
                 .wrap()
@@ -638,85 +824,46 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     let q = s.search.text.trim().to_lowercase();
     let mut groups: Vec<&str> = Vec::new();
     for d in SETTINGS {
-        if !groups.contains(&d.group) {
+        if on_the_right(d) && !groups.contains(&d.group) {
             groups.push(d.group);
         }
     }
-    for g in groups {
-        let rows = SETTINGS
-            .iter()
-            .enumerate()
-            .filter(|(i, d)| {
-                d.group == g
-                    && *i != S::SHAPE as usize
-                    && settings::shown(*i, &s.vals)
-                    && found(&q, &[d.group, d.name, d.label, d.about])
-            })
-            .map(|(i, d)| {
-                let v = s.vals[i];
-                if i == S::SURFACE as usize {
-                    let now = SURFACES[(v.round() as usize).min(SURFACES.len() - 1)];
-                    return Select::new("surface", &SURFACES)
-                        .label(d.label)
-                        .appearance(SelectAppearance::Field)
-                        .width(278.0)
-                        .current(Some(now))
-                        .open(s.picking)
-                        .on_toggle(|s: &mut State| s.picking = !s.picking)
-                        .on_close(|s: &mut State| s.picking = false)
-                        .on_choose(move |s: &mut State, v, _| {
-                            s.picking = false;
-                            if let Some(k) = SURFACES.iter().position(|n| *n == v) {
-                                s.set(i, k as f32);
-                            }
-                        })
-                        .build(&kit, &mut layer);
-                }
-                let base = if s.tab == 0 { d.default } else { s.profiles[s.tab][i] };
-                let own = s.current[s.tab].as_ref().and_then(|c| c.iter().find(|(k, _)| *k == i)).map(|(_, v)| *v);
-                let label = match own {
-                    Some(o) => format!("{} (app: {})", d.label, shown(o, if d.step > 0.0 { d.step } else { 0.001 })),
-                    None => d.label.to_string(),
-                };
-                slider(&kit, s, format!("s-{}", d.name), &label, v, (d.min, d.max, d.step), (v - base).abs() > 1e-6, move |s, v| s.set(i, v))
-            })
-            .collect::<Vec<El>>();
-        if !rows.is_empty() {
-            panel = panel.child(group(&kit, s, g, rows));
-        }
+    // Each category a tab, the tabs wrapping onto as many lines as they take, so every one is in
+    // sight (until 2026-12-14 they sat in one row that scrolled sideways, and the categories past
+    // the panel's edge could be reached only by searching); while searching, every category
+    // with a match, one after another.
+    let mut tabs = row().w(298.0).flex_wrap().gap(6.0).py(2.0);
+    for g in &groups {
+        let name = g.to_string();
+        let on = s.category == *g;
+        tabs = tabs.child(
+            Button::new(*g)
+                .variant(if on { ButtonVariant::Contrast } else { ButtonVariant::Ghost })
+                .on_press_tx(move |s: &mut State, _| {
+                    s.category = name.clone();
+                    s.dirty = true;
+                })
+                .build(&kit),
+        );
     }
-    let mut knob_rows = Vec::new();
-    for part in KNOB_PARTS {
-        let mut heading = Some(text(part).font(type_::SECTION).color(t.text_secondary));
-        for (i, k) in KNOBS
-            .iter()
-            .enumerate()
-            .filter(|(_, k)| k.part == part && found(&q, &["engine knobs tune", k.part, k.name, k.about]))
-        {
-            if let Some(h) = heading.take() {
-                knob_rows.push(h);
+    panel = panel.child(tabs);
+    if q.is_empty() {
+        let g = groups.iter().find(|g| **g == s.category).copied().unwrap_or(groups[0]);
+        panel = panel.child(col().gap(10.0).padding(4.0).children(group_rows(&kit, s, g, &q, &mut layer)));
+    } else {
+        for g in &groups {
+            let rows = group_rows(&kit, s, g, &q, &mut layer);
+            if !rows.is_empty() {
+                panel = panel.child(text(*g).font(type_::SECTION).color(t.text_secondary)).child(col().gap(10.0).padding(4.0).children(rows));
             }
-            let range = k.max - k.min;
-            let step = knob_step(range);
-            let v = s.knobs[i].unwrap_or(k.default);
-            knob_rows.push(slider(&kit, s, format!("k-{}-{}", k.part, k.name), &k.name.replace('_', " "), v, (k.min, k.max, step), s.knobs[i].is_some(), move |s, v| s.set_knob(i, Some(v))));
         }
-    }
-    if !knob_rows.is_empty() {
-        panel = panel.child(group(&kit, s, "Engine knobs (tune.json)", knob_rows));
     }
     panel = panel
         .child(
-            row()
-                .gap(8.0)
-                .child(button(&kit, "Copy tune.json", |s, tx| {
-                    tx.copy(s.tune_json());
-                    s.status = "tune.json copied.".into();
-                }))
-                .child(button(&kit, "Copy settings", |s, tx| {
-                    tx.copy(s.settings_json());
-                    s.status = "Settings copied.".into();
-                })),
+            row().gap(8.0).child(button(&kit, "Copy settings", |s, tx| {
+                tx.copy(s.settings_json());
+                s.status = "Settings copied.".into();
+            })),
         )
         .child(button(&kit, "Defaults", |s, _| {
             if s.tab > 0 {
@@ -732,6 +879,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             s.status = "Every setting and knob back to its default.".into();
         }))
         .child(text(s.status.clone()).font(type_::BODY).color(t.text_secondary).wrap().w(278.0));
+    let liquids = liquids_panel(&kit, s, &t, &mut layer);
 
     let paused = s.lab.paused.load(Ordering::Relaxed);
     let bar = row()
@@ -785,30 +933,22 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             match d.phase {
                 Phase::Down => {
                     s.dragged = (0.0, 0.0);
-                    s.pressed = Some((Instant::now(), 0.0));
                     g.grab();
                 }
                 Phase::Move => {
                     g.drag((d.dx - s.dragged.0) / z, (d.dy - s.dragged.1) / z);
                     s.dragged = (d.dx, d.dy);
-                    if let Some((_, far)) = &mut s.pressed {
-                        *far = far.max(d.dx.hypot(d.dy));
-                    }
                 }
                 Phase::Up => {
                     g.drag((d.dx - s.dragged.0) / z, (d.dy - s.dragged.1) / z);
                     g.release();
-                    // A quick tap that hardly moved pours a colour where it landed.
-                    if let Some((t0, far)) = s.pressed.take() {
-                        if !d.cancelled() && t0.elapsed() < Duration::from_millis(300) && far < 8.0 {
-                            g.pour(d.start_x / z, d.start_y / z);
-                        }
-                    }
                 }
             }
         });
-    let left = col().grow(1.0).min_w(0.0).h_full().child(bar).child(stage);
-    root(row().w_full().h_full().fill(t.bg).child(left).child(panel), layer)
+    // The bucket picker floats over the liquid's top left corner.
+    let stage = col().w_full().grow(1.0).min_h(0.0).child(stage.h_full()).child(bucket_picker(s, &t).absolute(12.0, 12.0));
+    let middle = col().grow(1.0).min_w(0.0).h_full().child(bar).child(stage);
+    root(row().w_full().h_full().fill(t.bg).child(liquids).child(middle).child(panel), layer)
 }
 
 /// Twice a second: the readout, the text for the compositor, and the settings saved.
@@ -827,15 +967,12 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     }
     let st = s.lab.stats.lock().unwrap();
     let (frames, steps, busy) = (st.frames - s.last.1, st.steps - s.last.2, st.busy - s.last.3);
-    let why = if st.ripple < st.asked * 0.99 {
-        " (capped: half the shape)"
-    } else if st.ripple > st.asked * 1.01 {
-        " (grown: Most cells)"
-    } else {
-        ""
-    };
+    let why = if st.ripple < st.asked * 0.99 { " (capped: half the shape)" } else { "" };
+    // Detail as drawn, and why it isn't the Detail asked for: the cost limit where the liquid runs.
+    let most = if st.chip { engine::host::CHIP_MOST_CELLS } else { engine::host::PROCESSOR_MOST_CELLS };
+    let coarser = if st.cell > st.cell_asked * 1.01 { format!(" (asked {:.2}: at most {most} cells)", st.cell_asked) } else { String::new() };
     let grid = format!(
-        " · grid {}×{} · cell {:.2} px · ripple {:.1} px{why}",
+        " · grid {}×{} · detail {:.2} px a cell{coarser} · feature {:.1} px{why}",
         st.grid.0, st.grid.1, st.cell, st.ripple
     );
     s.last = (now, st.frames, st.steps, st.busy);
@@ -865,7 +1002,6 @@ fn lab() -> Arc<Lab> {
             goo: Mutex::new(Goo::default()),
             gas: Mutex::new(gas::GasScene::default()),
             showing_gas: AtomicBool::new(false),
-            gpu_liquid: AtomicBool::new(false),
             words: Mutex::new(String::new()),
             paused: AtomicBool::new(false),
             stats: Mutex::new(Stats::default()),

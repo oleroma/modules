@@ -22,12 +22,12 @@ where it does.
 | Block | Does | Processor | Graphics card |
 |---|---|---|---|
 | `source` | the app's sources: amount added, force, solid (Wall's `gas_source`) | `poke`, `twirl`, `dab` between steps | ✓ (`sim_force`) |
-| `swirl` | keeps eddies spinning | ✓ energy-safe (within `share` of what `calm` took) | ✓ energy-safe per cell (within `share` of what drag and the carry's smoothing took), on whirls `Effects::swirl_size` cells wide (the spin averaged over that width) |
-| `viscosity` | the flow drags on itself (neighbours alike) | ✓ (the liquid's Viscosity) | ✓ (`Effects::viscosity`, the flow as carried: where it came from; never put back as swirl) |
-| `calm` | the flow keeps e^(−rate·dt) of itself | ✓ (goo: rate grows with stirring) | ✓ as Drag (`k.z`) |
+| `swirl` | keeps eddies spinning | ✓ energy-safe (within `share` of what `calm` took) | ✓ energy-safe per cell (within `share` of what drag and the carry's smoothing took), on whirls `Effects::swirl_size` cells wide (the spin averaged over that width): the gas's. The liquid has the processor's keeper instead (`Effects::keeper`, see "The swirl keeper" below) |
+| `viscosity` | the flow drags on itself (neighbours alike) | ✓ (the liquid's Viscosity) | ✓ (`Effects::viscosity`, solved for the end of the step with the drag, at any thickness: `sim_thick_*`; never put back as swirl) |
+| `calm` | the flow keeps e^(−rate·dt) of itself | ✓ (goo: rate grows with stirring) | ✓ as Drag (`k.z`): with the forces when the fluid has no viscosity, else solved with it |
 | `grip` | flow along a wall is held to the wall's motion | ✓ | ✓ (`Effects::grip`; the grid stays put like the air; a body (`Step::body`) moves, grows and spins by `Effects::spin` through it, so it shoves and drags the gas) |
-| `carry` | the flow carries itself | ✓ MacCormack, clamped to its neighbours | ✓ cubic, clamped to its neighbours, traced in hops of at most a cell |
-| `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | ✓ one multigrid V-cycle a step (red-black sweeps on coarser and coarser grids, walls kept on each), so grid-wide pressure settles every step; `Effects::squeeze` lets it be crushed: ∇²q − soft q = div − soft q₀, q₀ the pressure carried along by the flow that carried the gas, read only from cells that held gas (a wall has no pressure) |
+| `carry` | the flow carries itself | ✓ MacCormack, clamped to its neighbours | ✓ cubic, clamped to its neighbours, traced in hops of at most a cell (a corrected carry measured no sharper, see below) |
+| `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | ✓ one multigrid V-cycle a step (red-black sweeps on coarser and coarser grids, walls kept on each, every cell in a coarser one), so grid-wide pressure settles every step; `Effects::squeeze` lets it be crushed: ∇²q − soft q = div − soft q₀, q₀ the pressure carried along by the flow that carried the gas, read only from cells that held gas (a wall has no pressure) |
 | `carry_field` | a field rides the flow | ✓ | ✓ one field, the gas (`sim_dye`), squeezable, as thick as its pressure packs it (`sim_pack`: the gas carried times exp(soft·dt·q / cell²), read from the pressure each step, never added up step by step, so it stays bounded and lets go when the push ends) |
 | `colour` | the field rides with colours: what each source pours is its own colour, and colours mix where gases meet | – | ✓ (`Effects::colour`: the app's `gas_colour` gives the colour of the gas poured and how much of it is coloured; carried as red, green, blue times the coloured gas and that gas, as the gas is (`sim_tint`), mixing besides the gas's spread by the amount asked; shaders read the colour and the share coloured (`Fluid::colour`). A source can read a picture the app hands over, `sim_picture(uv)` (`Fluid::picture`), such as a record's cover) |
 | `settle` | a field sinks through the air toward a body and gathers against its edge | – | ✓ (`Effects::cling`: a drift toward the body's centre, as 1 / r², moved across cell sides from the side it leaves (never made or lost), at most a fifth of a cell a step; nothing crosses a wall, so the gas piles up against the body's edge) |
@@ -39,6 +39,278 @@ where it does.
 Grids: the processor has a box or circle (any shape as a signed distance in `engine::fluid`), walls
 all round; the graphics card has a rectangle, or a ring round a shape (log-polar, joined up round
 it), with open edges where gas leaves freely. Each side gets the other's grids (plan steps 4 and 5).
+
+## The physical model (Olex, 2026-12-12)
+
+Every fluid is a thin flat layer obeying the conservation laws, in real units (millimetres on the
+screen, one design unit a DIP of 25.4 / 160 mm, and seconds). Liquid and gas are the same
+equations with different materials; the plan is the doc "Physically based fluid engine".
+
+- **Mass is kept.** Each cell holds its mass, ρ (1 at rest, stored as ρ − 1): the liquid's depth
+  over its rest depth, or the air's density. It moves in two parts each step. First the flow
+  before the pressure's push carries it: each side passes the mass that flow sweeps across in the
+  step, `u dt` of the upwind cells (whole cells, then a share of the next: the swept-mass flux of
+  Lin and Rood), at any speed; both cells beside a side work it out alike, so what leaves one
+  arrives in the next. It goes one way across the grid and then the other (x then y, and y then
+  x the next step), the second carrying what the first left, so each is a sum along one line
+  and no cell can be asked for mass twice. Where the flow pulls apart or runs together by more
+  than a cell a step, sides would sweep past each other (two sides taking the same mass, the
+  cell between left owing more than it held): each side's sweep is first held between its
+  neighbours' (never past the one ahead, never short of the one behind, the same for both cells
+  beside it), so every cell gives what it holds and no more, and none ends below empty. The
+  second way's sweeps count the room the first way's flow left (its volume, as Easter's split
+  does), so an even layer in a flow that squeezes one way and stretches the other stays even.
+  (Engine 0.31 and before swept all four sides at once from the same cells and, where a cell was
+  asked for more than it held, cut what it gave and floored it at empty: that made mass from
+  nothing every step. A shape shaken at Gravity 0.003 ended 15 % heavier, and with Gravity then
+  put to 1 the liquid's mass grew ten million times in a quarter of a second.) Then the
+  pressure's push moves mass across each side by the pressure difference there, never more than
+  the cell it leaves holds, and the flow is pushed by just that mass (below). A still wall
+  passes nothing; a moving wall packs the fluid before it and thins it behind. The total
+  changes only through an open edge.
+- **Pressure comes from the material.** Squeezable, c the speed of its waves: a liquid layer's
+  weight (c² = g d, shallow water) or a gas's pressure. The pressure q (a push over the step,
+  ρ' c² dt) solves, for the end of the step, Σ_sides ρ_side (q_next − q) − (h / c dt)² q =
+  −(ρ* − 1) h² / dt, ρ* the mass the flow carried and ρ_side the mean mass of a side's two
+  cells (Casulli's shallow-water solve: a packed side moves more, a dry one none); the mass is
+  then ρ* + Σ ρ_side (q_next − q) dt / h², each side's share held to what the cell it leaves
+  holds, and the flow v plus what crossed each side over that side's mass (−∇q / h where the
+  layer is even, and where a side is nearly dry no more than the film that crossed it: the plain
+  slope there is a whole layer's weight over one cell for the whole step, 140 cells a step at
+  Gravity 1 and 30 mm, which threw the liquid about and tore it more). So ρ = 1 + q / (c² dt)
+  after every step, whatever the speed. Sealed (c = ∞), the fluid can't be packed: the mass is 1
+  everywhere and the pressure takes away the flow's divergence. A fluid turning from one to the
+  other starts its pressure afresh; a step of another length or softness rescales it. The fluid
+  is as stiff as its material: nothing holds it softer. (Engine 0.26 and before held its waves
+  to ten cells a step. That hid long steps running away: stirred fast in steps of 1/30 s and
+  longer, the flow before the pressure's push emptied patches of cells, the sides between two
+  empty cells carry nothing, so the pressure couldn't refill the patch within the step, and what
+  it asked there is as large as the layer is stiff. The cure is the step's length, below.)
+- **Steps.** The liquid on the graphics chip steps once a frame shown, as long as the frame
+  took; a frame longer than 1/50 s is stepped in two or three equal parts (a stalled frame
+  counts as 1/20 s). A frame its fastest flow would cross more than 4 cells in is stepped in
+  parts too, up to 8, the fastest speed read back from the card a frame late (0.36.2: Stream 3
+  at Olex's settings crossed 25 cells a step and ripped the layer into bursts; test
+  `a_strong_stream_never_rips_the_layer`). No setting.
+- **Forces are the material's.** Viscosity ν (mm²/s), thinning or thickening when stirred by
+  the flow index n (Carreau: ν (1 + γ̇²)^((n − 1) / 2)), friction on the glass under a layer d
+  deep (3 ν / d²). Both are solved together for the end of the step, after the carry (a
+  coarser cell of that solve is open only where all the cells it stands for are: one half open
+  beside a wall overshot when thick, and a thick liquid collapsed, 0.36.2, test
+  `a_stream_into_a_thick_deep_liquid_never_runs_away`):
+  (1 + drag dt) v − dt ∇·(ν ∇v) = v*, each side's ν the mean of its two cells', walls holding
+  the flow beside them to their own motion. It is solved for the change v − v* by red-black
+  sweeps, and for a thick fluid (ν dt / h² large: more than three sweeps' worth) by two
+  multigrid cycles on the pressure solve's coarser grids, so honey is as thick as its number
+  says at any cell size and step. (Engine 0.26 mixed each cell toward its neighbours once a
+  step by min(ν dt / h², 0.24): nothing above about 1 mm²/s was any thicker.) A fluid with no
+  viscosity skips the solve and its drag acts with the forces.
+- **A raised floor (shallows under text).** The app may feed each cell how much of it its text
+  covers (the fed grid's fourth float); the floor rises there by `Effects::shallow` of the rest
+  depth (1 − Shallows). The pressure then seeks the water's top, not its depth: it solves for
+  ρ − 1 + floor in place of ρ − 1, so the water runs off the floor, piles round it and settles
+  that much thinner over it, none made or lost (sealed, it can't). The floor's drag goes as one
+  over the depth squared, so the thin water rubs (1 / (1 − floor)²), and a rough floor rubs
+  besides (`Effects::shallow_drag`, Text › Drag: DRAG_RATE over the water's thinness). The
+  surface the look reads is the floor and the water over it; the height map's alpha is what the
+  text doesn't cover. The liquid on the chip raises the floor under the text's zone: what it
+  covers, widened by Text › Margin (px) and softened at the edge, so the water keeps clear round
+  the text too, easing back to full depth across the margin. No hard edge: at Shallows 0 the
+  water there is a twentieth deep and rubs so hard on its floor that stirring and swirls die
+  down there, so the flow passes round it and it stays clear (Olex 2026-12-14: a text field must
+  stay readable; "water is harder to pass through there so it avoids those zones naturally";
+  test `at_shallows_0_the_water_round_the_text_is_thin_and_calm`). Tests
+  `the_water_runs_off_the_text_and_stays_thin_over_it`,
+  `thin_water_over_the_text_rubs_on_it_and_flows_slower`. (Engine 0.37 and before: the chip's
+  liquid had no shallows.)
+- **The floor's shear counts.** A thin layer shears most through its depth, not across the
+  screen: 3 |v| / d between the glass and the surface (`Effects::depth`, the layer's depth in
+  cells; 0, as for a gas, leaves it out). The liquid's viscosity follows the whole shear,
+  ν (1 + λ² (γ̇² + (3 |v| / d)²))^((n − 1) / 2), λ `Effects::shear_time` (the liquid's 0.25 s),
+  and so does its drag on the glass, which then acts with the forces, each cell's own
+  (v / (1 + drag dt)), not in the viscosity's solve. With the default Flow index 2 a fast
+  stream is held hard and a slow one runs on nearly free: the flow calms fast at first and
+  slowly after, as the processor's liquid does by its Calm rule.
+- **The surface is the liquid's** (the liquid's maps, `gpu::liquid`). Its height is the layer's
+  depth over its rest depth (× the rest depth), its tilt that height's slope read over the dot's
+  spacing, so it shines only where the liquid really heaps; nothing else moves it, and a swirl on
+  a level layer leaves it level. (Before 0.31 a made-up height dipped in every swirl and where
+  the liquid ran fast, so each kept small swirl showed as a lasting shiny dot.)
+- **No swirl keeper, no Calm.** The chip's liquid keeps no rule for its look in its flow: its
+  swirls turn as fast as the stir and its own physics leave them and die as its viscosity and
+  the glass say. (0.29 to 0.32 copied the processor's swirl keeper and Calm, Olex 2026-12-13
+  dropped them: the keeper spun small eddies up to about 2.4 times their spin, and a spinning
+  layer's middle sinks with its spin squared, so every small swirl emptied to a twentieth of
+  the layer and a sloshed liquid filled with dark dots. Without it a swirl's middle keeps about
+  0.65 of the layer a second and a half after a stir at the default Viscosity, 0.88 at 0.3.) The per-cell swirl is off for the liquid too.
+- **The liquid wanders.** The chip's feeder feeds the processor's Drift (the slow wander that
+  never stops) as a force, so a liquid left alone moves as the processor's does (flow 0.9 to
+  3.0 over 10 s against 0.9 to 3.1) and is never fully still.
+- **A finger only pushes.** Its push is the whole of what it does; the eddies are what the
+  liquid makes of it. (0.28 to 0.33 also stamped small eddies off each of its flanks, a wake
+  matching the processor's small eddies, and kept 0.7 of the push; Olex 2026-12-13 found a
+  stream under it "too turbulent, granular": a steady stream now leaves a fifth of the small
+  eddies, 0.0006 against 0.0027.) Goo lab's stream pushes steadily the way it points: out from
+  the shape's middle where it was pressed, then the way the pointer moves (it wandered at
+  random before).
+- **The carry.** The flow is read where it came from through a cubic over 4 × 4 cells, kept
+  within those it lies between. A corrected carry (MacCormack, back and forth) and a midpoint
+  trace were measured against it on eddies 6 cells across (engine 0.27): each kept within a
+  hundredth of the same energy, and the correction with a wider limit grew the flow, so the
+  carry stays. What wears a fast small eddy down is carrying and pressing in turn, once a step:
+  an eddy turning a quarter of a radian a step loses about 2 % of its energy a step. At a
+  stir's own speeds the 6-cell eddies keep over three quarters of their energy for 2 s.
+- **What rides the flow is carried, not made.** Ink and smoke move with the flow; what the
+  picture shows of the gas is its amount times the fluid's mass where it is.
+
+### The liquid's settings
+
+Eight, each a physical quantity or a named model, none overlapping another (`host::settings`,
+`material::Layer`), the same eight on the graphics chip and on the processor: Feature size and
+Detail in Goo lab's Grid group, the other six in Liquid. The processor's liquid reads neither
+Turbulence nor Backscatter (it is to go).
+
+| Setting | Unit | Range | Default | What it is |
+|---|---|---|---|---|
+| Feature size (`feature`) | px (1 px = 0.159 mm) | 4–60 | 14 | the length everything is measured in: the finger's and the pour's reach, the sparkle's and shine's scale (at most half the shape). Never changes the grid |
+| Detail (`detail`) | px a cell | 0.5–8 | 1.82 | how finely the liquid is drawn, not what it is: kept between 3.1 and 40 cells a Feature size; a grid over 250,000 cells (40,000 on the processor) is drawn coarser (Goo lab's readout says so) |
+| Viscosity (`nu`) | mm²/s, log | 0.005–5000 | 0.012 (Oryx's own step, so its profile reads unchanged; with no Calm the chip's liquid settles only slowly there: 0.3–1 settles in seconds) | ν at rest: water 1, oil 50–100, honey 2000–10000 |
+| Flow index (`flow`) | – | 0.5–2 | 2 | n: below 1 thins when stirred (paint), above thickens (starch) |
+| Layer depth (`depth`) | mm | 0.2–30 | 1.5 | d: the drag on the glass 3 ν / d², the shear through the layer 3 \|v\| / d that thickens or thins it, and the waves' speed |
+| Gravity (`gravity`) | share of Earth's, log | 0.001–1 | 0.003 | the waves' speed √(9810 G d) mm/s: 1 a real layer, nearly level; 0.003 heaps up softly, as the processor's liquid does |
+| Turbulence (`turbulence`) | share of the textbook amount | 0–5 | 1 | the layer's own small 3D eddies, which a 2D flow cannot carry, mixing it as a viscosity ν_t = T · 0.067 · √0.003 · d · \|v\| (Elder's, for a layer over a bed): 1 is real physics, 0 a purely 2D flow, **above 1 a cheat** |
+| Backscatter (`backscatter`) | share of the energy taken | 0–2 | 0.3 | how much of the energy those eddies took they give back to the flow as swirls the size of the layer's depth (at least 3 cells), at random, drifting smoothly over 0.2 s: a model (stochastic backscatter), 0 none, **above 1 a cheat** (more back than was taken) |
+
+Sealed (no waves at all) is no setting of the liquid's: `Effects::wave` 0 with `squeeze` 0, as
+Wall's gas can be.
+
+**The look rules are fixed**: on the processor, Calm, the swirl keeper and how firmly a finger
+grips are Oryx's liquid as it was set (the chip's liquid has the grip only) (`host`'s `RULES`: Density 1.37, Viscosity step
+-35, Flow index 2, Temperature 100, Slip 1, Eddies 2). No setting moves them.
+
+**The processor's liquid from the six** (`Host::step`, `FluidLook`'s `wave`, `drag`,
+`viscosity`, `flow_index`, `shear`, `shear_time`; all 0 for the apps' own liquid, which is then
+bit for bit what it was):
+
+- Its ripple is Feature size, its cell Detail (as many cells a ripple as Feature size / Detail).
+- The glass's drag, 3 ν / d², and the viscosity, both by the chip's law (thicker or thinner by
+  (1 + λ² (3 |v| / d)²)^((n − 1) / 2); `blocks::push::friction`, after Calm, taken for the end
+  of the step). The viscosity's shear is the layer's through its depth only, not the flow's
+  own across the grid.
+- Its waves run at 0.68 of the layer's speed √(9810 G d) mm/s. The processor's squeeze also
+  holds the liquid up (squeezed, it takes 0.1 s to push back), which the chip has none of: at
+  the full speed it heaped two thirds as high as the chip's. Waves faster than half a cell a
+  step are stepped in parts (6 at most: past that they run as fast as the grid carries, about
+  Gravity 0.1 at the default Detail and depth).
+- It steps 120 times a second (its flow 60 times, as ever).
+
+Measured, a 2 s stir on a 240 × 120 px pill read at 2, 4, 6 and 8 s, processor over chip:
+
+| Settings | Flow | Heaps (thickness sd) | Small eddies |
+|---|---|---|---|
+| Defaults | 0.83–1.06 | 0.75–1.38 | 0.59–0.79 |
+| Viscosity × 10 (0.12) | 0.75–1.03 | 0.63–1.15 | 1.1–1.4 (both nearly smooth: 0.01–0.03) |
+| Gravity × 10 (0.03) | 1.02–1.30 | 0.84–1.0 | 0.74–1.13 |
+| Detail 0.9 | 0.80–1.04 | 0.75–1.21 | 1.4–1.9 |
+| Feature size 28 | 0.76–0.84 | 0.81–0.99 | 1.3–1.5 |
+
+Not the same yet: on finer cells (Detail 0.9, Feature size 28) the processor shows more small
+eddies, since its carry keeps cell-sized eddies the chip's wears down; and its heaps fall away
+more slowly after a stir (0.75 of the chip's at 2 s, 1.3 at 6 to 8 s).
+
+**The apps' own settings** (`host::profile`): an app's Viscosity step reads from Viscosity as
+the viscosity whose drag, in a layer of the default depth, calms a liquid at rest as fast as
+the app's step does (Oryx's -35 is the default 0.012; swipely's 37 is 0.23), and its
+Compressibility from Gravity (1 at the default 0.003, 0 at 0.009). Density, Temperature,
+Eddies, Slip and Steps a second are no setting: each app's stay as they are.
+
+Tests (`tests/gpu_fluid.rs`): the same settings are the same liquid on the processor and the
+graphics chip (flow, heaps and small eddies summed at 2, 3 and 4 s of a 2 s stir, the smaller
+at least 0.75 of the bigger, at the defaults, Viscosity × 10 and Gravity × 10), and a setting
+moves both the same way; a closed box stirred hard keeps its mass to a thousandth and never
+goes below empty; a push sloshes back and forth at the wave speed (half a slosh 2 L / c); a
+moving solid pushes the fluid aside; changing Compressibility mid-stir stays bounded; uneven
+frames give what even ones do; the liquid stirred 13 s stays as deep (it sank 159 to 133 before);
+a sealed liquid stirred calms and never speeds up on its own (every cell has a cell on each
+coarser grid of the pressure solve: an odd count's last row or column had none, and sealed, the
+liquid beside that wall ran away); eddies die as fast as the viscosity says (Taylor–Green
+vortices, e^(−2 ν (π / L)² t), within a tenth for ν 3 on 8-cell eddies and ν 1200 on 64-cell
+ones; the old capped mix failed the thick one); 6-cell eddies outlive a stir; three Details
+(1.3, 1.82, 2.6 px) give the same liquid (speed within a tenth, heaps within 15 %); a screen at
+20 frames a second with Feature size 60 never runs away (it did, in single steps of 1/20 s);
+the stiffest layer on the finest grid levels and calms; a liquid stirred 2 s shows, as the stir
+ends and 1 and 2 s after, at least 0.6 of the processor's surface tilt (its small eddies,
+what the flow differs by from its mean 0.13 radii away, about two thirds of the processor's,
+whose keeper spins them up); a swirl's middle keeps at least half the layer a second and a half
+after a stir; a liquid left alone fills its shape and only drifts.
+
+**Turbulence and Backscatter** (0.35.0, Olex 2026-12-13: "keep grounding in physics … I just
+want to know when I cheat"). A thin layer's flow is 2D only above the size of its depth; below
+that it has small 3D eddies of its own, which take energy from the big swirls (so these break
+up and fade instead of merging into two or three for good) and hand some back, at random, as
+small swirls. On the chip: ν_t is added to the layer's own viscosity in the implicit mix
+(`sim_nu`); the energy it took a cell is kept in the velocity grid's fourth channel, and the
+next step adds a swirl-only push of that energy times Backscatter, read over 3 × 3 cells: the
+curl of a quintic value noise at the depth's scale that drifts from one noise to the next over
+SCATTER_TIME (0.2 s), each step's push √(dt / 0.2 s) as strong, so it gives back what was taken
+and no more (0.37.0: a new noise every step, at full strength, flickered and ripped deep layers;
+test `backscatter_at_its_most_never_rips_a_deep_layer`). Measured at 30 mm, Gravity 1: the big swirls' speed after 8 s falls to half of a purely 2D
+flow's (test `a_deep_layers_own_eddies_break_its_big_swirls_up`), and Backscatter 2 keeps
+about twice the motion 6 s on, the speed still falling and no cell emptied (test
+`backscatter_keeps_the_layer_lively_and_never_runs_away`). In a thin layer (the default
+1.5 mm) both are small, as they are in nature.
+
+**The shear remembered** (0.36.0). Flow clear and Flow glow show how stirred the water is. Ink
+shows the stretch it went through on its way, not the shear at one instant, so the chip's
+liquid carries that with the water: each step the remembered shear eases toward the shear where
+the water is now over half a second (`STIR_MEMORY`), read H_REF across as the look reads it.
+Read at an instant, a jet's two swirls each had two spots, either side of the middle, where
+their own shear and each other's cancel; the water flows on through them, so remembered they
+are no longer still. The flow map's alpha holds it (square-rooted against 80 a second, 0 to 254;
+255, the processor's, means none remembered and the look reads the shear at that instant).
+
+**Liquids mixed: buckets** (0.38.0). The water holds the base liquid and up to eight buckets,
+each a `Bucket` (the base liquid too, with the same settings): colour, vividness, dye (0 clear
+water to 1 full ink), glow. Every liquid moves as the one liquid does (Liquid › Viscosity, Flow
+index, Layer depth, Gravity): a pour changes only how the water looks, never how it moves (Olex
+2026-12-14: "it should be just very nice effect of dyed liquid mixing"; liquids of their own
+weight or thickness shook the flow a cell at a time and left a grain).
+
+The water carries how much water each cell holds (the WATER layer, 1 at rest) and, a layer each
+of one texture array, how much of each poured liquid it holds (its share of the water times the
+water, with the colour it was poured in, times that); the rest of the water is the base liquid.
+Dye and glow are worked out from the shares where they are used, from what each liquid is now
+(read live), in full floats, so liquids that are the same are the same in the water to the bit.
+A bucket costs one layer more; one taken away (`FluidInput::removed`) turns its liquid back into
+base liquid and those after it move down a layer. The base liquid poured in a colour of its own
+(`Host::pour`, an app's ink) is a layer too.
+
+The carry moves the water cell by cell, in full floats: what flows through each side of a cell
+(the strip the flow sweeps through it, read off a limited slope: Lin and Rood's flux-form
+semi-Lagrangian, one way then the other) leaves one cell and enters the next, and each liquid
+goes with that water as its share of it. So a liquid's share in a cell is always a blend of the
+shares it came from: never below none or past all, however the flow gathers or spreads the
+water, and what's poured stays in the water exactly; only Fade and pours take it out. The water
+levels out across each side as its weight would push it, and liquids spread into each other
+(Spread). Substeps sweep at most a quarter of a cell through a side, so a cell never gives more
+than half its water in one. History (all 2026-12-14): the ink was traced back in half floats and
+every pour drained; then each liquid was carried on its own, its shares came to more than the
+water in one cell and less in the next (a grain) and, set back to none where they went below,
+made liquid out of nothing (a little pour took over the shape); then substeps of two cells let a
+cell give all its water, its shares over the crumb left ran to millions, and spread as a lattice
+of dots. Tests `a_pour_keeps_all_of_itself_however_the_water_moves`,
+`a_little_poured_stays_a_little_however_long_it_mixes`,
+`buckets_poured_into_thin_stirred_water_stay_within_the_water`.
+
+A pour takes the place of what's under it at Pour's rate and at the rate the water flows through
+it, so a stream carries off only the poured liquid (test
+`a_stream_poured_over_other_liquids_carries_only_its_own`). Colour is a straight blend by how
+much dye each brings (premultiplied, sRGB); dye and glow by share (glow by dye). No surface
+tension, oily liquids or reagents (Olex 2026-12-14: "lets take them out and focus on mixing just
+liquids"). Tests also `a_pour_of_the_base_liquid_itself_cannot_be_seen`,
+`clear_water_poured_into_ink_dilutes_it_and_keeps_its_colour`,
+`fade_turns_every_pour_back_into_the_base_liquid`,
+`any_two_liquids_meet_without_a_seam_and_come_to_rest`.
 
 ## Safety nets removed
 

@@ -9,8 +9,8 @@ use playground::settings::S;
 fn stirred() -> Goo {
     let mut g = Goo::default();
     g.vals[S::SHAPE as usize] = 0.0;
-    g.vals[S::CELL as usize] = 24.0 * FluidCore::H_REF;
-    g.vals[S::RIPPLE as usize] = 7.7;
+    g.vals[S::FEATURE as usize] = 24.0;
+    g.vals[S::DETAIL as usize] = 24.0 * FluidCore::H_REF;
     g.size = (400.0, 300.0);
     g.dpr = 2.0;
     g.pour(200.0, 150.0);
@@ -186,7 +186,9 @@ fn text_makes_the_water_over_it_shallow() {
 
 #[test]
 fn each_press_of_the_stream_pours_its_own_colour() {
+    // With the bucket's Random colours (off, each press pours its bucket's own colour).
     let mut g = Goo::default();
+    g.vals[S::B1_RANDOM as usize] = 1.0;
     let at = |x| {
         Some(Stream {
             x,
@@ -252,31 +254,38 @@ fn typing_and_a_burst_stir_the_still_liquid() {
     );
 }
 
-/// One grid: the engine always gets the dot's own cells, and a shape too big for Most cells
-/// gets bigger cells, and the ripple (always the same cells) with them.
+/// One grid: cells of Detail, and a shape too big for the processor's cost limit gets coarser
+/// cells, the ripple (Feature size) as it was.
 #[test]
-fn most_cells_grows_the_cells_and_the_ripple_with_them() {
+fn a_shape_too_big_for_the_cost_limit_gets_coarser_cells_and_keeps_its_ripple() {
+    let most = playground::goo::PROCESSOR_MOST_CELLS;
     let mut g = Goo::default();
     g.size = (1200.0, 800.0);
     g.vals[S::SHAPE as usize] = 0.0;
-    g.vals[S::CELL as usize] = 0.8;
-    g.vals[S::MOST_CELLS as usize] = 4000.0;
-    let r = g.ripple();
-    assert!(g.cell() > 0.8, "cell {}", g.cell());
-    let b = g.shape();
-    assert!(playground::goo::Host::cells_for(b.hx / r, b.hy / r, g.cell() / r) <= 4000.0);
+    g.vals[S::DETAIL as usize] = 0.8;
+    assert!((g.ripple() - 14.0).abs() < 1e-3);
+    assert!(
+        (g.cell() - 14.0 * 5.2 / 91.0).abs() < 1e-3,
+        "cell {}",
+        g.cell()
+    );
     g.advance(1.0 / 60.0);
     let o = g.out();
     assert!(
-        ((o.cells_x + 2) * (o.cells_y + 2)) as f32 <= 4000.0,
+        (o.cells_x + 2) * (o.cells_y + 2) <= most,
         "{}x{}",
         o.cells_x,
         o.cells_y
     );
-    // A small shape keeps the ripple asked for.
-    g.vals[S::MOST_CELLS as usize] = 100000.0;
-    g.vals[S::CELL as usize] = 5.0;
-    assert!((g.cell() - 5.0).abs() < 1e-3);
+    assert!(g.cell_in_use() > 1.2 * g.cell(), "{}", g.cell_in_use());
+    assert!((g.ripple() - 14.0).abs() < 1e-3);
+    // A small shape keeps the cells asked for.
+    g.size = (300.0, 300.0);
+    g.vals[S::DETAIL as usize] = 5.0;
+    g.vals[S::FEATURE as usize] = 28.0;
+    g.advance(1.0 / 60.0);
+    assert!((g.cell() - 5.0).abs() < 0.2, "cell {}", g.cell());
+    assert!((g.cell_in_use() - g.cell()).abs() < 1e-3);
 }
 
 /// Fine cells and big ripples: past the dot's 80 cells (15.4 a ripple), a shape's grid takes as
@@ -286,9 +295,8 @@ fn a_shape_takes_many_cells_a_ripple() {
     let mut g = Goo::default();
     g.size = (300.0, 300.0);
     g.vals[S::SHAPE as usize] = 0.0;
-    g.vals[S::CELL as usize] = 1.0;
-    g.vals[S::RIPPLE as usize] = 30.0;
-    g.vals[S::MOST_CELLS as usize] = 400000.0;
+    g.vals[S::DETAIL as usize] = 1.0;
+    g.vals[S::FEATURE as usize] = 30.0;
     assert!((g.ripple() - 30.0).abs() < 0.3, "ripple {}", g.ripple());
     g.pour(150.0, 150.0);
     for _ in 0..30 {
@@ -303,4 +311,19 @@ fn a_shape_takes_many_cells_a_ripple() {
     let o = g.out();
     assert!(o.cells_x > 150, "{}", o.cells_x);
     assert!(o.kinetic.is_finite() && o.kinetic > 0.0, "{}", o.kinetic);
+}
+
+#[test]
+fn the_stream_stops_pouring_when_the_right_button_lets_go() {
+    // Olex 2026-12-14: "when we press right button to pour, it should stop pouring as soon as we
+    // release it" (each press left a dot pouring until the next one).
+    let mut g = Goo::default();
+    g.size = (400.0, 300.0);
+    let (x, y) = (200.0, 150.0);
+    g.stream_at(Some(Stream { x, y, vx: 0.0, vy: 0.0 }));
+    g.advance(0.05);
+    assert_ne!(g.ink(), 0, "the held stream doesn't pour");
+    g.stream_at(None);
+    g.advance(0.05);
+    assert_eq!(g.ink(), 0, "the pour goes on after the button let go");
 }

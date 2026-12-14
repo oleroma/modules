@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Builds Goo lab (engine/lab), modules' one app, in release and prints
+# "build-file: <path> <version>", as the pipeline expects. Its version is the package version in
+# engine/lab/Cargo.toml, bumped by hand, plus the build number. Windows (Rune) or Linux.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+n="${BUILD_NUMBER:?Set by agent-build pc and fallback.yml from .agents/build-number}"
+version="$(sed -nE 's/^version = "([^"]+)"/\1/p' engine/lab/Cargo.toml | head -n 1)-$n"
+# Its own target folder in build/, which PC builds reuse so rebuilds are incremental.
+(cd engine/lab && CARGO_TARGET_DIR=../../build/lab-target cargo build --release --locked)
+exe="build/lab-target/release/goo-lab.exe"
+[ -f "$exe" ] || exe="build/lab-target/release/goo-lab"
+[ -f "$exe" ] || { echo "No goo-lab exe in build/lab-target/release." >&2; exit 1; }
+echo "build-file: $exe $version"
