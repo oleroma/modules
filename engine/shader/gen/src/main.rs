@@ -72,7 +72,7 @@ fn make(src_path: &Path) -> Result<Vec<(&'static str, String)>, String> {
         (
             "goo.agsl",
             note("//")
-                + &shade::declare(&tree.host.optional)
+                + &shade::declare(&tree.host.uniforms, &tree.host.optional)
                 + &shade::stubs(&tree.host.funcs, &tree.host.optional_funcs)
                 + &shade::agsl(&toks),
         ),

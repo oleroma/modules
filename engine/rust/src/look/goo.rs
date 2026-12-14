@@ -30,7 +30,7 @@ pub trait Goo {
     fn clr(&self) -> f32;
     fn thk(&self) -> V2;
     fn lqG(&self) -> V4;
-    fn glw(&self) -> V4;
+    fn glw(&self) -> V4 { 0.0.splat() }
     fn edgeN(&self) -> V2;
     fn gelM(&self) -> V2;
     fn skinK(&self) -> V2;

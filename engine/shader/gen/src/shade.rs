@@ -5,8 +5,12 @@ use crate::lex::{Kind, Tok};
 
 /// AGSL's declarations of the optional uniforms (an app that sets none of them leaves them 0); an
 /// HLSL app defines them itself, as its other uniforms.
-pub fn declare(optional: &[String]) -> String {
-    optional.iter().map(|n| format!("uniform float {n};\n")).collect()
+pub fn declare(uniforms: &[(crate::ast::Ty, String)], optional: &[String]) -> String {
+    uniforms
+        .iter()
+        .filter(|(_, n)| optional.contains(n))
+        .map(|(t, n)| format!("uniform {} {n};\n", t.glsl()))
+        .collect()
 }
 
 /// AGSL's stand-ins for the optional functions, each giving 0 (an AGSL app takes the look as it

@@ -80,7 +80,8 @@ pub fn rust(s: &Shader, trait_name: &str, source: &str) -> String {
     let _ = writeln!(o, "pub trait {trait_name} {{");
     for (t, n) in &s.host.uniforms {
         if s.host.optional.contains(n) {
-            let _ = writeln!(o, "    fn {}(&self) -> {} {{ 0.0 }}", name(n), ty(*t));
+            let zero = if *t == Ty::F { "0.0" } else { "0.0.splat()" };
+            let _ = writeln!(o, "    fn {}(&self) -> {} {{ {zero} }}", name(n), ty(*t));
         } else {
             let _ = writeln!(o, "    fn {}(&self) -> {};", name(n), ty(*t));
         }

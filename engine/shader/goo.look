@@ -24,7 +24,7 @@
 // @host uniform float clr         Clear where thin
 // @host uniform float2 thk        x: thickness's reach; y: Flow clearness (-1..1)
 // @host uniform float4 lqG        Liquid glow: x strength, y the skin's thickness, w Glow from stirring
-// @host uniform float4 glw        Liquid glow: x how little it follows the liquid's depth (1 - Glow from depth: 0 all of it), y Glow from speed, z the liquid's own dye's glow less 1, w the inks' glow less 1
+// @host optional uniform float4 glw        Liquid glow: x how little it follows the liquid's depth (1 - Glow from depth: 0 all of it), y Glow from speed, z the liquid's own dye's glow less 1, w the inks' glow less 1 (an app may leave it out: the look before 0.37.0)
 // @host uniform float2 edgeN      the skin's shell: x its exponent
 // @host uniform float2 gelM       the gel's gloss (x) and metal (y)
 // @host uniform float2 skinK      Skin tightness: x on, y how tight
