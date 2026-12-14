@@ -129,6 +129,13 @@ impl Goo for Dot {
     fn mapsOn(&self) -> bool {
         true
     }
+    // Optional: 0 unless a scene sets it.
+    fn wdy(&self) -> f32 {
+        self.v.vals.get("wdy").map_or(0.0, |v| v[0])
+    }
+    fn wdq(&self) -> f32 {
+        self.v.vals.get("wdq").map_or(0.0, |v| v[0])
+    }
 }
 
 fn draw(v: Scene) -> Vec<u8> {
@@ -368,4 +375,73 @@ fn the_middle_of_a_swirl_is_not_lit_as_stirred() {
         core < 1.5 && ring > 1.2 * core,
         "against still liquid the swirl's middle is {core} times as bright, its edge {ring}"
     );
+}
+
+/// The base scene's still dot with the chip liquid's map (wdy): `share` of the water everywhere is
+/// poured fluid of sRGB colour `ink` holding `q` of dye, the rest base liquid of colour and
+/// strength `base` (shape.ca: rgb, alpha). Its colour at the middle, premultiplied.
+fn fluids(share: f32, ink: [f32; 3], q: f32, base: [f32; 4]) -> V4 {
+    let mut dot = dot_over(|_, _| (0.0, 0.0));
+    let b = |c: f32| (c * 255.0).round() as u8;
+    for px in dot.maps[1].px.iter_mut() {
+        *px = [
+            b(ink[0] * share),
+            b(ink[1] * share),
+            b(ink[2] * share),
+            b(share),
+        ];
+    }
+    dot.v.vals.insert("wdy".into(), vec![1.0]);
+    dot.v.vals.insert("wdq".into(), vec![q]);
+    dot.v.vals.insert("shape.ca".into(), base.to_vec());
+    dot.pixel(dot.middle())
+}
+
+#[test]
+fn a_poured_fluid_and_the_base_liquid_blend_without_a_seam() {
+    // Olex 2026-12-14: the liquid and the ink "dont mix well, they have some kind of boundary";
+    // the base liquid is a fluid as the ink is, and where a pour goes it takes the base's place
+    // (his choice). Each fluid colours the water by its share: all poured, the pour's colour
+    // whatever the base; none poured, the base's; between, every channel between the two, no
+    // darker rim where they meet.
+    let (pink, blue, clear) = (
+        [0.9, 0.3, 0.8, 0.46],
+        [0.2, 0.4, 0.95, 0.46],
+        [0.9, 0.3, 0.8, 0.0],
+    );
+    let cyan = [0.1, 0.8, 0.9];
+    let q = 6.0;
+    let near = |a: V4, b: V4| {
+        [a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w]
+            .iter()
+            .all(|d| d.abs() < 0.02)
+    };
+    assert!(
+        near(fluids(1.0, cyan, q, pink), fluids(1.0, cyan, q, blue)),
+        "all poured, the base still shows"
+    );
+    assert!(
+        near(fluids(0.0, cyan, q, pink), fluids(0.0, cyan, 0.0, pink)),
+        "none poured, the pour still shows"
+    );
+    // Clear water poured into pink water washes it clear: as much of it as was poured.
+    let washed = |s: f32| fluids(s, cyan, 0.0, pink);
+    assert!(
+        near(washed(1.0), fluids(0.0, cyan, q, clear)),
+        "a clear pour left colour"
+    );
+    let (all_poured, none) = (fluids(1.0, cyan, q, pink), fluids(0.0, cyan, q, pink));
+    for k in 1..=10 {
+        let now = fluids(k as f32 / 10.0, cyan, q, pink);
+        for (c, (lo, hi)) in [
+            (now.x, (none.x, all_poured.x)),
+            (now.y, (none.y, all_poured.y)),
+            (now.z, (none.z, all_poured.z)),
+        ] {
+            assert!(
+                c >= lo.min(hi) - 0.01 && c <= lo.max(hi) + 0.01,
+                "at {k}/10 poured a channel is {c}, outside {lo}..{hi}: a seam"
+            );
+        }
+    }
 }

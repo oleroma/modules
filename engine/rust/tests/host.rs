@@ -54,7 +54,15 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     );
     assert_eq!(
         names("Ink"),
-        ["Hue", "Pour", "Spread", "Saturation", "Glow", "Fade"]
+        [
+            "Hue",
+            "Saturation",
+            "Strength",
+            "Glow",
+            "Pour",
+            "Spread",
+            "Fade"
+        ]
     );
     // The processor's old settings are gone, by name and by label.
     for old in [

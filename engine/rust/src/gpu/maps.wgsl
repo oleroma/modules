@@ -7,8 +7,8 @@ struct Maps {
     // where ink pours (radii from the middle), how fast (a share a second at its middle), its
     // reach squared (radii²)
     pour: vec4<f32>,
-    // the ink poured, and what the map starts from (none: it holds the inks alone, over clear
-    // water), as dye (absorbance of red, green, blue; amount)
+    // the fluid poured, and what the map starts from (none: all base liquid), as shares (that
+    // times its colour's absorbance of red, green, blue; its share of the water)
     pour_dye: vec4<f32>,
     base_dye: vec4<f32>,
     // start afresh (1), how far the ink spreads a step (cells²), how softly limits ease in, ink
@@ -213,7 +213,7 @@ fn cs_ink(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     dye += min(u.k.y, 0.24) * around;
-    // Faded: the inks wash out toward clear water (the water's own dye is not in the map).
+    // Faded: the poured fluid turns back into base liquid (its share shrinks; the base's is the rest).
     dye *= exp(-u.k3.w * dt);
     // Poured in round the pour's middle.
     let d = place(c) - u.pour.xy;
@@ -289,11 +289,12 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     // the processor's liquid's: none remembered).
     let kept = floor(254.0 * sqrt(clamp(textureLoad(t_hgt, s, 0).y / STIR_MOST, 0.0, 1.0)) + 0.5) / 255.0;
     textureStore(o_flow, c, vec4<f32>(rg, 0.0, kept));
-    // The ink: its colour and how solid it is, premultiplied.
+    // The poured fluid: how much of the water it is (alpha) and its colour, premultiplied. The rest
+    // is the base liquid, whose dye the look adds by its share (its wdy).
     let dye = textureLoad(t_dye, s, 0);
     var ink = vec4<f32>(0.0);
     if (u.k.w > 0.5 && dye.w > 1e-5) {
-        let a = clamp((1.0 - exp(-dye.w)) / (1.0 - exp(-SOLID)), 0.0, 1.0);
+        let a = clamp(dye.w, 0.0, 1.0);
         let col = vec3<f32>(shade(dye.x / dye.w), shade(dye.y / dye.w), shade(dye.z / dye.w));
         ink = vec4<f32>(col * a, a);
     }

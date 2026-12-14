@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Quick tests, run by every Goo lab build (PC and fallback) before building: the engine's own
+# tests (engine/rust). The graphics chip's liquid tests (gpu_fluid) are in the full checks.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+# Relative, so Git Bash never has to convert the path for cargo.
+(cd engine/rust && CARGO_TARGET_DIR=../../build/target cargo test --release --locked)

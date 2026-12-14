@@ -919,9 +919,15 @@ impl Host {
             // height map's depth (2 · its thickness, which moves 0.8 for each 1 of depth), as
             // Oryx has it.
             "shoal" => [k.shoal, 0.0, 0.0, 0.0],
-            // On the graphics chip the ink map holds the inks alone; the look adds the water's
-            // own dye.
+            // On the graphics chip the ink map holds the poured fluid's share of the water; the
+            // look gives it Ink › Strength's dye and the rest the base liquid's.
             "wdy" => [if self.gpu { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            "wdq" => [
+                FluidCore::amount_of(v(S::INK_STRENGTH).clamp(0.0, 1.0)),
+                0.0,
+                0.0,
+                0.0,
+            ],
             _ => [0.0; 4],
         }
     }

@@ -67,21 +67,23 @@ settings! {
     LIQUID_SATURATION = "Liquid colour" "liquid_saturation" "Saturation" 0.584, 0.0, 1.0, 0.01,
         "How strong the water's own colour is (Oryx's pink 0.58; 0 white).";
     LIQUID_DYE = "Liquid colour" "liquid_dye" "Strength" 0.46, 0.0, 1.0, 0.01,
-        "How much of its own dye the water holds: 0 clear water, where only the inks show (and glow). The inks add to it, as dyes in one water do: neither takes the other's place.";
+        "How much dye the base liquid holds: 0 clear water. The base liquid and every pour are fluids of one kind: where a pour goes it takes the base's place, and the two blend by how much of the water each is.";
     GLOW_LIQUID = "Liquid colour" "glow_liquid" "Glow" 1.29, 0.0, 4.0, 0.01,
-        "How much the water's own dye glows: it is fluorescent, and gives off light in its colour as much as there is of it (0 none; with Strength 0 there is no dye to glow).";
+        "How much the base liquid's dye glows: it is fluorescent, and gives off light in its colour as much as there is of it (0 none; with Strength 0 there is no dye to glow).";
     INK_HUE = "Ink" "ink_hue" "Hue" -1.0, -1.0, 360.0, 1.0,
-        "The colour each pour takes, degrees (as a swipely item's own ink); -1 a new colour every pour.";
-    INK_POUR = "Ink" "ink_pour" "Pour" 1.0, 0.0, 2.0, 0.01,
-        "How fast a new colour pours in where you tap.";
-    INK_SPREAD = "Ink" "ink_spread" "Spread" 1.0, 0.0, 3.0, 0.01,
-        "How fast the ink blurs into the liquid round it.";
+        "The colour each pour takes, degrees (as a swipely item's own ink); -1 a new colour every pour. Each pour keeps its own colour.";
     INK_SATURATION = "Ink" "ink_saturation" "Saturation" 0.93, 0.0, 2.0, 0.01,
-        "How vivid the ink is.";
+        "How vivid the poured colour is (0 white).";
+    INK_STRENGTH = "Ink" "ink_strength" "Strength" 1.0, 0.0, 1.0, 0.01,
+        "How much dye a pour holds, as the base liquid's Strength: 0 pours clear water, which washes the base's colour away where it goes.";
     GLOW_INK = "Ink" "glow_ink" "Glow" 1.29, 0.0, 4.0, 0.01,
-        "How much the inks glow: each in its own colour, as much as there is of it (0 none).";
+        "How much the poured fluid's dye glows: each in its own colour, as much as there is of it (0 none).";
+    INK_POUR = "Ink" "ink_pour" "Pour" 1.0, 0.0, 2.0, 0.01,
+        "How fast a pour comes in where you tap.";
+    INK_SPREAD = "Ink" "ink_spread" "Spread" 1.0, 0.0, 3.0, 0.01,
+        "How fast the poured fluid blurs into the liquid round it.";
     INK_FADE = "Ink" "ink_fade" "Fade" 0.0, 0.0, 60.0, 0.1,
-        "How long the inks take to wash out to clear water, seconds (0 never: ink only spreads).";
+        "How long a pour takes to turn back into base liquid, seconds (0 never: it only spreads).";
     GLOW_DEPTH = "Glow" "glow_depth" "From depth" 1.0, 0.0, 1.0, 0.01,
         "How much the glow follows the liquid's depth: 1 brighter where it heaps up and dimmer where it thins, as a real fluorescent layer; 0 even, whatever the depth.";
     GLOW_STIR = "Glow" "glow_stir" "From stirring" 3.0, 0.0, 6.0, 0.01,

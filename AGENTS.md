@@ -54,7 +54,7 @@ When Olex says "sup", reply with one line per piece of current work, the ones th
 
 # modules: rules for this repo
 
-A library repo: shared code for Olex's apps, no app of its own, so it makes no builds. These rules add to the shared ones above.
+A library repo: shared code for Olex's apps. Its one app is Goo lab (`engine/lab`): `agent-build` builds and installs it like any app's build (`.agents/hooks/quick-test`, `build`, `install`). These rules add to the shared ones above.
 
 ## Check
 - Before a commit that changes code: `cd engine/rust && cargo test` (seconds to minutes).

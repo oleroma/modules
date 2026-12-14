@@ -31,6 +31,7 @@ struct Goo {
     glowOver: vec4f, // float
     shoal: vec4f, // float
     wdy: vec4f, // float
+    wdq: vec4f, // float
     mapSmooth: vec4f, // float
 };
 @group(0) @binding(0) var<uniform> U: Goo;
@@ -341,31 +342,50 @@ fn ownDye(c0_in: vec3f, a0_in: f32) -> vec4f {
     return vec4f(-log(clamp(c0, vec3f(0.004), vec3f(1.0))) * q0, q0);
 }
 
-fn inksAt(g_in: vec2f) -> vec4f {
+fn shareTap(c_in: vec2f) -> vec4f {
+    var c = c_in;
+    var dm: vec4f = inkAt(clamp(c, vec2f(0.5), flowN2() + 1.5));
+    var s: f32 = clamp(dm.a, 0.0, 1.0);
+    if (s < 0.003) {
+        return vec4f(0.0);
+    }
+    return vec4f(-log(clamp(dm.rgb / s, vec3f(0.004), vec3f(1.0))) * s, s);
+}
+
+fn pouredAt(g_in: vec2f) -> vec4f {
     var g = g_in;
     var b: vec2f = floor(g - 0.5) + 0.5;
     var f: vec2f = g - b;
-    return mix(mix(dyeTap(b), dyeTap(b + vec2f(1.0, 0.0)), vec4f(f.x)), mix(dyeTap(b + vec2f(0.0, 1.0)), dyeTap(b + vec2f(1.0, 1.0)), vec4f(f.x)), vec4f(f.y));
+    return mix(mix(shareTap(b), shareTap(b + vec2f(1.0, 0.0)), vec4f(f.x)), mix(shareTap(b + vec2f(0.0, 1.0)), shareTap(b + vec2f(1.0, 1.0)), vec4f(f.x)), vec4f(f.y));
 }
 
-fn inkInWater(k_in: vec4f, c0_in: vec3f, a0_in: f32) -> vec4f {
+fn pouredDye(k_in: vec4f, q_in: f32) -> vec4f {
     var k = k_in;
+    var q = q_in;
+    return k * q;
+}
+
+fn fluidsAt(k_in: vec4f, q_in: f32, c0_in: vec3f, a0_in: f32) -> vec4f {
+    var k = k_in;
+    var q = q_in;
     var c0 = c0_in;
     var a0 = a0_in;
-    var d: vec4f = k + ownDye(c0, a0);
+    var d: vec4f = pouredDye(k, q) + ownDye(c0, a0) * (1.0 - clamp(k.w, 0.0, 1.0));
     if (d.w < 0.0005) {
         return vec4f(c0, 0.0);
     }
     return vec4f(exp(-d.xyz / d.w), clamp((1.0 - exp(-d.w)) / DYE_SHARE, 0.0, 1.0));
 }
 
-fn inkShareIn(k_in: vec4f, c0_in: vec3f, a0_in: f32) -> f32 {
+fn pouredShare(k_in: vec4f, q_in: f32, c0_in: vec3f, a0_in: f32) -> f32 {
     var k = k_in;
+    var q = q_in;
     var c0 = c0_in;
     var a0 = a0_in;
-    var d: vec4f = k + ownDye(c0, a0);
+    var p: vec4f = pouredDye(k, q);
+    var d: vec4f = p + ownDye(c0, a0) * (1.0 - clamp(k.w, 0.0, 1.0));
     var all: f32 = d.x + d.y + d.z + d.w;
-    return select(0.0, (k.x + k.y + k.z + k.w) / all, all > 1e-6);
+    return select(0.0, (p.x + p.y + p.z + p.w) / all, all > 1e-6);
 }
 const LAMP_Z0: f32 = 0.66063;
 const LAMP_FLAT: f32 = 0.75071;
@@ -844,9 +864,9 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
             if (U.liqK.xy.x > 0.0 && ow > 0.0) {
                 var dy: vec4f = vec4f(0.0);
                 if (U.wdy.x > 0.5) {
-                    var k: vec4f = inksAt(g);
-                    dy = inkInWater(k, ca.rgb, ca.a);
-                    inkShare = ow * inkShareIn(k, ca.rgb, ca.a);
+                    var k: vec4f = pouredAt(g);
+                    dy = fluidsAt(k, U.wdq.x, ca.rgb, ca.a);
+                    inkShare = ow * pouredShare(k, U.wdq.x, ca.rgb, ca.a);
                 } else {
                     dy = dyeAt(g, ca.rgb);
                     if (U.glw.z != U.glw.w) {

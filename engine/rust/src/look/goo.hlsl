@@ -49,7 +49,8 @@
 // @host uniform float glowOver    1: the skin's glow is drawn by another pass
 // @host optional uniform float shoal       Shallows to the pixel: how much thinner (in the map's depth, 2 · thickness) water fully over a shape is; 0 off (an app may leave it out)
 // @host optional float shoalAt(float2 p)   Shallows' cover at p (px), 0..1, from the app's shapes, exact at every pixel; an app may leave it out (0)
-// @host optional uniform float wdy       1: the dye map holds the inks alone, and the water's own dye is the body colour everywhere, added to them here (the liquid on the graphics chip); 0: the map holds both (an app may leave it out)
+// @host optional uniform float wdy       1: the dye map holds the shares of poured fluid (alpha: how much of the water is poured fluid, rgb: its colour), which take the base liquid's place (the liquid on the graphics chip); 0: the map holds the dye itself (an app may leave it out)
+// @host optional uniform float wdq       with wdy: how much dye the poured fluid holds (its amount, as a dye's, from Ink Strength)
 // @host optional uniform float mapSmooth   1: the flow and height maps read smooth (liqSmooth, hgtSmooth), 0: straight; an app may leave it out (0)
 // @host float2 flowN2()           the liquid's cells across (x) and down (y)
 // @host float2 reach2()           the liquid's reach each way from its middle, radii
@@ -390,29 +391,48 @@ float4 ownDye(float3 c0, float a0) {
     return float4(-log(clamp(c0, 0.004, 1.0)) * q0, q0);
 }
 
-// The inks at g (the dye map's cells, blended as dyeAt blends them), as dye (dyeTap's).
-float4 inksAt(float2 g) {
-    float2 b = floor(g - 0.5) + 0.5;
-    float2 f = g - b;
-    return lerp(lerp(dyeTap(b), dyeTap(b + float2(1.0, 0.0)), f.x),
-        lerp(dyeTap(b + float2(0.0, 1.0)), dyeTap(b + float2(1.0, 1.0)), f.x), f.y);
+// One cell of the dye map (its texel centre [c]) as poured fluid (wdy): w its share of the water
+// there, xyz that times its colour's absorbance in red, green and blue (-ln of its colour).
+float4 shareTap(float2 c) {
+    float4 dm = inkAt(clamp(c, ((float2)(0.5)), flowN2() + 1.5));
+    float s = clamp(dm.a, 0.0, 1.0);
+    if (s < 0.003) return ((float4)(0.0));
+    return float4(-log(clamp(dm.rgb / s, 0.004, 1.0)) * s, s);
 }
 
-// The inks [k] (inksAt) in water whose own dye is [c0], [a0] solid (wdy: the map holds the inks
-// alone): the two dyes added, as dyes in one water add (Beer and Lambert: their amounts and their
-// absorbances in each colour), so neither takes the other's place, as a body colour (dyeAt's).
-float4 inkInWater(float4 k, float3 c0, float a0) {
-    float4 d = k + ownDye(c0, a0);
+// The poured fluid at g (the dye map's cells): its shares blended between cells, as water mixing
+// would (shareTap's).
+float4 pouredAt(float2 g) {
+    float2 b = floor(g - 0.5) + 0.5;
+    float2 f = g - b;
+    return lerp(lerp(shareTap(b), shareTap(b + float2(1.0, 0.0)), f.x),
+        lerp(shareTap(b + float2(0.0, 1.0)), shareTap(b + float2(1.0, 1.0)), f.x), f.y);
+}
+
+// The poured fluid's dye where [k] (pouredAt) of the water is poured, each of it holding [q] of
+// dye (wdq), as dye (dyeTap's).
+float4 pouredDye(float4 k, float q) {
+    return k * q;
+}
+
+// The water where [k] (pouredAt) of it is poured fluid holding [q] of dye, the rest the base
+// liquid, whose own dye is [c0], [a0] solid: each fluid's dye by its share, added as dyes in one
+// water add (Beer and Lambert: their amounts and their absorbances in each colour). One rule for
+// every fluid, so they blend without a seam: all base, the base's colour; all poured, the
+// poured fluid's alone. As a body colour (dyeAt's).
+float4 fluidsAt(float4 k, float q, float3 c0, float a0) {
+    float4 d = pouredDye(k, q) + ownDye(c0, a0) * (1.0 - clamp(k.w, 0.0, 1.0));
     if (d.w < 0.0005) return float4(c0, 0.0);
     return float4(exp(-d.xyz / d.w), clamp((1.0 - exp(-d.w)) / DYE_SHARE, 0.0, 1.0));
 }
 
-// The inks' [k] share of all the light the dye swallows in water whose own dye is [c0], [a0]
-// solid (Liquid's and Ink's glow).
-float inkShareIn(float4 k, float3 c0, float a0) {
-    float4 d = k + ownDye(c0, a0);
+// The poured fluid's share of all the light the dye swallows there (fluidsAt's; Liquid's and Ink's
+// glow).
+float pouredShare(float4 k, float q, float3 c0, float a0) {
+    float4 p = pouredDye(k, q);
+    float4 d = p + ownDye(c0, a0) * (1.0 - clamp(k.w, 0.0, 1.0));
     float all = d.x + d.y + d.z + d.w;
-    return all > 1e-6 ? (k.x + k.y + k.z + k.w) / all : 0.0;
+    return all > 1e-6 ? (p.x + p.y + p.z + p.w) / all : 0.0;
 }
 
 // Where the lamp stands is [lamp].xyz, for everything lit: the gel's dome, its surface, the skin's glow.
@@ -1052,9 +1072,9 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
                 // wall (the map holds the nearest liquid's dye there); nothing below tells the two apart.
                 float4 dy = ((float4)(0.0));
                 if (wdy > 0.5) {
-                    float4 k = inksAt(g);
-                    dy = inkInWater(k, ca.rgb, ca.a);
-                    inkShare = ow * inkShareIn(k, ca.rgb, ca.a);
+                    float4 k = pouredAt(g);
+                    dy = fluidsAt(k, wdq, ca.rgb, ca.a);
+                    inkShare = ow * pouredShare(k, wdq, ca.rgb, ca.a);
                 } else {
                     dy = dyeAt(g, ca.rgb);
                     if (glw.z != glw.w) inkShare = ow * inkShareAt(g, ca.rgb, ca.a);

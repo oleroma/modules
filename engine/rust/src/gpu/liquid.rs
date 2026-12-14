@@ -680,12 +680,19 @@ fn uniforms(
     shallow: f32,
 ) -> Vec<u8> {
     let f = i.look;
-    // The ink map holds the inks alone, over clear water: the water's own dye is the body colour
-    // everywhere, and the look adds the two (its `wdy`), so neither takes the other's place.
+    // The ink map holds the poured fluid's share of the water (w) and that times its colour's
+    // absorbances (xyz): a pour brings in fluid of the pour's colour that takes the base liquid's
+    // place, as much of the water as the colour's alpha says. The look gives each fluid its dye
+    // (Liquid colour's and Ink's Strength) by its share (its `wdy`), one rule for both.
     let base = [0f32; 4];
     let mut pour = base;
     if i.ink_color != 0 {
-        FluidCore::dye_of(i.ink_color, f.ink * alpha(i.ink_color), &mut pour);
+        let a = alpha(i.ink_color);
+        let c = i.ink_color as u32;
+        for (k, shift) in [16, 8, 0].into_iter().enumerate() {
+            pour[k] = a * FluidCore::absorb_of(((c >> shift) & 0xFF) as i32);
+        }
+        pour[3] = a;
     }
     let pouring = if i.ink_color != 0 { 1.0 } else { 0.0 };
     // How fast the inks fade, a share a second (0: never).
