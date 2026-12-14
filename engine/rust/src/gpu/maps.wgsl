@@ -19,8 +19,8 @@ struct Maps {
     // (seconds), how far the floor rises under the text where it covers a cell (of the rest
     // depth; 0 no text), how fast the inks fade (a share a second; 0 never)
     k3: vec4<f32>,
-    // whether this pass steps the surface too (1: the first field's), which field it carries
-    // (below)
+    // unused, unused, the first field that starts afresh (a new bucket's), the field the pour
+    // pours into
     k4: vec4<f32>,
     // how many liquids pour (the base liquid and the buckets: the fields' 0 to that less 1), how
     // many substeps the ink is carried in this frame, which way it goes first (0 across, 1 down)
@@ -57,7 +57,7 @@ const WATER: i32 = 9;
 @group(0) @binding(2) var t_fed: texture_2d<f32>;
 @group(0) @binding(3) var t_dye: texture_2d<f32>;
 @group(0) @binding(4) var t_hgt: texture_2d<f32>;
-@group(0) @binding(5) var o_dye: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(5) var o_dye: texture_storage_2d_array<rgba32float, write>;
 @group(0) @binding(6) var o_hgt: texture_storage_2d<rg32float, write>;
 @group(0) @binding(7) var o_flow: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(8) var o_ink: texture_storage_2d<rgba8unorm, write>;
@@ -163,42 +163,48 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let dt = u.grid.w;
-    let heights = u.k4.x > 0.5;
     if (!open(c)) {
-        textureStore(o_dye, c, select(textureLoad(t_src, c, field(), 0), afresh(), u.k.x > 0.5));
-        if (heights) {
-            textureStore(o_hgt, c, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        for (var i = 0; i <= pouring(); i++) {
+            let k = nth(i);
+            textureStore(o_dye, c, k, select(textureLoad(t_src, c, k, 0), afresh(k), fresh(k)));
         }
+        textureStore(o_hgt, c, vec4<f32>(0.0, 0.0, 0.0, 1.0));
         return;
     }
     // The surface, and the shear remembered. Over the text the floor stands higher by its share
     // of the rest depth: the surface is the floor and the water over it.
-    if (heights) {
-        let h = (textureLoad(t_read, c, 0).x - 1.0 + floor_at(c)) * u.k3.x;
-        let flow = textureLoad(t_read, c, 0).yz;
-        let trail = vec2<f32>(c) + 0.5 - flow * dt / u.grid.z;
-        let was = between(t_hgt, trail, c).y;
-        let kept = was + (shear_at(c) - was) * (1.0 - exp(-dt / max(u.k3.y, 1e-3)));
-        textureStore(o_hgt, c, vec4<f32>(h, kept, 0.0, 1.0));
+    let h = (textureLoad(t_read, c, 0).x - 1.0 + floor_at(c)) * u.k3.x;
+    let flow = textureLoad(t_read, c, 0).yz;
+    let trail = vec2<f32>(c) + 0.5 - flow * dt / u.grid.z;
+    let was = between(t_hgt, trail, c).y;
+    let kept = was + (shear_at(c) - was) * (1.0 - exp(-dt / max(u.k3.y, 1e-3)));
+    textureStore(o_hgt, c, vec4<f32>(h, kept, 0.0, 1.0));
+    // Every field carried along the first way (across, or down every other frame); cs_ink
+    // carries them along the other. All of them in one pass, each cell's: a pass a field cost a
+    // dispatch each, and the carry's many substeps made Goo lab lag.
+    for (var i = 0; i <= pouring(); i++) {
+        let k = nth(i);
+        if (fresh(k)) {
+            textureStore(o_dye, c, k, afresh(k));
+        } else {
+            textureStore(o_dye, c, k, carried(c, first_way(), k));
+        }
     }
-    // The ink.
-    if (u.k.x > 0.5) {
-        textureStore(o_dye, c, afresh());
-        return;
-    }
-    // Carried along the first way (across, or down every other frame); cs_ink carries it along
-    // the other.
-    textureStore(o_dye, c, carried(c, first_way(), field()));
 }
 
-// Which field this pass carries.
-fn field() -> i32 {
-    return i32(u.k4.y + 0.5);
+// The fields carried: the poured liquids' (0 to pouring() less 1), then the water's, last.
+fn nth(i: i32) -> i32 {
+    return select(i, WATER, i >= pouring());
 }
 
-// What this pass's field starts as: all water, and none of any poured liquid.
-fn afresh() -> vec4<f32> {
-    return select(vec4<f32>(0.0), vec4<f32>(1.0), field() == WATER);
+// Whether field `k` starts afresh: every one on a new grid, a new bucket's when it's added.
+fn fresh(k: i32) -> bool {
+    return u.k.x > 0.5 || (k != WATER && f32(k) >= u.k4.z);
+}
+
+// What field `k` starts as: all water, and none of any poured liquid.
+fn afresh(k: i32) -> vec4<f32> {
+    return select(vec4<f32>(0.0), vec4<f32>(1.0), k == WATER);
 }
 
 // The ink's carry, cell by cell: as much as flows through each side of a cell goes out of it
@@ -338,46 +344,49 @@ fn carried(c: vec2<i32>, w: vec2<i32>, k: i32) -> vec4<f32> {
     return own + through(c - w, w, k) - through(c, w, k);
 }
 
-// The ink, as the liquid on the processor carries it (FluidCore::carry_dye): carried forward,
-// traced back again, corrected by half what the round trip lost and kept within what it was
-// carried from, so its colours stay sharp instead of blurring into each other; then spread and
-// poured in.
+// Every field carried along the other way, faded and poured in.
 @compute @workgroup_size(8, 8)
 fn cs_ink(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = vec2<i32>(id.xy);
     if (!inside(c)) {
         return;
     }
-    let k = field();
-    if (!open(c) || u.k.x > 0.5) {
-        textureStore(o_dye, c, textureLoad(t_src, c, k, 0));
-        return;
-    }
     let dt = substep();
-    // Carried along the other way (cs_step carried it along the first).
+    // Carried along the other way (cs_step carried them along the first).
     let way = vec2<i32>(1, 1) - first_way();
-    var dye = carried(c, way, k);
-    if (k == WATER) {
-        textureStore(o_dye, c, max(dye, vec4<f32>(0.0)));
-        return;
-    }
     let wet = carried(c, way, WATER).w;
-    // Faded: the poured fluid turns back into base liquid (its share shrinks; the base's is the rest).
-    dye *= exp(-u.k3.w * dt);
-    // Poured in round the pour's middle, at Pour's rate and at the rate water flows through the
-    // pour (PASSED times its width a crossing), so what leaves the pour is the poured liquid
-    // even where a stream rushes the water through it. (Until 2026-12-14 only at Pour's rate:
-    // a stream sucked the water round the pour through it faster than the pour could take its
-    // place, and a quarter of what it carried off was the liquid that was there before, so a
-    // bucket poured over another never washed it out.)
-    let d = place(c) - u.pour.xy;
-    let s = 1.0 - dot(d, d) / u.pour.w;
-    if (s > 0.0 && u.pour.z > 0.0) {
-        let through = PASSED * length(textureLoad(t_read, c, 0).yz) / sqrt(u.pour.w);
-        dye += (u.pour_dye * wet - dye) * (1.0 - exp(-(u.pour.z + through) * dt * s * s));
+    for (var i = 0; i <= pouring(); i++) {
+        let k = nth(i);
+        if (!open(c) || fresh(k)) {
+            textureStore(o_dye, c, k, textureLoad(t_src, c, k, 0));
+            continue;
+        }
+        if (k == WATER) {
+            textureStore(o_dye, c, k, max(vec4<f32>(wet), vec4<f32>(0.0)));
+            continue;
+        }
+        var dye = carried(c, way, k);
+        // Faded: the poured fluid turns back into base liquid (its share shrinks; the base's is
+        // the rest).
+        dye *= exp(-u.k3.w * dt);
+        // Poured in round the pour's middle, at Pour's rate and at the rate water flows through
+        // the pour (PASSED times its width a crossing), the poured liquid toward all the water
+        // there and every other toward none, so what leaves the pour is the poured liquid even
+        // where a stream rushes the water through it. (Until 2026-12-14 only at Pour's rate: a
+        // stream sucked the water round the pour through it faster than the pour could take its
+        // place, and a quarter of what it carried off was the liquid that was there before, so a
+        // bucket poured over another never washed it out.)
+        let d = place(c) - u.pour.xy;
+        let s = 1.0 - dot(d, d) / u.pour.w;
+        if (s > 0.0 && u.pour.z > 0.0) {
+            let through = PASSED * length(textureLoad(t_read, c, 0).yz) / sqrt(u.pour.w);
+            let into = select(vec4<f32>(0.0), u.pour_dye * wet, f32(k) == u.k4.w);
+            dye += (into - dye) * (1.0 - exp(-(u.pour.z + through) * dt * s * s));
+        }
+        // Shares and colours are never below none (the carry keeps them there but for
+        // rounding).
+        textureStore(o_dye, c, k, max(dye, vec4<f32>(0.0)));
     }
-    // Shares and colours are never below none (the carry keeps them there but for rounding).
-    textureStore(o_dye, c, max(dye, vec4<f32>(0.0)));
 }
 
 // How many liquids pour: the fields 0 to that less 1 hold them.

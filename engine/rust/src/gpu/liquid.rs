@@ -156,7 +156,7 @@ impl Fastest {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: passes.uniforms[0].as_entire_binding(),
+                    resource: passes.uniforms.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -206,8 +206,8 @@ struct Passes {
     ink: wgpu::ComputePipeline,
     maps: wgpu::ComputePipeline,
     fastest: wgpu::ComputePipeline,
-    /// Each field's uniforms (the first's also for the maps).
-    uniforms: [wgpu::Buffer; FIELDS],
+    /// The maps' uniforms (every pass's).
+    uniforms: wgpu::Buffer,
     /// The glints map: nothing yet.
     glints: wgpu::Texture,
 }
@@ -344,6 +344,18 @@ fn write_entry(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGroupLayo
     }
 }
 
+/// A texture array a pass writes every layer of, at `binding`.
+fn write_array_entry(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        ty: wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format,
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+        },
+        ..write_entry(binding, format)
+    }
+}
+
 impl Passes {
     fn new(device: &wgpu::Device) -> Passes {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -369,11 +381,11 @@ impl Passes {
             "liquid step",
             &[
                 source,
-                write_entry(5, DYE_FORMAT),
+                write_array_entry(5, DYE_FORMAT),
                 write_entry(6, HEIGHT_FORMAT),
             ],
         );
-        let ink_layout = layout("liquid ink", &[source, write_entry(5, DYE_FORMAT)]);
+        let ink_layout = layout("liquid ink", &[source, write_array_entry(5, DYE_FORMAT)]);
         let maps_layout = layout(
             "liquid maps",
             &[
@@ -425,13 +437,11 @@ impl Passes {
             fastest_layout,
             step_layout,
             maps_layout,
-            uniforms: [0; FIELDS].map(|_| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("liquid maps"),
-                    size: MAPS_BYTES,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
+            uniforms: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("liquid maps"),
+                size: MAPS_BYTES,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
             }),
             glints: texture(
                 device,
@@ -637,7 +647,6 @@ impl Liquid {
         // down a field; a new one starts from none.
         let pouring = 1 + i.bucket_count.min(FluidInput::BUCKETS);
         let gone = i.removed.filter(|&k| k >= 1 && k < self.pouring && !fresh);
-        let new = |f: usize| f < pouring && f >= self.pouring;
         let (Some(read), Some(fed), Some(g)) = (
             self.fluid.read(KEY),
             self.fluid.fed(KEY),
@@ -653,20 +662,21 @@ impl Liquid {
         let sweeps = self.fastest.read() * dt * CARRY_SPARE / SWEPT_STEP;
         let substeps = (sweeps.ceil() as usize).clamp(1, MOST_SUBSTEPS);
         self.carries += 1;
-        for (f, buffer) in self.passes.uniforms.iter().enumerate() {
-            let k = Field {
-                index: f,
-                pouring,
-                fresh: fresh || new(f),
-                substeps,
-                down_first: self.carries % 2 == 1,
-            };
-            queue.write_buffer(buffer, 0, &uniforms(i, size, h, dt, depth, shallow, k));
-        }
+        let k = Fields {
+            pouring,
+            fresh,
+            fresh_from: self.pouring,
+            substeps,
+            down_first: self.carries % 2 == 1,
+        };
+        queue.write_buffer(
+            &self.passes.uniforms,
+            0,
+            &uniforms(i, size, h, dt, depth, shallow, k),
+        );
         self.pouring = pouring;
-        let fields: Vec<usize> = (0..pouring).chain([WATER]).collect();
         let now = 1 - g.now;
-        let (steps, at) = record(device, &self.passes, g, [read, fed], &fields, substeps);
+        let (steps, at) = record(device, &self.passes, g, [read, fed], substeps);
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let groups = [size[0].div_ceil(GROUP), size[1].div_ceil(GROUP)];
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -759,59 +769,54 @@ fn record<'a>(
     passes: &'a Passes,
     g: &Grids,
     fluid: [&wgpu::Texture; 2],
-    fields: &[usize],
     substeps: usize,
 ) -> (Vec<(&'a wgpu::ComputePipeline, wgpu::BindGroup)>, usize) {
     let [read, fed] = fluid;
     let view = |t: &wgpu::Texture| t.create_view(&Default::default());
     let (was, now) = (g.now, 1 - g.now);
-    let bind = |layout, f: usize, views: &[(u32, wgpu::TextureView)]| {
-        bind_group(device, layout, &passes.uniforms[f], views)
+    let bind = |layout, views: &[(u32, wgpu::TextureView)]| {
+        bind_group(device, layout, &passes.uniforms, views)
     };
+    // Every field carried a substep along one way into the spare (which also steps the surface,
+    // the same each substep), then along the other back, spread, faded and poured: from the last
+    // step's fields into this one's, then to and fro between them. Each pass carries every field
+    // (a pass a field made Goo lab lag), and the substeps take turns between two ways round.
+    let ways: Vec<_> = [(was, now), (now, was)]
+        .into_iter()
+        .map(|(from, into)| {
+            let step = bind(
+                &passes.step_layout,
+                &[
+                    (1, view(read)),
+                    (2, view(fed)),
+                    (3, layer(&g.dye[from], 0)),
+                    (4, view(&g.height[was])),
+                    (SOURCE_FIELDS, layers(&g.dye[from])),
+                    (5, layers(&g.dye[2])),
+                    (6, view(&g.height[now])),
+                ],
+            );
+            let ink = bind(
+                &passes.ink_layout,
+                &[
+                    (1, view(read)),
+                    (2, view(fed)),
+                    (3, layer(&g.dye[from], 0)),
+                    (4, view(&g.height[was])),
+                    (SOURCE_FIELDS, layers(&g.dye[2])),
+                    (5, layers(&g.dye[into])),
+                ],
+            );
+            (step, ink)
+        })
+        .collect();
     let mut steps = Vec::new();
-    // Each field carried a substep along one way into the spare (the first also steps the
-    // surface, the same each substep), then along the other back, spread, faded and poured:
-    // from the last step's fields into this one's, then to and fro between them.
-    let mut from = was;
-    for _ in 0..substeps {
-        let into = if from == was { now } else { was };
-        for &f in fields {
-            steps.push((
-                &passes.step,
-                bind(
-                    &passes.step_layout,
-                    f,
-                    &[
-                        (1, view(read)),
-                        (2, view(fed)),
-                        (3, layer(&g.dye[from], f)),
-                        (4, view(&g.height[was])),
-                        (SOURCE_FIELDS, layers(&g.dye[from])),
-                        (5, layer(&g.dye[2], f)),
-                        (6, view(&g.height[now])),
-                    ],
-                ),
-            ));
-        }
-        for &f in fields {
-            steps.push((
-                &passes.ink,
-                bind(
-                    &passes.ink_layout,
-                    f,
-                    &[
-                        (1, view(read)),
-                        (2, view(fed)),
-                        (3, layer(&g.dye[from], f)),
-                        (4, view(&g.height[was])),
-                        (SOURCE_FIELDS, layers(&g.dye[2])),
-                        (5, layer(&g.dye[into], f)),
-                    ],
-                ),
-            ));
-        }
-        from = into;
+    for n in 0..substeps {
+        let (step, ink) = &ways[n % 2];
+        steps.push((&passes.step, step.clone()));
+        steps.push((&passes.ink, ink.clone()));
     }
+    let from = if substeps % 2 == 1 { now } else { was };
     // The maps, from every field where the carry left them, and the fluid and surface.
     let at = from;
     let mut views = vec![
@@ -826,7 +831,7 @@ fn record<'a>(
         (8, view(&g.maps[1])),
         (9, view(&g.maps[2])),
     ]);
-    steps.push((&passes.maps, bind(&passes.maps_layout, 0, &views)));
+    steps.push((&passes.maps, bind(&passes.maps_layout, &views)));
     (steps, at)
 }
 
@@ -852,14 +857,15 @@ fn bind_group(
     })
 }
 
-/// Which field a pass of the maps carries (maps.wgsl's `k4`). How many liquids pour (the fields 0 to that less 1 in use), and whether the field starts
-/// afresh (all base liquid: the water does, or it's a new bucket's).
+/// How the maps' passes carry the fields this step: how many liquids pour (the fields 0 to
+/// that less 1 in use), whether every field starts afresh (a new grid: all base liquid), from
+/// which field on they start afresh (a new bucket's), in how many substeps, and whether down
+/// first this frame.
 #[derive(Clone, Copy)]
-struct Field {
-    index: usize,
+struct Fields {
     pouring: usize,
     fresh: bool,
-    /// In how many substeps the ink is carried, and whether down first this frame.
+    fresh_from: usize,
     substeps: usize,
     down_first: bool,
 }
@@ -922,20 +928,18 @@ fn uniforms(
     dt: f32,
     depth: f32,
     shallow: f32,
-    k: Field,
+    k: Fields,
 ) -> Vec<u8> {
     let f = i.look;
     // A pour brings in as much of its liquid as the colour's alpha says, in place of what was
-    // there: its share toward that, in its colour, every other's toward none.
+    // there (in the field `pour_from` says): its share toward that, in its colour, every
+    // other's toward none.
     let mut pour = [0f32; 4];
     if i.ink_color != 0 {
         let a = alpha(i.ink_color);
-        let from = i.pour_from.min(POURED - 1);
-        if k.index == from {
-            let c = i.ink_color as u32;
-            let ch = |shift: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
-            pour = [a * ch(16), a * ch(8), a * ch(0), a];
-        }
+        let c = i.ink_color as u32;
+        let ch = |shift: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
+        pour = [a * ch(16), a * ch(8), a * ch(0), a];
     }
     let pouring = if i.ink_color != 0 { 1.0 } else { 0.0 };
     // How fast the inks fade, a share a second (0: never).
@@ -977,10 +981,10 @@ fn uniforms(
         STIR_MEMORY,
         shallow,
         fade,
-        on(k.index == 0),
-        k.index as f32,
         0.0,
         0.0,
+        k.fresh_from as f32,
+        i.pour_from.min(POURED - 1) as f32,
         k.pouring as f32,
         k.substeps as f32,
         on(k.down_first),

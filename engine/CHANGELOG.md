@@ -13,6 +13,8 @@
   stay between none and all and the amounts are kept exactly. Before, each liquid was carried on
   its own and set back to none where it went below, which made liquid from nothing; and a cell
   could give all its water in a substep, its shares running away into a lattice of dots.
+- Each carry pass moves every liquid at once (one dispatch a pass, not one a liquid), so the finer
+  substeps cost no more dispatches than before (Olex 2026-12-14, Goo lab build 9: "it lags").
 - Goo lab: the right panel's category tabs wrap onto as many lines as they take; past the
   panel's edge they could be reached only by searching.
 - Liquids only mix (Olex 2026-12-14: "lets take them out and focus on mixing just liquids";
