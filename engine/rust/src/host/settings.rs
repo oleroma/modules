@@ -150,7 +150,81 @@ settings! {
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B4_REACTS = "Bucket 4" "b4_reacts" "Reagent" 2.0, 0.0, 2.0, 1.0,
         "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
-    INK_BUCKET = "Pouring" "ink_bucket" "From bucket" 1.0, 1.0, 4.0, 1.0,
+    B5_HUE = "Bucket 5" "b5_hue" "Hue" 0.0, 0.0, 360.0, 1.0,
+        "Bucket 5's colour, degrees round the colour wheel. As made: Red ink: thin, mixes freely.";
+    B5_VIVID = "Bucket 5" "b5_vivid" "Vividness" 0.85, 0.0, 1.0, 0.01,
+        "How vivid its colour is: 0 white, 1 the pure hue.";
+    B5_DYE = "Bucket 5" "b5_dye" "Dye" 70.0, 0.0, 100.0, 1.0,
+        "How much dye it holds, %: 0 clear water, 100 full ink.";
+    B5_GLOW = "Bucket 5" "b5_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
+        "How much its dye glows (fluorescent; 0 none).";
+    B5_NU = "Bucket 5" "b5_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
+        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+    B5_DENSITY = "Bucket 5" "b5_density" "Density" 1.0, 0.7, 2.0, 0.01,
+        "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
+    B5_TENSION = "Bucket 5" "b5_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
+        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
+    B5_OILY = "Bucket 5" "b5_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
+        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
+    B5_REACTS = "Bucket 5" "b5_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
+        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B6_HUE = "Bucket 6" "b6_hue" "Hue" 140.0, 0.0, 360.0, 1.0,
+        "Bucket 6's colour, degrees round the colour wheel. As made: Green ink: thin, mixes freely.";
+    B6_VIVID = "Bucket 6" "b6_vivid" "Vividness" 0.75, 0.0, 1.0, 0.01,
+        "How vivid its colour is: 0 white, 1 the pure hue.";
+    B6_DYE = "Bucket 6" "b6_dye" "Dye" 70.0, 0.0, 100.0, 1.0,
+        "How much dye it holds, %: 0 clear water, 100 full ink.";
+    B6_GLOW = "Bucket 6" "b6_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
+        "How much its dye glows (fluorescent; 0 none).";
+    B6_NU = "Bucket 6" "b6_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
+        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+    B6_DENSITY = "Bucket 6" "b6_density" "Density" 1.0, 0.7, 2.0, 0.01,
+        "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
+    B6_TENSION = "Bucket 6" "b6_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
+        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
+    B6_OILY = "Bucket 6" "b6_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
+        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
+    B6_REACTS = "Bucket 6" "b6_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
+        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B7_HUE = "Bucket 7" "b7_hue" "Hue" 225.0, 0.0, 360.0, 1.0,
+        "Bucket 7's colour, degrees round the colour wheel. As made: Blue ink: thin, mixes freely.";
+    B7_VIVID = "Bucket 7" "b7_vivid" "Vividness" 0.8, 0.0, 1.0, 0.01,
+        "How vivid its colour is: 0 white, 1 the pure hue.";
+    B7_DYE = "Bucket 7" "b7_dye" "Dye" 70.0, 0.0, 100.0, 1.0,
+        "How much dye it holds, %: 0 clear water, 100 full ink.";
+    B7_GLOW = "Bucket 7" "b7_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
+        "How much its dye glows (fluorescent; 0 none).";
+    B7_NU = "Bucket 7" "b7_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
+        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+    B7_DENSITY = "Bucket 7" "b7_density" "Density" 1.0, 0.7, 2.0, 0.01,
+        "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
+    B7_TENSION = "Bucket 7" "b7_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
+        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
+    B7_OILY = "Bucket 7" "b7_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
+        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
+    B7_REACTS = "Bucket 7" "b7_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
+        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B8_HUE = "Bucket 8" "b8_hue" "Hue" 55.0, 0.0, 360.0, 1.0,
+        "Bucket 8's colour, degrees round the colour wheel. As made: Yellow ink: thin, mixes freely.";
+    B8_VIVID = "Bucket 8" "b8_vivid" "Vividness" 0.9, 0.0, 1.0, 0.01,
+        "How vivid its colour is: 0 white, 1 the pure hue.";
+    B8_DYE = "Bucket 8" "b8_dye" "Dye" 70.0, 0.0, 100.0, 1.0,
+        "How much dye it holds, %: 0 clear water, 100 full ink.";
+    B8_GLOW = "Bucket 8" "b8_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
+        "How much its dye glows (fluorescent; 0 none).";
+    B8_NU = "Bucket 8" "b8_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
+        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+    B8_DENSITY = "Bucket 8" "b8_density" "Density" 1.0, 0.7, 2.0, 0.01,
+        "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
+    B8_TENSION = "Bucket 8" "b8_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
+        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
+    B8_OILY = "Bucket 8" "b8_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
+        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
+    B8_REACTS = "Bucket 8" "b8_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
+        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    BUCKETS = "Pouring" "buckets" "Buckets" 4.0, 1.0, 8.0, 1.0,
+        "How many buckets there are (Goo lab adds and takes them away): taking one away turns its liquid in the water back into base liquid.";
+    INK_BUCKET = "Pouring" "ink_bucket" "From bucket" 1.0, 1.0, 8.0, 1.0,
         "Which bucket a tap pours from.";
     INK_RANDOM = "Pouring" "ink_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
         "On: each pour takes a new hue, as far from the last as can be, and keeps the rest of its bucket. Off: the bucket's own Hue.";
@@ -254,6 +328,8 @@ settings! {
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
 pub const BUCKET_SETTINGS: usize = 9;
+/// The most buckets there may be (each has its settings, Bucket 1 to 8).
+pub const MOST_BUCKETS: usize = 8;
 
 impl S {
     pub fn of(i: usize) -> Option<S> {
@@ -281,7 +357,9 @@ pub fn lab_only(name: &str) -> bool {
 }
 
 /// Settings whose slider runs evenly over the value's logarithm (they span decades).
-const LOG: [&str; 6] = ["nu", "gravity", "b1_nu", "b2_nu", "b3_nu", "b4_nu"];
+const LOG: [&str; 10] = [
+    "nu", "gravity", "b1_nu", "b2_nu", "b3_nu", "b4_nu", "b5_nu", "b6_nu", "b7_nu", "b8_nu",
+];
 
 /// Whether setting `name`'s slider runs over its logarithm.
 pub fn log_scale(name: &str) -> bool {
@@ -319,6 +397,12 @@ pub fn json() -> String {
 pub fn shown(i: usize, vals: &[f32]) -> bool {
     let lamp = vals[S::LAMP as usize] > 0.0;
     let pattern = vals[S::SURFACE as usize].round() > 0.0;
+    // A bucket past how many there are does nothing.
+    let first = S::B1_HUE as usize;
+    if (first..first + MOST_BUCKETS * BUCKET_SETTINGS).contains(&i) {
+        let n = vals[S::BUCKETS as usize].round() as usize;
+        return (i - first) / BUCKET_SETTINGS < n;
+    }
     match SETTINGS[i].name {
         "lamp_direction" | "lamp_height" | "reflect" | "flake_reflect" | "clear_thin" => lamp,
         "surface_strength" | "surface_size" | "surface_finger" => pattern,

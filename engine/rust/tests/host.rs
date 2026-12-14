@@ -64,12 +64,20 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     let mut base = bucket.to_vec();
     base.retain(|l| *l != "Viscosity");
     assert_eq!(names("Base liquid"), base);
-    for k in 1..=4 {
+    // Olex 2026-12-14: buckets added and taken away, up to eight.
+    for k in 1..=8 {
         assert_eq!(names(&format!("Bucket {k}")), bucket);
     }
     assert_eq!(
         names("Pouring"),
-        ["From bucket", "Random colours", "Pour", "Spread", "Fade"]
+        [
+            "Buckets",
+            "From bucket",
+            "Random colours",
+            "Pour",
+            "Spread",
+            "Fade"
+        ]
     );
     assert_eq!(
         names("Reaction"),
@@ -378,4 +386,32 @@ fn swipelys_profile_is_swipelys_defaults_today() {
             "\"lamp_ambient_pct\":100}"
         )
     );
+}
+
+#[test]
+fn a_bucket_taken_away_moves_those_after_it_down_and_one_added_is_as_made() {
+    // Olex 2026-12-14: buckets can be added and taken away.
+    let mut h = Host::default();
+    assert_eq!(h.buckets(), 4);
+    h.set("b3_hue", 12.0);
+    h.set("b4_hue", 34.0);
+    h.set("ink_bucket", 4.0);
+    assert!(h.remove_bucket(2));
+    assert_eq!(h.buckets(), 3);
+    assert_eq!(h.get(S::B2_HUE), 12.0, "bucket 3 moved down to 2");
+    assert_eq!(h.get(S::B3_HUE), 34.0, "bucket 4 moved down to 3");
+    assert_eq!(
+        h.get(S::INK_BUCKET),
+        3.0,
+        "pouring keeps to the bucket it was"
+    );
+    assert_eq!(h.add_bucket(), Some(4));
+    assert_eq!(h.get(S::B4_HUE), SETTINGS[S::B4_HUE as usize].default);
+    for _ in 0..4 {
+        h.add_bucket();
+    }
+    assert_eq!(h.buckets(), 8);
+    assert_eq!(h.add_bucket(), None, "eight at most");
+    while h.remove_bucket(1) {}
+    assert_eq!(h.buckets(), 1, "one is always left");
 }

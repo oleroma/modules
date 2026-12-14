@@ -240,6 +240,8 @@ pub struct Host {
     fed: Vec<FluidInput>,
     /// The graphics chip's last step's length, seconds.
     chip_step: f32,
+    /// The bucket taken away since the last step, if one was (for the next step's input).
+    removed: Option<usize>,
 }
 
 impl Default for Host {
@@ -265,6 +267,7 @@ impl Default for Host {
             gpu: false,
             fed: Vec::new(),
             chip_step: 1.0 / 60.0,
+            removed: None,
         };
         h.maps[4].fill(1, 1, None, 0, false);
         h.make_maps();
@@ -351,12 +354,7 @@ impl Host {
         self.input.pour_x = at.0 / r;
         self.input.pour_y = at.1 / r;
         self.input.ink_color = argb;
-        let c = argb as u32;
-        let ch = |shift: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
-        self.input.bucket = Bucket {
-            colour: [ch(16), ch(8), ch(0)],
-            ..self.base_bucket()
-        };
+        self.input.pour_from = 0;
     }
 
     /// The colour the next pour takes (argb).
@@ -552,8 +550,57 @@ impl Host {
         }
     }
 
-    /// The buckets you pour from.
-    pub const BUCKETS: usize = 4;
+    /// The most buckets there may be.
+    pub const BUCKETS: usize = FluidInput::BUCKETS;
+
+    /// How many buckets there are (Pouring › Buckets).
+    pub fn buckets(&self) -> usize {
+        (self.get(S::BUCKETS).round() as usize).clamp(1, Self::BUCKETS)
+    }
+
+    /// One bucket more, as its settings are made, unless there are as many as can be: the new
+    /// one's number.
+    pub fn add_bucket(&mut self) -> Option<usize> {
+        let n = self.buckets();
+        if n >= Self::BUCKETS {
+            return None;
+        }
+        self.made_bucket(n + 1);
+        self.vals[S::BUCKETS as usize] = (n + 1) as f32;
+        Some(n + 1)
+    }
+
+    /// Bucket `k`'s settings (1 on) as made.
+    fn made_bucket(&mut self, k: usize) {
+        let first = S::B1_HUE as usize + (k - 1) * BUCKET_SETTINGS;
+        let made = &SETTINGS[first..first + BUCKET_SETTINGS];
+        for (v, d) in self.vals[first..first + BUCKET_SETTINGS]
+            .iter_mut()
+            .zip(made)
+        {
+            *v = d.default;
+        }
+    }
+
+    /// Bucket `k` (1 on) taken away, unless it's the only one: its liquid in the water turns back
+    /// into base liquid, and the buckets after it move down one (their settings and their liquid
+    /// in the water). Pouring › From bucket keeps to the bucket it was.
+    pub fn remove_bucket(&mut self, k: usize) -> bool {
+        let n = self.buckets();
+        if n <= 1 || k < 1 || k > n {
+            return false;
+        }
+        let first = S::B1_HUE as usize;
+        let at = |j: usize| first + (j - 1) * BUCKET_SETTINGS;
+        self.vals.copy_within(at(k + 1)..at(n + 1), at(k));
+        self.made_bucket(n);
+        self.vals[S::BUCKETS as usize] = (n - 1) as f32;
+        let from = self.get(S::INK_BUCKET).round() as usize;
+        let from = if from > k { from - 1 } else { from.min(n - 1) };
+        self.vals[S::INK_BUCKET as usize] = from.max(1) as f32;
+        self.removed = Some(k);
+        true
+    }
 
     /// What reagents 1 and 2 make where they meet (Reaction).
     pub fn reaction(&self) -> Reaction {
@@ -574,7 +621,28 @@ impl Host {
     pub fn pour_from(&mut self, shape: &Shape, at: (f32, f32), k: usize, hue: Option<f32>) {
         let b = self.bucket(k, hue);
         self.pour(shape, at, argb(b.colour, 1.0));
-        self.input.bucket = b;
+        self.input.pour_from = k.clamp(1, self.buckets());
+    }
+
+    /// The liquids into the next step's input: the base liquid, the buckets, what reagents make,
+    /// and the bucket taken away since the last step.
+    fn liquids_in(&mut self) {
+        let i = FluidInput {
+            base: self.base_bucket(),
+            buckets: std::array::from_fn(|k| self.bucket(k + 1, None)),
+            bucket_count: self.buckets(),
+            removed: self.removed.take(),
+            reaction: self.reaction(),
+            ..FluidInput::default()
+        };
+        let to = &mut self.input;
+        (
+            to.base,
+            to.buckets,
+            to.bucket_count,
+            to.removed,
+            to.reaction,
+        ) = (i.base, i.buckets, i.bucket_count, i.removed, i.reaction);
     }
 
     /// What the engine was given last step.
@@ -732,12 +800,9 @@ impl Host {
         // The layer in the grid's units: a ripple is `r` px on the screen.
         let layer = self.layer();
         let mm = r.max(1e-3) * crate::material::MM_PER_DIP;
-        let base = self.base_bucket();
-        let reaction = self.reaction();
+        self.liquids_in();
         let dye = self.dye();
         let i = &mut self.input;
-        i.base = base;
-        i.reaction = reaction;
         if let Some((_, (jx, jy))) = finger {
             i.finger_vx += jx;
             i.finger_vy += jy;

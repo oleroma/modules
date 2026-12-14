@@ -3084,6 +3084,50 @@ mod liquid {
     }
 
     #[test]
+    fn liquids_alike_but_for_their_colour_move_the_water_as_one_liquid_does() {
+        // Olex 2026-12-14: with every bucket setting as the base's, where they met the water kept
+        // "boiling", even long after it settled. A liquid as heavy, as thick and with the same
+        // surface tension as the base pushes the water not at all: stirred in and left, the water
+        // flows and stands exactly as it does with nothing poured, to the bit (a soapy, heavy,
+        // thick pair, so each of what pushes is there to differ).
+        let (device, queue, _turn) = device();
+        let alike = [
+            ("liquid_tension", 40.0),
+            ("liquid_density", 1.2),
+            ("nu", 0.5),
+            ("b1_tension", 40.0),
+            ("b1_density", 1.2),
+            ("b1_nu", 0.5),
+            ("b1_hue", 20.0),
+            ("b1_dye", 100.0),
+        ];
+        let run = |pour: bool| {
+            let mut run = clear_and_bucket(&device, &alike);
+            run.go(&device, &queue, 0.1, |_| None);
+            if pour {
+                pour_bucket(&mut run, 1, (0.0, 0.0));
+            }
+            run.go(&device, &queue, 1.0, sweep);
+            run.host.pour(&SHAPE, (0.0, 0.0), 0);
+            run.go(&device, &queue, 1.5, |_| None);
+            let (flow, height) = (run.map(&device, &queue, 0), run.map(&device, &queue, 2));
+            let ink = dyed(&run, &device, &queue, 40);
+            (flow, height, ink)
+        };
+        let (flow, height, _) = run(false);
+        let (poured_flow, poured_height, ink) = run(true);
+        assert!(ink > 100, "the pour doesn't show: {ink} cells dyed");
+        let mut apart = 0;
+        for (a, b) in flow.iter().flatten().zip(poured_flow.iter().flatten()) {
+            if a[0] != b[0] || a[1] != b[1] {
+                apart += 1;
+            }
+        }
+        assert_eq!(apart, 0, "the pour moved the water at {apart} cells");
+        assert_eq!(height, poured_height, "the pour moved the surface");
+    }
+
+    #[test]
     fn clear_water_poured_into_ink_dilutes_it_and_keeps_its_colour() {
         // Dye 0 is clear water, 100 full ink: clear water poured into an inked liquid thins its
         // dye where it goes, and what dye is left there is still the ink's own colour.
@@ -3117,15 +3161,54 @@ mod liquid {
     fn a_heavy_liquid_slumps_and_spreads_along_the_floor() {
         // Ripa's layer: where the water is heavier it presses outward along the floor, so a
         // heavy pour slumps and spreads out under the light water round it (a gravity current);
-        // one as heavy as the water stays where it was poured.
+        // one as heavy as the water stays where it was poured. At full gravity: at Goo lab's
+        // twentieth a gravity current crawls (it goes as the root of gravity), and the count of
+        // dyed cells this test once read held mostly the grain the carried properties made, not
+        // the slump.
         let (device, queue, _turn) = device();
-        let same = spread_of(&device, &queue, &[], 0.3, 1.5);
-        let heavy = spread_of(&device, &queue, &[("b1_density", 2.0)], 0.3, 1.5);
-        eprintln!("cells dyed: as heavy {same}, twice as heavy {heavy}");
-        assert!(
-            heavy as f64 > 1.3 * same as f64,
-            "the heavy pour stayed: {heavy} against {same}"
+        let reach = |set: &[(&str, f32)]| {
+            let mut run = clear_and_bucket(&device, set);
+            run.go(&device, &queue, 0.1, |_| None);
+            pour_bucket(&mut run, 1, (0.0, 0.0));
+            run.go(&device, &queue, 0.3, |_| None);
+            run.host.pour(&SHAPE, (0.0, 0.0), 0);
+            run.go(&device, &queue, 2.0, |_| None);
+            dye_reach(&run, &device, &queue)
+        };
+        let (same, heavy) = (
+            reach(&[("gravity", 1.0)]),
+            reach(&[("gravity", 1.0), ("b1_density", 2.0)]),
         );
+        eprintln!("how far the dye reaches, cells: as heavy {same:.1}, twice as heavy {heavy:.1}");
+        assert!(
+            heavy > 1.3 * same,
+            "the heavy pour stayed: {heavy:.1} against {same:.1}"
+        );
+    }
+
+    /// How far the poured dye reaches from its middle, cells: the root of its mean square
+    /// distance, each open cell weighed by its dye.
+    fn dye_reach(run: &Run, device: &wgpu::Device, queue: &wgpu::Queue) -> f64 {
+        let (ink, open) = (run.map(device, queue, 1), run.open(device, queue));
+        let mut cells = Vec::new();
+        for (j, (row, o)) in ink.iter().zip(&open).enumerate() {
+            for (i, (t, o)) in row.iter().zip(o).enumerate() {
+                if o[3] > 0 {
+                    cells.push((i as f64, j as f64, f64::from(t[3])));
+                }
+            }
+        }
+        let all: f64 = cells.iter().map(|c| c.2).sum::<f64>().max(1e-9);
+        let (x, y) = cells
+            .iter()
+            .fold((0.0, 0.0), |(x, y), c| (x + c.0 * c.2, y + c.1 * c.2));
+        let (x, y) = (x / all, y / all);
+        (cells
+            .iter()
+            .map(|c| c.2 * ((c.0 - x).powi(2) + (c.1 - y).powi(2)))
+            .sum::<f64>()
+            / all)
+            .sqrt()
     }
 
     #[test]
@@ -3272,12 +3355,14 @@ mod liquid {
         run.go(device, queue, 0.5, |t| {
             let w = 8.0;
             Some(Finger {
-                x: 40.0 + 25.0 * (w * t).cos(),
+                x: -50.0 + 25.0 * (w * t).cos(),
                 y: 25.0 * (w * t).sin(),
                 vx: -25.0 * w * (w * t).sin(),
                 vy: 25.0 * w * (w * t).cos(),
             })
         });
+        // (Stirred round the pour itself: stirred beside it, the pour as thin as the water only
+        // moved as much as it did by the grain carried properties made.)
         let flow = opened(&run, device, queue, 0);
         let ink = opened(&run, device, queue, 1);
         let fast = |t: &[u8; 4]| f64::from(t[0].abs_diff(128).max(t[1].abs_diff(128)));

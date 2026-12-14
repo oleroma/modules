@@ -269,13 +269,23 @@ their own shear and each other's cancel; the water flows on through them, so rem
 are no longer still. The flow map's alpha holds it (square-rooted against 80 a second, 0 to 254;
 255, the processor's, means none remembered and the look reads the shear at that instant).
 
-**Liquids mixed: buckets** (0.38.0). The water holds any number of liquids, each a `Bucket`
-(the base liquid too): colour, dye (0 clear water to 1 full ink), glow, viscosity, density,
-surface tension, oily or not, reagent. What is poured is carried as shares of the water in four
-fields (maps.wgsl): every property a mixture has is linear in its liquids' shares, so a cell
-holds the sum of each poured liquid's share times its property, and the rest of the water is
-the base liquid, read live. The carry, spread, fade and pour treat every field alike, so any
-number of pours costs the same and none can drift from another. How each mixes:
+**Liquids mixed: buckets** (0.38.0). The water holds the base liquid and up to eight buckets,
+each a `Bucket` (the base liquid too): colour, dye (0 clear water to 1 full ink), glow,
+viscosity, density, surface tension, oily or not, reagent. The water carries only how much of it
+each poured liquid is, its share, one layer of a texture array each (with the colour it was
+poured in, times its share), and the reagents; the rest of the water is the base liquid. What
+each cell is made of is worked out from those shares where it is used, from what each liquid is
+now (read live: changing a bucket changes all of it in the water), each property against the
+base liquid's, in full floats. So liquids that are the same are the same in the water whatever
+their shares, to the bit, and nothing carried apart from its share can drift from it. (Olex
+2026-12-14: with every bucket set as the base, where they met the water "boiled", even long after
+it settled: each liquid's surface tension was carried beside its share in half floats, each
+corrected on its own, and the two drifting apart pulled the surface a cell at a time. Test
+`liquids_alike_but_for_their_colour_move_the_water_as_one_liquid_does`: on 0766824 the pour
+moved the water at 9000 cells; now at none.) A bucket costs one layer more; one taken away
+(`FluidInput::removed`) turns its liquid back into base liquid and those after it move down a
+layer; a new one starts from none. The base liquid poured in a colour of its own (`Host::pour`,
+an app's ink) is a layer too, with the base's properties. How each mixes:
 - colour: a straight blend by how much dye each brings (premultiplied, sRGB); dye and glow by
   share (glow by dye);
 - viscosity: by its logarithm (Arrhenius: ln ν = Σ φ ln ν), times both the friction solve's

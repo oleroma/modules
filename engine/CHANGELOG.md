@@ -2,6 +2,20 @@
 
 ## 0.38.0
 
+- Liquids alike mix as one liquid (Olex 2026-12-14: with every bucket set as the base, where
+  they met the water kept "boiling", even after it settled). The water carries only each poured
+  liquid's share (and the colour it came in, and the reagents), a layer each of one texture
+  array; what a cell is made of (weight, surface tension, thickness, how oily, dye, glow) is
+  worked out from the shares and what each liquid is now, against the base liquid, in full
+  floats (`Fluid::mixture`'s texture is Rgba32Float; its surface tension is against clean
+  water's). Before, each property was carried as its own field beside the share, corrected on
+  its own and stored in half floats, and where they drifted apart the surface was pulled a cell
+  at a time. Up to eight buckets (`FluidInput::buckets`, `bucket_count`, `pour_from`,
+  `removed`; `FluidInput::bucket` is gone); a bucket taken away turns its liquid back into base
+  liquid. Settings Pouring › Buckets (1 to 8) and Bucket 5 to 8; `Host::buckets`,
+  `add_bucket`, `remove_bucket`. Goo lab: the base liquid and the buckets in a left panel
+  (add, remove), the other settings' categories as tabs in a row that scrolls sideways, and a
+  panel over the liquid to pick the bucket that pours.
 - The liquid on the graphics chip has the shallows under text again (Olex 2026-12-13: "liquid
   does not interact with it like before"): the floor rises under the text by 1 − Shallows of
   the depth, the water runs off it and piles round it (the pressure seeks the water's top),

@@ -7,10 +7,8 @@ struct Maps {
     // where ink pours (radii from the middle), how fast (a share a second at its middle), its
     // reach squared (radii²)
     pour: vec4<f32>,
-    // the fluid poured, and what the map starts from (none: all base liquid), as shares (that
-    // times its colour's absorbance of red, green, blue; its share of the water)
+    // what the field this pass carries pours toward (below)
     pour_dye: vec4<f32>,
-    base_dye: vec4<f32>,
     // start afresh (1), how far the ink spreads a step (cells²), how softly limits ease in, ink
     // on (1)
     k: vec4<f32>,
@@ -22,27 +20,46 @@ struct Maps {
     // depth; 0 no text), how fast the inks fade (a share a second; 0 never)
     k3: vec4<f32>,
     // whether this pass steps the surface too (1: the first field's), which field it carries
-    // (0 to 3, below), how far oily and watery liquids pull apart a part-step (Γ dt, cells; 0
+    // (0 to 5, below), how far oily and watery liquids pull apart a part-step (Γ dt, cells; 0
     // none), whether any liquid is oily (1)
     k4: vec4<f32>,
-    // The base liquid as the fields hold a liquid, all of the water (below).
-    base0: vec4<f32>,
-    base1: vec4<f32>,
-    base2: vec4<f32>,
+    // how many liquids pour (the base liquid and the buckets: the fields' 0 to that less 1)
+    k5: vec4<f32>,
+    // The base liquid: its colour times its dye (sRGB); its weight (density less 1, g/cm³), how
+    // far its surface tension is below clean water's (10 mN/m), how much of reagents 1 and 2 it
+    // is.
+    base_col: vec4<f32>,
+    base_mix: vec4<f32>,
+    // Each liquid, the base's first and then each poured one's (the fields' 0 on): its dye, dye
+    // times glow, how oily (1) or watery (0).
+    liq: array<vec4<f32>, 10>,
+    // Each poured liquid (the fields' 0 on) less the base liquid: its weight, how far its surface
+    // tension is below clean water's, its viscosity's log (mm²/s).
+    dif: array<vec4<f32>, 9>,
     // What two reagents make: its colour times its dye (sRGB), its dye; how fast they react (a
     // second), how much the product glows, how fast its glow dies (a second), a part-step's
     // length (seconds)
     prod: vec4<f32>,
     react: vec4<f32>,
 };
-// The water's liquids, each cell: four fields of what is poured, as shares of the water (linear
-// in the shares, so the liquids mix as real mixtures do, and any number of them costs the same).
-// The rest of the water, 1 less the poured share, is the base liquid (base0..2): what it is made
-// of is read live, so changing it changes all of it that's left.
-//   0: the poured liquids' colours times their dye (sRGB), their share of the water (S)
-//   1: their dye, dye times glow, weight (density less 1, g/cm³), log of viscosity (mm²/s)
-//   2: their surface tension (10 mN/m), how oily (the oily share), reagents 1 and 2
-//   3: what reagents made (its share of the water), how much of it still glows
+// The water's liquids, each cell: how much of the water each poured liquid is (its share), and
+// nothing else of what it is: its dye, glow, weight, surface tension, viscosity and how oily are
+// worked out from the shares where they are used, from what each liquid is now (u.liq, u.dif:
+// read live, so changing a liquid changes all of it in the water). The rest of the water, 1 less
+// what's poured, is the base liquid. So liquids that are the same are the same in the water
+// whatever their shares, to the bit, and nothing carried apart from its share can drift from it.
+// (Olex 2026-12-14: with every bucket set as the base, where they met the water "boiled": each
+// liquid's surface tension was carried beside its share, each corrected on its own, and the two
+// drifting apart pulled the surface a cell at a time.)
+//   0: the base liquid poured in a colour of its own: its share times that colour (sRGB), its
+//      share
+//   1 to 8: each bucket there is (k5.x less 1 of them), alike
+//   9: reagents 1 and 2 as poured (less what reacted: the base's own is read live, so these may
+//      be below none), what they made (its share of the water), how much of it still glows
+// Each field's a layer of one texture array, so a bucket more costs a layer, and any number of
+// them mixes alike.
+const LAYERS: i32 = 10;
+const POURED: i32 = 9;
 @group(0) @binding(0) var<uniform> u: Maps;
 // The flow (depth, flow in radii a second, spin), what was fed (x: wall), the ink and surface
 // (x: its height, y: the shear the water remembers, a second) as the last step left them (or, for the maps, as this one did).
@@ -59,17 +76,17 @@ struct Maps {
 @group(0) @binding(10) var t_fwd: texture_2d<f32>;
 // The fastest the liquid flows, cells a second, as its bits (cs_fastest).
 @group(0) @binding(11) var<storage, read_write> fastest: atomic<u32>;
-// More fields: for cs_ink the last step's fields 2 and 0 (how oily, for the spread); for cs_mix
-// and cs_maps the fields 0 to 3 are t_dye, t_fwd, t_x2 and t_x3, as this step left them.
-@group(0) @binding(12) var t_x2: texture_2d<f32>;
-@group(0) @binding(13) var t_x3: texture_2d<f32>;
-@group(0) @binding(14) var o_m0: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(15) var o_m1: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(16) var o_m2: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(17) var o_m3: texture_storage_2d<rgba16float, write>;
+// What the water was made of last step (o_phys, for cs_ink: how oily, for the spread).
+@group(0) @binding(12) var t_phys: texture_2d<f32>;
 // What the water is made of, for the flow (engine::gpu::Fluid::mixture): weight (density less
-// 1), surface tension (10 mN/m), how oily, how many times thicker than the base (its log).
-@group(0) @binding(18) var o_phys: texture_storage_2d<rgba16float, write>;
+// 1), surface tension (10 mN/m, against clean water's), how oily, how many times thicker than
+// the base (its log). Full floats: it is worked out from the shares, and the flow reads its
+// slopes.
+@group(0) @binding(18) var o_phys: texture_storage_2d<rgba32float, write>;
+// Every field, for cs_mix and cs_maps, as this step left them (a layer each); and where cs_mix
+// puts them.
+@group(0) @binding(20) var t_f: texture_2d_array<f32>;
+@group(0) @binding(30) var o_m: texture_storage_2d_array<rgba16float, write>;
 
 const VEL: f32 = 6.0;
 const SLOPE: f32 = 2.0;
@@ -78,8 +95,6 @@ const SOLID: f32 = 6.0;
 // The shear the flow map's alpha holds at its most (254), a second, read as its square root
 // (the look's STIR_MOST).
 const STIR_MOST: f32 = 80.0;
-// Clean water's surface tension, 10 mN/m (72 mN/m).
-const CLEAN_WATER: f32 = 7.2;
 // How wide the edge where oily and watery liquids meet is, cells (cs_mix's phase field's ε).
 const APART_EDGE: f32 = 0.5;
 
@@ -168,7 +183,7 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
     let dt = u.grid.w;
     let heights = u.k4.x > 0.5;
     if (!open(c)) {
-        textureStore(o_dye, c, select(textureLoad(t_dye, c, 0), u.base_dye, u.k.x > 0.5));
+        textureStore(o_dye, c, select(textureLoad(t_dye, c, 0), vec4<f32>(0.0), u.k.x > 0.5));
         if (heights) {
             textureStore(o_hgt, c, vec4<f32>(0.0, 0.0, 0.0, 1.0));
         }
@@ -186,7 +201,7 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // The ink.
     if (u.k.x > 0.5) {
-        textureStore(o_dye, c, u.base_dye);
+        textureStore(o_dye, c, vec4<f32>(0.0));
         return;
     }
     // Carried forward from where it came from; cs_ink corrects it.
@@ -268,40 +283,62 @@ fn cs_ink(@builtin(global_invocation_id) id: vec3<u32>) {
     if (s > 0.0) {
         dye += (u.pour_dye - dye) * (1.0 - exp(-u.pour.z * dt * s * s));
     }
-    // Colours, shares, dye, glow and what reagents made are never below none; weight, tension,
-    // viscosity's log and the reagents, the base's less, may be.
-    let field = i32(u.k4.y + 0.5);
-    if (field == 0) {
+    // Shares and colours, and what reagents made, are never below none; the reagents, the base's
+    // less, may be.
+    if (i32(u.k4.y + 0.5) < POURED) {
         dye = max(dye, vec4<f32>(0.0));
-    } else if (field == 1) {
-        dye = vec4<f32>(max(dye.xy, vec2<f32>(0.0)), dye.zw);
-    } else if (field == 3) {
-        dye = max(dye, vec4<f32>(0.0));
+    } else {
+        dye = vec4<f32>(dye.xy, max(dye.zw, vec2<f32>(0.0)));
     }
     textureStore(o_dye, c, dye);
 }
 
-// How oily the water is at `p` (cs_ink: the last step's fields 0 and 2 in t_x3 and t_x2): the
-// oily share, the base's by its share and the poured.
+// How oily the water was at `p` last step (cs_ink).
 fn oily_between(p: vec2<f32>, own: vec2<i32>) -> f32 {
-    let f0 = between(t_x3, p, own);
-    let f2 = between(t_x2, p, own);
-    return (1.0 - f0.w) * u.base2.y + f2.y;
+    return between(t_phys, p, own).z;
 }
 
-// The fields of cell `c` as this step left them (cs_mix, cs_maps).
-fn fields_at(c: vec2<i32>) -> array<vec4<f32>, 4> {
-    return array<vec4<f32>, 4>(
-        textureLoad(t_dye, c, 0),
-        textureLoad(t_fwd, c, 0),
-        textureLoad(t_x2, c, 0),
-        textureLoad(t_x3, c, 0),
-    );
+// How many liquids pour: the fields 0 to that less 1 hold them.
+fn pouring() -> i32 {
+    return clamp(i32(u.k5.x + 0.5), 1, POURED);
+}
+
+// The fields of cell `c` as this step left them (cs_mix, cs_maps); none past the liquids there
+// are.
+fn fields_at(c: vec2<i32>) -> array<vec4<f32>, 10> {
+    var f: array<vec4<f32>, 10>;
+    for (var k = 0; k < pouring(); k++) {
+        f[k] = textureLoad(t_f, c, k, 0);
+    }
+    f[POURED] = textureLoad(t_f, c, POURED, 0);
+    return f;
+}
+
+// What of the water each poured liquid of fields `f` is (none below none; together never more
+// than all of it), and all of them together, last.
+fn shares_of(f: array<vec4<f32>, 10>) -> array<f32, 10> {
+    var s: array<f32, 10>;
+    var all = 0.0;
+    for (var k = 0; k < pouring(); k++) {
+        s[k] = max(f[k].w, 0.0);
+        all += s[k];
+    }
+    let over = select(1.0, 1.0 / all, all > 1.0);
+    for (var k = 0; k < pouring(); k++) {
+        s[k] *= over;
+    }
+    s[POURED] = min(all, 1.0);
+    return s;
 }
 
 // How oily fields `f` are, all the water's: 0 watery, 1 oily.
-fn oily_of(f: array<vec4<f32>, 4>) -> f32 {
-    return clamp((1.0 - f[0].w) * u.base2.y + f[2].y, 0.0, 1.0);
+fn oily_of(f: array<vec4<f32>, 10>) -> f32 {
+    let s = shares_of(f);
+    var o = u.liq[0].z * (1.0 - s[POURED]);
+    for (var k = 0; k < pouring(); k++) {
+        o += s[k] * u.liq[k + 1].z;
+    }
+    return clamp(o, 0.0, 1.0);
 }
 
 // How oily cell `c` is (its own where it's a wall).
@@ -324,25 +361,29 @@ fn oily_way(c: vec2<i32>) -> vec2<f32> {
 }
 
 // A unit of one phase of cell fields `f`, oily (`oily`) or watery, as the fields hold it: what a
-// unit of that phase's water carries of each field. The poured liquid of a phase is its oily or
-// watery share of all that's poured (the poured fluids' colours, dye and the rest spread over
-// both alike); the base liquid is all of one phase; what reagents made is in both alike.
-fn phase_of(f: array<vec4<f32>, 4>, oily: bool) -> array<vec4<f32>, 4> {
-    let s = max(f[0].w, 0.0);
-    let o = clamp(f[2].y, 0.0, s);
+// unit of that phase's water carries of each field. Each poured liquid is all of one phase, and
+// so is the base; the poured reagents spread over the poured liquids alike; what reagents made
+// is in both alike.
+fn phase_of(f: array<vec4<f32>, 10>, oily: bool) -> array<vec4<f32>, 10> {
+    let s = shares_of(f);
     let phi = oily_of(f);
-    let part = select(s - o, o, oily);
     let room = select(1.0 - phi, phi, oily);
+    var g: array<vec4<f32>, 10>;
+    g[POURED] = f[POURED];
     if (room < 1e-4) {
-        return array<vec4<f32>, 4>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), f[3]);
+        g[POURED] = vec4<f32>(0.0, 0.0, f[POURED].zw);
+        return g;
     }
-    let r = select(0.0, part / s, s > 1e-6) / room;
-    return array<vec4<f32>, 4>(
-        vec4<f32>(f[0].xyz * r, part / room),
-        f[1] * r,
-        vec4<f32>(f[2].x * r, select(0.0, o / room, oily), f[2].z * r, f[2].w * r),
-        f[3],
-    );
+    var part = 0.0;
+    for (var k = 0; k < pouring(); k++) {
+        if ((u.liq[k + 1].z > 0.5) == oily) {
+            g[k] = f[k] / room;
+            part += s[k];
+        }
+    }
+    let r = select(0.0, part / s[POURED], s[POURED] > 1e-6) / room;
+    g[POURED] = vec4<f32>(f[POURED].xy * r, f[POURED].zw);
+    return g;
 }
 
 // What reagents do and how oily and watery liquids keep apart, a part-step (react.w seconds):
@@ -370,14 +411,13 @@ fn cs_mix(@builtin(global_invocation_id) id: vec3<u32>) {
         let dt = u.react.w;
         // The reaction.
         if (u.react.x > 0.0) {
-            let s = f[0].w;
-            let a = (1.0 - s) * u.base2.z + f[2].z;
-            let b = (1.0 - s) * u.base2.w + f[2].w;
+            let s = shares_of(f)[POURED];
+            let a = (1.0 - s) * u.base_mix.z + f[POURED].x;
+            let b = (1.0 - s) * u.base_mix.w + f[POURED].y;
             let q = clamp(u.react.x * a * b * dt, 0.0, max(min(a, b), 0.0));
-            g[2] = g[2] - vec4<f32>(0.0, 0.0, q, q);
-            g[3] = g[3] + vec4<f32>(2.0 * q, 2.0 * q, 0.0, 0.0);
+            g[POURED] = g[POURED] + vec4<f32>(-q, -q, 2.0 * q, 2.0 * q);
         }
-        g[3].y *= exp(-u.react.z * dt);
+        g[POURED].w *= exp(-u.react.z * dt);
         // Keeping apart.
         if (u.k4.z > 0.0 && u.k4.w > 0.5) {
             let phi = oily_of(f);
@@ -396,8 +436,8 @@ fn cs_mix(@builtin(global_invocation_id) id: vec3<u32>) {
                 let along = select(0.0, dot(nf / l, vec2<f32>(sides[k])), l > 1e-4);
                 // Oily water into this cell across the side, a share of a cell.
                 let v = u.k4.z * (APART_EDGE * (phn - phi) - side * (1.0 - side) * along);
-                var from_o: array<vec4<f32>, 4>;
-                var to_w: array<vec4<f32>, 4>;
+                var from_o: array<vec4<f32>, 10>;
+                var to_w: array<vec4<f32>, 10>;
                 if (v > 0.0) {
                     from_o = phase_of(there, true);
                     to_w = phase_of(f, false);
@@ -405,16 +445,17 @@ fn cs_mix(@builtin(global_invocation_id) id: vec3<u32>) {
                     from_o = phase_of(f, true);
                     to_w = phase_of(there, false);
                 }
-                for (var i = 0; i < 3; i++) {
+                for (var i = 0; i < pouring(); i++) {
                     g[i] = g[i] + v * (from_o[i] - to_w[i]);
                 }
+                g[POURED] = g[POURED] + vec4<f32>(v * (from_o[POURED].xy - to_w[POURED].xy), 0.0, 0.0);
             }
         }
     }
-    textureStore(o_m0, c, g[0]);
-    textureStore(o_m1, c, g[1]);
-    textureStore(o_m2, c, g[2]);
-    textureStore(o_m3, c, g[3]);
+    for (var k = 0; k < pouring(); k++) {
+        textureStore(o_m, c, k, g[k]);
+    }
+    textureStore(o_m, c, POURED, g[POURED]);
 }
 
 // The fastest the liquid flows anywhere, cells a second: each open cell's speed, the most kept
@@ -460,7 +501,7 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     if (s.x < 0) {
         textureStore(o_flow, c, vec4<f32>(128.0 / 255.0, 128.0 / 255.0, 0.0, 1.0));
         textureStore(o_ink, c, vec4<f32>(0.0));
-        textureStore(o_phys, c, vec4<f32>(u.base1.z, u.base2.x, u.base2.y, 0.0));
+        textureStore(o_phys, c, vec4<f32>(u.base_mix.x, -u.base_mix.y, u.liq[0].z, 0.0));
         textureStore(o_height, c, vec4<f32>(128.0 / 255.0, 128.0 / 255.0, 0.0, 1.0));
         return;
     }
@@ -482,25 +523,39 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     // (the flow map's blue, a quarter: Bucket::glow, and what reagents made while it glows).
     var f = fields_at(s);
     if (u.k.w < 0.5) {
-        f = array<vec4<f32>, 4>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+        f = array<vec4<f32>, 10>();
     }
-    let share = clamp(f[0].w, 0.0, 1.0);
-    let made = clamp(f[3].x, 0.0, 1.0);
-    let colour = mix(u.base0.xyz * (1.0 - share) + f[0].xyz, u.prod.xyz, made);
-    let dye = mix(u.base1.x * (1.0 - share) + f[1].x, u.prod.w, made);
-    let light = (1.0 - made) * (u.base1.y * (1.0 - share) + f[1].y) + u.prod.w * u.react.y * max(f[3].y, 0.0);
+    let sh = shares_of(f);
+    let rest = 1.0 - sh[POURED];
+    var colour = u.base_col.xyz * rest;
+    var dye = u.liq[0].x * rest;
+    var light = u.liq[0].y * rest;
+    var weight = u.base_mix.x;
+    var deficit = u.base_mix.y;
+    var thicker = 0.0;
+    for (var k = 0; k < pouring(); k++) {
+        // The same scale for every share when they came to more than all the water.
+        let scale = select(1.0, sh[k] / f[k].w, f[k].w > 1e-6);
+        colour += u.liq[k + 1].x * max(f[k].xyz, vec3<f32>(0.0)) * scale;
+        dye += u.liq[k + 1].x * sh[k];
+        light += u.liq[k + 1].y * sh[k];
+        weight += u.dif[k].x * sh[k];
+        deficit += u.dif[k].y * sh[k];
+        thicker += u.dif[k].z * sh[k];
+    }
+    let made = clamp(f[POURED].z, 0.0, 1.0);
+    colour = mix(colour, u.prod.xyz, made);
+    light = (1.0 - made) * light + u.prod.w * u.react.y * max(f[POURED].w, 0.0);
+    dye = mix(dye, u.prod.w, made);
     let glows = select(0.0, light / dye, dye > 1e-4);
     textureStore(o_flow, c, vec4<f32>(rg, clamp(glows / 4.0, 0.0, 1.0), kept));
     textureStore(o_ink, c, clamp(vec4<f32>(colour, dye), vec4<f32>(0.0), vec4<f32>(1.0)));
-    // What the water is made of, for the flow.
-    let weight = u.base1.z * (1.0 - share) + f[1].z;
-    // A surface tension below clean water's is held up by what's on the surface, as much of it
-    // as the water under it brings: where the layer thins its surface stretches and what lowers
-    // the tension spreads thinner over it (a column's surface holds what its depth holds), so the
-    // pull that thins the layer eases as it does (else a soap's pull, never diluted, ran away).
-    let own = u.base2.x * (1.0 - share) + f[2].x;
-    let tension = CLEAN_WATER - (CLEAN_WATER - own) * clamp(r.x, 0.0, 4.0);
-    let thicker = f[1].w - share * u.base1.w;
+    // What the water is made of, for the flow. Its surface tension, against clean water's: what
+    // lowers it is held up by what's on the surface, as much of it as the water under it brings:
+    // where the layer thins its surface stretches and what lowers the tension spreads thinner
+    // over it (a column's surface holds what its depth holds), so the pull that thins the layer
+    // eases as it does (else a soap's pull, never diluted, ran away).
+    let tension = -deficit * clamp(r.x, 0.0, 4.0);
     textureStore(o_phys, c, vec4<f32>(weight, tension, oily_of(f), thicker));
     // The surface: its tilt (red, green), thickness (blue).
     let at = vec2<f32>(s) + 0.5;

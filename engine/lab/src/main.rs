@@ -65,7 +65,7 @@ const SHAPES: [&str; 4] = ["Circle", "Square", "Pill", "Oryx"];
 /// Swipely's surface patterns, in the order its shader numbers them.
 const SURFACES: [&str; 8] = ["None", "Ripples", "Frosted", "Hammered", "Cells", "Caustics", "Flow", "Bubbles"];
 /// Groups open when the lab starts.
-const OPEN: [&str; 5] = ["Shape", "Text", "Jets", "Gas", "Glow"];
+const OPEN: [&str; 7] = ["Shape", "Text", "Jets", "Gas", "Glow", "Base liquid", "Bucket 1"];
 
 pub struct State {
     lab: Arc<Lab>,
@@ -91,6 +91,8 @@ pub struct State {
     ink: Option<(f32, f32, f32, f32, Instant)>,
     /// The surface pattern's list is open.
     picking: bool,
+    /// The settings' category shown on the right (its tab in the top row).
+    category: String,
     readout: String,
     status: String,
     last: (Instant, u32, u64, f64),
@@ -181,6 +183,7 @@ impl State {
             pressed: None,
             ink: None,
             picking: false,
+            category: SETTINGS[0].group.to_string(),
             readout: String::new(),
             status: String::new(),
             last: (Instant::now(), 0, 0, 0.0),
@@ -333,6 +336,25 @@ impl State {
 
     fn showing_gas(&self) -> bool {
         self.lab.showing_gas.load(Ordering::Relaxed)
+    }
+
+    /// The buckets changed by `f` (one added or taken away): the sliders take the settings it
+    /// changed.
+    fn buckets_changed(&mut self, f: impl FnOnce(&mut Goo) -> bool) {
+        let (done, vals) = {
+            let mut g = self.lab.goo.lock().unwrap();
+            let done = f(&mut g);
+            (done, g.vals.clone())
+        };
+        if !done {
+            return;
+        }
+        for (i, v) in vals.iter().enumerate() {
+            if *v != self.vals[i] {
+                self.set(i, *v);
+            }
+        }
+        self.dirty = true;
     }
 
     fn ink_end(&mut self) {
@@ -567,6 +589,182 @@ fn gas_view(s: &State, kit: &Kit, t: &tok::Theme) -> El {
     root(row().w_full().h_full().fill(t.bg).child(left).child(gas_panel(kit, s, t)), Vec::new())
 }
 
+/// The settings on the right: none of the liquids' (the left panel's), nor how many buckets
+/// there are and which one pours (the panel over the liquid's).
+fn on_the_right(d: &settings::Setting) -> bool {
+    !liquid_group(d.group) && d.name != "buckets" && d.name != "ink_bucket"
+}
+
+/// The base liquid's and the buckets' groups, shown in the left panel.
+fn liquid_group(g: &str) -> bool {
+    g == "Base liquid" || g.starts_with("Bucket ")
+}
+
+/// Setting `i`'s row: a slider, a checkbox for an on/off one, or the surface pattern's list.
+fn setting_row(kit: &Kit, s: &State, i: usize, layer: &mut Vec<El>) -> El {
+    let d = &SETTINGS[i];
+    let v = s.vals[i];
+    if i == S::SURFACE as usize {
+        let now = SURFACES[(v.round() as usize).min(SURFACES.len() - 1)];
+        return Select::new("surface", &SURFACES)
+            .label(d.label)
+            .appearance(SelectAppearance::Field)
+            .width(278.0)
+            .current(Some(now))
+            .open(s.picking)
+            .on_toggle(|s: &mut State| s.picking = !s.picking)
+            .on_close(|s: &mut State| s.picking = false)
+            .on_choose(move |s: &mut State, v, _| {
+                s.picking = false;
+                if let Some(k) = SURFACES.iter().position(|n| *n == v) {
+                    s.set(i, k as f32);
+                }
+            })
+            .build(kit, layer);
+    }
+    let base = if s.tab == 0 { d.default } else { s.profiles[s.tab][i] };
+    let own = s.current[s.tab].as_ref().and_then(|c| c.iter().find(|(k, _)| *k == i)).map(|(_, v)| *v);
+    let label = match own {
+        Some(o) => format!("{} (app: {})", d.label, shown(o, if settings::log_scale(d.name) { LOG } else if d.step > 0.0 { d.step } else { 0.001 })),
+        None => d.label.to_string(),
+    };
+    // An on/off setting (0 or 1, step 1): a checkbox.
+    if d.min == 0.0 && d.max == 1.0 && d.step == 1.0 {
+        let on = v > 0.5;
+        let text = if (v - base).abs() > 1e-6 { format!("{label} •") } else { label };
+        return Checkbox::new(on).label(text).on_toggle(move |s: &mut State| s.set(i, if on { 0.0 } else { 1.0 })).build(kit);
+    }
+    let step = if settings::log_scale(d.name) { LOG } else { d.step };
+    slider(kit, s, format!("s-{}", d.name), &label, v, (d.min, d.max, step), (v - base).abs() > 1e-6, move |s, v| s.set(i, v))
+}
+
+/// The rows of group `g` that are shown and match the search `q`.
+fn group_rows(kit: &Kit, s: &State, g: &str, q: &str, layer: &mut Vec<El>) -> Vec<El> {
+    (0..SETTINGS.len())
+        .filter(|&i| {
+            let d = &SETTINGS[i];
+            d.group == g && i != S::SHAPE as usize && on_the_right_or_liquid(d) && settings::shown(i, &s.vals) && found(q, &[d.group, d.name, d.label, d.about])
+        })
+        .map(|i| setting_row(kit, s, i, layer))
+        .collect()
+}
+
+/// Every setting that has a row somewhere (all but how many buckets there are and which pours).
+fn on_the_right_or_liquid(d: &settings::Setting) -> bool {
+    on_the_right(d) || liquid_group(d.group)
+}
+
+/// Bucket `k`'s colour (1 on; 0 the base liquid's), for its swatch.
+fn liquid_colour(s: &State, k: usize) -> rune::Color {
+    let (hue, vivid) = if k == 0 {
+        (s.vals[S::LIQUID_HUE as usize], s.vals[S::LIQUID_SATURATION as usize])
+    } else {
+        let at = S::B1_HUE as usize + (k - 1) * settings::BUCKET_SETTINGS;
+        (s.vals[at], s.vals[at + 1])
+    };
+    let [r, g, b] = engine::host::hsv(hue / 360.0, vivid);
+    let lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    rune::Color { r: lin(r), g: lin(g), b: lin(b), a: 1.0 }
+}
+
+/// A round swatch of colour `c`, `size` across.
+fn swatch(c: rune::Color, size: f32, t: &tok::Theme) -> El {
+    rune::el().size(size, size).radius(size / 2.0).fill(c).border(1.0, t.card_border)
+}
+
+/// How many buckets there are.
+fn bucket_count(s: &State) -> usize {
+    (s.vals[S::BUCKETS as usize].round() as usize).clamp(1, settings::MOST_BUCKETS)
+}
+
+/// The left panel: the base liquid and every bucket, each with its settings, and a bucket added
+/// or taken away.
+fn liquids_panel(kit: &Kit, s: &State, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    let q = s.search.text.trim().to_lowercase();
+    let n = bucket_count(s);
+    let mut panel = col()
+        .w(310.0)
+        .min_w(310.0)
+        .h_full()
+        .gap(12.0)
+        .padding(16.0)
+        .fill(t.card)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(text("Liquids").font(type_::TITLE).color(t.text))
+        .child(
+            text("The base liquid the shape holds, and the buckets you pour from: each mixes into the water by its share.")
+                .font(type_::BODY)
+                .color(t.text_secondary)
+                .wrap()
+                .w(278.0),
+        );
+    let base = group_rows(kit, s, "Base liquid", &q, layer);
+    if !base.is_empty() {
+        panel = panel.child(row().gap(8.0).items_center().child(swatch(liquid_colour(s, 0), 16.0, t)).child(text("Base liquid").font(type_::LABEL).color(t.text)));
+        panel = panel.child(group(kit, s, "Base liquid", base));
+    }
+    for k in 1..=n {
+        let title = format!("Bucket {k}");
+        let rows = group_rows(kit, s, &title, &q, layer);
+        if rows.is_empty() {
+            continue;
+        }
+        let mut head = row().w(278.0).gap(8.0).items_center().child(swatch(liquid_colour(s, k), 16.0, t)).child(text(title.clone()).font(type_::LABEL).color(t.text)).child(rune::spacer());
+        if n > 1 {
+            head = head.child(
+                Button::new("Remove")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press_tx(move |s: &mut State, _| {
+                        s.buckets_changed(|g| g.remove_bucket(k));
+                        s.status = format!("Bucket {k} taken away: its liquid in the water is base liquid again.");
+                    })
+                    .build(kit),
+            );
+        }
+        panel = panel.child(head).child(group(kit, s, &title, rows));
+    }
+    if n < settings::MOST_BUCKETS {
+        panel = panel.child(button(kit, "Add bucket", |s, _| {
+            s.buckets_changed(|g| g.add_bucket().is_some());
+            let n = bucket_count(s);
+            s.open.push(format!("Bucket {n}"));
+            s.status = format!("Bucket {n} added.");
+        }));
+    }
+    panel
+}
+
+/// Over the liquid: the buckets to pour from, the one that pours marked.
+fn bucket_picker(s: &State, t: &tok::Theme) -> El {
+    let from = (s.vals[S::INK_BUCKET as usize].round() as usize).clamp(1, bucket_count(s));
+    let mut bar = row()
+        .gap(8.0)
+        .padding(8.0)
+        .radius(12.0)
+        .items_center()
+        .fill(t.card.alpha(0.88))
+        .border(1.0, t.card_border)
+        .child(text("Pour from").font(type_::LABEL).color(t.text_secondary));
+    for k in 1..=bucket_count(s) {
+        let c = liquid_colour(s, k);
+        let on = k == from;
+        let ink = if c.luminance() > 0.35 { rune::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { rune::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } };
+        bar = bar.child(
+            row()
+                .key(format!("pour-{k}"))
+                .size(30.0, 30.0)
+                .radius(15.0)
+                .items_center()
+                .justify_center()
+                .fill(c)
+                .border(if on { 3.0 } else { 1.0 }, if on { t.text } else { t.card_border })
+                .child(text(k.to_string()).font(type_::LABEL).color(ink))
+                .on_press(move |s: &mut State| s.set(S::INK_BUCKET as usize, k as f32)),
+        );
+    }
+    bar
+}
+
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let t = tok::theme(true);
     let kit = Kit::neutral(true);
@@ -575,8 +773,8 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     }
     let mut layer = Vec::new();
     let mut panel = col()
-        .w(310.0)
-        .min_w(310.0)
+        .w(330.0)
+        .min_w(330.0)
         .h_full()
         .gap(12.0)
         .padding(16.0)
@@ -592,7 +790,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .build(&kit),
         )
         .child(
-            text("Left drag moves the shape, a tap pours a colour. Right drag pours a stream of ink.")
+            text("Left drag moves the shape, a tap pours from the bucket picked over the liquid. Right drag pours a stream.")
                 .font(type_::BODY)
                 .color(t.text_secondary)
                 .wrap()
@@ -628,58 +826,36 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     let q = s.search.text.trim().to_lowercase();
     let mut groups: Vec<&str> = Vec::new();
     for d in SETTINGS {
-        if !groups.contains(&d.group) {
+        if on_the_right(d) && !groups.contains(&d.group) {
             groups.push(d.group);
         }
     }
-    for g in groups {
-        let rows = SETTINGS
-            .iter()
-            .enumerate()
-            .filter(|(i, d)| {
-                d.group == g
-                    && *i != S::SHAPE as usize
-                    && settings::shown(*i, &s.vals)
-                    && found(&q, &[d.group, d.name, d.label, d.about])
-            })
-            .map(|(i, d)| {
-                let v = s.vals[i];
-                if i == S::SURFACE as usize {
-                    let now = SURFACES[(v.round() as usize).min(SURFACES.len() - 1)];
-                    return Select::new("surface", &SURFACES)
-                        .label(d.label)
-                        .appearance(SelectAppearance::Field)
-                        .width(278.0)
-                        .current(Some(now))
-                        .open(s.picking)
-                        .on_toggle(|s: &mut State| s.picking = !s.picking)
-                        .on_close(|s: &mut State| s.picking = false)
-                        .on_choose(move |s: &mut State, v, _| {
-                            s.picking = false;
-                            if let Some(k) = SURFACES.iter().position(|n| *n == v) {
-                                s.set(i, k as f32);
-                            }
-                        })
-                        .build(&kit, &mut layer);
-                }
-                let base = if s.tab == 0 { d.default } else { s.profiles[s.tab][i] };
-                let own = s.current[s.tab].as_ref().and_then(|c| c.iter().find(|(k, _)| *k == i)).map(|(_, v)| *v);
-                let label = match own {
-                    Some(o) => format!("{} (app: {})", d.label, shown(o, if settings::log_scale(d.name) { LOG } else if d.step > 0.0 { d.step } else { 0.001 })),
-                    None => d.label.to_string(),
-                };
-                // An on/off setting (0 or 1, step 1): a checkbox.
-                if d.min == 0.0 && d.max == 1.0 && d.step == 1.0 {
-                    let on = v > 0.5;
-                    let text = if (v - base).abs() > 1e-6 { format!("{label} •") } else { label };
-                    return Checkbox::new(on).label(text).on_toggle(move |s: &mut State| s.set(i, if on { 0.0 } else { 1.0 })).build(&kit);
-                }
-                let step = if settings::log_scale(d.name) { LOG } else { d.step };
-                slider(&kit, s, format!("s-{}", d.name), &label, v, (d.min, d.max, step), (v - base).abs() > 1e-6, move |s, v| s.set(i, v))
-            })
-            .collect::<Vec<El>>();
-        if !rows.is_empty() {
-            panel = panel.child(group(&kit, s, g, rows));
+    // Each category a tab, in a row that scrolls sideways; while searching, every category with
+    // a match, one after another.
+    let mut tabs = row().gap(6.0).py(2.0);
+    for g in &groups {
+        let name = g.to_string();
+        let on = s.category == *g;
+        tabs = tabs.child(
+            Button::new(*g)
+                .variant(if on { ButtonVariant::Contrast } else { ButtonVariant::Ghost })
+                .on_press_tx(move |s: &mut State, _| {
+                    s.category = name.clone();
+                    s.dirty = true;
+                })
+                .build(&kit),
+        );
+    }
+    panel = panel.child(rune::el().w(298.0).scroll_x().scroll_edge_fade(16.0).child(tabs));
+    if q.is_empty() {
+        let g = groups.iter().find(|g| **g == s.category).copied().unwrap_or(groups[0]);
+        panel = panel.child(col().gap(10.0).padding(4.0).children(group_rows(&kit, s, g, &q, &mut layer)));
+    } else {
+        for g in &groups {
+            let rows = group_rows(&kit, s, g, &q, &mut layer);
+            if !rows.is_empty() {
+                panel = panel.child(text(*g).font(type_::SECTION).color(t.text_secondary)).child(col().gap(10.0).padding(4.0).children(rows));
+            }
         }
     }
     panel = panel
@@ -703,6 +879,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             s.status = "Every setting and knob back to its default.".into();
         }))
         .child(text(s.status.clone()).font(type_::BODY).color(t.text_secondary).wrap().w(278.0));
+    let liquids = liquids_panel(&kit, s, &t, &mut layer);
 
     let paused = s.lab.paused.load(Ordering::Relaxed);
     let bar = row()
@@ -778,8 +955,10 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 }
             }
         });
-    let left = col().grow(1.0).min_w(0.0).h_full().child(bar).child(stage);
-    root(row().w_full().h_full().fill(t.bg).child(left).child(panel), layer)
+    // The bucket picker floats over the liquid's top left corner.
+    let stage = col().w_full().grow(1.0).min_h(0.0).child(stage.h_full()).child(bucket_picker(s, &t).absolute(12.0, 12.0));
+    let middle = col().grow(1.0).min_w(0.0).h_full().child(bar).child(stage);
+    root(row().w_full().h_full().fill(t.bg).child(liquids).child(middle).child(panel), layer)
 }
 
 /// Twice a second: the readout, the text for the compositor, and the settings saved.

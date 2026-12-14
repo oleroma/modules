@@ -329,11 +329,20 @@ pub struct FluidInput {
     /// How long the inks take to fade back to clear water, seconds (the liquid on the graphics
     /// chip; 0 never).
     pub ink_fade: f32,
-    /// The base liquid, and what pours in (as much of it as `ink_color`'s alpha says), and what
-    /// reagents make (the liquid on the graphics chip).
+    /// The base liquid, the buckets, and what reagents make (the liquid on the graphics chip). The
+    /// water carries how much of each bucket each spot holds; what the liquids are is read from
+    /// these each step, so a change to one changes all of it in the water.
     pub base: Bucket,
-    pub bucket: Bucket,
+    pub buckets: [Bucket; FluidInput::BUCKETS],
     pub reaction: Reaction,
+    /// How many of `buckets` there are (the first so many), up to [`FluidInput::BUCKETS`].
+    pub bucket_count: usize,
+    /// Which liquid pours in (in `ink_color`'s colour, as much of it as its alpha says): 0 the
+    /// base liquid, 1 to `bucket_count` that bucket.
+    pub pour_from: usize,
+    /// The bucket taken away since the last step, if one was (1 on): its liquid in the water
+    /// turns into the base liquid, and those after it move down one.
+    pub removed: Option<usize>,
 }
 
 impl Default for FluidInput {
@@ -389,14 +398,19 @@ impl Default for FluidInput {
             shallow_margin: 0.0,
             ink_fade: 0.0,
             base: Bucket::WATER,
-            bucket: Bucket::WATER,
+            buckets: [Bucket::WATER; FluidInput::BUCKETS],
             reaction: Reaction::NONE,
+            bucket_count: 0,
+            pour_from: 0,
+            removed: None,
         }
     }
 }
 
 impl FluidInput {
     pub const TICKS: usize = 8;
+    /// The most buckets you may pour from.
+    pub const BUCKETS: usize = 8;
 }
 
 /// What one step draws ([swipely `FluidOutput`]).

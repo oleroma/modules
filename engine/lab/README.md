@@ -9,7 +9,12 @@ UI. It runs at native engine speed, unlike the web page.
   pours a colour.
 - Right drag pours a stream of ink that follows the mouse, a new colour each press.
 - The text box puts its text in the shape: the water over the letters is held shallow (Shallows).
-- Every setting is a slider, in folding groups, and so are the engine's liquid and look knobs
+- The left panel holds the liquids: the base liquid and each bucket, with Add bucket and Remove
+  (up to eight; one taken away turns its liquid in the water back into base liquid). A panel
+  over the liquid's top left picks the bucket a tap or the stream pours from.
+- The other settings are on the right, a category at a time: their tabs are a row across the
+  top that scrolls sideways (searching shows every match).
+- Every setting is a slider, and so are the engine's liquid and look knobs
   (tune.json). Copy tune.json, Copy settings, Defaults; Pause, Reset liquid, Tab switch (thrown sideways, a colour poured on that side), Burst (swirls all through, as Oryx opening); typing pushes at the caret; fps, steps a
   second and engine ms a step.
 - Settings, knobs and text are kept between runs in `%APPDATA%\Goo lab\settings.json`
