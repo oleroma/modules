@@ -553,7 +553,9 @@ fn host_line(text: &str, line: usize, host: &mut Host) -> R<()> {
         let n = p.ident().map_err(|_| bad())?;
         if optional {
             if !matches!(ty, Ty::F | Ty::F2 | Ty::F3 | Ty::F4) {
-                return Err(format!("line {line}: an optional uniform is a float or a vector"));
+                return Err(format!(
+                    "line {line}: an optional uniform is a float or a vector"
+                ));
             }
             host.optional.push(n.clone());
         }

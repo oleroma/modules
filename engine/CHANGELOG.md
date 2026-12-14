@@ -1,5 +1,12 @@
 # engine changelog
 
+## 0.38.1
+
+- An app's look may leave out the Liquid glow uniform (`glw`, from 0.37.0): it is optional, and
+  without it the look draws as before 0.37.0. Oryx (Rune), whose look is older, no longer built
+  with 0.38.0. The look generator takes optional vector uniforms now (default 0), not only
+  floats. Test `an_app_that_leaves_the_liquid_glow_out_draws_the_look_from_before_it`.
+
 ## 0.38.0
 
 - Liquids only look different; they all move alike (Olex 2026-12-14: "it should be just very

@@ -20,7 +20,11 @@ pub fn stubs(funcs: &[crate::ast::Func], optional: &[String]) -> String {
         .iter()
         .filter(|f| optional.contains(&f.name))
         .map(|f| {
-            let ps: Vec<String> = f.params.iter().map(|(t, n)| format!("{} {n}", t.glsl())).collect();
+            let ps: Vec<String> = f
+                .params
+                .iter()
+                .map(|(t, n)| format!("{} {n}", t.glsl()))
+                .collect();
             format!("float {}({}) {{ return 0.0; }}\n", f.name, ps.join(", "))
         })
         .collect()

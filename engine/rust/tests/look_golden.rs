@@ -45,11 +45,15 @@ impl Dot {
     }
     /// The pixel at p, as the dot's main hands it to look: straight colour, 0..1.
     fn pixel(&self, p: V2) -> V4 {
+        self.pixel_by(self, p)
+    }
+    /// The pixel at p as `goo` draws the dot (an app's own Goo over the dot's values).
+    fn pixel_by(&self, goo: &impl Goo, p: V2) -> V4 {
         let da = self.field(p);
-        let ac = self.cover(da, 0.0);
+        let ac = goo.cover(da, 0.0);
         let r = self.f("shape.r");
         let ce = self.middle();
-        let o = self.look(
+        let o = goo.look(
             p,
             V4::default(),
             da,
@@ -463,4 +467,54 @@ fn a_liquid_glows_as_much_as_its_map_says() {
         lit.y > dark.y + 0.02,
         "a glowing liquid ({lit:?}) is no brighter than one that doesn't ({dark:?})"
     );
+}
+
+/// An app's look from before 0.37.0: the dot's values, with no `glw` of its own.
+struct BeforeGlow(Dot);
+
+macro_rules! from_dot {
+    ($($name:ident($($a:ident: $t:ty),*) -> $r:ty),+ $(,)?) => {
+        $(fn $name(&self, $($a: $t),*) -> $r { self.0.$name($($a),*) })+
+    };
+}
+
+impl Goo for BeforeGlow {
+    from_dot!(lightCol() -> V4, lamp() -> V4, emitCol() -> V3, cloud() -> f32, clr() -> f32,
+        thk() -> V2, lqG() -> V4, edgeN() -> V2, gelM() -> V2, skinK() -> V2, surf() -> V4,
+        surfF() -> V2, surfM() -> V3, surfK() -> V2, surfD() -> V4, surfW() -> V4, flowK() -> V3,
+        flowS() -> V3, flowAge() -> f32, flake() -> V3, liqK() -> V2, hgtK() -> V2,
+        fullness() -> f32, fxA() -> V2, fxB() -> f32, fxF() -> V2, glowOver() -> f32,
+        flowN2() -> V2, reach2() -> V2, gridAt(q: V2) -> V2, cellR() -> f32, glintN2() -> V2,
+        glintCell() -> f32, liqAt(g: V2) -> V4, inkAt(g: V2) -> V4, hgtAt(g: V2) -> V4,
+        glintAt(c: V2) -> V4, accentTaps(p: V2, e: f32, r: f32) -> V4, mapsOn() -> bool,
+        wdy() -> f32);
+}
+
+#[test]
+fn an_app_that_leaves_the_liquid_glow_out_draws_the_look_from_before_it() {
+    // 2026-12-15: Oryx (Rune) no longer built with engine 0.38.0: its look, written before
+    // 0.37.0, has no `glw` (Liquid glow), which the look asked every app for. glw is optional
+    // now, and an app without it draws as glw 0, the look before 0.37.0.
+    let dot = |glw: bool| {
+        let mut v = scenes().remove(0);
+        assert_eq!(v.n("glw", 4), vec![0.0; 4], "the base scene's glw is 0");
+        if !glw {
+            v.vals.remove("glw");
+        }
+        let maps = golden::maps(v.f("cells") as usize, v.f("maps.seed") as u32);
+        Dot { v, maps }
+    };
+    let (dot, old) = (dot(true), BeforeGlow(dot(false)));
+    for y in (0..SIZE).step_by(3) {
+        for x in (0..SIZE).step_by(3) {
+            let p = V2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let (a, b) = (dot.pixel(p), old.0.pixel_by(&old, p));
+            assert!(
+                [a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w]
+                    .iter()
+                    .all(|d| d.abs() < 1e-6),
+                "at ({x}, {y}) {a:?} with glw 0, {b:?} without"
+            );
+        }
+    }
 }
