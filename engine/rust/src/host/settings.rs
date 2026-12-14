@@ -67,7 +67,9 @@ settings! {
     LIQUID_SATURATION = "Liquid colour" "liquid_saturation" "Saturation" 0.584, 0.0, 1.0, 0.01,
         "How strong the water's own colour is (Oryx's pink 0.58; 0 white).";
     LIQUID_DYE = "Liquid colour" "liquid_dye" "Strength" 0.46, 0.0, 1.0, 0.01,
-        "How strongly the liquid itself is dyed its colour: 0 clear water, where only the inks show (and glow).";
+        "How much of its own dye the water holds: 0 clear water, where only the inks show (and glow). The inks add to it, as dyes in one water do: neither takes the other's place.";
+    GLOW_LIQUID = "Liquid colour" "glow_liquid" "Glow" 1.29, 0.0, 4.0, 0.01,
+        "How much the water's own dye glows: it is fluorescent, and gives off light in its colour as much as there is of it (0 none; with Strength 0 there is no dye to glow).";
     INK_HUE = "Ink" "ink_hue" "Hue" -1.0, -1.0, 360.0, 1.0,
         "The colour each pour takes, degrees (as a swipely item's own ink); -1 a new colour every pour.";
     INK_POUR = "Ink" "ink_pour" "Pour" 1.0, 0.0, 2.0, 0.01,
@@ -76,12 +78,10 @@ settings! {
         "How fast the ink blurs into the liquid round it.";
     INK_SATURATION = "Ink" "ink_saturation" "Saturation" 0.93, 0.0, 2.0, 0.01,
         "How vivid the ink is.";
-    LIQUID_GLOW = "Glow" "liquid_glow" "Brightness" 1.29, 0.0, 3.0, 0.01,
-        "How much light the liquid gives off from inside: its ink is fluorescent, so each ink glows in its own colour, as much as there is of it, and the ink and the liquid swallow some on its way out (0 none).";
-    GLOW_LIQUID = "Glow" "glow_liquid" "Liquid's glow" 1.0, 0.0, 3.0, 0.01,
-        "How much the liquid's own dye glows, times Brightness (0: only the inks glow).";
-    GLOW_INK = "Glow" "glow_ink" "Ink's glow" 1.0, 0.0, 3.0, 0.01,
-        "How much the poured inks glow, times Brightness (0: the inks stay dark, only the liquid glows).";
+    GLOW_INK = "Ink" "glow_ink" "Glow" 1.29, 0.0, 4.0, 0.01,
+        "How much the inks glow: each in its own colour, as much as there is of it (0 none).";
+    INK_FADE = "Ink" "ink_fade" "Fade" 0.0, 0.0, 60.0, 0.1,
+        "How long the inks take to wash out to clear water, seconds (0 never: ink only spreads).";
     GLOW_DEPTH = "Glow" "glow_depth" "From depth" 1.0, 0.0, 1.0, 0.01,
         "How much the glow follows the liquid's depth: 1 brighter where it heaps up and dimmer where it thins, as a real fluorescent layer; 0 even, whatever the depth.";
     GLOW_STIR = "Glow" "glow_stir" "From stirring" 3.0, 0.0, 6.0, 0.01,
@@ -150,14 +150,14 @@ settings! {
         "How big the letters in the shape are, px (smaller when they wouldn't fit).";
     TYPING = "Text" "typing" "Typing push" 1.0, 0.0, 3.0, 0.01,
         "How hard each typed character pushes the liquid at the caret and swirls it (Oryx's, 1 as made).";
-    SHALLOW = "Text" "shallow" "Shallows" 0.4, 0.0, 1.0, 0.01,
-        "How deep the water stays over the text and its margin: 1 off (full depth), 0 as thin as it gets (a twentieth: it rubs so hard on the floor that swirls and stirring die down there; Oryx's default 40 %).";
+    SHALLOW = "Text" "shallow" "Text depth" 0.4, 0.0, 1.0, 0.01,
+        "How deep the water is round the text, of its full depth: 1 unchanged, 0 none (the water keeps out of the text's zone, its edges soft). Thin water rubs hard on the floor, so the less there is the more the flow goes round (Oryx's default 40 %).";
     SHALLOW_MARGIN = "Text" "shallow_margin" "Margin" 6.0, 0.0, 40.0, 1.0,
         "How far round the text the shallows reach, px, easing back to full depth across it.";
     SHALLOW_DRAG = "Text" "shallow_drag" "Drag" 0.5, 0.0, 1.0, 0.01,
         "How hard the thin water over the letters rubs on them, so the flow slows there and curls round them.";
-    SHALLOW_SOFT = "Text" "shallow_soft" "Softness" 0.3, 0.0, 1.0, 0.01,
-        "How blurred the shallows' edges are for the liquid.";
+    SHALLOW_SOFT = "Text" "shallow_soft" "Edge softness" 0.3, 0.0, 1.0, 0.01,
+        "How gently the water deepens from the text's depth to the liquid's across the margin: 0 a hard step at the margin's end, 1 easing all the way from the text out.";
     SHALLOW_RISE = "Text" "shallow_rise" "Rise time" 0.15, 0.0, 1.0, 0.01,
         "How long a new letter takes to push the water away, seconds.";
 }

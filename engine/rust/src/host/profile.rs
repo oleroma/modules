@@ -271,7 +271,7 @@ pub const SWIPELY: &[AppKey] = &[
     k("skin_glow_thickness_pm", "glow_thickness", 1000.0),
     k("skin_clarity_pct", "glow_clarity", 100.0),
     k("selector_inner_bloom_pct", "bloom", 100.0),
-    k("goo_liquid_glow_pct", "liquid_glow", 100.0),
+    k("goo_liquid_glow_pct", "glow_liquid", 100.0),
     k("goo_sparkle_pct", "sparkles", 100.0),
     k("goo_sparkle_size_pct", "sparkle_size", 100.0),
     k("goo_sparkle_twinkle_pct", "twinkle", 100.0),

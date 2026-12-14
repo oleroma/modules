@@ -30,6 +30,7 @@ struct Goo {
     fxF: vec4f, // float2
     glowOver: vec4f, // float
     shoal: vec4f, // float
+    wdy: vec4f, // float
     mapSmooth: vec4f, // float
 };
 @group(0) @binding(0) var<uniform> U: Goo;
@@ -331,6 +332,40 @@ fn inkShareAt(g_in: vec2f, c0_in: vec3f, a0_in: f32) -> f32 {
     var all: f32 = d.x + d.y + d.z + d.w;
     var mine: f32 = k0.x + k0.y + k0.z + q0;
     return select(0.0, 1.0 - mine / all, all > mine);
+}
+
+fn ownDye(c0_in: vec3f, a0_in: f32) -> vec4f {
+    var c0 = c0_in;
+    var a0 = a0_in;
+    var q0: f32 = -log(max(1.0 - clamp(a0, 0.0, 1.0) * DYE_SHARE, 1e-4));
+    return vec4f(-log(clamp(c0, vec3f(0.004), vec3f(1.0))) * q0, q0);
+}
+
+fn inksAt(g_in: vec2f) -> vec4f {
+    var g = g_in;
+    var b: vec2f = floor(g - 0.5) + 0.5;
+    var f: vec2f = g - b;
+    return mix(mix(dyeTap(b), dyeTap(b + vec2f(1.0, 0.0)), vec4f(f.x)), mix(dyeTap(b + vec2f(0.0, 1.0)), dyeTap(b + vec2f(1.0, 1.0)), vec4f(f.x)), vec4f(f.y));
+}
+
+fn inkInWater(k_in: vec4f, c0_in: vec3f, a0_in: f32) -> vec4f {
+    var k = k_in;
+    var c0 = c0_in;
+    var a0 = a0_in;
+    var d: vec4f = k + ownDye(c0, a0);
+    if (d.w < 0.0005) {
+        return vec4f(c0, 0.0);
+    }
+    return vec4f(exp(-d.xyz / d.w), clamp((1.0 - exp(-d.w)) / DYE_SHARE, 0.0, 1.0));
+}
+
+fn inkShareIn(k_in: vec4f, c0_in: vec3f, a0_in: f32) -> f32 {
+    var k = k_in;
+    var c0 = c0_in;
+    var a0 = a0_in;
+    var d: vec4f = k + ownDye(c0, a0);
+    var all: f32 = d.x + d.y + d.z + d.w;
+    return select(0.0, (k.x + k.y + k.z + k.w) / all, all > 1e-6);
 }
 const LAMP_Z0: f32 = 0.66063;
 const LAMP_FLAT: f32 = 0.75071;
@@ -807,9 +842,16 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
             var vel: vec2f = (lm.rg * 255.0 - 128.0) / 127.0 * 6.0;
             var spd: f32 = length(vel);
             if (U.liqK.xy.x > 0.0 && ow > 0.0) {
-                var dy: vec4f = dyeAt(g, ca.rgb);
-                if (U.glw.z != U.glw.w) {
-                    inkShare = ow * inkShareAt(g, ca.rgb, ca.a);
+                var dy: vec4f = vec4f(0.0);
+                if (U.wdy.x > 0.5) {
+                    var k: vec4f = inksAt(g);
+                    dy = inkInWater(k, ca.rgb, ca.a);
+                    inkShare = ow * inkShareIn(k, ca.rgb, ca.a);
+                } else {
+                    dy = dyeAt(g, ca.rgb);
+                    if (U.glw.z != U.glw.w) {
+                        inkShare = ow * inkShareAt(g, ca.rgb, ca.a);
+                    }
                 }
                 ca = mix(ca, vec4f(dy.rgb, dy.a * pa), vec4f(ow));
             }

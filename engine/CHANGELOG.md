@@ -14,7 +14,23 @@
   controllable"): the floor rises under the text's zone, the text widened by a new setting
   Text › Margin (px, 6), easing off across it. Shallows reaches nearly 0 now (a twentieth of
   the depth): no hard island, the thin water rubs so hard on its floor that swirls and stirring
-  die down there, and the flow goes round it. `FluidInput::shallow_margin` (radii).
+  die down there, and the flow goes round it. `FluidInput::shallow_margin` (radii). The zone is a box round each line of text (its first
+  letter to its last), widened by the margin, so lines near each other merge into one zone; the
+  look no longer thins the water to the letters' exact outlines on the chip (Olex: "we dont need
+  exact outlines of text"). Shallows is now Text › Text depth (key `shallow`, 0.4): 1 the
+  water is as deep over the text as elsewhere, 0 it keeps out (a fiftieth of the depth stays),
+  never a hard edge. New Text › Edge softness (0.3): how far the zone eases from the text's
+  depth to the liquid's across the margin (0 a step at the margin's end, 1 all the way).
+- Colour and glow come only from dyes, one system for the water's own dye and the inks (Olex
+  2026-12-14: no conflict between the water's dye and the inks, "and its all mixes correctly"):
+  on the chip the ink map holds the inks alone, over clear water, and the look adds the water's
+  own dye to them (new optional uniform `wdy`: 1 the map holds inks alone), their amounts and
+  absorbances added as dyes in one water are, so a pour no longer replaces the water's dye and
+  a new water colour no longer wipes the inks. Each dye has its own Glow: Liquid colour › Glow
+  (was Glow › Liquid's glow × Brightness) and Ink › Glow (was Ink's glow × Brightness), 1.29 each;
+  Glow › Brightness is gone, the Glow group keeps From depth, From stirring and From speed.
+  Strength 0 is clear water that can't glow. New Ink › Fade (seconds, 0 never): the inks wash out
+  to clear water. Swipely's `goo_liquid_glow_pct` maps to `glow_liquid`.
 
 ## 0.37.0
 

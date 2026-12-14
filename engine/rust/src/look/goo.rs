@@ -52,6 +52,7 @@ pub trait Goo {
     fn fxF(&self) -> V2;
     fn glowOver(&self) -> f32;
     fn shoal(&self) -> f32 { 0.0 }
+    fn wdy(&self) -> f32 { 0.0 }
     fn mapSmooth(&self) -> f32 { 0.0 }
     fn shoalAt(&self, p: V2) -> f32 { 0.0 }
     fn flowN2(&self, ) -> V2;
@@ -343,6 +344,35 @@ pub trait Goo {
         let mut all: f32 = d.x + d.y + d.z + d.w;
         let mut mine: f32 = k0.x + k0.y + k0.z + q0;
         return if all > mine { 1.0f32 - mine / all } else { 0.0f32 };
+    }
+
+    #[inline]
+    fn ownDye(&self, mut c0: V3, mut a0: f32) -> V4 {
+        let mut q0: f32 = -log(max(1.0f32 - clamp(a0, 0.0f32, 1.0f32) * DYE_SHARE, 1e-4f32));
+        return V4::make((-log(clamp(c0, 0.004f32, 1.0f32)) * q0, q0));
+    }
+
+    #[inline]
+    fn inksAt(&self, mut g: V2) -> V4 {
+        let mut b: V2 = floor(g - 0.5f32) + 0.5f32;
+        let mut f: V2 = g - b;
+        return mix(mix(self.dyeTap(b), self.dyeTap(b + V2::make((1.0f32, 0.0f32))), f.x), mix(self.dyeTap(b + V2::make((0.0f32, 1.0f32))), self.dyeTap(b + V2::make((1.0f32, 1.0f32))), f.x), f.y);
+    }
+
+    #[inline]
+    fn inkInWater(&self, mut k: V4, mut c0: V3, mut a0: f32) -> V4 {
+        let mut d: V4 = k + self.ownDye(c0, a0);
+        if d.w < 0.0005f32 {
+            return V4::make((c0, 0.0f32));
+        }
+        return V4::make((exp(-d.xyz() / d.w), clamp((1.0f32 - exp(-d.w)) / DYE_SHARE, 0.0f32, 1.0f32)));
+    }
+
+    #[inline]
+    fn inkShareIn(&self, mut k: V4, mut c0: V3, mut a0: f32) -> f32 {
+        let mut d: V4 = k + self.ownDye(c0, a0);
+        let mut all: f32 = d.x + d.y + d.z + d.w;
+        return if all > 1e-6f32 { (k.x + k.y + k.z + k.w) / all } else { 0.0f32 };
     }
 
     #[inline]
@@ -750,9 +780,16 @@ pub trait Goo {
                 let mut vel: V2 = (lm.xy() * 255.0f32 - 128.0f32) / 127.0f32 * 6.0f32;
                 let mut spd: f32 = length(vel);
                 if self.liqK().x > 0.0f32 && ow > 0.0f32 {
-                    let mut dy: V4 = self.dyeAt(g, ca.xyz());
-                    if self.glw().z != self.glw().w {
-                        inkShare = ow * self.inkShareAt(g, ca.xyz(), ca.w);
+                    let mut dy: V4 = V4::make(0.0f32);
+                    if self.wdy() > 0.5f32 {
+                        let mut k: V4 = self.inksAt(g);
+                        dy = self.inkInWater(k, ca.xyz(), ca.w);
+                        inkShare = ow * self.inkShareIn(k, ca.xyz(), ca.w);
+                    } else {
+                        dy = self.dyeAt(g, ca.xyz());
+                        if self.glw().z != self.glw().w {
+                            inkShare = ow * self.inkShareAt(g, ca.xyz(), ca.w);
+                        }
                     }
                     ca = mix(ca, V4::make((dy.xyz(), dy.w * pa)), ow);
                 }

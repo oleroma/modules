@@ -7,7 +7,8 @@ struct Maps {
     // where ink pours (radii from the middle), how fast (a share a second at its middle), its
     // reach squared (radii²)
     pour: vec4<f32>,
-    // the ink poured and the liquid's own, as dye (absorbance of red, green, blue; amount)
+    // the ink poured, and what the map starts from (none: it holds the inks alone, over clear
+    // water), as dye (absorbance of red, green, blue; amount)
     pour_dye: vec4<f32>,
     base_dye: vec4<f32>,
     // start afresh (1), how far the ink spreads a step (cells²), how softly limits ease in, ink
@@ -18,7 +19,7 @@ struct Maps {
     k2: vec4<f32>,
     // the layer's depth at rest (radii), how long the water remembers the shear it went through
     // (seconds), how far the floor rises under the text where it covers a cell (of the rest
-    // depth; 0 no text)
+    // depth; 0 no text), how fast the inks fade (a share a second; 0 never)
     k3: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: Maps;
@@ -212,6 +213,8 @@ fn cs_ink(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     dye += min(u.k.y, 0.24) * around;
+    // Faded: the inks wash out toward clear water (the water's own dye is not in the map).
+    dye *= exp(-u.k3.w * dt);
     // Poured in round the pour's middle.
     let d = place(c) - u.pour.xy;
     let s = 1.0 - dot(d, d) / u.pour.w;

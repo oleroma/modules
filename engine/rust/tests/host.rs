@@ -45,17 +45,16 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
             "Backscatter"
         ]
     );
-    // Olex 2026-12-13: the glow controllable by what lights it, in a group of its own.
+    // Olex 2026-12-13: the glow controllable by what lights it, in a group of its own; 2026-12-14:
+    // how bright each dye glows is that dye's own (Liquid colour › Glow, Ink › Glow).
+    assert_eq!(names("Glow"), ["From depth", "From stirring", "From speed"]);
     assert_eq!(
-        names("Glow"),
-        [
-            "Brightness",
-            "Liquid's glow",
-            "Ink's glow",
-            "From depth",
-            "From stirring",
-            "From speed"
-        ]
+        names("Liquid colour"),
+        ["Hue", "Saturation", "Strength", "Glow"]
+    );
+    assert_eq!(
+        names("Ink"),
+        ["Hue", "Pour", "Spread", "Saturation", "Glow", "Fade"]
     );
     // The processor's old settings are gone, by name and by label.
     for old in [

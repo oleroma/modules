@@ -696,7 +696,7 @@ impl Step {
             0.0,
             0.0,
             0.0,
-            e.shallow.clamp(0.0, 0.98),
+            e.shallow.clamp(0.0, 0.99),
             e.shallow_drag.max(0.0),
             0.0,
             0.0,

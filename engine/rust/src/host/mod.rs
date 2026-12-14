@@ -676,6 +676,7 @@ impl Host {
         i.shallow_soft = self.vals[S::SHALLOW_SOFT as usize].clamp(0.0, 1.0);
         i.shallow_rise = self.vals[S::SHALLOW_RISE as usize].max(0.0);
         i.shallow_margin = self.vals[S::SHALLOW_MARGIN as usize].max(0.0) / r.max(1e-3);
+        i.ink_fade = self.vals[S::INK_FADE as usize].max(0.0);
         i.base_color = argb(body, self.vals[S::LIQUID_DYE as usize].clamp(0.0, 1.0));
         i.sparkles = 1.0;
         let v = |s: S| self.vals[s as usize];
@@ -709,7 +710,7 @@ impl Host {
             half_x: lamp.half_x(),
             half_y: lamp.half_y(),
             half_z: lamp.half_z(),
-            depth_glow: v(S::LIQUID_GLOW) > 0.0,
+            depth_glow: v(S::GLOW_LIQUID) > 0.0 || v(S::GLOW_INK) > 0.0,
             flow_glow: v(S::GLOW_STIR) > 0.0 || v(S::GLOW_SPEED) > 0.0,
             flow_clear: v(S::FLOW_CLEAR) != 0.0,
             soft_edges: EDGE_SOFT,
@@ -809,7 +810,7 @@ impl Host {
             fx,
             look,
             st: &self.pushes,
-            flow_lit: if v(S::LIQUID_GLOW) > 0.0 && look.flow_glow {
+            flow_lit: if (v(S::GLOW_LIQUID) > 0.0 || v(S::GLOW_INK) > 0.0) && look.flow_glow {
                 v(S::GLOW_STIR).max(0.0)
             } else {
                 0.0
@@ -819,7 +820,10 @@ impl Host {
             } else {
                 0.0
             },
-            shoal: if self.text && shallow < 1.0 {
+            // On the graphics chip the look reads the text's soft zone from the height map alone
+            // (Olex 2026-12-14: "we dont need exact outlines of text"); the processor's liquid
+            // thins it to the letters' exact outlines.
+            shoal: if self.text && shallow < 1.0 && !self.gpu {
                 1.6 * (1.0 - shallow.clamp(0.15, 1.0))
             } else {
                 0.0
@@ -859,8 +863,14 @@ impl Host {
             "cloud" => [v(S::CLOUD).clamp(0.0, 1.0), 0.0, 0.0, 0.0],
             "clr" => [v(S::CLEAR_THIN).clamp(0.0, 3.0), 0.0, 0.0, 0.0],
             "thk" => [0.0, k.flow_clr, 0.0, 0.0],
+            // Each dye glows by its own Glow: the look's Liquid glow is 1 when any does, and
+            // glw.zw each dye's, less 1.
             "lqG" => [
-                v(S::LIQUID_GLOW).max(0.0),
+                if v(S::GLOW_LIQUID) > 0.0 || v(S::GLOW_INK) > 0.0 {
+                    1.0
+                } else {
+                    0.0
+                },
                 k.fx.thickness.clamp(glow::MIN_SHELL, 1.0),
                 k.fx.tau(),
                 k.flow_lit,
@@ -909,6 +919,9 @@ impl Host {
             // height map's depth (2 · its thickness, which moves 0.8 for each 1 of depth), as
             // Oryx has it.
             "shoal" => [k.shoal, 0.0, 0.0, 0.0],
+            // On the graphics chip the ink map holds the inks alone; the look adds the water's
+            // own dye.
+            "wdy" => [if self.gpu { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
             _ => [0.0; 4],
         }
     }

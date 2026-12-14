@@ -1687,6 +1687,21 @@ mod liquid {
         fn map(&self, device: &wgpu::Device, queue: &wgpu::Queue, k: usize) -> Vec<Vec<[u8; 4]>> {
             texels(device, queue, self.liquid.maps().unwrap()[k])
         }
+
+        /// Where the liquid is, a texel a cell: alpha 255 where the height map has liquid (its
+        /// open cells, and the walls beside them, which hold their open neighbours'), else 0.
+        /// (The ink map held the liquid's own dye everywhere and told the same; since 0.38 it
+        /// holds the inks alone.)
+        fn open(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<Vec<[u8; 4]>> {
+            self.map(device, queue, 2)
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|t| [0, 0, 0, if t[2] > 0 { 255 } else { 0 }])
+                        .collect()
+                })
+                .collect()
+        }
     }
 
     /// A finger run fast round the shape, 3000 px a second (a mouse thrown about).
@@ -1834,9 +1849,9 @@ mod liquid {
         let mut run = Run::new(&device, &[]);
         run.sealed = true;
         run.go(&device, &queue, 2.0, sweep);
-        let stirred = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
         run.go(&device, &queue, 2.0, |_| None);
-        let later = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
         eprintln!("sealed: stirred {stirred:.1}, two seconds on {later:.1}");
         assert!(stirred < 40.0, "the stirred flow ran away: {stirred:.1}");
         assert!(
@@ -1845,7 +1860,7 @@ mod liquid {
         );
         // Sealed, it never piles up: the mass stays at rest everywhere.
         let height = run.map(&device, &queue, 2);
-        let ink = run.map(&device, &queue, 1);
+        let ink = run.open(&device, &queue);
         let deep: Vec<u8> = height
             .iter()
             .flatten()
@@ -1870,7 +1885,7 @@ mod liquid {
         let mut run = Run::new(&device, &[]);
         run.sealed = true;
         run.go(&device, &queue, 2.0, sweep);
-        let stirred = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
         let level = tilt(&run.map(&device, &queue, 2));
         eprintln!("sealed and swirling (speed {stirred:.1}): tilt {level:.3}");
         assert!(stirred > 5.0, "the finger stirred it: {stirred:.1}");
@@ -1884,30 +1899,32 @@ mod liquid {
     }
 
     /// The ink map's least solid open texel (alpha, 0..255).
-    fn least_ink(ink: &[Vec<[u8; 4]>]) -> u8 {
-        ink.iter()
-            .flatten()
-            .filter(|t| t[3] > 0)
-            .map(|t| t[3])
-            .min()
-            .unwrap()
+    /// All the ink there is: the ink map's alpha, summed (mixing never lowers it: two inks mixed
+    /// cover at least as much as each did alone).
+    fn all_ink(ink: &[Vec<[u8; 4]>]) -> f64 {
+        ink.iter().flatten().map(|t| f64::from(t[3])).sum()
     }
 
     #[test]
     fn stirring_never_washes_the_ink_out() {
         // Carried straight from where it came from, cell by cell, the ink blurred a little every
         // step and lost some at the walls: stirred, the liquid paled and its colours ran into mud.
-        // Without Backscatter: its random swirls move the palest texel by a level or two either
-        // way, by chance (at 0.3 it read 115 of 117, at 2 none paler), which is no carry's loss.
+        // Without Backscatter: its random swirls move ink about by chance, which is no carry's
+        // loss. Ink poured all round, then stirred without pouring: it keeps what it had.
         let (device, queue, _turn) = device();
-        let mut run = Run::new(&device, &[("backscatter", 0.0)]);
+        let mut run = Run::new(&device, &[("backscatter", 0.0), ("ink_spread", 0.0)]);
+        run.ink = Some(0xFF20_C0E0_u32 as i32);
+        run.go(&device, &queue, 1.0, round_fast);
+        run.ink = None;
         run.go(&device, &queue, 0.1, |_| None);
-        let before = least_ink(&run.map(&device, &queue, 1));
+        let before = all_ink(&run.map(&device, &queue, 1));
         run.go(&device, &queue, 3.0, sweep);
-        let after = least_ink(&run.map(&device, &queue, 1));
+        let after = all_ink(&run.map(&device, &queue, 1));
+        eprintln!("ink {before:.0} to {after:.0}");
+        assert!(before > 0.0, "no ink poured");
         assert!(
-            after + 1 >= before,
-            "the ink paled from {before} to {after}"
+            after >= 0.97 * before,
+            "the ink paled from {before:.0} to {after:.0}"
         );
     }
 
@@ -2103,7 +2120,7 @@ mod liquid {
         let (mut speeds, mut fine, mut least) = (Vec::new(), Vec::new(), u8::MAX);
         for _ in 0..4 {
             let flow = run.map(device, queue, 0);
-            let ink = run.map(device, queue, 1);
+            let ink = run.open(device, queue);
             speeds.push(speed(&flow, &ink));
             fine.push(small_eddies(
                 &flow,
@@ -2184,7 +2201,7 @@ mod liquid {
         for _ in 0..6 {
             run.go(device, queue, 0.5, round_fast);
             let height = run.map(device, queue, 2);
-            let ink = run.map(device, queue, 1);
+            let ink = run.open(device, queue);
             for (t, i) in height.iter().flatten().zip(ink.iter().flatten()) {
                 if i[3] > 0 {
                     open += 1;
@@ -2273,7 +2290,7 @@ mod liquid {
                 .map(|t| (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0))
                 .fold(0.0, f64::max);
             let height = run.map(&device, &queue, 2);
-            let ink = run.map(&device, &queue, 1);
+            let ink = run.open(&device, &queue);
             let thick: Vec<u8> = height
                 .iter()
                 .flatten()
@@ -2382,7 +2399,7 @@ mod liquid {
             })
         });
         let flow = run.map(&device, &queue, 0);
-        let ink = run.map(&device, &queue, 1);
+        let ink = run.open(&device, &queue);
         let (rows, cols) = (flow.len(), flow[0].len());
         // The flow (across, down) and the shear remembered, square-rooted (alpha).
         let v = |j: usize, i: usize| {
@@ -2449,7 +2466,7 @@ mod liquid {
             cpu.step(1.0 / 60.0, &SHAPE, f);
         }
         run.go(&device, &queue, 2.0, sweep);
-        let ink = run.map(&device, &queue, 1);
+        let ink = run.open(&device, &queue);
         let gpu = run.map(&device, &queue, 2);
         let open = gpu
             .iter()
@@ -2501,7 +2518,12 @@ mod liquid {
                 rows(&o.height, across),
             );
             let span = SMALL_EDDY * cpu.ripple(&SHAPE) / cpu.cell_in_use(&SHAPE);
-            let maps = [0, 1, 2].map(|k| run.map(device, queue, k));
+            // The chip's ink map holds the inks alone: its liquid is where its height map is.
+            let maps = [
+                run.map(device, queue, 0),
+                run.open(device, queue),
+                run.map(device, queue, 2),
+            ];
             let chip_span = SMALL_EDDY / run.liquid.cell();
             let both = [
                 (&flow, &ink, &height, span),
@@ -2547,7 +2569,7 @@ mod liquid {
         let mut run = Run::new(&device, &[]);
         run.go(&device, &queue, 0.5, |_| None);
         let deep = |run: &Run| {
-            let ink = run.map(&device, &queue, 1);
+            let ink = run.open(&device, &queue);
             let height = run.map(&device, &queue, 2);
             let open: Vec<f32> = height
                 .iter()
@@ -2570,7 +2592,7 @@ mod liquid {
 
     /// The liquid's open cells' thickness (the height map's blue), mean and standard deviation.
     fn thickness(run: &Run, device: &wgpu::Device, queue: &wgpu::Queue) -> (f64, f64) {
-        let ink = run.map(device, queue, 1);
+        let ink = run.open(device, queue);
         let height = run.map(device, queue, 2);
         let open: Vec<f64> = height
             .iter()
@@ -2592,10 +2614,10 @@ mod liquid {
         let read = |detail: f32| {
             let mut run = Run::new(&device, &[("detail", detail)]);
             run.go(&device, &queue, 1.5, sweep);
-            let stirred = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+            let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
             let (_, heaped) = thickness(&run, &device, &queue);
             run.go(&device, &queue, 1.5, |_| None);
-            let later = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+            let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
             let (deep, _) = thickness(&run, &device, &queue);
             let [_, _, nx, ny] = run.liquid.grid();
             eprintln!(
@@ -2654,10 +2676,10 @@ mod liquid {
             let mut run = Run::new(&device, &[("feature", 60.0), ("gravity", gravity)]);
             run.frames = 20.0;
             run.go(&device, &queue, 3.0, sweep);
-            let stirred = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+            let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
             let (deep, _) = thickness(&run, &device, &queue);
             run.go(&device, &queue, 2.0, |_| None);
-            let later = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+            let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
             eprintln!("gravity {gravity}: stirred {stirred:.1}, later {later:.1}, deep {deep:.1}");
             assert!(stirred < 70.0, "the stirred flow ran away: {stirred:.1}");
             assert!(
@@ -2672,7 +2694,7 @@ mod liquid {
     /// none.
     fn spare_mass(run: &Run, device: &wgpu::Device, queue: &wgpu::Queue) -> f64 {
         let mass = texels(device, queue, run.liquid.mass().unwrap());
-        let ink = run.map(device, queue, 1);
+        let ink = run.open(device, queue);
         let (mut sum, mut open) = (0.0, 0usize);
         for (j, row) in mass.iter().enumerate() {
             for (i, m) in row.iter().enumerate() {
@@ -2729,7 +2751,7 @@ mod liquid {
         run.shake = 0.0;
         run.go(&device, &queue, 1.0, |_| None);
         let heavy = spare_mass(&run, &device, &queue) - rest;
-        let fast = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        let fast = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
         let (_, level) = thickness(&run, &device, &queue);
         eprintln!(
             "shaken: mass {shaken:+.4}, heaped {heaped:.1}; heavy: mass {heavy:+.4}, speed \
@@ -2763,7 +2785,7 @@ mod liquid {
         let stirred = spare_mass(&run, &device, &queue) - rest;
         run.go(&device, &queue, 1.0, |_| None);
         let later = spare_mass(&run, &device, &queue) - rest;
-        let fast = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        let fast = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
         let (_, level) = thickness(&run, &device, &queue);
         eprintln!(
             "stirred: mass {stirred:+.4}; later: mass {later:+.4}, speed {fast:.1}, heaped \
@@ -2788,7 +2810,7 @@ mod liquid {
         let mut run = Run::new(&device, &[]);
         run.go(&device, &queue, 2.0, sweep);
         run.go(&device, &queue, 1.5, |_| None);
-        let ink = run.map(&device, &queue, 1);
+        let ink = run.open(&device, &queue);
         let least = run
             .map(&device, &queue, 2)
             .iter()
@@ -2813,10 +2835,10 @@ mod liquid {
         let mut run = Run::new(&device, &[("detail", 0.5), ("gravity", 1.0)]);
         run.frames = 30.0;
         run.go(&device, &queue, 2.0, sweep);
-        let stirred = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
         let (_, heaped) = thickness(&run, &device, &queue);
         run.go(&device, &queue, 1.0, |_| None);
-        let later = speed(&run.map(&device, &queue, 0), &run.map(&device, &queue, 1));
+        let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
         eprintln!("stiff and fine: stirred {stirred:.1}, heaped {heaped:.1}, later {later:.1}");
         assert!(stirred < 60.0, "the stirred flow ran away: {stirred:.1}");
         assert!(
@@ -2973,6 +2995,44 @@ mod liquid {
         assert!(
             height[3] < 40,
             "the look sees no shallows over the text: {height:?}"
+        );
+    }
+
+    #[test]
+    fn the_waters_own_dye_and_the_inks_never_take_each_others_place() {
+        // Olex 2026-12-14: "make sure theres no conflict between water dye and our inks", "and
+        // its all mixes correctly". The ink map holds the inks alone (the look adds the water's
+        // own dye to them): a pour no longer replaces the water's dye, and a new water colour no
+        // longer wipes the inks. Ink › Fade washes them out to clear water.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        run.go(&device, &queue, 0.1, |_| None);
+        assert_eq!(
+            all_ink(&run.map(&device, &queue, 1)),
+            0.0,
+            "the water's dye in the ink map"
+        );
+        run.ink = Some(0xFFFF_2020_u32 as i32);
+        run.go(&device, &queue, 0.5, sweep);
+        run.ink = None;
+        let poured = all_ink(&run.map(&device, &queue, 1));
+        assert!(run.host.set("liquid_hue", 120.0) && run.host.set("liquid_dye", 0.9));
+        run.go(&device, &queue, 0.5, |_| None);
+        let recoloured = all_ink(&run.map(&device, &queue, 1));
+        eprintln!("ink poured {poured:.0}, after the water's colour changed {recoloured:.0}");
+        assert!(
+            recoloured > 0.9 * poured,
+            "a new water colour wiped the inks"
+        );
+        assert!(run.host.set("ink_fade", 0.3));
+        // The last pour spot keeps pouring its ink (as in Goo lab) until the colour is none.
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        run.go(&device, &queue, 4.0, |_| None);
+        let faded = all_ink(&run.map(&device, &queue, 1));
+        eprintln!("after 4 s fading over 0.3 s: {faded:.0}");
+        assert!(
+            faded < 0.05 * poured,
+            "Fade left the inks: {faded:.0} of {poured:.0}"
         );
     }
 }

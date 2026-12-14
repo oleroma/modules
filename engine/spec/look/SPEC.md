@@ -9,12 +9,15 @@ app: swipely's phone (AGSL), oryx-win's graphics card (HLSL) and processor (Rust
   (`particleGlints`), the dye (`dyeAt`), the gel (`gelLit`), the skin's glow (`shellGlow`), the liquid's
   own light (`liquidLight`), Flow glow and clearness (`flowStirAt`, `flowClearAt`), and `look`, which
   puts them together over one pixel.
-- **The liquid's glow** (Goo lab's Glow group, 0.37.0): Brightness (`lqG.x`) times the fluorescent
-  ink's light, which follows the liquid's depth by From depth (`glw.x` holds 1 − it: 0, the apps'
-  value when they set none, is all of it), times 1 + From stirring (`lqG.w`) × the stir eased + From
-  speed (`glw.y`, `flowSpeedAt`, 0 none) × the speed eased, each eased as s / √(1 + s²); and by whose
-  dye it is: 1 + `glw.z` (Liquid's glow) where the dye is the liquid's own, 1 + `glw.w` (Ink's glow)
-  where it is the inks', blended by the inks' share of what the dye swallows (`inkShareAt`).
+- **The liquid's glow** (Goo lab, 0.38.0): only dyes glow. The fluorescent dye's light (on when
+  `lqG.x` > 0) follows the liquid's depth by From depth (`glw.x` holds 1 − it: 0, the apps' value
+  when they set none, is all of it), times 1 + From stirring (`lqG.w`) × the stir eased + From
+  speed (`glw.y`, `flowSpeedAt`, 0 none) × the speed eased, each eased as s / √(1 + s²); and by
+  whose dye it is: 1 + `glw.z` (Liquid colour › Glow − 1) where the dye is the liquid's own,
+  1 + `glw.w` (Ink › Glow − 1) where it is the inks', blended by the inks' share of what the dye
+  swallows. With `wdy` = 1 (the chip liquid) the ink map holds the inks alone and the look adds the
+  water's own dye (`ownDye`) to them, absorbances and amounts added (`inksAt`, `inkInWater`,
+  `inkShareIn`); with 0 the map holds the mix (`dyeAt`, `inkShareAt`).
 - **Each app's own, the shapes:** swipely works out its dot, panels, icons, rings and holes from its list
   of shapes; oryx-win reads its frame's distance field. Each hands `look` the shape at the pixel
   (distance, colour, skin glow, middle, radius, coverage) and gives it, by the `@host` lines at the top

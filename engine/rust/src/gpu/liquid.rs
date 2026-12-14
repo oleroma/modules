@@ -44,11 +44,12 @@ const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const MOST_CELLS_A_STEP: f32 = 4.0;
 /// The most parts a frame is stepped in (the cost: each is a whole step).
 const MOST_PARTS: usize = 8;
-/// The thinnest the water over the text's zone gets, of the rest depth (Shallows 0). (Olex
+/// The thinnest the water over the text's zone gets, of the rest depth (Text depth 0: next to
+/// none, so the water keeps out). (Olex
 /// 2026-12-14: the zone is no hard island, "just zone where water never gets too deep, its
 /// shallow and it does not allow too much stirring there": thin water rubs hard on its floor,
 /// as one over its depth squared and Drag as one over it, so swirls die down over the text.)
-const THINNEST: f32 = 0.05;
+const THINNEST: f32 = 0.02;
 
 /// The liquid, its card's parts and what it was last stepped with.
 pub struct Liquid {
@@ -60,8 +61,6 @@ pub struct Liquid {
     t: f64,
     /// The grid's reach each way (radii) and its open cells across and down: the look's `grid`.
     grid: [f32; 4],
-    /// The liquid's own colour the ink last started from.
-    base: Option<i32>,
     /// Counts the maps made anew, so a user binds them again.
     made: u64,
     error: Option<String>,
@@ -394,7 +393,6 @@ impl Liquid {
             grids: None,
             t: 0.0,
             grid: [FluidCore::MIN_R, FluidCore::MIN_R, 1.0, 1.0],
-            base: None,
             made: 0,
             error: None,
             fastest: Fastest::new(device),
@@ -417,8 +415,9 @@ impl Liquid {
         let feed = self.feeder.feed(i);
         let (cols, rows, h) = (feed.cols, feed.rows, feed.h);
         let (rx, ry, dt, fresh) = (feed.rx, feed.ry, feed.dt, feed.fresh);
-        // How far the floor rises under the text (of the rest depth), and the text's zone: the
-        // cells it covers and its margin round them, softened at the edge.
+        // How far the floor rises under the text (of the rest depth), and the text's zone: a box
+        // round each line of it and its margin round them (lines near each other merge into one
+        // zone), softened at the edge.
         let shallow = if feed.cover.is_some() {
             1.0 - i.shallow.clamp(THINNEST, 1.0)
         } else {
@@ -428,11 +427,16 @@ impl Liquid {
         zone.clear();
         if let Some(c) = feed.cover {
             zone.extend_from_slice(c);
-            // Full over the text and a third of the margin, easing off across the rest.
+            lines(zone, cols, rows);
+            // Out to the margin, its edge eased across Softness of the margin (0 a hard edge at
+            // the margin; 1 easing off all the way from the text to the margin's end).
             let reach = (i.shallow_margin / h.max(1e-6)).round() as usize;
-            let soft = (2 * reach / 3).max(1);
-            widen(zone, cols, rows, reach - soft.min(reach), &mut self.spare);
-            soften(zone, cols, rows, soft, &mut self.spare);
+            let soft = ((i.shallow_soft.clamp(0.0, 1.0) * reach as f32 / 2.0).round() as usize)
+                .min(reach / 2);
+            widen(zone, cols, rows, reach - soft, &mut self.spare);
+            if soft > 0 {
+                soften(zone, cols, rows, soft, &mut self.spare);
+            }
             for (k, z) in zone.iter_mut().enumerate() {
                 if feed.solid[k] {
                     *z = 0.0;
@@ -493,8 +497,6 @@ impl Liquid {
                 return Err(e);
             }
         }
-        let again = fresh || self.base != Some(i.base_color);
-        self.base = Some(i.base_color);
         self.draw(
             device,
             queue,
@@ -504,7 +506,7 @@ impl Liquid {
             layer.depth / mm,
             shallow,
             dt,
-            again,
+            fresh,
         );
         Ok(())
     }
@@ -678,15 +680,20 @@ fn uniforms(
     shallow: f32,
 ) -> Vec<u8> {
     let f = i.look;
-    let mut base = [0f32; 4];
-    FluidCore::dye_of(i.base_color, alpha(i.base_color), &mut base);
+    // The ink map holds the inks alone, over clear water: the water's own dye is the body colour
+    // everywhere, and the look adds the two (its `wdy`), so neither takes the other's place.
+    let base = [0f32; 4];
     let mut pour = base;
     if i.ink_color != 0 {
         FluidCore::dye_of(i.ink_color, f.ink * alpha(i.ink_color), &mut pour);
-        for c in 0..4 {
-            pour[c] += base[c] * (1.0 - f.ink);
-        }
     }
+    let pouring = if i.ink_color != 0 { 1.0 } else { 0.0 };
+    // How fast the inks fade, a share a second (0: never).
+    let fade = if i.ink_fade > 0.0 {
+        1.0 / i.ink_fade
+    } else {
+        0.0
+    };
     let blur = FluidCore::DIFFUSION * f.ink_diffusion * f.ink_diffusion * dt / (h * h);
     let (rx, ry) = (
         (size[0] as f32 - 2.0) * h / 2.0,
@@ -700,7 +707,7 @@ fn uniforms(
         dt,
         i.pour_x,
         i.pour_y,
-        FluidCore::POUR_FAST * f.ink_pour * f.ink_pour,
+        pouring * FluidCore::POUR_FAST * f.ink_pour * f.ink_pour,
         FluidCore::POUR_R * FluidCore::POUR_R,
         pour[0],
         pour[1],
@@ -721,7 +728,7 @@ fn uniforms(
         depth,
         STIR_MEMORY,
         shallow,
-        0.0,
+        fade,
     ];
     floats.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
@@ -775,5 +782,33 @@ fn pass(
             }
         }
         grid[..n].copy_from_slice(&spare[..n]);
+    }
+}
+
+/// `grid`'s cover (`cols` × `rows`) made whole lines: each run of rows with any cover is a line,
+/// and its box, from the first covered cell across to the last, is covered as fully as the most
+/// any of its cells is. (Olex 2026-12-14: "area around each text line, and then next row merges
+/// with previous", "we dont need exact outlines of text".)
+fn lines(grid: &mut [f32], cols: usize, rows: usize) {
+    let mut j = 0;
+    while j < rows {
+        let row = |j: usize| &grid[j * cols..(j + 1) * cols];
+        if row(j).iter().all(|&c| c <= 1e-3) {
+            j += 1;
+            continue;
+        }
+        let top = j;
+        let (mut lo, mut hi, mut most) = (cols, 0, 0f32);
+        while j < rows && row(j).iter().any(|&c| c > 1e-3) {
+            for (i, &c) in row(j).iter().enumerate() {
+                if c > 1e-3 {
+                    (lo, hi, most) = (lo.min(i), hi.max(i), most.max(c));
+                }
+            }
+            j += 1;
+        }
+        for r in top..j {
+            grid[r * cols + lo..=r * cols + hi].fill(most);
+        }
     }
 }
