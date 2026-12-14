@@ -82,7 +82,7 @@ fn densities(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) ->
 /// The read grid's cells (density, flow x and y, spin), row by row.
 fn cells(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) -> Vec<Vec<[f32; 4]>> {
     let (w, h) = (tex.width(), tex.height());
-    let row = (w * 8).div_ceil(256) * 256;
+    let row = (w * 16).div_ceil(256) * 256;
     let buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: u64::from(row * h),
@@ -3349,6 +3349,41 @@ mod liquid {
         assert!(
             faded < 0.05 * poured,
             "Fade left the pour: {faded:.0} of {poured:.0}"
+        );
+    }
+
+    #[test]
+    fn a_drop_of_oil_keeps_all_of_itself_however_the_water_moves() {
+        // Olex 2026-12-14: what's poured stays in the water: it moves, mixes and changes shape,
+        // and only Fade takes it away. A drop of oil (its edge kept sharp, so none of it hides in
+        // a haze too faint for the map) stirred and left: until 2026-12-14 the ink was carried by
+        // tracing back in half floats and a drop drained, about 5 % a second.
+        let (device, queue, _turn) = device();
+        let mut run = clear_and_bucket(&device, &[("b1_oily", 1.0), ("gravity", 1.0)]);
+        run.go(&device, &queue, 0.1, |_| None);
+        for k in 0..90 {
+            let a = k as f32 * 0.7;
+            let r = 10.0 * (k as f32 / 90.0).sqrt();
+            pour_bucket(&mut run, 1, (r * a.cos(), r * a.sin()));
+            run.go(&device, &queue, 1.0 / 60.0, |_| None);
+        }
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        let all = |run: &Run| -> f64 {
+            opened(run, &device, &queue, 1)
+                .iter()
+                .map(|t| f64::from(t[3]))
+                .sum()
+        };
+        run.go(&device, &queue, 0.2, |_| None);
+        let poured = all(&run);
+        run.go(&device, &queue, 1.0, sweep);
+        run.go(&device, &queue, 2.0, |_| None);
+        let left = all(&run);
+        eprintln!("oil poured {poured:.0}, after stirring and 2 s at rest {left:.0}");
+        assert!(poured > 1000.0, "too little poured: {poured}");
+        assert!(
+            left > 0.97 * poured,
+            "the oil drained: {poured:.0} -> {left:.0}"
         );
     }
 }

@@ -42,8 +42,15 @@ const KEEP_APART: f32 = 30.0;
 /// The most a part-step of keeping apart may move, cells (an explicit step of its half a cell
 /// wide spread stays stable under a quarter): a longer frame is kept apart in more parts.
 const APART_STEP: f32 = 0.5;
+/// The most cells the flow sweeps through a side of a cell in one substep of the ink's carry
+/// (maps.wgsl's `through`, which reads a cell past it too: fewer is sharper and costs more
+/// substeps), the room left for the flow to have sped up since it was read (a frame late), and
+/// the most substeps a frame.
+const SWEPT_STEP: f32 = 2.0;
+const CARRY_SPARE: f32 = 1.5;
+const MOST_SUBSTEPS: usize = 16;
 
-const DYE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const DYE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 /// What the water is made of, for the flow: full floats, as the flow reads its slopes.
 const PHYS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
@@ -87,6 +94,8 @@ pub struct Liquid {
     spare: Vec<f32>,
     /// Which liquids have poured since the water started afresh (maps.wgsl's fields 0 on).
     poured: [bool; POURED],
+    /// Frames the ink has been carried (which way it goes first takes turns).
+    carries: u64,
     /// How many liquids poured last step (the fields in use: a new one starts from none).
     pouring: usize,
 }
@@ -376,7 +385,11 @@ impl Passes {
         };
         let step_layout = layout(
             "liquid step",
-            &[write_entry(5, DYE_FORMAT), write_entry(6, HEIGHT_FORMAT)],
+            &[
+                read_entry(12),
+                write_entry(5, DYE_FORMAT),
+                write_entry(6, HEIGHT_FORMAT),
+            ],
         );
         let ink_layout = layout(
             "liquid ink",
@@ -511,6 +524,7 @@ impl Liquid {
             zone: Vec::new(),
             spare: Vec::new(),
             poured: [false; POURED],
+            carries: 0,
             pouring: 0,
         }
     }
@@ -684,6 +698,11 @@ impl Liquid {
         if let Some(k) = gone {
             remove(device, queue, g, k, self.pouring);
         }
+        // The ink carried in substeps, each sweeping at most SWEPT_STEP cells through a side (the
+        // fastest flow read a frame late, so with room to spare).
+        let sweeps = self.fastest.read() * dt * CARRY_SPARE / SWEPT_STEP;
+        let substeps = (sweeps.ceil() as usize).clamp(1, MOST_SUBSTEPS);
+        self.carries += 1;
         for (f, buffer) in self.passes.uniforms.iter().enumerate() {
             let k = Field {
                 index: f,
@@ -691,13 +710,22 @@ impl Liquid {
                 oily,
                 pouring,
                 fresh: fresh || new(f),
+                substeps,
+                down_first: self.carries % 2 == 1,
             };
             queue.write_buffer(buffer, 0, &uniforms(i, size, h, dt, depth, shallow, k));
         }
         self.pouring = pouring;
         let fields: Vec<usize> = (0..pouring).chain([REAGENTS]).collect();
         let now = 1 - g.now;
-        let (steps, at) = record(device, &self.passes, g, [read, fed], &fields, parts);
+        let (steps, at) = record(
+            device,
+            &self.passes,
+            g,
+            [read, fed],
+            &fields,
+            [substeps, parts],
+        );
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let groups = [size[0].div_ceil(GROUP), size[1].div_ceil(GROUP)];
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -783,7 +811,7 @@ fn record<'a>(
     g: &Grids,
     fluid: [&wgpu::Texture; 2],
     fields: &[usize],
-    parts: usize,
+    [substeps, parts]: [usize; 2],
 ) -> (Vec<(&'a wgpu::ComputePipeline, wgpu::BindGroup)>, usize) {
     let [read, fed] = fluid;
     let view = |t: &wgpu::Texture| t.create_view(&Default::default());
@@ -792,42 +820,49 @@ fn record<'a>(
         bind_group(device, layout, &passes.uniforms[f], views)
     };
     let mut steps = Vec::new();
-    // Each field carried forward (the first steps the surface too), then corrected, spread,
-    // faded and poured.
-    for &f in fields {
-        steps.push((
-            &passes.step,
-            bind(
-                &passes.step_layout,
-                f,
-                &[
-                    (1, view(read)),
-                    (2, view(fed)),
-                    (3, layer(&g.dye[was], f)),
-                    (4, view(&g.height[was])),
-                    (5, layer(&g.dye[2], f)),
-                    (6, view(&g.height[now])),
-                ],
-            ),
-        ));
-    }
-    for &f in fields {
-        steps.push((
-            &passes.ink,
-            bind(
-                &passes.ink_layout,
-                f,
-                &[
-                    (1, view(read)),
-                    (2, view(fed)),
-                    (3, layer(&g.dye[was], f)),
-                    (4, view(&g.height[was])),
-                    (10, layer(&g.dye[2], f)),
-                    (12, view(&g.phys)),
-                    (5, layer(&g.dye[now], f)),
-                ],
-            ),
-        ));
+    // Each field carried a substep along one way into the spare (the first also steps the
+    // surface, the same each substep), then along the other back, spread, faded and poured:
+    // from the last step's fields into this one's, then to and fro between them.
+    let mut from = was;
+    for _ in 0..substeps {
+        let into = if from == was { now } else { was };
+        for &f in fields {
+            steps.push((
+                &passes.step,
+                bind(
+                    &passes.step_layout,
+                    f,
+                    &[
+                        (1, view(read)),
+                        (2, view(fed)),
+                        (3, layer(&g.dye[from], f)),
+                        (4, view(&g.height[was])),
+                        (12, view(&g.phys)),
+                        (5, layer(&g.dye[2], f)),
+                        (6, view(&g.height[now])),
+                    ],
+                ),
+            ));
+        }
+        for &f in fields {
+            steps.push((
+                &passes.ink,
+                bind(
+                    &passes.ink_layout,
+                    f,
+                    &[
+                        (1, view(read)),
+                        (2, view(fed)),
+                        (3, layer(&g.dye[from], f)),
+                        (4, view(&g.height[was])),
+                        (10, layer(&g.dye[2], f)),
+                        (12, view(&g.phys)),
+                        (5, layer(&g.dye[into], f)),
+                    ],
+                ),
+            ));
+        }
+        from = into;
     }
     // Every field at `at`, where cs_mix and cs_maps read them, and those of the fluid and surface.
     let every = |at: usize| {
@@ -839,9 +874,9 @@ fn record<'a>(
             (EVERY_FIELD, layers(&g.dye[at])),
         ]
     };
-    // Reagents react and oily liquids keep apart, in parts, from this step's fields into the
-    // spare ones and back.
-    let mut at = now;
+    // Reagents react and oily liquids keep apart, in parts, from this step's fields (where the
+    // carry left them) into the spare ones and back.
+    let mut at = from;
     for _ in 0..parts {
         let into = if at == now { 2 } else { now };
         let mut views = every(at);
@@ -893,6 +928,9 @@ struct Field {
     oily: bool,
     pouring: usize,
     fresh: bool,
+    /// In how many substeps the ink is carried, and whether down first this frame.
+    substeps: usize,
+    down_first: bool,
 }
 
 /// Bucket `k`'s field taken out of the fields `g` last stepped (of `pouring` liquids), those
@@ -1041,8 +1079,8 @@ fn uniforms(
         if k.oily { KEEP_APART * part } else { 0.0 },
         on(k.oily),
         k.pouring as f32,
-        0.0,
-        0.0,
+        k.substeps as f32,
+        on(k.down_first),
         0.0,
     ];
     floats.extend(base.colour.map(|v| v.clamp(0.0, 1.0) * dye));

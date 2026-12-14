@@ -285,7 +285,13 @@ corrected on its own, and the two drifting apart pulled the surface a cell at a 
 moved the water at 9000 cells; now at none.) A bucket costs one layer more; one taken away
 (`FluidInput::removed`) turns its liquid back into base liquid and those after it move down a
 layer; a new one starts from none. The base liquid poured in a colour of its own (`Host::pour`,
-an app's ink) is a layer too, with the base's properties. How each mixes:
+an app's ink) is a layer too, with the base's properties. The layers are carried by the flow
+cell by cell, in full floats: what flows through each side of a cell (the strip the flow sweeps
+through it, read off a limited slope, Lin and Rood's flux-form semi-Lagrangian, one way then the
+other, in substeps of at most two cells) leaves one cell and enters the next, so what's poured
+stays in the water; only Fade and pours take it out. (Until 2026-12-14 the ink was traced back to
+where it came from, in half floats: every pour drained, a drop of oil about 5 % a second even in
+still water. Test `a_drop_of_oil_keeps_all_of_itself_however_the_water_moves`.) How each mixes:
 - colour: a straight blend by how much dye each brings (premultiplied, sRGB); dye and glow by
   share (glow by dye);
 - viscosity: by its logarithm (Arrhenius: ln ν = Σ φ ln ν), times both the friction solve's

@@ -2,6 +2,12 @@
 
 ## 0.38.0
 
+- What's poured stays in the water (Olex 2026-12-14). The liquids' layers are carried cell by
+  cell, as much leaving one cell as enters the next (flux-form semi-Lagrangian with a limited
+  slope, one way then the other, in substeps of at most two cells), in full floats (the texture
+  array is Rgba32Float). Before, they were traced back to where they came from in half floats,
+  and every pour drained: a drop of oil about 5 % a second even in still water. Only Fade and
+  pours take a liquid out now. The liquid's maps take twice the graphics memory for the layers.
 - No surface tension (Olex 2026-12-14: buckets of lower surface tension "spreads into boiling
   manner", "fractal noise that can start glitching uncontrollably"; "give me either clean mixing
   effect or nothing"). The Marangoni pull is gone, with `Bucket::tension` and the settings

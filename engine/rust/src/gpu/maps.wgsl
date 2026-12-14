@@ -23,7 +23,8 @@ struct Maps {
     // (0 to 5, below), how far oily and watery liquids pull apart a part-step (Γ dt, cells; 0
     // none), whether any liquid is oily (1)
     k4: vec4<f32>,
-    // how many liquids pour (the base liquid and the buckets: the fields' 0 to that less 1)
+    // how many liquids pour (the base liquid and the buckets: the fields' 0 to that less 1), how
+    // many substeps the ink is carried in this frame, which way it goes first (0 across, 1 down)
     k5: vec4<f32>,
     // The base liquid: its colour times its dye (sRGB); its weight (density less 1, g/cm³), how
     // much of reagents 1 and 2 it is.
@@ -66,7 +67,7 @@ const POURED: i32 = 9;
 @group(0) @binding(2) var t_fed: texture_2d<f32>;
 @group(0) @binding(3) var t_dye: texture_2d<f32>;
 @group(0) @binding(4) var t_hgt: texture_2d<f32>;
-@group(0) @binding(5) var o_dye: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(5) var o_dye: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(6) var o_hgt: texture_storage_2d<rg32float, write>;
 @group(0) @binding(7) var o_flow: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(8) var o_ink: texture_storage_2d<rgba8unorm, write>;
@@ -84,7 +85,7 @@ const POURED: i32 = 9;
 // Every field, for cs_mix and cs_maps, as this step left them (a layer each); and where cs_mix
 // puts them.
 @group(0) @binding(20) var t_f: texture_2d_array<f32>;
-@group(0) @binding(30) var o_m: texture_storage_2d_array<rgba16float, write>;
+@group(0) @binding(30) var o_m: texture_storage_2d_array<rgba32float, write>;
 
 const VEL: f32 = 6.0;
 const SLOPE: f32 = 2.0;
@@ -202,32 +203,107 @@ fn cs_step(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(o_dye, c, vec4<f32>(0.0));
         return;
     }
-    // Carried forward from where it came from; cs_ink corrects it.
-    let v = textureLoad(t_read, c, 0).yz;
-    let came = vec2<f32>(c) + 0.5 - v * dt / u.grid.z;
-    textureStore(o_dye, c, between(t_dye, came, c));
+    // Carried along the first way (across, or down every other frame); cs_ink carries it along
+    // the other.
+    textureStore(o_dye, c, carried(t_dye, c, first_way()));
 }
 
-// The open cells round `p` (as `between` reads them): the least and most of grid `t` there.
-fn range_at(t: texture_2d<f32>, p: vec2<f32>, own: vec2<i32>) -> array<vec4<f32>, 2> {
-    let i = vec2<i32>(floor(p - 0.5));
-    var lo = vec4<f32>(1e30);
-    var hi = vec4<f32>(-1e30);
-    var found = false;
-    for (var k = 0; k < 4; k++) {
-        let q = i + vec2<i32>(k & 1, k >> 1u);
-        if (open(q)) {
-            let x = textureLoad(t, q, 0);
-            lo = min(lo, x);
-            hi = max(hi, x);
-            found = true;
+// The ink's carry, cell by cell: as much as flows through each side of a cell goes out of it
+// and into the cell on the other side, so none is made or lost on the way (a flux form, in full
+// floats). Until 2026-12-14 the ink was traced back to where it came from and read there, in half
+// floats: the trace was no flux, and half floats rounded the small amounts that move each step
+// away, so every pour drained, about 5 % a second of a drop of oil even in still water. What flows through a side in a substep is the ink of the strip the flow sweeps through
+// it, read off each cell as a slope limited so it never overshoots (monotonized central): the
+// cells it sweeps whole and a part of the last (Lin and Rood's flux-form semi-Lagrangian, one way
+// at a time, the two ways taking turns going first). Liquids spread into each other across each
+// side too (as much less as how oily the two sides differ). (Shares carried so may come to a
+// little more than all the water where the flow gathers; `shares_of` reads them scaled back.
+// Keeping each cell's share as the flow gathers, its liquids piling up rather than crowding,
+// would take the flow's own mass carry: read off the flow as here it drained a stirred drop.)
+
+// The way this frame's carry goes first, and the other (1 across, 0 down).
+fn first_way() -> vec2<i32> {
+    return select(vec2<i32>(1, 0), vec2<i32>(0, 1), u.k5.z > 0.5);
+}
+
+// A substep's length, seconds: the frame's in k5.y parts, so the flow sweeps a few cells at most.
+fn substep() -> f32 {
+    return u.grid.w / max(u.k5.y, 1.0);
+}
+
+// What cell `c` holds of grid `t`, or none past the liquid.
+fn held(t: texture_2d<f32>, c: vec2<i32>) -> vec4<f32> {
+    if (!open(c)) {
+        return vec4<f32>(0.0);
+    }
+    return textureLoad(t, c, 0);
+}
+
+// How grid `t` slopes along `w` through cell `c` (a cell's worth), limited (monotonized
+// central): none where it turns, never steeper than twice either side's.
+fn slope_at(t: texture_2d<f32>, c: vec2<i32>, w: vec2<i32>) -> vec4<f32> {
+    let here = held(t, c);
+    let up = select(here, held(t, c + w), open(c + w));
+    let down = select(here, held(t, c - w), open(c - w));
+    let a = up - here;
+    let b = here - down;
+    let m = min(min(2.0 * abs(a), 2.0 * abs(b)), 0.5 * abs(a + b));
+    return select(vec4<f32>(0.0), sign(a) * m, a * b > vec4<f32>(0.0));
+}
+
+// How far the flow sweeps through the side between cell `c` and the next along `w`, cells (along
+// `w`; none where either is a wall).
+fn swept(c: vec2<i32>, w: vec2<i32>) -> f32 {
+    let n = c + w;
+    if (!open(c) || !open(n)) {
+        return 0.0;
+    }
+    let v = 0.5 * (textureLoad(t_read, c, 0).yz + textureLoad(t_read, n, 0).yz);
+    return clamp(dot(v, vec2<f32>(w)) * substep() / u.grid.z, -SWEPT_MOST, SWEPT_MOST);
+}
+
+// The most a substep's flow sweeps through a side, cells (frames are cut into substeps so it
+// needn't: past it the carry would lag the flow).
+const SWEPT_MOST: f32 = 6.0;
+
+// What flows through the side between cell `c` and the next along `w`, along `w`, a cell's worth:
+// the ink of the strip the flow sweeps through it, and what spreads across it.
+fn through(t: texture_2d<f32>, c: vec2<i32>, w: vec2<i32>) -> vec4<f32> {
+    let d = swept(c, w);
+    let n = c + w;
+    var f = vec4<f32>(0.0);
+    let a = abs(d);
+    let whole = i32(floor(a));
+    let part = a - f32(whole);
+    // From the side it flows from: the cells it sweeps whole, then a part of the next.
+    let back = select(-w, w, d < 0.0);
+    let first = select(c, n, d < 0.0);
+    for (var k = 0; k < whole; k++) {
+        f += held(t, first + k * back);
+    }
+    if (part > 0.0) {
+        let last = first + whole * back;
+        // The part of it next to the side: the middle of that part, read along its slope.
+        let slope = slope_at(t, last, w);
+        f += part * (held(t, last) + 0.5 * (1.0 - part) * select(slope, -slope, d < 0.0));
+    }
+    f *= sign(d);
+    // The spread across the side, from the fuller to the emptier.
+    if (open(c) && open(n) && u.k.y > 0.0) {
+        var keep = 1.0;
+        if (u.k4.w > 0.5) {
+            keep = 1.0 - clamp(2.0 * abs(textureLoad(t_phys, c, 0).z - textureLoad(t_phys, n, 0).z), 0.0, 1.0);
         }
+        f -= min(u.k.y, 0.24) / max(u.k5.y, 1.0) * keep * (held(t, n) - held(t, c));
     }
-    if (!found) {
-        let x = textureLoad(t, own, 0);
-        return array<vec4<f32>, 2>(x, x);
-    }
-    return array<vec4<f32>, 2>(lo, hi);
+    return f;
+}
+
+// Cell `c` of grid `t` carried a substep along way `w`: what flowed in and out through its two
+// sides along it.
+fn carried(t: texture_2d<f32>, c: vec2<i32>, w: vec2<i32>) -> vec4<f32> {
+    let own = textureLoad(t, c, 0);
+    return own + through(t, c - w, w) - through(t, c, w);
 }
 
 // The ink, as the liquid on the processor carries it (FluidCore::carry_dye): carried forward,
@@ -244,35 +320,9 @@ fn cs_ink(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(o_dye, c, textureLoad(t_fwd, c, 0));
         return;
     }
-    let dt = u.grid.w;
-    let sides = array<vec2<i32>, 4>(vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 1), vec2<i32>(0, -1));
-    let v = textureLoad(t_read, c, 0).yz * dt / u.grid.z;
-    let came = vec2<f32>(c) + 0.5 - v;
-    let fwd = textureLoad(t_fwd, c, 0);
-    let back = between(t_fwd, vec2<f32>(c) + 0.5 + v, c);
-    let own = textureLoad(t_dye, c, 0);
-    let r = range_at(t_dye, came, c);
-    var dye = clamp(fwd + 0.5 * (own - back), r[0], r[1]);
-    // Spread: an explicit step kept within its stable reach, of the ink where this cell's ink
-    // came from, not of the ink that was here: on a fine grid the flow moves the ink several
-    // cells a step, and the spread of the ink that was here, added to ink carried in from
-    // elsewhere, scattered it into specks of every colour.
-    // Oily and watery liquids don't spread into each other: across where one meets the other the
-    // spread is as much less as how oily the two sides differ.
-    let mid = between(t_dye, came, c);
-    let oil_mid = oily_between(came, c);
-    var around = vec4<f32>(0.0);
-    for (var k = 0; k < 4; k++) {
-        let side = came + vec2<f32>(sides[k]);
-        if (open(vec2<i32>(floor(side)))) {
-            var w = 1.0;
-            if (u.k4.w > 0.5) {
-                w = 1.0 - clamp(2.0 * abs(oily_between(side, c) - oil_mid), 0.0, 1.0);
-            }
-            around += w * (between(t_dye, side, c) - mid);
-        }
-    }
-    dye += min(u.k.y, 0.24) * around;
+    let dt = substep();
+    // Carried along the other way (cs_step carried it along the first).
+    var dye = carried(t_fwd, c, vec2<i32>(1, 1) - first_way());
     // Faded: the poured fluid turns back into base liquid (its share shrinks; the base's is the rest).
     dye *= exp(-u.k3.w * dt);
     // Poured in round the pour's middle.
@@ -289,11 +339,6 @@ fn cs_ink(@builtin(global_invocation_id) id: vec3<u32>) {
         dye = vec4<f32>(dye.xy, max(dye.zw, vec2<f32>(0.0)));
     }
     textureStore(o_dye, c, dye);
-}
-
-// How oily the water was at `p` last step (cs_ink).
-fn oily_between(p: vec2<f32>, own: vec2<i32>) -> f32 {
-    return between(t_phys, p, own).z;
 }
 
 // How many liquids pour: the fields 0 to that less 1 hold them.
