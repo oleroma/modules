@@ -1,6 +1,6 @@
 //! The host part: the liquid in a shape on a fixed clock, and what the look's shader takes.
 
-use engine::host::settings::{S, SETTINGS};
+use engine::host::settings::{self, S, SETTINGS};
 use engine::host::{Host, Shape, Shown};
 
 fn pill() -> Shape {
@@ -59,9 +59,11 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
         "Density",
         "Oily",
         "Reagent",
+        "Random colours",
     ];
+    // Olex 2026-12-14: each bucket has its own Random colours tick, not one for every pour.
     let mut base = bucket.to_vec();
-    base.retain(|l| *l != "Viscosity");
+    base.retain(|l| *l != "Viscosity" && *l != "Random colours");
     assert_eq!(names("Base liquid"), base);
     // Olex 2026-12-14: buckets added and taken away, up to eight.
     for k in 1..=8 {
@@ -72,7 +74,6 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
         [
             "Buckets",
             "From bucket",
-            "Random colours",
             "Pour",
             "Spread",
             "Fade"
@@ -385,6 +386,21 @@ fn swipelys_profile_is_swipelys_defaults_today() {
             "\"lamp_ambient_pct\":100}"
         )
     );
+}
+
+#[test]
+fn each_bucket_takes_random_colours_by_its_own_tick() {
+    // Olex 2026-12-14: "each bucket then should have its own random colours tick".
+    let mut h = Host::default();
+    assert!(!h.random_colours(1) && !h.random_colours(2), "off as made");
+    assert!(h.set("b2_random", 1.0));
+    assert!(!h.random_colours(1), "bucket 1 keeps its own Hue");
+    assert!(h.random_colours(2));
+    let hue = S::B2_HUE as usize;
+    assert!(!settings::shown(hue, &h.vals), "bucket 2's Hue does nothing while random");
+    assert!(settings::shown(S::B1_HUE as usize, &h.vals));
+    assert!(h.remove_bucket(1));
+    assert!(h.random_colours(1), "its tick moves down with it");
 }
 
 #[test]

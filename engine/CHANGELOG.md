@@ -2,6 +2,10 @@
 
 ## 0.38.0
 
+- Each bucket has its own Random colours tick (Olex 2026-12-14: "each bucket then should have
+  its own random colours tick"): Bucket › Random colours (off as made; its Hue is hidden while
+  it's on), `Host::random_colours(k)`. Pouring › Random colours is gone; the Oryx and Swipely
+  profiles turn it on for bucket 1, as they had it for every pour.
 - What's poured stays in the water (Olex 2026-12-14). The liquids' layers are carried cell by
   cell, as much leaving one cell as enters the next (flux-form semi-Lagrangian with a limited
   slope, one way then the other, in substeps of at most two cells), in full floats (the texture

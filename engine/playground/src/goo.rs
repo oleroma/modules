@@ -248,9 +248,10 @@ impl Goo {
         self.get(S::INK_BUCKET).round().max(1.0) as usize
     }
 
-    /// The hue a pour takes in place of its bucket's: this pour's, with Random colours on.
+    /// The hue a pour takes in place of its bucket's: this pour's, with the bucket's Random
+    /// colours on.
     fn random_hue(&self) -> Option<f32> {
-        (self.get(S::INK_RANDOM) > 0.5).then_some(self.hue)
+        self.host.random_colours(self.bucket()).then_some(self.hue)
     }
 
     /// The next pour's hue, with Random colours: a new one each time, as far from the last as can

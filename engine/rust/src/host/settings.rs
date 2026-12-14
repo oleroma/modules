@@ -92,6 +92,8 @@ settings! {
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B1_REACTS = "Bucket 1" "b1_reacts" "Reagent" 1.0, 0.0, 2.0, 1.0,
         "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B1_RANDOM = "Bucket 1" "b1_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
+        "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B2_HUE = "Bucket 2" "b2_hue" "Hue" 38.0, 0.0, 360.0, 1.0,
         "Bucket 2's colour, degrees round the colour wheel. As made: Syrup: heavy and thick, slumps and holds together.";
     B2_VIVID = "Bucket 2" "b2_vivid" "Vividness" 0.9, 0.0, 1.0, 0.01,
@@ -108,6 +110,8 @@ settings! {
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B2_REACTS = "Bucket 2" "b2_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
         "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B2_RANDOM = "Bucket 2" "b2_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
+        "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B3_HUE = "Bucket 3" "b3_hue" "Hue" 110.0, 0.0, 360.0, 1.0,
         "Bucket 3's colour, degrees round the colour wheel. As made: Oil: light and oily, stays in drops with sharp edges.";
     B3_VIVID = "Bucket 3" "b3_vivid" "Vividness" 0.75, 0.0, 1.0, 0.01,
@@ -124,6 +128,8 @@ settings! {
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B3_REACTS = "Bucket 3" "b3_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
         "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B3_RANDOM = "Bucket 3" "b3_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
+        "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B4_HUE = "Bucket 4" "b4_hue" "Hue" 280.0, 0.0, 360.0, 1.0,
         "Bucket 4's colour, degrees round the colour wheel. As made: Reagent 2: glows where it meets reagent 1.";
     B4_VIVID = "Bucket 4" "b4_vivid" "Vividness" 0.6, 0.0, 1.0, 0.01,
@@ -140,6 +146,8 @@ settings! {
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B4_REACTS = "Bucket 4" "b4_reacts" "Reagent" 2.0, 0.0, 2.0, 1.0,
         "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B4_RANDOM = "Bucket 4" "b4_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
+        "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B5_HUE = "Bucket 5" "b5_hue" "Hue" 0.0, 0.0, 360.0, 1.0,
         "Bucket 5's colour, degrees round the colour wheel. As made: Red ink: thin, mixes freely.";
     B5_VIVID = "Bucket 5" "b5_vivid" "Vividness" 0.85, 0.0, 1.0, 0.01,
@@ -156,6 +164,8 @@ settings! {
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B5_REACTS = "Bucket 5" "b5_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
         "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B5_RANDOM = "Bucket 5" "b5_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
+        "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B6_HUE = "Bucket 6" "b6_hue" "Hue" 140.0, 0.0, 360.0, 1.0,
         "Bucket 6's colour, degrees round the colour wheel. As made: Green ink: thin, mixes freely.";
     B6_VIVID = "Bucket 6" "b6_vivid" "Vividness" 0.75, 0.0, 1.0, 0.01,
@@ -172,6 +182,8 @@ settings! {
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B6_REACTS = "Bucket 6" "b6_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
         "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B6_RANDOM = "Bucket 6" "b6_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
+        "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B7_HUE = "Bucket 7" "b7_hue" "Hue" 225.0, 0.0, 360.0, 1.0,
         "Bucket 7's colour, degrees round the colour wheel. As made: Blue ink: thin, mixes freely.";
     B7_VIVID = "Bucket 7" "b7_vivid" "Vividness" 0.8, 0.0, 1.0, 0.01,
@@ -188,6 +200,8 @@ settings! {
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B7_REACTS = "Bucket 7" "b7_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
         "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B7_RANDOM = "Bucket 7" "b7_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
+        "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     B8_HUE = "Bucket 8" "b8_hue" "Hue" 55.0, 0.0, 360.0, 1.0,
         "Bucket 8's colour, degrees round the colour wheel. As made: Yellow ink: thin, mixes freely.";
     B8_VIVID = "Bucket 8" "b8_vivid" "Vividness" 0.9, 0.0, 1.0, 0.01,
@@ -204,12 +218,12 @@ settings! {
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B8_REACTS = "Bucket 8" "b8_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
         "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B8_RANDOM = "Bucket 8" "b8_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
+        "On: each pour from it takes a new hue, as far from its last as can be, and keeps the rest of the bucket. Off: its own Hue.";
     BUCKETS = "Pouring" "buckets" "Buckets" 4.0, 1.0, 8.0, 1.0,
         "How many buckets there are (Goo lab adds and takes them away): taking one away turns its liquid in the water back into base liquid.";
     INK_BUCKET = "Pouring" "ink_bucket" "From bucket" 1.0, 1.0, 8.0, 1.0,
         "Which bucket a tap pours from.";
-    INK_RANDOM = "Pouring" "ink_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
-        "On: each pour takes a new hue, as far from the last as can be, and keeps the rest of its bucket. Off: the bucket's own Hue.";
     INK_POUR = "Pouring" "ink_pour" "Pour" 1.0, 0.0, 2.0, 0.01,
         "How fast a pour comes in where you tap.";
     INK_SPREAD = "Pouring" "ink_spread" "Spread" 1.0, 0.0, 3.0, 0.01,
@@ -309,7 +323,9 @@ settings! {
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
-pub const BUCKET_SETTINGS: usize = 8;
+pub const BUCKET_SETTINGS: usize = 9;
+/// Where a bucket's Random colours sits among its settings (after its Hue).
+pub const RANDOM: usize = 8;
 /// The most buckets there may be (each has its settings, Bucket 1 to 8).
 pub const MOST_BUCKETS: usize = 8;
 
@@ -383,7 +399,9 @@ pub fn shown(i: usize, vals: &[f32]) -> bool {
     let first = S::B1_HUE as usize;
     if (first..first + MOST_BUCKETS * BUCKET_SETTINGS).contains(&i) {
         let n = vals[S::BUCKETS as usize].round() as usize;
-        return (i - first) / BUCKET_SETTINGS < n;
+        let (k, j) = ((i - first) / BUCKET_SETTINGS, (i - first) % BUCKET_SETTINGS);
+        // Its Hue does nothing while its pours take random colours.
+        return k < n && !(j == 0 && vals[first + k * BUCKET_SETTINGS + RANDOM] > 0.5);
     }
     match SETTINGS[i].name {
         "lamp_direction" | "lamp_height" | "reflect" | "flake_reflect" | "clear_thin" => lamp,

@@ -2323,7 +2323,7 @@ mod liquid {
                 ("detail", 1.0),
                 ("ink_spread", 1.0),
                 ("ink_pour", 1.0),
-                ("ink_random", 1.0),
+                ("b1_random", 1.0),
             ],
         );
         run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);

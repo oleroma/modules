@@ -186,9 +186,9 @@ fn text_makes_the_water_over_it_shallow() {
 
 #[test]
 fn each_press_of_the_stream_pours_its_own_colour() {
-    // With Pouring › Random colours (off, each press pours its bucket's own colour).
+    // With the bucket's Random colours (off, each press pours its bucket's own colour).
     let mut g = Goo::default();
-    g.vals[S::INK_RANDOM as usize] = 1.0;
+    g.vals[S::B1_RANDOM as usize] = 1.0;
     let at = |x| {
         Some(Stream {
             x,

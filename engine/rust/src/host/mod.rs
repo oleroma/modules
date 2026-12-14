@@ -548,6 +548,12 @@ impl Host {
         }
     }
 
+    /// Whether bucket `k`'s pours each take a new hue (its Random colours).
+    pub fn random_colours(&self, k: usize) -> bool {
+        let k = k.clamp(1, Self::BUCKETS) - 1;
+        self.vals[S::B1_HUE as usize + k * BUCKET_SETTINGS + settings::RANDOM] > 0.5
+    }
+
     /// The most buckets there may be.
     pub const BUCKETS: usize = FluidInput::BUCKETS;
 
