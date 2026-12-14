@@ -24,7 +24,7 @@ use rune::{App, AppSpec, Cx, Drag, El, Phase, PointerButton, TextEdit, Tx, col, 
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune_kit::{Button, ButtonVariant, Collapsible, Kit, NumberField, NumberFieldState, SegmentedControl, Select, SelectAppearance, Slider, TextInput, root};
+use rune_kit::{Button, ButtonVariant, Checkbox, Collapsible, Kit, NumberField, NumberFieldState, SegmentedControl, Select, SelectAppearance, Slider, TextInput, root};
 
 /// What the window and the compositor share.
 pub struct Lab {
@@ -668,6 +668,12 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                     Some(o) => format!("{} (app: {})", d.label, shown(o, if settings::log_scale(d.name) { LOG } else if d.step > 0.0 { d.step } else { 0.001 })),
                     None => d.label.to_string(),
                 };
+                // An on/off setting (0 or 1, step 1): a checkbox.
+                if d.min == 0.0 && d.max == 1.0 && d.step == 1.0 {
+                    let on = v > 0.5;
+                    let text = if (v - base).abs() > 1e-6 { format!("{label} •") } else { label };
+                    return Checkbox::new(on).label(text).on_toggle(move |s: &mut State| s.set(i, if on { 0.0 } else { 1.0 })).build(&kit);
+                }
                 let step = if settings::log_scale(d.name) { LOG } else { d.step };
                 slider(&kit, s, format!("s-{}", d.name), &label, v, (d.min, d.max, step), (v - base).abs() > 1e-6, move |s, v| s.set(i, v))
             })

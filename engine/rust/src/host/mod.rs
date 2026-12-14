@@ -505,6 +505,12 @@ impl Host {
         )
     }
 
+    /// The colour a pour of `hue` (0..1 round the wheel) takes: the liquid's own, its hue turned
+    /// (one liquid: Liquid colour's Saturation, its Strength and Glow by the look).
+    pub fn pour_colour(&self, hue: f32) -> i32 {
+        argb(hsv(hue, self.get(S::LIQUID_SATURATION)), 1.0)
+    }
+
     /// What the engine was given last step.
     pub fn input(&self) -> &FluidInput {
         &self.input
@@ -710,7 +716,7 @@ impl Host {
             half_x: lamp.half_x(),
             half_y: lamp.half_y(),
             half_z: lamp.half_z(),
-            depth_glow: v(S::GLOW_LIQUID) > 0.0 || v(S::GLOW_INK) > 0.0,
+            depth_glow: v(S::GLOW_LIQUID) > 0.0,
             flow_glow: v(S::GLOW_STIR) > 0.0 || v(S::GLOW_SPEED) > 0.0,
             flow_clear: v(S::FLOW_CLEAR) != 0.0,
             soft_edges: EDGE_SOFT,
@@ -810,7 +816,7 @@ impl Host {
             fx,
             look,
             st: &self.pushes,
-            flow_lit: if (v(S::GLOW_LIQUID) > 0.0 || v(S::GLOW_INK) > 0.0) && look.flow_glow {
+            flow_lit: if (v(S::GLOW_LIQUID) > 0.0) && look.flow_glow {
                 v(S::GLOW_STIR).max(0.0)
             } else {
                 0.0
@@ -863,14 +869,10 @@ impl Host {
             "cloud" => [v(S::CLOUD).clamp(0.0, 1.0), 0.0, 0.0, 0.0],
             "clr" => [v(S::CLEAR_THIN).clamp(0.0, 3.0), 0.0, 0.0, 0.0],
             "thk" => [0.0, k.flow_clr, 0.0, 0.0],
-            // Each dye glows by its own Glow: the look's Liquid glow is 1 when any does, and
-            // glw.zw each dye's, less 1.
+            // One liquid, poured or not, glows by Liquid colour › Glow: the look's Liquid glow is
+            // 1 when it does, and glw.zw (the base's and the poured fluid's) both that less 1.
             "lqG" => [
-                if v(S::GLOW_LIQUID) > 0.0 || v(S::GLOW_INK) > 0.0 {
-                    1.0
-                } else {
-                    0.0
-                },
+                if v(S::GLOW_LIQUID) > 0.0 { 1.0 } else { 0.0 },
                 k.fx.thickness.clamp(glow::MIN_SHELL, 1.0),
                 k.fx.tau(),
                 k.flow_lit,
@@ -879,7 +881,7 @@ impl Host {
                 1.0 - v(S::GLOW_DEPTH).clamp(0.0, 1.0),
                 v(S::GLOW_SPEED).max(0.0),
                 v(S::GLOW_LIQUID).max(0.0) - 1.0,
-                v(S::GLOW_INK).max(0.0) - 1.0,
+                v(S::GLOW_LIQUID).max(0.0) - 1.0,
             ],
             "edgeN" => [k.fx.edge_focus, k.fx.edge_focus, 0.0, 0.0],
             "gelM" => [GLOSS, v(S::REFLECT).clamp(0.0, 1.0), 0.0, 0.0],
@@ -920,10 +922,10 @@ impl Host {
             // Oryx has it.
             "shoal" => [k.shoal, 0.0, 0.0, 0.0],
             // On the graphics chip the ink map holds the poured fluid's share of the water; the
-            // look gives it Ink › Strength's dye and the rest the base liquid's.
+            // look gives both the liquid's own Strength (one liquid: only the colour differs).
             "wdy" => [if self.gpu { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
             "wdq" => [
-                FluidCore::amount_of(v(S::INK_STRENGTH).clamp(0.0, 1.0)),
+                FluidCore::amount_of(v(S::LIQUID_DYE).clamp(0.0, 1.0)),
                 0.0,
                 0.0,
                 0.0,

@@ -230,7 +230,6 @@ pub const ORYX: &[AppKey] = &[
     k("gooTwinkle", "twinkle", 100.0),
     k("gooInkPour", "ink_pour", 100.0),
     k("gooInkSpread", "ink_spread", 100.0),
-    k("gooInkSaturation", "ink_saturation", 100.0),
     fixed("gooRate", |_| 120.0),
 ];
 
@@ -278,7 +277,6 @@ pub const SWIPELY: &[AppKey] = &[
     k("goo_ink_pour_pct", "ink_pour", 100.0),
     // Swipely's ink diffusion is the engine's: 30 % at Spread 1.
     k("goo_ink_diffusion_pct", "ink_spread", 30.0),
-    k("goo_ink_saturation_pct", "ink_saturation", 100.0),
     fixed("lamp", |v| if v("lamp") > 0.0 { 1.0 } else { 0.0 }),
     k("lamp_brightness_pct", "lamp", 1.0),
     k("lamp_direction_deg", "lamp_direction", 1.0),

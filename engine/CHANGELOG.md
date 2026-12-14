@@ -21,20 +21,22 @@
   water is as deep over the text as elsewhere, 0 it keeps out (a fiftieth of the depth stays),
   never a hard edge. New Text › Edge softness (0.3): how far the zone eases from the text's
   depth to the liquid's across the margin (0 a step at the margin's end, 1 all the way).
-- Colour and glow come only from dyes, and the base liquid and every pour are fluids of one kind
-  (Olex 2026-12-14: the liquid and the ink "have some kind of boundary" where they mix; "treat our
-  liquid as ink as well", "they should have same parameters"; he chose that a pour takes the base
-  liquid's place, each pour keeping its own colour). On the chip the ink map holds how much of the
-  water is poured fluid (alpha) and its colour; the rest is base liquid. The look (new optional
-  uniforms `wdy`, 1 the map holds shares, and `wdq`, the poured fluid's dye amount) gives each
-  fluid its dye by its share and adds them as dyes in one water add, one rule for both, so they
-  blend without a seam: all poured shows the pour alone, a clear pour (Ink › Strength 0) washes
-  the base's colour away, a pour into clear water (Liquid colour › Strength 0) is dye spreading.
-  A new water colour no longer wipes the pours. Settings, the same for both: Liquid colour › Hue,
-  Saturation, Strength, Glow and Ink › Hue, Saturation, Strength (new, 1), Glow, then the pour's
-  Pour, Spread and Fade (new, seconds, 0 never: a pour turns back into base liquid). Glow ›
-  Brightness is gone; the Glow group keeps From depth, From stirring and From speed. Swipely's
-  `goo_liquid_glow_pct` maps to `glow_liquid`.
+- One liquid, and a pour is more of it in another colour (Olex 2026-12-14: the liquid and the ink
+  "have some kind of boundary" where they mix; "lets start from single liquid with same strength
+  and other settings. what would change is only colour we pour"). On the chip the ink map holds
+  how much of the water is poured liquid (alpha) and its colour; the rest is the liquid as it
+  started. The look (new optional uniforms `wdy`, 1 the map holds shares, and `wdq`, the dye a
+  poured share holds) gives every share the same dye, the liquid's own Strength, and adds them as
+  dyes in one water add, so a pour can differ in nothing but colour: a pour in the liquid's own
+  colour can't be seen. (A first build gave pours their own Strength, 1 against the liquid's 0.46:
+  a first pour into the liquid went from near solid to see-through at its edge, a hard edge.)
+  Settings: Liquid colour › Hue, Saturation, Strength, Glow, for the liquid poured or not; the Ink
+  group is Pouring › Hue, Random colours (new checkbox: a new colour each pour; was Hue -1),
+  Pour, Spread, Fade (new, seconds, 0 never: poured colour goes back to the liquid's). Ink
+  Saturation and Ink's glow are gone, and Glow › Brightness; the Glow group keeps From depth,
+  From stirring and From speed. A pour's colour is the liquid's, its hue turned
+  (`Host::pour_colour`). Goo lab shows an on/off setting as a checkbox. Swipely's
+  `goo_liquid_glow_pct` maps to `glow_liquid`; its `goo_ink_saturation_pct` is no setting now.
 - Goo lab builds and installs through the pipeline (Pipe): modules gains `.agents/hooks/quick-test`,
   `build` (Goo lab, version 0.1.0-<build>) and `install` (closes Goo lab, installs, starts it).
 

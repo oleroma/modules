@@ -67,22 +67,18 @@ settings! {
     LIQUID_SATURATION = "Liquid colour" "liquid_saturation" "Saturation" 0.584, 0.0, 1.0, 0.01,
         "How strong the water's own colour is (Oryx's pink 0.58; 0 white).";
     LIQUID_DYE = "Liquid colour" "liquid_dye" "Strength" 0.46, 0.0, 1.0, 0.01,
-        "How much dye the base liquid holds: 0 clear water. The base liquid and every pour are fluids of one kind: where a pour goes it takes the base's place, and the two blend by how much of the water each is.";
+        "How much dye the liquid holds: 0 clear water. One liquid: what you pour into it is the same liquid, with the same Strength, Saturation and Glow, only its colour (Pouring › Hue) differs.";
     GLOW_LIQUID = "Liquid colour" "glow_liquid" "Glow" 1.29, 0.0, 4.0, 0.01,
-        "How much the base liquid's dye glows: it is fluorescent, and gives off light in its colour as much as there is of it (0 none; with Strength 0 there is no dye to glow).";
-    INK_HUE = "Ink" "ink_hue" "Hue" -1.0, -1.0, 360.0, 1.0,
-        "The colour each pour takes, degrees (as a swipely item's own ink); -1 a new colour every pour. Each pour keeps its own colour.";
-    INK_SATURATION = "Ink" "ink_saturation" "Saturation" 0.93, 0.0, 2.0, 0.01,
-        "How vivid the poured colour is (0 white).";
-    INK_STRENGTH = "Ink" "ink_strength" "Strength" 1.0, 0.0, 1.0, 0.01,
-        "How much dye a pour holds, as the base liquid's Strength: 0 pours clear water, which washes the base's colour away where it goes.";
-    GLOW_INK = "Ink" "glow_ink" "Glow" 1.29, 0.0, 4.0, 0.01,
-        "How much the poured fluid's dye glows: each in its own colour, as much as there is of it (0 none).";
-    INK_POUR = "Ink" "ink_pour" "Pour" 1.0, 0.0, 2.0, 0.01,
+        "How much the liquid's dye glows, poured or not: it is fluorescent, and gives off light in its colour as much as there is of it (0 none; with Strength 0 there is no dye to glow).";
+    INK_HUE = "Pouring" "ink_hue" "Hue" 190.0, 0.0, 360.0, 1.0,
+        "The colour a pour takes, degrees round the colour wheel, when Random colours is off.";
+    INK_RANDOM = "Pouring" "ink_random" "Random colours" 1.0, 0.0, 1.0, 1.0,
+        "On: each pour takes a new colour, as far from the last as can be. Off: every pour takes Hue.";
+    INK_POUR = "Pouring" "ink_pour" "Pour" 1.0, 0.0, 2.0, 0.01,
         "How fast a pour comes in where you tap.";
-    INK_SPREAD = "Ink" "ink_spread" "Spread" 1.0, 0.0, 3.0, 0.01,
+    INK_SPREAD = "Pouring" "ink_spread" "Spread" 1.0, 0.0, 3.0, 0.01,
         "How fast the poured fluid blurs into the liquid round it.";
-    INK_FADE = "Ink" "ink_fade" "Fade" 0.0, 0.0, 60.0, 0.1,
+    INK_FADE = "Pouring" "ink_fade" "Fade" 0.0, 0.0, 60.0, 0.1,
         "How long a pour takes to turn back into base liquid, seconds (0 never: it only spreads).";
     GLOW_DEPTH = "Glow" "glow_depth" "From depth" 1.0, 0.0, 1.0, 0.01,
         "How much the glow follows the liquid's depth: 1 brighter where it heaps up and dimmer where it thins, as a real fluorescent layer; 0 even, whatever the depth.";
@@ -224,13 +220,15 @@ pub fn json() -> String {
 
 /// Whether setting `i` does anything with the settings `vals`, wherever the liquid runs: what
 /// only shows in the lamp's light is hidden while the lamp is off, and a surface pattern's
-/// strength, size and rings while there's no pattern.
+/// strength, size and rings while there's no pattern, and Pouring › Hue while each pour takes a
+/// random colour.
 pub fn shown(i: usize, vals: &[f32]) -> bool {
     let lamp = vals[S::LAMP as usize] > 0.0;
     let pattern = vals[S::SURFACE as usize].round() > 0.0;
     match SETTINGS[i].name {
         "lamp_direction" | "lamp_height" | "reflect" | "flake_reflect" | "clear_thin" => lamp,
         "surface_strength" | "surface_size" | "surface_finger" => pattern,
+        "ink_hue" => vals[S::INK_RANDOM as usize] < 0.5,
         _ => true,
     }
 }

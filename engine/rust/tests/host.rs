@@ -53,16 +53,8 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
         ["Hue", "Saturation", "Strength", "Glow"]
     );
     assert_eq!(
-        names("Ink"),
-        [
-            "Hue",
-            "Saturation",
-            "Strength",
-            "Glow",
-            "Pour",
-            "Spread",
-            "Fade"
-        ]
+        names("Pouring"),
+        ["Hue", "Random colours", "Pour", "Spread", "Fade"]
     );
     // The processor's old settings are gone, by name and by label.
     for old in [
@@ -362,7 +354,7 @@ fn swipelys_profile_is_swipelys_defaults_today() {
             "\"goo_skin_glow_pct\":0,\"skin_glow_thickness_pm\":80,\"skin_clarity_pct\":70,",
             "\"selector_inner_bloom_pct\":0,\"goo_liquid_glow_pct\":0,\"goo_sparkle_pct\":0,",
             "\"goo_sparkle_size_pct\":100,\"goo_sparkle_twinkle_pct\":60,\"goo_ink_pour_pct\":50,",
-            "\"goo_ink_diffusion_pct\":30,\"goo_ink_saturation_pct\":100,\"lamp\":1,",
+            "\"goo_ink_diffusion_pct\":30,\"lamp\":1,",
             "\"lamp_brightness_pct\":100,\"lamp_direction_deg\":323,\"lamp_height_deg\":41,",
             "\"lamp_ambient_pct\":100}"
         )

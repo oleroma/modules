@@ -17,7 +17,7 @@ app: swipely's phone (AGSL), oryx-win's graphics card (HLSL) and processor (Rust
   1 + `glw.w` (Ink › Glow − 1) where it is the inks', blended by the inks' share of what the dye
   swallows. With `wdy` = 1 (the chip liquid) the ink map holds how much of the water is poured fluid
   (alpha) and its colour; the rest is base liquid. Each fluid's dye goes by its share, the poured
-  one's holding `wdq`, the base's its own (`ownDye`), added as dyes in one water add
+  one's holding `wdq` (the liquid's own Strength: one liquid, so a pour differs in nothing but colour), the base's its own (`ownDye`), added as dyes in one water add
   (`pouredAt`, `fluidsAt`, `pouredShare`): one rule for both, so they blend without a seam. With
   0 the map holds the mix (`dyeAt`, `inkShareAt`).
 - **Each app's own, the shapes:** swipely works out its dot, panels, icons, rings and holes from its list

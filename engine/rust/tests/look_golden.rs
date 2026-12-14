@@ -445,3 +445,30 @@ fn a_poured_fluid_and_the_base_liquid_blend_without_a_seam() {
         }
     }
 }
+
+#[test]
+fn a_pour_of_the_liquids_own_colour_cannot_be_seen() {
+    // Olex 2026-12-14: a first pour into the base liquid showed hard edges, later pours into
+    // earlier ones didn't: the pour held Ink › Strength's dye (1, near solid) and the base Liquid
+    // colour › Strength's (0.46), so where the pour's share fell off at its edge the water went
+    // from solid to see-through. One liquid now: a pour holds the liquid's own Strength
+    // (wdq = its amount), so a pour that differs in nothing but colour, poured in the base's own
+    // colour, is the base liquid at every share: no edge to see.
+    let base = [0.9, 0.3, 0.8, 0.46];
+    let q = -(1.0 - 0.46 * 0.997_521_2_f32).ln();
+    let none = fluids(0.0, [0.9, 0.3, 0.8], q, base);
+    for k in 1..=10 {
+        let now = fluids(k as f32 / 10.0, [0.9, 0.3, 0.8], q, base);
+        for (a, b) in [
+            (now.x, none.x),
+            (now.y, none.y),
+            (now.z, none.z),
+            (now.w, none.w),
+        ] {
+            assert!(
+                (a - b).abs() < 0.02,
+                "at {k}/10 poured the liquid shows {now:?}, unpoured {none:?}: an edge"
+            );
+        }
+    }
+}

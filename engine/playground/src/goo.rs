@@ -4,7 +4,7 @@
 //! with a stream of ink the right button pours, each pour a new colour.
 
 use engine::host::settings::S;
-use engine::host::{ink_of, Shown};
+use engine::host::Shown;
 pub use engine::host::{Host, Map, Shape, BACK, PROCESSOR_MOST_CELLS};
 use engine::pushes::Finger;
 
@@ -233,18 +233,17 @@ impl Goo {
         let b = self.shape();
         let (x, y) = self.local(x, y);
         self.next_hue();
-        let c = ink_of(self.hue, self.get(S::INK_SATURATION));
+        let c = self.host.pour_colour(self.hue);
         self.host.pour(&b, (x - b.cx, y - b.cy), c);
     }
 
-    /// The next pour's hue: Ink hue when set (as a swipely item's own ink colour), else a new one
-    /// each time, as far from the last as can be.
+    /// The next pour's hue: a new one each time, as far from the last as can be (Random colours),
+    /// else Pouring › Hue.
     fn next_hue(&mut self) {
-        let fixed = self.get(S::INK_HUE);
-        self.hue = if fixed >= 0.0 {
-            (fixed / 360.0) % 1.0
-        } else {
+        self.hue = if self.get(S::INK_RANDOM) > 0.5 {
             (self.hue + GOLDEN) % 1.0
+        } else {
+            (self.get(S::INK_HUE) / 360.0) % 1.0
         };
     }
 
@@ -290,7 +289,7 @@ impl Goo {
             if speed > AIMED {
                 self.jet = (vx / speed, vy / speed);
             }
-            let c = ink_of(self.hue, self.get(S::INK_SATURATION));
+            let c = self.host.pour_colour(self.hue);
             self.host.pour(&b, (x - cx, y - cy), c);
             let jet = JET * self.get(S::STREAM) * self.host.ripple(&b);
             (
