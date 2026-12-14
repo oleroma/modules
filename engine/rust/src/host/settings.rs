@@ -72,8 +72,6 @@ settings! {
         "How much its dye glows: it is fluorescent and gives off light in its colour as much as there is of it (0 none; with Dye 0 there is no dye to glow).";
     LIQUID_DENSITY = "Base liquid" "liquid_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1, oil 0.9, salt water 1.2, syrup 1.4). A heavier liquid presses outward along the floor and slumps under a lighter one (more so with more Gravity).";
-    LIQUID_TENSION = "Base liquid" "liquid_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
-        "How hard its surface pulls, mN/m (clean water 72, oil 32, soapy water 30, alcohol 22). The surface pulls toward where it is higher, so a liquid of lower tension poured in spreads out fast over the rest (soap on water: Marangoni).";
     LIQUID_OILY = "Base liquid" "liquid_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
         "On: oily, it never mixes with watery liquids, they only meet at a sharp edge (oily ones mix with each other).";
     LIQUID_REACTS = "Base liquid" "liquid_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
@@ -90,8 +88,6 @@ settings! {
         "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B1_DENSITY = "Bucket 1" "b1_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B1_TENSION = "Bucket 1" "b1_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
-        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
     B1_OILY = "Bucket 1" "b1_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B1_REACTS = "Bucket 1" "b1_reacts" "Reagent" 1.0, 0.0, 2.0, 1.0,
@@ -108,8 +104,6 @@ settings! {
         "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B2_DENSITY = "Bucket 2" "b2_density" "Density" 1.35, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B2_TENSION = "Bucket 2" "b2_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
-        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
     B2_OILY = "Bucket 2" "b2_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B2_REACTS = "Bucket 2" "b2_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
@@ -126,14 +120,12 @@ settings! {
         "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B3_DENSITY = "Bucket 3" "b3_density" "Density" 0.9, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B3_TENSION = "Bucket 3" "b3_tension" "Surface tension" 32.0, 20.0, 80.0, 0.5,
-        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
     B3_OILY = "Bucket 3" "b3_oily" "Oily" 1.0, 0.0, 1.0, 1.0,
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B3_REACTS = "Bucket 3" "b3_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
         "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
     B4_HUE = "Bucket 4" "b4_hue" "Hue" 280.0, 0.0, 360.0, 1.0,
-        "Bucket 4's colour, degrees round the colour wheel. As made: Soap: low surface tension, bursts out over the rest.";
+        "Bucket 4's colour, degrees round the colour wheel. As made: Reagent 2: glows where it meets reagent 1.";
     B4_VIVID = "Bucket 4" "b4_vivid" "Vividness" 0.6, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue.";
     B4_DYE = "Bucket 4" "b4_dye" "Dye" 40.0, 0.0, 100.0, 1.0,
@@ -144,8 +136,6 @@ settings! {
         "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B4_DENSITY = "Bucket 4" "b4_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B4_TENSION = "Bucket 4" "b4_tension" "Surface tension" 40.0, 20.0, 80.0, 0.5,
-        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
     B4_OILY = "Bucket 4" "b4_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B4_REACTS = "Bucket 4" "b4_reacts" "Reagent" 2.0, 0.0, 2.0, 1.0,
@@ -162,8 +152,6 @@ settings! {
         "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B5_DENSITY = "Bucket 5" "b5_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B5_TENSION = "Bucket 5" "b5_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
-        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
     B5_OILY = "Bucket 5" "b5_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B5_REACTS = "Bucket 5" "b5_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
@@ -180,8 +168,6 @@ settings! {
         "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B6_DENSITY = "Bucket 6" "b6_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B6_TENSION = "Bucket 6" "b6_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
-        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
     B6_OILY = "Bucket 6" "b6_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B6_REACTS = "Bucket 6" "b6_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
@@ -198,8 +184,6 @@ settings! {
         "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B7_DENSITY = "Bucket 7" "b7_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B7_TENSION = "Bucket 7" "b7_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
-        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
     B7_OILY = "Bucket 7" "b7_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B7_REACTS = "Bucket 7" "b7_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
@@ -216,8 +200,6 @@ settings! {
         "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
     B8_DENSITY = "Bucket 8" "b8_density" "Density" 1.0, 0.7, 2.0, 0.01,
         "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
-    B8_TENSION = "Bucket 8" "b8_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
-        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
     B8_OILY = "Bucket 8" "b8_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
         "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
     B8_REACTS = "Bucket 8" "b8_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
@@ -327,7 +309,7 @@ settings! {
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
-pub const BUCKET_SETTINGS: usize = 9;
+pub const BUCKET_SETTINGS: usize = 8;
 /// The most buckets there may be (each has its settings, Bucket 1 to 8).
 pub const MOST_BUCKETS: usize = 8;
 

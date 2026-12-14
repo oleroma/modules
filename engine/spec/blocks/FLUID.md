@@ -271,7 +271,7 @@ are no longer still. The flow map's alpha holds it (square-rooted against 80 a s
 
 **Liquids mixed: buckets** (0.38.0). The water holds the base liquid and up to eight buckets,
 each a `Bucket` (the base liquid too): colour, dye (0 clear water to 1 full ink), glow,
-viscosity, density, surface tension, oily or not, reagent. The water carries only how much of it
+viscosity, density, oily or not, reagent. The water carries only how much of it
 each poured liquid is, its share, one layer of a texture array each (with the colour it was
 poured in, times its share), and the reagents; the rest of the water is the base liquid. What
 each cell is made of is worked out from those shares where it is used, from what each liquid is
@@ -292,11 +292,11 @@ an app's ink) is a layer too, with the base's properties. How each mixes:
   viscosity and the floor's drag in that cell (`gas_thickness`);
 - weight: density by share; a heavier spot presses outward along the floor, − g h ∇ρ / 2ρ
   (Ripa's depth-averaged layer, g h its waves' speed squared), so heavy pours slump and spread;
-- surface tension: by share, its drop below clean water's held by the surface as much as the
-  water under it brings (a column's surface holds what its depth holds), and the surface pulls
-  toward higher tension, ∇σ / ρ h (Marangoni). Where the pull thins the layer it eases, as real
-  soap's does; carried undiluted it ran away (test
-  `soap_spreads_out_over_the_water_and_never_rips_it`);
+- surface tension: none (0.38.0 had a Marangoni pull toward higher tension; Olex 2026-12-14:
+  "either clean mixing effect or nothing". In the depth-averaged layer a drop of lower tension
+  kept the water churning in cell-sized noise long after it spread (at Goo lab's thin
+  viscosities for seconds on end), and an oily one ran away for good: the phase field kept
+  rebuilding the sharp tension step the pull fed on);
 - oily against watery: never mixed. The oily share φ is kept about two cells sharp by a
   conservative phase field (Chiu and Lin 2011: ∂φ/∂t = ∇·Γ(ε∇φ − φ(1 − φ) n), Γ 30 cells a
   second, ε half a cell), which moves oily water one way across the edge and watery the other,

@@ -35,9 +35,6 @@ const POURED: usize = 1 + FluidInput::BUCKETS;
 /// array: each poured liquid's share, and last the reagents.
 const FIELDS: usize = POURED + 1;
 const REAGENTS: usize = POURED;
-/// Clean water's surface tension, mN/m: what lowers a liquid's below it is what spreads thinner
-/// where the surface stretches (maps.wgsl).
-const CLEAN_WATER: f32 = 72.0;
 /// How fast oily and watery liquids pull apart where they meet, cells a second (the phase field's
 /// Γ, with its edge half a cell wide: an edge kept about two cells sharp against the carry and
 /// the spread that would blur it).
@@ -571,13 +568,10 @@ impl Liquid {
         let size = [cols as u32, rows as u32];
         self.fluid.feed(KEY, size, cells);
         self.grid = [rx, ry, (cols - 2) as f32, (rows - 2) as f32];
-        // How the water's weight and surface tension push it (liquid.wgsl's k2): half its waves'
-        // speed squared, and a surface tension's slope (10 mN/m a design unit) over the layer's
-        // mass (ρ = 1 g/cm³ of water `depth` mm deep), in design units a second².
+        // How the water's weight pushes it (liquid.wgsl's k2): half its waves' speed squared.
         let wave = layer.wave() / mm;
-        let pull = 1e4 / (mm * mm * layer.depth.max(0.05));
         let step = Step {
-            uniforms: [TOP_UP, 0.0, 0.0, 0.0, 0.5 * wave * wave, pull, 0.0, 0.0]
+            uniforms: [TOP_UP, 0.0, 0.0, 0.0, 0.5 * wave * wave, 0.0, 0.0, 0.0]
                 .iter()
                 .flat_map(|v| v.to_le_bytes())
                 .collect(),
@@ -949,14 +943,10 @@ fn looks(b: &Bucket) -> [f32; 4] {
     [dye, dye * b.glow.max(0.0), oily, 0.0]
 }
 
-/// What of liquid `b` pushes the flow: its weight (density less 1, g/cm³), how far its surface
-/// tension is below clean water's (10 mN/m), its viscosity's log (mm²/s).
-fn makeup(b: &Bucket) -> [f32; 3] {
-    [
-        b.density - 1.0,
-        (CLEAN_WATER - b.tension) / 10.0,
-        b.nu.max(1e-4).ln(),
-    ]
+/// What of liquid `b` pushes the flow: its weight (density less 1, g/cm³) and its viscosity's
+/// log (mm²/s).
+fn makeup(b: &Bucket) -> [f32; 2] {
+    [b.density - 1.0, b.nu.max(1e-4).ln()]
 }
 
 /// How much of reagents 1 and 2 liquid `b` is.
@@ -1017,7 +1007,7 @@ fn uniforms(
     let part = dt / k.parts as f32;
     let base = &i.base;
     let dye = base.dye.clamp(0.0, 1.0);
-    let [w, d, _] = makeup(base);
+    let [w, _] = makeup(base);
     let [r1, r2] = reagents(base);
     let r = &i.reaction;
     let made = r.dye.clamp(0.0, 1.0);
@@ -1056,7 +1046,7 @@ fn uniforms(
         0.0,
     ];
     floats.extend(base.colour.map(|v| v.clamp(0.0, 1.0) * dye));
-    floats.extend([0.0, w, d, r1, r2]);
+    floats.extend([0.0, w, r1, r2, 0.0]);
     floats.extend(looks(base));
     for j in 0..POURED {
         floats.extend(looks(liquid(i, j)));
@@ -1065,7 +1055,7 @@ fn uniforms(
     let own = makeup(base);
     for j in 0..POURED {
         let m = makeup(liquid(i, j));
-        floats.extend([m[0] - own[0], m[1] - own[1], m[2] - own[2], 0.0]);
+        floats.extend([m[0] - own[0], m[1] - own[1], 0.0, 0.0]);
     }
     floats.extend(r.colour.map(|v| v.clamp(0.0, 1.0) * made));
     floats.extend([

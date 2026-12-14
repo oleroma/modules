@@ -5,9 +5,10 @@ playground (`../playground`): same `Goo` state, same look shader (`../playground
 plus the generated look), drawn on the graphics card inside a [Rune](https://github.com/anomalyco/rune)
 UI. It runs at native engine speed, unlike the web page.
 
-- Left drag moves the shape with Oryx's window-drag slosh; release springs it back. A quick tap
-  pours a colour.
-- Right drag pours a stream of ink that follows the mouse, a new colour each press.
+- Left drag moves the shape with Oryx's window-drag slosh; release springs it back. It never
+  pours.
+- Right drag pours a stream that follows the mouse, from the bucket picked, while it's held: let
+  go and the pour stops.
 - The text box puts its text in the shape: the water over the letters is held shallow (Shallows).
 - The left panel holds the liquids: the base liquid and each bucket, with Add bucket and Remove
   (up to eight; one taken away turns its liquid in the water back into base liquid). A panel

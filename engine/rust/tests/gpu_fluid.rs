@@ -3025,7 +3025,6 @@ mod liquid {
             ("b1_reacts".into(), 0.0),
             ("b1_nu".into(), 0.012),
             ("b1_density".into(), 1.0),
-            ("b1_tension".into(), 72.0),
             ("b1_oily".into(), 0.0),
         ];
         for (k, v) in more {
@@ -3042,24 +3041,6 @@ mod liquid {
             .iter()
             .filter(|t| t[3] > least)
             .count()
-    }
-
-    /// Bucket 1 (as `set` makes it) poured in the middle for `pour` seconds, then left `then`
-    /// seconds: how many cells its dye covers.
-    fn spread_of(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        set: &[(&str, f32)],
-        pour: f32,
-        then: f32,
-    ) -> usize {
-        let mut run = clear_and_bucket(device, set);
-        run.go(device, queue, 0.1, |_| None);
-        pour_bucket(&mut run, 1, (0.0, 0.0));
-        run.go(device, queue, pour, |_| None);
-        run.host.pour(&SHAPE, (0.0, 0.0), 0);
-        run.go(device, queue, then, |_| None);
-        dyed(&run, device, queue, 40)
     }
 
     #[test]
@@ -3088,14 +3069,12 @@ mod liquid {
         // Olex 2026-12-14: with every bucket setting as the base's, where they met the water kept
         // "boiling", even long after it settled. A liquid as heavy, as thick and with the same
         // surface tension as the base pushes the water not at all: stirred in and left, the water
-        // flows and stands exactly as it does with nothing poured, to the bit (a soapy, heavy,
-        // thick pair, so each of what pushes is there to differ).
+        // flows and stands exactly as it does with nothing poured, to the bit (a heavy, thick
+        // pair, so each of what pushes is there to differ).
         let (device, queue, _turn) = device();
         let alike = [
-            ("liquid_tension", 40.0),
             ("liquid_density", 1.2),
             ("nu", 0.5),
-            ("b1_tension", 40.0),
             ("b1_density", 1.2),
             ("b1_nu", 0.5),
             ("b1_hue", 20.0),
@@ -3209,60 +3188,6 @@ mod liquid {
             .sum::<f64>()
             / all)
             .sqrt()
-    }
-
-    #[test]
-    fn soap_spreads_out_over_the_water_and_never_rips_it() {
-        // Marangoni: the surface pulls toward where its tension is higher, so a pour of lower
-        // surface tension (soapy water, 30 mN/m on clean water's 72) bursts out over the rest.
-        let (device, queue, _turn) = device();
-        let same = spread_of(&device, &queue, &[], 0.3, 1.0);
-        let soap = spread_of(&device, &queue, &[("b1_tension", 30.0)], 0.3, 1.0);
-        eprintln!("cells dyed: clean water {same}, soap {soap}");
-        assert!(
-            soap as f64 > 1.3 * same as f64,
-            "soap stayed put: {soap} against {same}"
-        );
-        // The strongest soap, poured and stirred: the layer stays whole.
-        // The strongest soap, poured and stirred into water as thick as water: it bursts out,
-        // thinning the layer under it (as soap on a film of water opens a dry spot), and once
-        // it has spread and its pull eases (what lowers the tension spreads thinner as the
-        // surface stretches) the layer levels out again, whole and still. (In a liquid a
-        // hundred times thinner than water, as Goo lab's is made, the burst rings on for many
-        // seconds: so little holds it back.)
-        for gravity in [1.0, 0.003] {
-            let mut run = clear_and_bucket(
-                &device,
-                &[
-                    ("b1_tension", 20.0),
-                    ("gravity", gravity),
-                    ("nu", 1.0),
-                    ("b1_nu", 1.0),
-                ],
-            );
-            run.go(&device, &queue, 0.1, |_| None);
-            pour_bucket(&mut run, 1, (0.0, 0.0));
-            run.go(&device, &queue, 1.5, sweep);
-            run.host.pour(&SHAPE, (0.0, 0.0), 0);
-            run.go(&device, &queue, 4.0, |_| None);
-            let height = opened(&run, &device, &queue, 2);
-            let ends = height.iter().filter(|t| t[2] <= 65 || t[2] >= 254).count();
-            let share = ends as f64 / height.len() as f64;
-            let flow = opened(&run, &device, &queue, 0);
-            let fastest = flow
-                .iter()
-                .map(|t| t[0].abs_diff(128).max(t[1].abs_diff(128)))
-                .max()
-                .unwrap();
-            eprintln!("gravity {gravity}: settled, {share:.4} of the layer at the map's ends, fastest {fastest}");
-            assert!(fastest < 40, "soap's burst never settled: {fastest}");
-            // Under the Earth's gravity the layer levels out; in a layer so soft that its waves
-            // crawl (0.003 of it) the soap's lower pull holds the water heaped off it, as it
-            // should: the heap a pull of 52 mN/m holds against so little weight is deep.
-            if gravity >= 1.0 {
-                assert!(share < 0.001, "soap left the layer ripped: {share:.4}");
-            }
-        }
     }
 
     /// The strongest bucket 1's dye is (as `more` makes it) right after it's poured and 2 s later.

@@ -190,6 +190,12 @@ impl Goo {
             };
             self.next_hue();
         }
+        // Let go: the pour stops there and then (Olex 2026-12-14: "it should stop pouring as
+        // soon as we release it").
+        if s.is_none() && self.stream.is_some() {
+            let b = self.shape();
+            self.host.pour(&b, (0.0, 0.0), 0);
+        }
         self.stream = s;
     }
 

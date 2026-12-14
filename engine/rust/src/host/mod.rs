@@ -523,7 +523,6 @@ impl Host {
             glow: self.get(S::GLOW_LIQUID).max(0.0),
             nu: self.layer().nu,
             density: self.get(S::LIQUID_DENSITY),
-            tension: self.get(S::LIQUID_TENSION),
             oily: self.get(S::LIQUID_OILY),
             reacts: self.get(S::LIQUID_REACTS),
         }
@@ -544,9 +543,8 @@ impl Host {
             glow: at(3),
             nu: at(4),
             density: at(5),
-            tension: at(6),
-            oily: at(7),
-            reacts: at(8),
+            oily: at(6),
+            reacts: at(7),
         }
     }
 

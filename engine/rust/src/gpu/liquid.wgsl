@@ -4,14 +4,12 @@
 // x how solid (a wall), y and z what pushes the flow this step (design units a second).
 //
 // What the water is made of (`sim_mixture`, maps.wgsl's cs_maps, a step late): x its weight
-// (density less 1, g/cm³), y its surface tension (10 mN/m), z how oily, w its viscosity's log
-// over the base liquid's.
+// (density less 1, g/cm³), y its viscosity's log over the base liquid's, z how oily.
 struct LiquidIn {
     // x: how fast the gas is topped up to one unit (a share a second; Step::fade alike)
     k: vec4<f32>,
     // x: half its waves' speed squared (design units² a second²: a heavier spot's water presses
-    // its neighbours by that times how much heavier), y: how hard a surface tension's slope pulls
-    // the layer (design units a second² for 10 mN/m a design unit)
+    // its neighbours by that times how much heavier)
     k2: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u_liquid: LiquidIn;
@@ -32,8 +30,10 @@ fn liquid_made(c: vec2<i32>, own: vec4<f32>) -> vec4<f32> {
 
 // How what the water is made of pushes it, design units a second²: where it is heavier it
 // presses outward along the floor (the depth-averaged layer's own weight, Ripa's model: − g h ∇ρ
-// / 2ρ, g h its waves' speed squared), and its surface is pulled toward where its surface tension
-// is higher (Marangoni: the surface's pull over the layer's mass, ∇σ / ρ h), so soap spreads.
+// / 2ρ, g h its waves' speed squared). (No surface tension's pull, Marangoni's: Olex 2026-12-14
+// wanted "either clean mixing effect or nothing". In a layer the depth averages over, a drop of
+// lower tension kept the water churning in cell-sized noise long after it spread, and an oily one,
+// its edge kept sharp, ran away.)
 fn liquid_push(p: vec2<f32>) -> vec2<f32> {
     let c = liquid_cell(p);
     let here = liquid_made(c, vec4<f32>(0.0));
@@ -43,8 +43,7 @@ fn liquid_push(p: vec2<f32>) -> vec2<f32> {
     let gy = liquid_made(c + y, here) - liquid_made(c - y, here);
     let h = 2.0 * u_sim.grid.w;
     let weight = -u_liquid.k2.x * vec2<f32>(gx.x, gy.x) / (h * max(1.0 + here.x, 0.1));
-    let tension = u_liquid.k2.y * vec2<f32>(gx.y, gy.y) / h;
-    return weight + tension;
+    return weight;
 }
 
 fn gas_source(p: vec2<f32>) -> vec4<f32> {
@@ -59,5 +58,5 @@ fn gas_source(p: vec2<f32>) -> vec4<f32> {
 // How many times thicker than the base liquid cell `c` is: its liquids' viscosities mixed by
 // their logarithms (Arrhenius).
 fn gas_thickness(c: vec2<i32>) -> f32 {
-    return exp(clamp(sim_mixture(c).w, -20.0, 20.0));
+    return exp(clamp(sim_mixture(c).y, -20.0, 20.0));
 }

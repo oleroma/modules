@@ -186,7 +186,9 @@ fn text_makes_the_water_over_it_shallow() {
 
 #[test]
 fn each_press_of_the_stream_pours_its_own_colour() {
+    // With Pouring › Random colours (off, each press pours its bucket's own colour).
     let mut g = Goo::default();
+    g.vals[S::INK_RANDOM as usize] = 1.0;
     let at = |x| {
         Some(Stream {
             x,
@@ -309,4 +311,19 @@ fn a_shape_takes_many_cells_a_ripple() {
     let o = g.out();
     assert!(o.cells_x > 150, "{}", o.cells_x);
     assert!(o.kinetic.is_finite() && o.kinetic > 0.0, "{}", o.kinetic);
+}
+
+#[test]
+fn the_stream_stops_pouring_when_the_right_button_lets_go() {
+    // Olex 2026-12-14: "when we press right button to pour, it should stop pouring as soon as we
+    // release it" (each press left a dot pouring until the next one).
+    let mut g = Goo::default();
+    g.size = (400.0, 300.0);
+    let (x, y) = (200.0, 150.0);
+    g.stream_at(Some(Stream { x, y, vx: 0.0, vy: 0.0 }));
+    g.advance(0.05);
+    assert_ne!(g.ink(), 0, "the held stream doesn't pour");
+    g.stream_at(None);
+    g.advance(0.05);
+    assert_eq!(g.ink(), 0, "the pour goes on after the button let go");
 }

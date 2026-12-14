@@ -1,8 +1,8 @@
 //! Goo lab: the shared engine's liquid (engine-playground's `Goo`) in a native Rune window, drawn
 //! by the shared look's WGSL on the graphics card at an effect slot, its liquid on the graphics chip
 //! (`engine::gpu::liquid`). Every setting is on a slider. Left drag moves the shape as Oryx's window is
-//! dragged (a quick tap pours a colour), the right button pours a stream of ink that follows the
-//! mouse, and text typed in the panel sits in the shape, the water over it held shallow.
+//! dragged (it never pours), the right button pours a stream that follows the mouse while it's
+//! held, and text typed in the panel sits in the shape, the water over it held shallow.
 // No console window beside the lab on Windows (it only showed the graphics card line).
 #![windows_subsystem = "windows"]
 
@@ -84,9 +84,8 @@ pub struct State {
     /// Each slider's value box, by the slider's key.
     fields: HashMap<String, NumberFieldState>,
     open: Vec<String>,
-    /// The left button: pointer travel already handed to the shape, and when and where it went down.
+    /// The left button: pointer travel already handed to the shape.
     dragged: (f32, f32),
-    pressed: Option<(Instant, f32)>,
     /// The right button's stream: where it was, its speed, when.
     ink: Option<(f32, f32, f32, f32, Instant)>,
     /// The surface pattern's list is open.
@@ -180,7 +179,6 @@ impl State {
             fields,
             open: OPEN.iter().map(|s| s.to_string()).collect(),
             dragged: (0.0, 0.0),
-            pressed: None,
             ink: None,
             picking: false,
             category: SETTINGS[0].group.to_string(),
@@ -790,7 +788,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .build(&kit),
         )
         .child(
-            text("Left drag moves the shape, a tap pours from the bucket picked over the liquid. Right drag pours a stream.")
+            text("Left drag moves the shape. Right drag pours a stream from the bucket picked over the liquid, while it's held.")
                 .font(type_::BODY)
                 .color(t.text_secondary)
                 .wrap()
@@ -933,25 +931,15 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             match d.phase {
                 Phase::Down => {
                     s.dragged = (0.0, 0.0);
-                    s.pressed = Some((Instant::now(), 0.0));
                     g.grab();
                 }
                 Phase::Move => {
                     g.drag((d.dx - s.dragged.0) / z, (d.dy - s.dragged.1) / z);
                     s.dragged = (d.dx, d.dy);
-                    if let Some((_, far)) = &mut s.pressed {
-                        *far = far.max(d.dx.hypot(d.dy));
-                    }
                 }
                 Phase::Up => {
                     g.drag((d.dx - s.dragged.0) / z, (d.dy - s.dragged.1) / z);
                     g.release();
-                    // A quick tap that hardly moved pours a colour where it landed.
-                    if let Some((t0, far)) = s.pressed.take() {
-                        if !d.cancelled() && t0.elapsed() < Duration::from_millis(300) && far < 8.0 {
-                            g.pour(d.start_x / z, d.start_y / z);
-                        }
-                    }
                 }
             }
         });

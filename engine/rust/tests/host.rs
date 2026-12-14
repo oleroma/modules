@@ -57,7 +57,6 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
         "Glow",
         "Viscosity",
         "Density",
-        "Surface tension",
         "Oily",
         "Reagent",
     ];

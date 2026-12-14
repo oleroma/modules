@@ -2,6 +2,13 @@
 
 ## 0.38.0
 
+- No surface tension (Olex 2026-12-14: buckets of lower surface tension "spreads into boiling
+  manner", "fractal noise that can start glitching uncontrollably"; "give me either clean mixing
+  effect or nothing"). The Marangoni pull is gone, with `Bucket::tension` and the settings
+  Base liquid › Surface tension and Bucket › Surface tension: a drop of lower tension kept the
+  water churning in cell-sized noise long after it spread, and an oily one ran away. The
+  mixture texture is now weight, thickness's log, how oily. Goo lab: the right button pours only
+  while held, and the left button never pours.
 - Liquids alike mix as one liquid (Olex 2026-12-14: with every bucket set as the base, where
   they met the water kept "boiling", even after it settled). The water carries only each poured
   liquid's share (and the colour it came in, and the reagents), a layer each of one texture

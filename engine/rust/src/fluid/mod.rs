@@ -186,7 +186,7 @@ impl FluidLook {
 
 /// One liquid you can pour (a bucket of it), or the base liquid the shape holds: every liquid is
 /// described alike, so the base is a bucket too. Liquids mix by their shares of the water: each
-/// cell's colour, dye, glow, weight, surface tension and thickness are its liquids' shares'
+/// cell's colour, dye, glow, weight and thickness are its liquids' shares'
 /// (linear in the shares, so any number of liquids costs the same), as real mixtures' are.
 /// Read by the liquid on the graphics chip.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -202,8 +202,6 @@ pub struct Bucket {
     pub nu: f32,
     /// How heavy it is, g/cm³ (water 1).
     pub density: f32,
-    /// Its surface tension, mN/m (clean water 72, soapy water 30, oil 32, alcohol 22).
-    pub tension: f32,
     /// 1: oily, it keeps apart from watery liquids (mixes with oily ones only); 0 watery.
     pub oily: f32,
     /// Which of a reaction's two reagents it is: 1 or 2, 0 none.
@@ -218,7 +216,6 @@ impl Bucket {
         glow: 0.0,
         nu: 1.0,
         density: 1.0,
-        tension: 72.0,
         oily: 0.0,
         reacts: 0.0,
     };
