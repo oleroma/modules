@@ -250,6 +250,10 @@ const FEED_BINDING: u32 = 9;
 /// The bindings of the picture the app hands over ([`Fluid::picture`]) and its sampler.
 const PICTURE_BINDING: u32 = 10;
 const PICTURE_SAMPLER_BINDING: u32 = 11;
+/// The binding of what the app's fluid is made of, cell by cell ([`Fluid::mixture`]).
+const MIXTURE_BINDING: u32 = 12;
+/// What `gas_thickness` is where the app's WGSL has none: as thick as the fluid's viscosity says.
+const NO_THICKNESS: &str = "fn gas_thickness(c: vec2<i32>) -> f32 {\n    return 1.0;\n}\n";
 /// What `gas_colour` is where the app's WGSL has none: no colour.
 const NO_COLOUR: &str =
     "fn gas_colour(p: vec2<f32>) -> vec4<f32> {\n    return vec4<f32>(0.0);\n}\n";
@@ -826,6 +830,10 @@ pub struct Fluid {
     pictures: HashMap<String, wgpu::TextureView>,
     no_picture: wgpu::TextureView,
     sampler: wgpu::Sampler,
+    /// What each fluid is made of, a texel a cell ([`Fluid::mixture`]), and one empty one for the
+    /// rest.
+    mixtures: HashMap<String, wgpu::TextureView>,
+    no_mixture: wgpu::TextureView,
 }
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -898,6 +906,7 @@ impl Fluid {
                             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                             count: None,
                         },
+                        grid_entry(MIXTURE_BINDING),
                     ],
                 });
                 let pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -909,6 +918,8 @@ impl Fluid {
             })
             .collect();
         let no_picture = picture_texture(device, [1, 1]).create_view(&Default::default());
+        let no_mixture =
+            grid(device, [1, 1], wgpu::TextureFormat::Rgba16Float).create_view(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("fluid picture"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -924,6 +935,28 @@ impl Fluid {
             pictures: HashMap::new(),
             no_picture,
             sampler,
+            mixtures: HashMap::new(),
+            no_mixture,
+        }
+    }
+
+    /// Hands fluid `key` what it is made of, a texel a cell of its box grid (any float format),
+    /// which its WGSL reads with `sim_mixture(c)` and may use in `gas_source` and
+    /// `fn gas_thickness(c: vec2<i32>) -> f32` (how many times thicker than its viscosity the
+    /// fluid is in cell `c`: both its viscosity and the floor's drag). Kept until handed another;
+    /// `None` takes it away (reads 0).
+    pub fn mixture(&mut self, key: &str, mixture: Option<&wgpu::Texture>) {
+        match mixture {
+            Some(t) => {
+                self.mixtures
+                    .insert(key.to_owned(), t.create_view(&Default::default()));
+            }
+            None => {
+                self.mixtures.remove(key);
+            }
+        }
+        if let Some(Ok(sim)) = self.sims.get_mut(key) {
+            sim.binds.clear();
         }
     }
 
@@ -1150,7 +1183,8 @@ impl Fluid {
         }
         sim.coloured = colour;
         let picture = self.pictures.get(key).unwrap_or(&self.no_picture);
-        let mut run = Run::new(device, &self.layouts, picture, &self.sampler);
+        let mixture = self.mixtures.get(key).unwrap_or(&self.no_mixture);
+        let mut run = Run::new(device, &self.layouts, picture, &self.sampler, mixture);
         sim.step_once(&mut run, e.cling > 0.0 && s.body.is_some(), friction);
         sim.passes = run.passes;
         run.pass_with(sim, Pass::Out, [D[sim.d], V[sim.v], MASS[sim.m]], READ);
@@ -1172,7 +1206,15 @@ impl Fluid {
         } else {
             NO_COLOUR
         };
-        let code = format!("{HEAD}\n{wgsl}\n{no_colour}\n{SOLVER}\n{}", entry_points());
+        let no_thickness = if wgsl.contains("fn gas_thickness(") {
+            ""
+        } else {
+            NO_THICKNESS
+        };
+        let code = format!(
+            "{HEAD}\n{wgsl}\n{no_colour}\n{no_thickness}\n{SOLVER}\n{}",
+            entry_points()
+        );
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(key),
@@ -1337,6 +1379,8 @@ struct Run<'a> {
     /// The picture the source reads, and how.
     picture: &'a wgpu::TextureView,
     sampler: &'a wgpu::Sampler,
+    /// What the fluid is made of ([`Fluid::mixture`]).
+    mixture: &'a wgpu::TextureView,
     encoder: wgpu::CommandEncoder,
     compute: wgpu::ComputePass<'static>,
     /// Passes recorded so far: each costs the graphics chip a pause until the last has finished,
@@ -1602,6 +1646,7 @@ impl<'a> Run<'a> {
         layouts: &'a [(wgpu::BindGroupLayout, wgpu::PipelineLayout)],
         picture: &'a wgpu::TextureView,
         sampler: &'a wgpu::Sampler,
+        mixture: &'a wgpu::TextureView,
     ) -> Run<'a> {
         let mut encoder = device.create_command_encoder(&Default::default());
         let compute = encoder
@@ -1615,6 +1660,7 @@ impl<'a> Run<'a> {
             layouts,
             picture,
             sampler,
+            mixture,
             encoder,
             compute,
             passes: 0,
@@ -1642,7 +1688,7 @@ impl<'a> Run<'a> {
         self.passes += 1;
         let (uniforms, views, app_bytes) = (&sim.uniforms, &sim.views, sim.app_bytes);
         let feed = &sim.feed_view;
-        let (picture, sampler) = (self.picture, self.sampler);
+        let (picture, sampler, mixture) = (self.picture, self.sampler, self.mixture);
         let (device, out) = (self.device, which.writes());
         let layout = &self.layouts[out as usize].0;
         let [a, b, c] = reads;
@@ -1693,6 +1739,10 @@ impl<'a> Run<'a> {
                     wgpu::BindGroupEntry {
                         binding: PICTURE_SAMPLER_BINDING,
                         resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: MIXTURE_BINDING,
+                        resource: wgpu::BindingResource::TextureView(mixture),
                     },
                 ],
             })

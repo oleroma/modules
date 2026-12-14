@@ -385,17 +385,19 @@ fn sim_held_by(v: vec2<f32>) -> f32 {
 // end of the step, `sim_thick_set`).
 //
 // Over a raised floor (`sim_floor`) the water is thinner, and a layer's floor holds it as one
-// over its depth squared; a rough floor rubs besides, as one over its depth (`k10.y`).
+// over its depth squared; a rough floor rubs besides, as one over its depth (`k10.y`). A thicker
+// fluid (`gas_thickness`) is held harder, as its viscosity is (a layer's floor drag is 3 ν / d²).
 fn sim_dragged(v: vec2<f32>, c: vec2<i32>) -> vec2<f32> {
     let dt = u_sim.grid.z;
     if (u_sim.k8.x > 0.0) {
         let bed = sim_floor(c);
         let thin = max(1.0 - bed, 0.01);
         let rough = u_sim.k10.y * bed / max(u_sim.k10.x, 1e-6) / thin;
-        return v / (1.0 + (u_sim.k.z * sim_held_by(v) / (thin * thin) + rough) * dt);
+        let drag = u_sim.k.z * gas_thickness(c);
+        return v / (1.0 + (drag * sim_held_by(v) / (thin * thin) + rough) * dt);
     }
     if (u_sim.k7.w < 0.5) {
-        return v * exp(-u_sim.k.z * dt);
+        return v * exp(-u_sim.k.z * gas_thickness(c) * dt);
     }
     return v;
 }
@@ -462,7 +464,7 @@ fn sim_nu(c: vec2<i32>, size: f32) -> vec2<f32> {
     let gy = (sim_vel(t_a, c + SIM_Y, here) - sim_vel(t_a, c - SIM_Y, here)) / (2.0 * size);
     let shear2 = 2.0 * (gx.x * gx.x + gy.y * gy.y) + (gx.y + gy.x) * (gx.y + gy.x);
     let deep = u_sim.k8.x * u_sim.k8.x * dot(here, here);
-    let own = u_sim.k4.w
+    let own = u_sim.k4.w * gas_thickness(c)
         * pow(1.0 + u_sim.k8.y * u_sim.k8.y * (shear2 + deep), 0.5 * (u_sim.k7.z - 1.0));
     return vec2<f32>(own, u_sim.k8.z * length(here));
 }

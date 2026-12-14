@@ -133,9 +133,6 @@ impl Goo for Dot {
     fn wdy(&self) -> f32 {
         self.v.vals.get("wdy").map_or(0.0, |v| v[0])
     }
-    fn wdq(&self) -> f32 {
-        self.v.vals.get("wdq").map_or(0.0, |v| v[0])
-    }
 }
 
 fn draw(v: Scene) -> Vec<u8> {
@@ -377,98 +374,93 @@ fn the_middle_of_a_swirl_is_not_lit_as_stirred() {
     );
 }
 
-/// The base scene's still dot with the chip liquid's map (wdy): `share` of the water everywhere is
-/// poured fluid of sRGB colour `ink` holding `q` of dye, the rest base liquid of colour and
-/// strength `base` (shape.ca: rgb, alpha). Its colour at the middle, premultiplied.
-fn fluids(share: f32, ink: [f32; 3], q: f32, base: [f32; 4]) -> V4 {
+/// The base scene's still dot with the chip liquid's maps (wdy), the water's liquids mixed to
+/// sRGB colour `colour` holding `dye` of dye (0 clear water, 1 full ink) everywhere, glowing
+/// `glow` for its dye. Its colour at the middle, premultiplied.
+fn mixed(colour: [f32; 3], dye: f32, glow: f32) -> V4 {
     let mut dot = dot_over(|_, _| (0.0, 0.0));
-    let b = |c: f32| (c * 255.0).round() as u8;
+    let b = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
     for px in dot.maps[1].px.iter_mut() {
         *px = [
-            b(ink[0] * share),
-            b(ink[1] * share),
-            b(ink[2] * share),
-            b(share),
+            b(colour[0] * dye),
+            b(colour[1] * dye),
+            b(colour[2] * dye),
+            b(dye),
         ];
     }
+    for px in dot.maps[0].px.iter_mut() {
+        px[2] = b(glow / 4.0);
+    }
     dot.v.vals.insert("wdy".into(), vec![1.0]);
-    dot.v.vals.insert("wdq".into(), vec![q]);
-    dot.v.vals.insert("shape.ca".into(), base.to_vec());
+    dot.v
+        .vals
+        .insert("shape.ca".into(), vec![0.9, 0.3, 0.8, 0.46]);
     dot.pixel(dot.middle())
 }
 
 #[test]
-fn a_poured_fluid_and_the_base_liquid_blend_without_a_seam() {
-    // Olex 2026-12-14: the liquid and the ink "dont mix well, they have some kind of boundary";
-    // the base liquid is a fluid as the ink is, and where a pour goes it takes the base's place
-    // (his choice). Each fluid colours the water by its share: all poured, the pour's colour
-    // whatever the base; none poured, the base's; between, every channel between the two, no
-    // darker rim where they meet.
-    let (pink, blue, clear) = (
-        [0.9, 0.3, 0.8, 0.46],
-        [0.2, 0.4, 0.95, 0.46],
-        [0.9, 0.3, 0.8, 0.0],
-    );
-    let cyan = [0.1, 0.8, 0.9];
-    let q = 6.0;
-    let near = |a: V4, b: V4| {
-        [a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w]
-            .iter()
-            .all(|d| d.abs() < 0.02)
-    };
-    assert!(
-        near(fluids(1.0, cyan, q, pink), fluids(1.0, cyan, q, blue)),
-        "all poured, the base still shows"
-    );
-    assert!(
-        near(fluids(0.0, cyan, q, pink), fluids(0.0, cyan, 0.0, pink)),
-        "none poured, the pour still shows"
-    );
-    // Clear water poured into pink water washes it clear: as much of it as was poured.
-    let washed = |s: f32| fluids(s, cyan, 0.0, pink);
-    assert!(
-        near(washed(1.0), fluids(0.0, cyan, q, clear)),
-        "a clear pour left colour"
-    );
-    let (all_poured, none) = (fluids(1.0, cyan, q, pink), fluids(0.0, cyan, q, pink));
-    for k in 1..=10 {
-        let now = fluids(k as f32 / 10.0, cyan, q, pink);
-        for (c, (lo, hi)) in [
-            (now.x, (none.x, all_poured.x)),
-            (now.y, (none.y, all_poured.y)),
-            (now.z, (none.z, all_poured.z)),
-        ] {
+fn two_liquids_mix_as_a_straight_blend_without_a_seam() {
+    // Olex 2026-12-14: liquids dyed 0 (clear water) to 100 (full ink), mixed clean (his choice:
+    // a straight blend, no muddy dye mixing). Where a liquid's cells meet another's, the look
+    // reads every channel of the colour between the two liquids' own, and the dye between theirs:
+    // no darker rim where they meet. Clear water beside ink dilutes it, its colour kept.
+    for (a, b) in [
+        (([0.1, 0.8, 0.9], 0.7), ([0.95, 0.6, 0.1], 0.85)),
+        (([0.1, 0.8, 0.9], 0.7), ([1.0, 1.0, 1.0], 0.0)),
+    ] {
+        let mut dot = dot_over(|_, _| (0.0, 0.0));
+        let w = dot.maps[1].w;
+        let px = |c: ([f32; 3], f32)| {
+            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            [q(c.0[0] * c.1), q(c.0[1] * c.1), q(c.0[2] * c.1), q(c.1)]
+        };
+        for (i, p) in dot.maps[1].px.iter_mut().enumerate() {
+            *p = if i % w < w / 2 { px(a) } else { px(b) };
+        }
+        dot.v.vals.insert("wdy".into(), vec![1.0]);
+        let mid = (w / 2) as f32;
+        let none = V3::new(0.5, 0.5, 0.5);
+        let y = dot.maps[1].h as f32 / 2.0;
+        for k in 0..=40 {
+            let g = V2::new(mid - 4.0 + k as f32 * 0.2, y);
+            let m = dot.liquidsAt(g, none);
             assert!(
-                c >= lo.min(hi) - 0.01 && c <= lo.max(hi) + 0.01,
-                "at {k}/10 poured a channel is {c}, outside {lo}..{hi}: a seam"
+                m.w >= a.1.min(b.1) - 0.01 && m.w <= a.1.max(b.1) + 0.01,
+                "the dye where they meet is {}, outside {}..{}",
+                m.w,
+                a.1,
+                b.1
             );
+            if b.1 > 0.0 {
+                for (c, lo, hi) in [
+                    (m.x, a.0[0], b.0[0]),
+                    (m.y, a.0[1], b.0[1]),
+                    (m.z, a.0[2], b.0[2]),
+                ] {
+                    assert!(
+                        c >= lo.min(hi) - 0.01 && c <= lo.max(hi) + 0.01,
+                        "a channel where they meet is {c}, outside {lo}..{hi}: a seam"
+                    );
+                }
+            } else if m.w > 0.01 {
+                for (c, own) in [(m.x, a.0[0]), (m.y, a.0[1]), (m.z, a.0[2])] {
+                    assert!((c - own).abs() < 0.02, "diluted ink changed colour: {m:?}");
+                }
+            }
         }
     }
 }
 
 #[test]
-fn a_pour_of_the_liquids_own_colour_cannot_be_seen() {
-    // Olex 2026-12-14: a first pour into the base liquid showed hard edges, later pours into
-    // earlier ones didn't: the pour held Ink › Strength's dye (1, near solid) and the base Liquid
-    // colour › Strength's (0.46), so where the pour's share fell off at its edge the water went
-    // from solid to see-through. One liquid now: a pour holds the liquid's own Strength
-    // (wdq = its amount), so a pour that differs in nothing but colour, poured in the base's own
-    // colour, is the base liquid at every share: no edge to see.
-    let base = [0.9, 0.3, 0.8, 0.46];
-    let q = -(1.0 - 0.46 * 0.997_521_2_f32).ln();
-    let none = fluids(0.0, [0.9, 0.3, 0.8], q, base);
-    for k in 1..=10 {
-        let now = fluids(k as f32 / 10.0, [0.9, 0.3, 0.8], q, base);
-        for (a, b) in [
-            (now.x, none.x),
-            (now.y, none.y),
-            (now.z, none.z),
-            (now.w, none.w),
-        ] {
-            assert!(
-                (a - b).abs() < 0.02,
-                "at {k}/10 poured the liquid shows {now:?}, unpoured {none:?}: an edge"
-            );
-        }
-    }
+fn a_liquid_glows_as_much_as_its_map_says() {
+    // Each liquid glows by its own Glow (the flow map's blue, mixed by the dye each brings):
+    // none, the body alone; more, brighter.
+    let (dark, lit) = (
+        mixed([0.2, 0.9, 0.3], 0.6, 0.0),
+        mixed([0.2, 0.9, 0.3], 0.6, 3.0),
+    );
+    assert!(
+        lit.y > dark.y + 0.02,
+        "a glowing liquid ({lit:?}) is no brighter than one that doesn't ({dark:?})"
+    );
 }

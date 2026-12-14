@@ -35,8 +35,37 @@
   Pour, Spread, Fade (new, seconds, 0 never: poured colour goes back to the liquid's). Ink
   Saturation and Ink's glow are gone, and Glow › Brightness; the Glow group keeps From depth,
   From stirring and From speed. A pour's colour is the liquid's, its hue turned
-  (`Host::pour_colour`). Goo lab shows an on/off setting as a checkbox. Swipely's
+  (`Host::pour_colour`, since replaced by buckets, below). Goo lab shows an on/off setting as a checkbox. Swipely's
   `goo_liquid_glow_pct` maps to `glow_liquid`; its `goo_ink_saturation_pct` is no setting now.
+- Buckets: any number of liquids, each its own (Olex 2026-12-14: "versatile and powerful mixing
+  of different liquids dyed to different degrees of intensity", "a bucket system"). Every
+  liquid, the base one too, is a `Bucket`: Colour (Hue, Vividness), Dye (0 clear water to 100 full
+  ink, %), Glow, Viscosity (mm²/s), Density (g/cm³), Surface tension (mN/m), Oily, Reagent. The
+  water carries what is poured as shares of it, in four fields (linear in the shares, so any
+  number of pours costs the same; the rest is the base liquid, read live), and mixes as real
+  mixtures do: colour a straight blend by dye (Olex chose it: clean, no mud), glow by dye,
+  viscosity by its logarithm (Arrhenius), weight and tension by share.
+  - Weight: a heavier spot presses outward along the floor (Ripa's depth-averaged layer,
+    − g h ∇ρ / 2ρ), so a heavy pour slumps and spreads under the lighter water.
+  - Surface tension: the surface pulls toward higher tension (Marangoni, ∇σ / ρ h), so soap
+    bursts out over water. What lowers the tension is on the surface, as much as the water under
+    it brings, so where the layer thins the pull eases (without it a soap's pull, never diluted,
+    ran away).
+  - Oily liquids keep apart from watery ones at an edge about two cells sharp (a conservative
+    phase field, Chiu and Lin 2011, moving each phase's fields with it) and never spread into them.
+  - Reagents 1 and 2 react where both are (second order) into Reaction's colour, glowing as it
+    forms and fading over Glow time (chemiluminescence).
+  - Thickness: each cell's viscosity and floor drag times its mixture's (`gas_thickness`).
+  Settings: Liquid colour is Base liquid (Hue, Vividness, Dye in %, Glow, Density, Surface
+  tension, Oily, Reagent; its viscosity is Liquid › Viscosity); Bucket 1 to 4 (as made: ink,
+  syrup, oil, soap); Pouring › From bucket, Random colours (now a new hue for the bucket's
+  liquid), Pour, Spread, Fade; Reaction › Hue, Vividness, Dye, Glow, Speed, Glow time. Pouring ›
+  Hue and `Host::pour_colour` are gone: `Host::pour_from(shape, at, bucket, hue)`, `Host::bucket`,
+  `Host::base_bucket`, `Host::reaction`; `Host::pour` pours the base liquid in another colour.
+  `FluidInput` gains `base`, `bucket`, `reaction`. `gpu::Fluid::mixture` hands a fluid what it is
+  made of (`sim_mixture`, binding 12) and an app's WGSL may give `gas_thickness`. The look drops
+  `wdq`; with `wdy` the ink map holds the mixed liquids (colour × dye, dye) and the flow map's
+  blue their glow. `liquid_dye` is now 0 to 100 (profiles 46).
 - Goo lab builds and installs through the pipeline (Pipe): modules gains `.agents/hooks/quick-test`,
   `build` (Goo lab, version 0.1.0-<build>) and `install` (closes Goo lab, installs, starts it).
 

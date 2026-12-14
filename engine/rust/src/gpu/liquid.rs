@@ -12,7 +12,7 @@
 
 use super::{Effects, Fluid, Step};
 use crate::blocks::push::shallows::DRAG_RATE;
-use crate::fluid::{FluidCore, FluidInput};
+use crate::fluid::{Bucket, FluidCore, FluidInput};
 use crate::material::{Layer, MM_PER_DIP};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -27,7 +27,16 @@ const MAPS: &str = include_str!("maps.wgsl");
 /// liquid's depth over its rest depth.
 const TOP_UP: f32 = 1e4;
 const GROUP: u32 = 8;
-const MAPS_BYTES: u64 = 7 * 16;
+const MAPS_BYTES: u64 = 13 * 16;
+/// The fields the water's liquids are carried in (maps.wgsl).
+const FIELDS: usize = 4;
+/// How fast oily and watery liquids pull apart where they meet, cells a second (the phase field's
+/// Γ, with its edge half a cell wide: an edge kept about two cells sharp against the carry and
+/// the spread that would blur it).
+const KEEP_APART: f32 = 30.0;
+/// The most a part-step of keeping apart may move, cells (an explicit step of its half a cell
+/// wide spread stays stable under a quarter): a longer frame is kept apart in more parts.
+const APART_STEP: f32 = 0.5;
 
 const DYE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
@@ -69,6 +78,8 @@ pub struct Liquid {
     /// to work it out.
     zone: Vec<f32>,
     spare: Vec<f32>,
+    /// Whether any oily liquid has been in the water since it started afresh.
+    oily: bool,
 }
 
 /// The fastest the liquid flows (cells a second), read back from the card a frame late: each
@@ -136,7 +147,7 @@ impl Fastest {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: passes.uniforms.as_entire_binding(),
+                    resource: passes.uniforms[0].as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -180,22 +191,27 @@ impl Fastest {
 struct Passes {
     step_layout: wgpu::BindGroupLayout,
     ink_layout: wgpu::BindGroupLayout,
+    mix_layout: wgpu::BindGroupLayout,
     maps_layout: wgpu::BindGroupLayout,
     fastest_layout: wgpu::BindGroupLayout,
     step: wgpu::ComputePipeline,
     ink: wgpu::ComputePipeline,
+    mix: wgpu::ComputePipeline,
     maps: wgpu::ComputePipeline,
     fastest: wgpu::ComputePipeline,
-    uniforms: wgpu::Buffer,
+    /// Each field's uniforms (the first's also for mixing and the maps).
+    uniforms: [wgpu::Buffer; FIELDS],
     /// The glints map: nothing yet.
     glints: wgpu::Texture,
 }
 
-/// The ink and surface (each twice: the last step's and this one's; the ink's third, carried
-/// forward before it's corrected) and the maps, one cell a texel.
+/// The water's liquids' fields and the surface (each twice: the last step's and this one's; each
+/// field's third, carried forward before it's corrected, and room to mix in) and the maps, one
+/// cell a texel, and what the water is made of for the flow.
 struct Grids {
     size: [u32; 2],
-    dye: [wgpu::Texture; 3],
+    dye: [[wgpu::Texture; 3]; FIELDS],
+    phys: wgpu::Texture,
     height: [wgpu::Texture; 2],
     /// Flow, ink, height.
     maps: [wgpu::Texture; 3],
@@ -238,6 +254,19 @@ fn read_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+fn uniform_entry() -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
 fn write_entry(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -257,25 +286,11 @@ impl Passes {
             label: Some("liquid maps"),
             source: wgpu::ShaderSource::Wgsl(MAPS.into()),
         });
-        let uniform = wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let reads = [
-            uniform,
-            read_entry(1),
-            read_entry(2),
-            read_entry(3),
-            read_entry(4),
-        ];
+        let reads = [uniform_entry(), read_entry(1), read_entry(2)]
+            .into_iter()
+            .chain([3, 4].map(read_entry));
         let layout = |label, writes: &[wgpu::BindGroupLayoutEntry]| {
-            let entries: Vec<_> = reads.iter().chain(writes).cloned().collect();
+            let entries: Vec<_> = reads.clone().chain(writes.iter().cloned()).collect();
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some(label),
                 entries: &entries,
@@ -285,19 +300,30 @@ impl Passes {
             "liquid step",
             &[write_entry(5, DYE_FORMAT), write_entry(6, HEIGHT_FORMAT)],
         );
-        let ink_layout = layout("liquid ink", &[read_entry(10), write_entry(5, DYE_FORMAT)]);
-        let maps_layout = layout(
+        // The passes that read more fields than the one they carry (10, 12, 13), and write these.
+        let fields = |label, writes: &[(u32, wgpu::TextureFormat)]| {
+            let more: Vec<_> = [10, 12, 13]
+                .map(read_entry)
+                .into_iter()
+                .chain(writes.iter().map(|(b, f)| write_entry(*b, *f)))
+                .collect();
+            layout(label, &more)
+        };
+        let ink_layout = fields("liquid ink", &[(5, DYE_FORMAT)]);
+        let mix_layout = fields("liquid mix", &[14, 15, 16, 17].map(|b| (b, DYE_FORMAT)));
+        let maps_layout = fields(
             "liquid maps",
             &[
-                write_entry(7, MAP_FORMAT),
-                write_entry(8, MAP_FORMAT),
-                write_entry(9, MAP_FORMAT),
+                (7, MAP_FORMAT),
+                (8, MAP_FORMAT),
+                (9, MAP_FORMAT),
+                (18, DYE_FORMAT),
             ],
         );
         let fastest_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("liquid fastest"),
             entries: &[
-                uniform,
+                uniform_entry(),
                 read_entry(1),
                 read_entry(2),
                 wgpu::BindGroupLayoutEntry {
@@ -331,16 +357,20 @@ impl Passes {
             step: pipeline(&step_layout, "cs_step"),
             ink: pipeline(&ink_layout, "cs_ink"),
             ink_layout,
+            mix: pipeline(&mix_layout, "cs_mix"),
+            mix_layout,
             maps: pipeline(&maps_layout, "cs_maps"),
             fastest: pipeline(&fastest_layout, "cs_fastest"),
             fastest_layout,
             step_layout,
             maps_layout,
-            uniforms: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("liquid maps"),
-                size: MAPS_BYTES,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
+            uniforms: [0; FIELDS].map(|_| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("liquid maps"),
+                    size: MAPS_BYTES,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
             }),
             glints: texture(
                 device,
@@ -358,7 +388,8 @@ impl Grids {
         let map = grid | wgpu::TextureUsages::COPY_SRC;
         Grids {
             size,
-            dye: [0, 1, 2].map(|_| texture(device, size, DYE_FORMAT, grid)),
+            dye: [0; FIELDS].map(|_| [0, 1, 2].map(|_| texture(device, size, DYE_FORMAT, grid))),
+            phys: texture(device, size, DYE_FORMAT, grid),
             height: [0, 1].map(|_| texture(device, size, HEIGHT_FORMAT, grid)),
             maps: [0, 1, 2].map(|_| texture(device, size, MAP_FORMAT, map)),
             now: 0,
@@ -398,6 +429,7 @@ impl Liquid {
             fastest: Fastest::new(device),
             zone: Vec::new(),
             spare: Vec::new(),
+            oily: false,
         }
     }
 
@@ -454,8 +486,13 @@ impl Liquid {
         let size = [cols as u32, rows as u32];
         self.fluid.feed(KEY, size, cells);
         self.grid = [rx, ry, (cols - 2) as f32, (rows - 2) as f32];
+        // How the water's weight and surface tension push it (liquid.wgsl's k2): half its waves'
+        // speed squared, and a surface tension's slope (10 mN/m a design unit) over the layer's
+        // mass (ρ = 1 g/cm³ of water `depth` mm deep), in design units a second².
+        let wave = layer.wave() / mm;
+        let pull = 1e4 / (mm * mm * layer.depth.max(0.05));
         let step = Step {
-            uniforms: [TOP_UP, 0.0, 0.0, 0.0]
+            uniforms: [TOP_UP, 0.0, 0.0, 0.0, 0.5 * wave * wave, pull, 0.0, 0.0]
                 .iter()
                 .flat_map(|v| v.to_le_bytes())
                 .collect(),
@@ -527,10 +564,16 @@ impl Liquid {
         mut fresh: bool,
     ) {
         if self.grids.as_ref().is_none_or(|g| g.size != size) {
-            self.grids = Some(Grids::new(device, size));
+            let g = Grids::new(device, size);
+            self.fluid.mixture(KEY, Some(&g.phys));
+            self.grids = Some(g);
             self.made += 1;
             fresh = true;
         }
+        if fresh {
+            self.oily = false;
+        }
+        self.oily |= i.base.oily > 0.5 || (i.ink_color != 0 && i.bucket.oily > 0.5);
         let (Some(read), Some(fed), Some(g)) = (
             self.fluid.read(KEY),
             self.fluid.fed(KEY),
@@ -538,77 +581,45 @@ impl Liquid {
         ) else {
             return;
         };
-        queue.write_buffer(
-            &self.passes.uniforms,
-            0,
-            &uniforms(i, size, h, dt, fresh, depth, shallow),
-        );
-        let view = |t: &wgpu::Texture| t.create_view(&Default::default());
-        let (was, now) = (g.now, 1 - g.now);
-        let bind = |layout, views: &[(u32, wgpu::TextureView)]| {
-            let mut entries = vec![wgpu::BindGroupEntry {
-                binding: 0,
-                resource: self.passes.uniforms.as_entire_binding(),
-            }];
-            entries.extend(views.iter().map(|(b, v)| wgpu::BindGroupEntry {
-                binding: *b,
-                resource: wgpu::BindingResource::TextureView(v),
-            }));
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("liquid"),
-                layout,
-                entries: &entries,
-            })
+        // Kept apart in parts no longer than APART_STEP cells each.
+        let parts = if self.oily {
+            ((KEEP_APART * dt / APART_STEP).ceil() as usize).max(1)
+        } else {
+            1
         };
-        let step = bind(
-            &self.passes.step_layout,
-            &[
-                (1, view(read)),
-                (2, view(fed)),
-                (3, view(&g.dye[was])),
-                (4, view(&g.height[was])),
-                (5, view(&g.dye[2])),
-                (6, view(&g.height[now])),
-            ],
-        );
-        let ink = bind(
-            &self.passes.ink_layout,
-            &[
-                (1, view(read)),
-                (2, view(fed)),
-                (3, view(&g.dye[was])),
-                (4, view(&g.height[was])),
-                (10, view(&g.dye[2])),
-                (5, view(&g.dye[now])),
-            ],
-        );
-        let maps = bind(
-            &self.passes.maps_layout,
-            &[
-                (1, view(read)),
-                (2, view(fed)),
-                (3, view(&g.dye[now])),
-                (4, view(&g.height[now])),
-                (7, view(&g.maps[0])),
-                (8, view(&g.maps[1])),
-                (9, view(&g.maps[2])),
-            ],
-        );
+        for (f, buffer) in self.passes.uniforms.iter().enumerate() {
+            let k = Field {
+                index: f,
+                parts,
+                oily: self.oily,
+            };
+            queue.write_buffer(
+                buffer,
+                0,
+                &uniforms(i, size, h, dt, fresh, depth, shallow, k),
+            );
+        }
+        let now = 1 - g.now;
+        let (steps, at) = record(device, &self.passes, g, [read, fed], parts);
+        let view = |t: &wgpu::Texture| t.create_view(&Default::default());
+        let groups = [size[0].div_ceil(GROUP), size[1].div_ceil(GROUP)];
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("liquid"),
                 timestamp_writes: None,
             });
-            let groups = [size[0].div_ceil(GROUP), size[1].div_ceil(GROUP)];
-            for (pipeline, group) in [
-                (&self.passes.step, &step),
-                (&self.passes.ink, &ink),
-                (&self.passes.maps, &maps),
-            ] {
+            for (pipeline, group) in &steps {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, group, &[]);
                 pass.dispatch_workgroups(groups[0], groups[1], 1);
+            }
+        }
+        drop(steps);
+        // The fields this step left are where the last part mixed them into.
+        if at != now {
+            for d in &mut g.dye {
+                d.swap(now, 2);
             }
         }
         // The fastest it flows, read back for the next frame's parts (one reading at a time).
@@ -668,8 +679,176 @@ impl Liquid {
     }
 }
 
+/// Each pass of a step of the maps, and the bind group it runs with: on grids `g`, the fluid's
+/// flow and walls `fluid`, oily and watery kept apart in `parts`. And which of each field's
+/// textures the step leaves its fields in.
+fn record<'a>(
+    device: &wgpu::Device,
+    passes: &'a Passes,
+    g: &Grids,
+    fluid: [&wgpu::Texture; 2],
+    parts: usize,
+) -> (Vec<(&'a wgpu::ComputePipeline, wgpu::BindGroup)>, usize) {
+    let [read, fed] = fluid;
+    let view = |t: &wgpu::Texture| t.create_view(&Default::default());
+    let (was, now) = (g.now, 1 - g.now);
+    let bind = |layout, f: usize, views: &[(u32, wgpu::TextureView)]| {
+        bind_group(device, layout, &passes.uniforms[f], views)
+    };
+    let mut steps = Vec::new();
+    // Each field carried forward (the first steps the surface too), then corrected, spread,
+    // faded and poured.
+    for f in 0..FIELDS {
+        steps.push((
+            &passes.step,
+            bind(
+                &passes.step_layout,
+                f,
+                &[
+                    (1, view(read)),
+                    (2, view(fed)),
+                    (3, view(&g.dye[f][was])),
+                    (4, view(&g.height[was])),
+                    (5, view(&g.dye[f][2])),
+                    (6, view(&g.height[now])),
+                ],
+            ),
+        ));
+    }
+    for f in 0..FIELDS {
+        steps.push((
+            &passes.ink,
+            bind(
+                &passes.ink_layout,
+                f,
+                &[
+                    (1, view(read)),
+                    (2, view(fed)),
+                    (3, view(&g.dye[f][was])),
+                    (4, view(&g.height[was])),
+                    (10, view(&g.dye[f][2])),
+                    (12, view(&g.dye[2][was])),
+                    (13, view(&g.dye[0][was])),
+                    (5, view(&g.dye[f][now])),
+                ],
+            ),
+        ));
+    }
+    // Reagents react and oily liquids keep apart, in parts, from this step's fields into the
+    // spare ones and back.
+    let mut at = now;
+    for _ in 0..parts {
+        let into = if at == now { 2 } else { now };
+        steps.push((
+            &passes.mix,
+            bind(
+                &passes.mix_layout,
+                0,
+                &[
+                    (1, view(read)),
+                    (2, view(fed)),
+                    (3, view(&g.dye[0][at])),
+                    (4, view(&g.height[now])),
+                    (10, view(&g.dye[1][at])),
+                    (12, view(&g.dye[2][at])),
+                    (13, view(&g.dye[3][at])),
+                    (14, view(&g.dye[0][into])),
+                    (15, view(&g.dye[1][into])),
+                    (16, view(&g.dye[2][into])),
+                    (17, view(&g.dye[3][into])),
+                ],
+            ),
+        ));
+        at = into;
+    }
+    steps.push((
+        &passes.maps,
+        bind(
+            &passes.maps_layout,
+            0,
+            &[
+                (1, view(read)),
+                (2, view(fed)),
+                (3, view(&g.dye[0][at])),
+                (4, view(&g.height[now])),
+                (10, view(&g.dye[1][at])),
+                (12, view(&g.dye[2][at])),
+                (13, view(&g.dye[3][at])),
+                (7, view(&g.maps[0])),
+                (8, view(&g.maps[1])),
+                (9, view(&g.maps[2])),
+                (18, view(&g.phys)),
+            ],
+        ),
+    ));
+    (steps, at)
+}
+
+/// A bind group of `layout`: uniforms `buffer` at 0, and `views` each at its binding.
+fn bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+    views: &[(u32, wgpu::TextureView)],
+) -> wgpu::BindGroup {
+    let mut entries = vec![wgpu::BindGroupEntry {
+        binding: 0,
+        resource: buffer.as_entire_binding(),
+    }];
+    entries.extend(views.iter().map(|(b, v)| wgpu::BindGroupEntry {
+        binding: *b,
+        resource: wgpu::BindingResource::TextureView(v),
+    }));
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("liquid"),
+        layout,
+        entries: &entries,
+    })
+}
+
+/// Which field a pass of the maps carries (maps.wgsl's `k4`), in how many parts oily and watery
+/// liquids are kept apart a step, and whether any is oily.
+#[derive(Clone, Copy)]
+struct Field {
+    index: usize,
+    parts: usize,
+    oily: bool,
+}
+
+/// A liquid as the fields hold all the water being it (maps.wgsl): its colour times its dye and
+/// its share (1); its dye, dye times glow, weight and viscosity's log; its surface tension, how
+/// oily, which reagent.
+fn fields(b: &Bucket) -> [[f32; 4]; 3] {
+    let dye = b.dye.clamp(0.0, 1.0);
+    let c = b.colour.map(|v| v.clamp(0.0, 1.0) * dye);
+    let reagent = |k: f32| {
+        if (b.reacts.round() - k).abs() < 0.5 {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    [
+        [c[0], c[1], c[2], 1.0],
+        [
+            dye,
+            dye * b.glow.max(0.0),
+            b.density - 1.0,
+            b.nu.max(1e-4).ln(),
+        ],
+        [
+            b.tension / 10.0,
+            if b.oily > 0.5 { 1.0 } else { 0.0 },
+            reagent(1.0),
+            reagent(2.0),
+        ],
+    ]
+}
+
 /// The maps' uniforms (maps.wgsl's `Maps`) for step `i` on a grid `size` cells of `h` radii, of
-/// a layer `depth` radii deep at rest, its floor risen `shallow` of that under the text.
+/// a layer `depth` radii deep at rest, its floor risen `shallow` of that under the text, for
+/// field `k`.
+#[allow(clippy::too_many_arguments)]
 fn uniforms(
     i: &FluidInput,
     size: [u32; 2],
@@ -678,21 +857,16 @@ fn uniforms(
     fresh: bool,
     depth: f32,
     shallow: f32,
+    k: Field,
 ) -> Vec<u8> {
     let f = i.look;
-    // The ink map holds the poured fluid's share of the water (w) and that times its colour's
-    // absorbances (xyz): a pour brings in fluid of the pour's colour that takes the base liquid's
-    // place, as much of the water as the colour's alpha says. The look gives each fluid its dye
-    // (Liquid colour's and Ink's Strength) by its share (its `wdy`), one rule for both.
+    // A pour brings in as much of the bucket's liquid as the colour's alpha says, in place of
+    // what was there: each field toward the bucket's own (what reagents made: none).
     let base = [0f32; 4];
     let mut pour = base;
-    if i.ink_color != 0 {
+    if i.ink_color != 0 && k.index < 3 {
         let a = alpha(i.ink_color);
-        let c = i.ink_color as u32;
-        for (k, shift) in [16, 8, 0].into_iter().enumerate() {
-            pour[k] = a * FluidCore::absorb_of(((c >> shift) & 0xFF) as i32);
-        }
-        pour[3] = a;
+        pour = fields(&i.bucket)[k.index].map(|v| a * v);
     }
     let pouring = if i.ink_color != 0 { 1.0 } else { 0.0 };
     // How fast the inks fade, a share a second (0: never).
@@ -707,7 +881,11 @@ fn uniforms(
         (size[1] as f32 - 2.0) * h / 2.0,
     );
     let on = |b: bool| if b { 1.0 } else { 0.0 };
-    let floats: [f32; 28] = [
+    let part = dt / k.parts as f32;
+    let [b0, b1, b2] = fields(&i.base);
+    let r = &i.reaction;
+    let made = r.dye.clamp(0.0, 1.0);
+    let floats: [f32; 52] = [
         size[0] as f32,
         size[1] as f32,
         h,
@@ -736,6 +914,30 @@ fn uniforms(
         STIR_MEMORY,
         shallow,
         fade,
+        on(k.index == 0),
+        k.index as f32,
+        if k.oily { KEEP_APART * part } else { 0.0 },
+        on(k.oily),
+        b0[0],
+        b0[1],
+        b0[2],
+        b0[3],
+        b1[0],
+        b1[1],
+        b1[2],
+        b1[3],
+        b2[0],
+        b2[1],
+        b2[2],
+        b2[3],
+        r.colour[0].clamp(0.0, 1.0) * made,
+        r.colour[1].clamp(0.0, 1.0) * made,
+        r.colour[2].clamp(0.0, 1.0) * made,
+        made,
+        r.speed.max(0.0),
+        r.glow.max(0.0),
+        1.0 / r.light.max(0.01),
+        part,
     ];
     floats.iter().flat_map(|v| v.to_le_bytes()).collect()
 }

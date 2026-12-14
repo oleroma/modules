@@ -53,7 +53,6 @@ pub trait Goo {
     fn glowOver(&self) -> f32;
     fn shoal(&self) -> f32 { 0.0 }
     fn wdy(&self) -> f32 { 0.0 }
-    fn wdq(&self) -> f32 { 0.0 }
     fn mapSmooth(&self) -> f32 { 0.0 }
     fn shoalAt(&self, p: V2) -> f32 { 0.0 }
     fn flowN2(&self, ) -> V2;
@@ -314,6 +313,28 @@ pub trait Goo {
     }
 
     #[inline]
+    fn inkTap(&self, mut c: V2) -> V4 {
+        return self.inkAt(clamp(c, V2::make(0.5f32), self.flowN2() + 1.5f32));
+    }
+
+    #[inline]
+    fn inkSmooth(&self, mut g: V2) -> V4 {
+        let mut v: V4 = V4::make(0.0f32);
+        if self.mapSmooth() < 0.5f32 {
+            let mut b: V2 = floor(g - 0.5f32) + 0.5f32;
+            let mut f: V2 = g - b;
+            v = mix(mix(self.inkTap(b), self.inkTap(b + V2::make((1.0f32, 0.0f32))), f.x), mix(self.inkTap(b + V2::make((0.0f32, 1.0f32))), self.inkTap(b + V2::make((1.0f32, 1.0f32))), f.x), f.y);
+        } else {
+            let mut t: V4 = self.smoothTaps(g);
+            let mut s: V2 = self.smoothShare(g);
+            let mut top: V4 = mix(self.inkTap(V2::make((t.z, t.y))), self.inkTap(t.xy()), s.x);
+            let mut bot: V4 = mix(self.inkTap(t.zw()), self.inkTap(V2::make((t.x, t.w))), s.x);
+            v = mix(bot, top, s.y);
+        }
+        return v;
+    }
+
+    #[inline]
     fn dyeTap(&self, mut c: V2) -> V4 {
         let mut dm: V4 = self.inkAt(clamp(c, V2::make(0.5f32), self.flowN2() + 1.5f32));
         let mut a: f32 = clamp(dm.w, 0.0f32, 1.0f32);
@@ -354,42 +375,12 @@ pub trait Goo {
     }
 
     #[inline]
-    fn shareTap(&self, mut c: V2) -> V4 {
-        let mut dm: V4 = self.inkAt(clamp(c, V2::make(0.5f32), self.flowN2() + 1.5f32));
-        let mut s: f32 = clamp(dm.w, 0.0f32, 1.0f32);
-        if s < 0.003f32 {
-            return V4::make(0.0f32);
+    fn liquidsAt(&self, mut g: V2, mut none: V3) -> V4 {
+        let mut d: V4 = self.inkSmooth(g);
+        if d.w < 0.002f32 {
+            return V4::make((none, 0.0f32));
         }
-        return V4::make((-log(clamp(dm.xyz() / s, 0.004f32, 1.0f32)) * s, s));
-    }
-
-    #[inline]
-    fn pouredAt(&self, mut g: V2) -> V4 {
-        let mut b: V2 = floor(g - 0.5f32) + 0.5f32;
-        let mut f: V2 = g - b;
-        return mix(mix(self.shareTap(b), self.shareTap(b + V2::make((1.0f32, 0.0f32))), f.x), mix(self.shareTap(b + V2::make((0.0f32, 1.0f32))), self.shareTap(b + V2::make((1.0f32, 1.0f32))), f.x), f.y);
-    }
-
-    #[inline]
-    fn pouredDye(&self, mut k: V4, mut q: f32) -> V4 {
-        return k * q;
-    }
-
-    #[inline]
-    fn fluidsAt(&self, mut k: V4, mut q: f32, mut c0: V3, mut a0: f32) -> V4 {
-        let mut d: V4 = self.pouredDye(k, q) + self.ownDye(c0, a0) * (1.0f32 - clamp(k.w, 0.0f32, 1.0f32));
-        if d.w < 0.0005f32 {
-            return V4::make((c0, 0.0f32));
-        }
-        return V4::make((exp(-d.xyz() / d.w), clamp((1.0f32 - exp(-d.w)) / DYE_SHARE, 0.0f32, 1.0f32)));
-    }
-
-    #[inline]
-    fn pouredShare(&self, mut k: V4, mut q: f32, mut c0: V3, mut a0: f32) -> f32 {
-        let mut p: V4 = self.pouredDye(k, q);
-        let mut d: V4 = p + self.ownDye(c0, a0) * (1.0f32 - clamp(k.w, 0.0f32, 1.0f32));
-        let mut all: f32 = d.x + d.y + d.z + d.w;
-        return if all > 1e-6f32 { (p.x + p.y + p.z + p.w) / all } else { 0.0f32 };
+        return V4::make((clamp(d.xyz() / d.w, 0.0f32, 1.0f32), clamp(d.w, 0.0f32, 1.0f32)));
     }
 
     #[inline]
@@ -752,6 +743,7 @@ pub trait Goo {
         let mut gdep: f32 = 1.0f32;
         let mut fgl: f32 = 1.0f32;
         let mut inkShare: f32 = 0.0f32;
+        let mut mixGlow: f32 = -1.0f32;
         let mut fcl: f32 = 1.0f32;
         let mut maps: bool = self.mapsOn();
         let mut liq: bool = maps && self.liqK().x + self.liqK().y > 0.0f32;
@@ -779,7 +771,7 @@ pub trait Goo {
             let mut g: V2 = self.gridAt(q);
             if fls {
                 let mut lm: V4 = self.liqSmooth(g);
-                shed = lm.z;
+                shed = if self.wdy() > 0.5f32 { 0.0f32 } else { lm.z };
                 let mut qp: V2 = q;
                 if self.flowAge() > 0.0f32 {
                     qp -= (lm.xy() * 255.0f32 - 128.0f32) / 127.0f32 * 6.0f32 * self.flowAge();
@@ -799,9 +791,8 @@ pub trait Goo {
                 if self.liqK().x > 0.0f32 && ow > 0.0f32 {
                     let mut dy: V4 = V4::make(0.0f32);
                     if self.wdy() > 0.5f32 {
-                        let mut k: V4 = self.pouredAt(g);
-                        dy = self.fluidsAt(k, self.wdq(), ca.xyz(), ca.w);
-                        inkShare = ow * self.pouredShare(k, self.wdq(), ca.xyz(), ca.w);
+                        dy = self.liquidsAt(g, ca.xyz());
+                        mixGlow = lm.z * 4.0f32;
                     } else {
                         dy = self.dyeAt(g, ca.xyz());
                         if self.glw().z != self.glw().w {
@@ -961,7 +952,7 @@ pub trait Goo {
             o = self.glowOn(o, gF, 0.0f32);
         }
         if self.lqG().x > 0.0f32 && ac > AC_MIN {
-            let mut own: f32 = mix(1.0f32 + self.glw().z, 1.0f32 + self.glw().w, inkShare);
+            let mut own: f32 = if mixGlow >= 0.0f32 { mixGlow } else { mix(1.0f32 + self.glw().z, 1.0f32 + self.glw().w, inkShare) };
             let mut lv: V3 = self.burn(self.toSrgb(self.toLin(o.xyz()) + self.liquidLight(ca, pa, self.domeAt(da, wl), tgd, self.cloud() * self.fullness()) * (self.lqG().x * fgl * ac * own)));
             o = V4::make((lv, min(max(o.w, max(lv.x, max(lv.y, lv.z))), 1.0f32)));
         }

@@ -233,18 +233,24 @@ impl Goo {
         let b = self.shape();
         let (x, y) = self.local(x, y);
         self.next_hue();
-        let c = self.host.pour_colour(self.hue);
-        self.host.pour(&b, (x - b.cx, y - b.cy), c);
+        self.host
+            .pour_from(&b, (x - b.cx, y - b.cy), self.bucket(), self.random_hue());
     }
 
-    /// The next pour's hue: a new one each time, as far from the last as can be (Random colours),
-    /// else Pouring › Hue.
+    /// The bucket a tap pours from (Pouring › From bucket).
+    fn bucket(&self) -> usize {
+        self.get(S::INK_BUCKET).round().max(1.0) as usize
+    }
+
+    /// The hue a pour takes in place of its bucket's: this pour's, with Random colours on.
+    fn random_hue(&self) -> Option<f32> {
+        (self.get(S::INK_RANDOM) > 0.5).then_some(self.hue)
+    }
+
+    /// The next pour's hue, with Random colours: a new one each time, as far from the last as can
+    /// be (the golden angle round the wheel).
     fn next_hue(&mut self) {
-        self.hue = if self.get(S::INK_RANDOM) > 0.5 {
-            (self.hue + GOLDEN) % 1.0
-        } else {
-            (self.get(S::INK_HUE) / 360.0) % 1.0
-        };
+        self.hue = (self.hue + GOLDEN) % 1.0;
     }
 
     /// A tab switch, as Oryx's: the liquid thrown sideways and landing, and the new tab's icon
@@ -289,8 +295,8 @@ impl Goo {
             if speed > AIMED {
                 self.jet = (vx / speed, vy / speed);
             }
-            let c = self.host.pour_colour(self.hue);
-            self.host.pour(&b, (x - cx, y - cy), c);
+            let (k, hue) = (self.bucket(), self.random_hue());
+            self.host.pour_from(&b, (x - cx, y - cy), k, hue);
             let jet = JET * self.get(S::STREAM) * self.host.ripple(&b);
             (
                 Finger {

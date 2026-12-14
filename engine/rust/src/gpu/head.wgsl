@@ -2,7 +2,9 @@
 // grid a pass writes, and each pass's entry point, follow the solver). The app's WGSL adds
 // binding 0 (its own uniforms) and
 // `fn gas_source(p: vec2<f32>) -> vec4<f32>`, and may add `fn gas_colour(p: vec2<f32>) -> vec4<f32>`
-// (the colour of the gas poured at `p`, linear, and how much of it is coloured). Made with
+// (the colour of the gas poured at `p`, linear, and how much of it is coloured) and
+// `fn gas_thickness(c: vec2<i32>) -> f32` (how many times thicker than its viscosity cell `c` is,
+// from what it is made of, `sim_mixture`). Made with
 // engine/rust/src/gpu/mod.rs.
 struct FluidSim {
     // cells across and down, the step in seconds, a cell's size in design units
@@ -73,4 +75,16 @@ fn sim_feed(p: vec2<f32>) -> vec4<f32> {
 // straight alpha.
 fn sim_picture(uv: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(t_picture, s_picture, uv, 0.0);
+}
+
+// What the fluid is made of, a texel a cell of its box grid (`engine::gpu::Fluid::mixture`; none:
+// 0), for the source and the thickness.
+@group(0) @binding(12) var t_mixture: texture_2d<f32>;
+// What cell `c` is made of (0 past the grid's edge, or with none handed over).
+fn sim_mixture(c: vec2<i32>) -> vec4<f32> {
+    let n = vec2<i32>(textureDimensions(t_mixture));
+    if (n.x < 2 || any(c < vec2<i32>(0)) || any(c >= n)) {
+        return vec4<f32>(0.0);
+    }
+    return textureLoad(t_mixture, c, 0);
 }

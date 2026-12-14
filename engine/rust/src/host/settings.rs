@@ -62,24 +62,116 @@ settings! {
         "How far the liquid tumbles each flake from lying flat.";
     FLAKE_GLOW = "Sparkles" "flake_glow" "Glow" 3.0, 0.0, 6.0, 0.01,
         "How much light they give off themselves.";
-    LIQUID_HUE = "Liquid colour" "liquid_hue" "Hue" 303.2, 0.0, 360.0, 1.0,
-        "The water's own colour, degrees round the colour wheel (Oryx's pink 303; swipely: each item's colour).";
-    LIQUID_SATURATION = "Liquid colour" "liquid_saturation" "Saturation" 0.584, 0.0, 1.0, 0.01,
-        "How strong the water's own colour is (Oryx's pink 0.58; 0 white).";
-    LIQUID_DYE = "Liquid colour" "liquid_dye" "Strength" 0.46, 0.0, 1.0, 0.01,
-        "How much dye the liquid holds: 0 clear water. One liquid: what you pour into it is the same liquid, with the same Strength, Saturation and Glow, only its colour (Pouring › Hue) differs.";
-    GLOW_LIQUID = "Liquid colour" "glow_liquid" "Glow" 1.29, 0.0, 4.0, 0.01,
-        "How much the liquid's dye glows, poured or not: it is fluorescent, and gives off light in its colour as much as there is of it (0 none; with Strength 0 there is no dye to glow).";
-    INK_HUE = "Pouring" "ink_hue" "Hue" 190.0, 0.0, 360.0, 1.0,
-        "The colour a pour takes, degrees round the colour wheel, when Random colours is off.";
-    INK_RANDOM = "Pouring" "ink_random" "Random colours" 1.0, 0.0, 1.0, 1.0,
-        "On: each pour takes a new colour, as far from the last as can be. Off: every pour takes Hue.";
+    LIQUID_HUE = "Base liquid" "liquid_hue" "Hue" 303.2, 0.0, 360.0, 1.0,
+        "The colour of the liquid the shape holds, degrees round the colour wheel (Oryx's pink 303; swipely: each item's colour). The base liquid is a bucket like the others: what you pour takes its place by its share of the water, and what is left of it changes as you change it.";
+    LIQUID_SATURATION = "Base liquid" "liquid_saturation" "Vividness" 0.584, 0.0, 1.0, 0.01,
+        "How vivid its colour is: 0 white, 1 the pure hue (Oryx's pink 0.58).";
+    LIQUID_DYE = "Base liquid" "liquid_dye" "Dye" 46.0, 0.0, 100.0, 1.0,
+        "How much dye it holds, %: 0 clear water, 100 full ink (its colour, solid).";
+    GLOW_LIQUID = "Base liquid" "glow_liquid" "Glow" 1.29, 0.0, 4.0, 0.01,
+        "How much its dye glows: it is fluorescent and gives off light in its colour as much as there is of it (0 none; with Dye 0 there is no dye to glow).";
+    LIQUID_DENSITY = "Base liquid" "liquid_density" "Density" 1.0, 0.7, 2.0, 0.01,
+        "How heavy it is, g/cm³ (water 1, oil 0.9, salt water 1.2, syrup 1.4). A heavier liquid presses outward along the floor and slumps under a lighter one (more so with more Gravity).";
+    LIQUID_TENSION = "Base liquid" "liquid_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
+        "How hard its surface pulls, mN/m (clean water 72, oil 32, soapy water 30, alcohol 22). The surface pulls toward where it is higher, so a liquid of lower tension poured in spreads out fast over the rest (soap on water: Marangoni).";
+    LIQUID_OILY = "Base liquid" "liquid_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
+        "On: oily, it never mixes with watery liquids, they only meet at a sharp edge (oily ones mix with each other).";
+    LIQUID_REACTS = "Base liquid" "liquid_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
+        "Which of the two reagents it is (0 none, 1 or 2): where reagents 1 and 2 meet they turn into what Reaction says, glowing as they do.";
+    B1_HUE = "Bucket 1" "b1_hue" "Hue" 190.0, 0.0, 360.0, 1.0,
+        "Bucket 1's colour, degrees round the colour wheel. As made: Plain ink: thin, mixes freely.";
+    B1_VIVID = "Bucket 1" "b1_vivid" "Vividness" 0.8, 0.0, 1.0, 0.01,
+        "How vivid its colour is: 0 white, 1 the pure hue.";
+    B1_DYE = "Bucket 1" "b1_dye" "Dye" 70.0, 0.0, 100.0, 1.0,
+        "How much dye it holds, %: 0 clear water, 100 full ink.";
+    B1_GLOW = "Bucket 1" "b1_glow" "Glow" 1.3, 0.0, 4.0, 0.01,
+        "How much its dye glows (fluorescent; 0 none).";
+    B1_NU = "Bucket 1" "b1_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
+        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+    B1_DENSITY = "Bucket 1" "b1_density" "Density" 1.0, 0.7, 2.0, 0.01,
+        "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
+    B1_TENSION = "Bucket 1" "b1_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
+        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
+    B1_OILY = "Bucket 1" "b1_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
+        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
+    B1_REACTS = "Bucket 1" "b1_reacts" "Reagent" 1.0, 0.0, 2.0, 1.0,
+        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B2_HUE = "Bucket 2" "b2_hue" "Hue" 38.0, 0.0, 360.0, 1.0,
+        "Bucket 2's colour, degrees round the colour wheel. As made: Syrup: heavy and thick, slumps and holds together.";
+    B2_VIVID = "Bucket 2" "b2_vivid" "Vividness" 0.9, 0.0, 1.0, 0.01,
+        "How vivid its colour is: 0 white, 1 the pure hue.";
+    B2_DYE = "Bucket 2" "b2_dye" "Dye" 85.0, 0.0, 100.0, 1.0,
+        "How much dye it holds, %: 0 clear water, 100 full ink.";
+    B2_GLOW = "Bucket 2" "b2_glow" "Glow" 0.4, 0.0, 4.0, 0.01,
+        "How much its dye glows (fluorescent; 0 none).";
+    B2_NU = "Bucket 2" "b2_nu" "Viscosity" 1.5, 0.005, 5000.0, 0.0,
+        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+    B2_DENSITY = "Bucket 2" "b2_density" "Density" 1.35, 0.7, 2.0, 0.01,
+        "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
+    B2_TENSION = "Bucket 2" "b2_tension" "Surface tension" 72.0, 20.0, 80.0, 0.5,
+        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
+    B2_OILY = "Bucket 2" "b2_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
+        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
+    B2_REACTS = "Bucket 2" "b2_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
+        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B3_HUE = "Bucket 3" "b3_hue" "Hue" 110.0, 0.0, 360.0, 1.0,
+        "Bucket 3's colour, degrees round the colour wheel. As made: Oil: light and oily, stays in drops with sharp edges.";
+    B3_VIVID = "Bucket 3" "b3_vivid" "Vividness" 0.75, 0.0, 1.0, 0.01,
+        "How vivid its colour is: 0 white, 1 the pure hue.";
+    B3_DYE = "Bucket 3" "b3_dye" "Dye" 55.0, 0.0, 100.0, 1.0,
+        "How much dye it holds, %: 0 clear water, 100 full ink.";
+    B3_GLOW = "Bucket 3" "b3_glow" "Glow" 2.2, 0.0, 4.0, 0.01,
+        "How much its dye glows (fluorescent; 0 none).";
+    B3_NU = "Bucket 3" "b3_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
+        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+    B3_DENSITY = "Bucket 3" "b3_density" "Density" 0.9, 0.7, 2.0, 0.01,
+        "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
+    B3_TENSION = "Bucket 3" "b3_tension" "Surface tension" 32.0, 20.0, 80.0, 0.5,
+        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
+    B3_OILY = "Bucket 3" "b3_oily" "Oily" 1.0, 0.0, 1.0, 1.0,
+        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
+    B3_REACTS = "Bucket 3" "b3_reacts" "Reagent" 0.0, 0.0, 2.0, 1.0,
+        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    B4_HUE = "Bucket 4" "b4_hue" "Hue" 280.0, 0.0, 360.0, 1.0,
+        "Bucket 4's colour, degrees round the colour wheel. As made: Soap: low surface tension, bursts out over the rest.";
+    B4_VIVID = "Bucket 4" "b4_vivid" "Vividness" 0.6, 0.0, 1.0, 0.01,
+        "How vivid its colour is: 0 white, 1 the pure hue.";
+    B4_DYE = "Bucket 4" "b4_dye" "Dye" 40.0, 0.0, 100.0, 1.0,
+        "How much dye it holds, %: 0 clear water, 100 full ink.";
+    B4_GLOW = "Bucket 4" "b4_glow" "Glow" 1.0, 0.0, 4.0, 0.01,
+        "How much its dye glows (fluorescent; 0 none).";
+    B4_NU = "Bucket 4" "b4_nu" "Viscosity" 0.012, 0.005, 5000.0, 0.0,
+        "How thick it is, mm² a second (as Liquid › Viscosity, the base liquid's): mixed liquids are as thick as their viscosities' logarithms mixed by their shares (Arrhenius). A thin liquid pushed into a thick one breaks into fingers.";
+    B4_DENSITY = "Bucket 4" "b4_density" "Density" 1.0, 0.7, 2.0, 0.01,
+        "How heavy it is, g/cm³ (water 1): a heavier liquid slumps and spreads under a lighter one.";
+    B4_TENSION = "Bucket 4" "b4_tension" "Surface tension" 40.0, 20.0, 80.0, 0.5,
+        "How hard its surface pulls, mN/m (water 72, soapy water 30): lower than the liquid round it, it spreads out over it fast.";
+    B4_OILY = "Bucket 4" "b4_oily" "Oily" 0.0, 0.0, 1.0, 1.0,
+        "On: oily, it never mixes with watery liquids, only meets them at a sharp edge.";
+    B4_REACTS = "Bucket 4" "b4_reacts" "Reagent" 2.0, 0.0, 2.0, 1.0,
+        "Which reagent it is (0 none, 1 or 2): where 1 meets 2 they turn into what Reaction says.";
+    INK_BUCKET = "Pouring" "ink_bucket" "From bucket" 1.0, 1.0, 4.0, 1.0,
+        "Which bucket a tap pours from.";
+    INK_RANDOM = "Pouring" "ink_random" "Random colours" 0.0, 0.0, 1.0, 1.0,
+        "On: each pour takes a new hue, as far from the last as can be, and keeps the rest of its bucket. Off: the bucket's own Hue.";
     INK_POUR = "Pouring" "ink_pour" "Pour" 1.0, 0.0, 2.0, 0.01,
         "How fast a pour comes in where you tap.";
     INK_SPREAD = "Pouring" "ink_spread" "Spread" 1.0, 0.0, 3.0, 0.01,
-        "How fast the poured fluid blurs into the liquid round it.";
+        "How fast the liquids blur into each other where they meet (oily and watery ones never do).";
     INK_FADE = "Pouring" "ink_fade" "Fade" 0.0, 0.0, 60.0, 0.1,
-        "How long a pour takes to turn back into base liquid, seconds (0 never: it only spreads).";
+        "How long what's poured takes to turn back into base liquid, seconds (0 never: it only spreads).";
+    REACT_HUE = "Reaction" "react_hue" "Hue" 330.0, 0.0, 360.0, 1.0,
+        "The colour of what reagents 1 and 2 make where they meet, degrees round the colour wheel.";
+    REACT_VIVID = "Reaction" "react_vivid" "Vividness" 0.9, 0.0, 1.0, 0.01,
+        "How vivid its colour is.";
+    REACT_DYE = "Reaction" "react_dye" "Dye" 80.0, 0.0, 100.0, 1.0,
+        "How much dye it holds, %.";
+    REACT_GLOW = "Reaction" "react_glow" "Glow" 3.0, 0.0, 4.0, 0.01,
+        "How bright it glows as it forms (as a glow stick does), fading over Glow time.";
+    REACT_SPEED = "Reaction" "react_speed" "Speed" 3.0, 0.0, 50.0, 0.1,
+        "How fast the reagents react where both are, a second (0 never).";
+    REACT_LIGHT = "Reaction" "react_light" "Glow time" 1.5, 0.05, 20.0, 0.05,
+        "How long what they make keeps glowing after it forms, seconds.";
     GLOW_DEPTH = "Glow" "glow_depth" "From depth" 1.0, 0.0, 1.0, 0.01,
         "How much the glow follows the liquid's depth: 1 brighter where it heaps up and dimmer where it thins, as a real fluorescent layer; 0 even, whatever the depth.";
     GLOW_STIR = "Glow" "glow_stir" "From stirring" 3.0, 0.0, 6.0, 0.01,
@@ -160,6 +252,9 @@ settings! {
         "How long a new letter takes to push the water away, seconds.";
 }
 
+/// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
+pub const BUCKET_SETTINGS: usize = 9;
+
 impl S {
     pub fn of(i: usize) -> Option<S> {
         (i < SETTINGS.len()).then(|| {
@@ -186,7 +281,7 @@ pub fn lab_only(name: &str) -> bool {
 }
 
 /// Settings whose slider runs evenly over the value's logarithm (they span decades).
-const LOG: [&str; 2] = ["nu", "gravity"];
+const LOG: [&str; 6] = ["nu", "gravity", "b1_nu", "b2_nu", "b3_nu", "b4_nu"];
 
 /// Whether setting `name`'s slider runs over its logarithm.
 pub fn log_scale(name: &str) -> bool {
@@ -220,15 +315,13 @@ pub fn json() -> String {
 
 /// Whether setting `i` does anything with the settings `vals`, wherever the liquid runs: what
 /// only shows in the lamp's light is hidden while the lamp is off, and a surface pattern's
-/// strength, size and rings while there's no pattern, and Pouring › Hue while each pour takes a
-/// random colour.
+/// strength, size and rings while there's no pattern.
 pub fn shown(i: usize, vals: &[f32]) -> bool {
     let lamp = vals[S::LAMP as usize] > 0.0;
     let pattern = vals[S::SURFACE as usize].round() > 0.0;
     match SETTINGS[i].name {
         "lamp_direction" | "lamp_height" | "reflect" | "flake_reflect" | "clear_thin" => lamp,
         "surface_strength" | "surface_size" | "surface_finger" => pattern,
-        "ink_hue" => vals[S::INK_RANDOM as usize] < 0.5,
         _ => true,
     }
 }

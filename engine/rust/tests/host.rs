@@ -46,15 +46,34 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
         ]
     );
     // Olex 2026-12-13: the glow controllable by what lights it, in a group of its own; 2026-12-14:
-    // how bright each dye glows is that dye's own (Liquid colour › Glow, Ink › Glow).
+    // how bright each dye glows is that dye's own (each liquid's Glow).
     assert_eq!(names("Glow"), ["From depth", "From stirring", "From speed"]);
-    assert_eq!(
-        names("Liquid colour"),
-        ["Hue", "Saturation", "Strength", "Glow"]
-    );
+    // Olex 2026-12-14: buckets of liquids, each dyed 0 (clear water) to 100 (full ink), each with
+    // its own properties; the base liquid is described as a bucket is.
+    let bucket = [
+        "Hue",
+        "Vividness",
+        "Dye",
+        "Glow",
+        "Viscosity",
+        "Density",
+        "Surface tension",
+        "Oily",
+        "Reagent",
+    ];
+    let mut base = bucket.to_vec();
+    base.retain(|l| *l != "Viscosity");
+    assert_eq!(names("Base liquid"), base);
+    for k in 1..=4 {
+        assert_eq!(names(&format!("Bucket {k}")), bucket);
+    }
     assert_eq!(
         names("Pouring"),
-        ["Hue", "Random colours", "Pour", "Spread", "Fade"]
+        ["From bucket", "Random colours", "Pour", "Spread", "Fade"]
+    );
+    assert_eq!(
+        names("Reaction"),
+        ["Hue", "Vividness", "Dye", "Glow", "Speed", "Glow time"]
     );
     // The processor's old settings are gone, by name and by label.
     for old in [

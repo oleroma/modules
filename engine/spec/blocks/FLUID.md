@@ -269,6 +269,39 @@ their own shear and each other's cancel; the water flows on through them, so rem
 are no longer still. The flow map's alpha holds it (square-rooted against 80 a second, 0 to 254;
 255, the processor's, means none remembered and the look reads the shear at that instant).
 
+**Liquids mixed: buckets** (0.38.0). The water holds any number of liquids, each a `Bucket`
+(the base liquid too): colour, dye (0 clear water to 1 full ink), glow, viscosity, density,
+surface tension, oily or not, reagent. What is poured is carried as shares of the water in four
+fields (maps.wgsl): every property a mixture has is linear in its liquids' shares, so a cell
+holds the sum of each poured liquid's share times its property, and the rest of the water is
+the base liquid, read live. The carry, spread, fade and pour treat every field alike, so any
+number of pours costs the same and none can drift from another. How each mixes:
+- colour: a straight blend by how much dye each brings (premultiplied, sRGB); dye and glow by
+  share (glow by dye);
+- viscosity: by its logarithm (Arrhenius: ln ν = Σ φ ln ν), times both the friction solve's
+  viscosity and the floor's drag in that cell (`gas_thickness`);
+- weight: density by share; a heavier spot presses outward along the floor, − g h ∇ρ / 2ρ
+  (Ripa's depth-averaged layer, g h its waves' speed squared), so heavy pours slump and spread;
+- surface tension: by share, its drop below clean water's held by the surface as much as the
+  water under it brings (a column's surface holds what its depth holds), and the surface pulls
+  toward higher tension, ∇σ / ρ h (Marangoni). Where the pull thins the layer it eases, as real
+  soap's does; carried undiluted it ran away (test
+  `soap_spreads_out_over_the_water_and_never_rips_it`);
+- oily against watery: never mixed. The oily share φ is kept about two cells sharp by a
+  conservative phase field (Chiu and Lin 2011: ∂φ/∂t = ∇·Γ(ε∇φ − φ(1 − φ) n), Γ 30 cells a
+  second, ε half a cell), which moves oily water one way across the edge and watery the other,
+  each with its own phase's fields; and the spread never crosses the edge. Not yet: the
+  interfacial tension that rounds oil into drops (explicit, it needs steps far shorter than a
+  frame);
+- reagents 1 and 2 react where both are (rate × share of each), each used up as much, into a
+  product that is that much of the water, its own colour and dye, glowing as it forms and
+  fading (chemiluminescence).
+Tests: `a_pour_of_the_base_liquid_itself_cannot_be_seen`,
+`clear_water_poured_into_ink_dilutes_it_and_keeps_its_colour`,
+`a_heavy_liquid_slumps_and_spreads_along_the_floor`, `oil_keeps_apart_from_water_at_a_sharp_edge`,
+`two_reagents_glow_where_they_meet`, `a_thick_pour_holds_while_the_thin_water_round_it_runs`,
+`fade_turns_every_pour_back_into_the_base_liquid`.
+
 ## Safety nets removed
 
 The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)

@@ -11,13 +11,13 @@ pub mod profile;
 pub mod settings;
 
 use crate::fluid::FluidCore;
-use crate::fluid::{Domain, Floor, FluidInput, FluidLook, FluidOutput};
+use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput, Reaction};
 use crate::frame::{glow, lamp::Lamp};
 use crate::link::{Fluid, LinkedPushes};
 use crate::material::LiquidPhysics;
 use crate::pushes::{Feel, Finger, Pushes};
 use crate::slosh::{Grid, Slosh};
-use settings::{S, SETTINGS};
+use settings::{BUCKET_SETTINGS, S, SETTINGS};
 use std::sync::Arc;
 
 /// Settings the slider audit (tests/audit.rs) found doing what another does, or nothing seen,
@@ -344,12 +344,19 @@ impl Host {
         self.pushes.lag()
     }
 
-    /// Ink of colour `argb` pours in at `at` (from the shape's middle) at the next step.
+    /// The base liquid in colour `argb` pours in at `at` (from the shape's middle) from the next
+    /// step on (as much of it as the alpha says; 0 none): one liquid, only its colour differs.
     pub fn pour(&mut self, shape: &Shape, at: (f32, f32), argb: i32) {
         let r = self.ripple(shape);
         self.input.pour_x = at.0 / r;
         self.input.pour_y = at.1 / r;
         self.input.ink_color = argb;
+        let c = argb as u32;
+        let ch = |shift: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
+        self.input.bucket = Bucket {
+            colour: [ch(16), ch(8), ch(0)],
+            ..self.base_bucket()
+        };
     }
 
     /// The colour the next pour takes (argb).
@@ -505,10 +512,69 @@ impl Host {
         )
     }
 
-    /// The colour a pour of `hue` (0..1 round the wheel) takes: the liquid's own, its hue turned
-    /// (one liquid: Liquid colour's Saturation, its Strength and Glow by the look).
-    pub fn pour_colour(&self, hue: f32) -> i32 {
-        argb(hsv(hue, self.get(S::LIQUID_SATURATION)), 1.0)
+    /// How much dye the base liquid holds, 0 (clear water) to 1 (full ink).
+    pub fn dye(&self) -> f32 {
+        (self.get(S::LIQUID_DYE) / 100.0).clamp(0.0, 1.0)
+    }
+
+    /// The base liquid, as a bucket (its viscosity is Liquid › Viscosity's).
+    pub fn base_bucket(&self) -> Bucket {
+        Bucket {
+            colour: self.body(),
+            dye: self.dye(),
+            glow: self.get(S::GLOW_LIQUID).max(0.0),
+            nu: self.layer().nu,
+            density: self.get(S::LIQUID_DENSITY),
+            tension: self.get(S::LIQUID_TENSION),
+            oily: self.get(S::LIQUID_OILY),
+            reacts: self.get(S::LIQUID_REACTS),
+        }
+    }
+
+    /// Bucket `k` (1 to [`Host::BUCKETS`]), its hue `hue` (0..1 round the wheel) if given.
+    pub fn bucket(&self, k: usize, hue: Option<f32>) -> Bucket {
+        let k = k.clamp(1, Self::BUCKETS) - 1;
+        let at = |j: usize| {
+            let i = S::B1_HUE as usize + k * BUCKET_SETTINGS + j;
+            let d = &SETTINGS[i];
+            self.vals[i].clamp(d.min, d.max)
+        };
+        let hue = hue.unwrap_or(at(0) / 360.0);
+        Bucket {
+            colour: hsv(hue, at(1)),
+            dye: at(2) / 100.0,
+            glow: at(3),
+            nu: at(4),
+            density: at(5),
+            tension: at(6),
+            oily: at(7),
+            reacts: at(8),
+        }
+    }
+
+    /// The buckets you pour from.
+    pub const BUCKETS: usize = 4;
+
+    /// What reagents 1 and 2 make where they meet (Reaction).
+    pub fn reaction(&self) -> Reaction {
+        Reaction {
+            colour: hsv(
+                self.get(S::REACT_HUE) / 360.0,
+                self.get(S::REACT_VIVID).clamp(0.0, 1.0),
+            ),
+            dye: (self.get(S::REACT_DYE) / 100.0).clamp(0.0, 1.0),
+            glow: self.get(S::REACT_GLOW).max(0.0),
+            speed: self.get(S::REACT_SPEED).max(0.0),
+            light: self.get(S::REACT_LIGHT).max(0.01),
+        }
+    }
+
+    /// Bucket `k` pours in at `at` (from the shape's middle) from the next step on, its hue `hue`
+    /// (0..1) if given.
+    pub fn pour_from(&mut self, shape: &Shape, at: (f32, f32), k: usize, hue: Option<f32>) {
+        let b = self.bucket(k, hue);
+        self.pour(shape, at, argb(b.colour, 1.0));
+        self.input.bucket = b;
     }
 
     /// What the engine was given last step.
@@ -666,7 +732,12 @@ impl Host {
         // The layer in the grid's units: a ripple is `r` px on the screen.
         let layer = self.layer();
         let mm = r.max(1e-3) * crate::material::MM_PER_DIP;
+        let base = self.base_bucket();
+        let reaction = self.reaction();
+        let dye = self.dye();
         let i = &mut self.input;
+        i.base = base;
+        i.reaction = reaction;
         if let Some((_, (jx, jy))) = finger {
             i.finger_vx += jx;
             i.finger_vy += jy;
@@ -683,7 +754,7 @@ impl Host {
         i.shallow_rise = self.vals[S::SHALLOW_RISE as usize].max(0.0);
         i.shallow_margin = self.vals[S::SHALLOW_MARGIN as usize].max(0.0) / r.max(1e-3);
         i.ink_fade = self.vals[S::INK_FADE as usize].max(0.0);
-        i.base_color = argb(body, self.vals[S::LIQUID_DYE as usize].clamp(0.0, 1.0));
+        i.base_color = argb(body, dye);
         i.sparkles = 1.0;
         let v = |s: S| self.vals[s as usize];
         let lamp = self.lamp();
@@ -716,7 +787,7 @@ impl Host {
             half_x: lamp.half_x(),
             half_y: lamp.half_y(),
             half_z: lamp.half_z(),
-            depth_glow: v(S::GLOW_LIQUID) > 0.0,
+            depth_glow: (self.gpu || v(S::GLOW_LIQUID) > 0.0),
             flow_glow: v(S::GLOW_STIR) > 0.0 || v(S::GLOW_SPEED) > 0.0,
             flow_clear: v(S::FLOW_CLEAR) != 0.0,
             soft_edges: EDGE_SOFT,
@@ -816,7 +887,7 @@ impl Host {
             fx,
             look,
             st: &self.pushes,
-            flow_lit: if (v(S::GLOW_LIQUID) > 0.0) && look.flow_glow {
+            flow_lit: if (self.gpu || v(S::GLOW_LIQUID) > 0.0) && look.flow_glow {
                 v(S::GLOW_STIR).max(0.0)
             } else {
                 0.0
@@ -872,7 +943,11 @@ impl Host {
             // One liquid, poured or not, glows by Liquid colour › Glow: the look's Liquid glow is
             // 1 when it does, and glw.zw (the base's and the poured fluid's) both that less 1.
             "lqG" => [
-                if v(S::GLOW_LIQUID) > 0.0 { 1.0 } else { 0.0 },
+                if self.gpu || v(S::GLOW_LIQUID) > 0.0 {
+                    1.0
+                } else {
+                    0.0
+                },
                 k.fx.thickness.clamp(glow::MIN_SHELL, 1.0),
                 k.fx.tau(),
                 k.flow_lit,
@@ -921,15 +996,9 @@ impl Host {
             // height map's depth (2 · its thickness, which moves 0.8 for each 1 of depth), as
             // Oryx has it.
             "shoal" => [k.shoal, 0.0, 0.0, 0.0],
-            // On the graphics chip the ink map holds the poured fluid's share of the water; the
-            // look gives both the liquid's own Strength (one liquid: only the colour differs).
+            // On the graphics chip the ink map holds the water's liquids mixed (their colour and
+            // dye, straight-blended) and the flow map's blue how much they glow.
             "wdy" => [if self.gpu { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
-            "wdq" => [
-                FluidCore::amount_of(v(S::LIQUID_DYE).clamp(0.0, 1.0)),
-                0.0,
-                0.0,
-                0.0,
-            ],
             _ => [0.0; 4],
         }
     }
@@ -961,12 +1030,7 @@ impl Host {
                 o.glint_cell,
                 on,
             ],
-            [
-                body[0],
-                body[1],
-                body[2],
-                self.vals[S::LIQUID_DYE as usize].clamp(0.0, 1.0),
-            ],
+            [body[0], body[1], body[2], self.dye()],
             [sa, ia, 1.0, 10.0 * s],
             [EMISSION, EMISSION, EMISSION, 1.0],
             [self.back[0], self.back[1], self.back[2], 0.0],

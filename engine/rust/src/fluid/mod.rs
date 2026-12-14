@@ -184,6 +184,70 @@ impl FluidLook {
     }
 }
 
+/// One liquid you can pour (a bucket of it), or the base liquid the shape holds: every liquid is
+/// described alike, so the base is a bucket too. Liquids mix by their shares of the water: each
+/// cell's colour, dye, glow, weight, surface tension and thickness are its liquids' shares'
+/// (linear in the shares, so any number of liquids costs the same), as real mixtures' are.
+/// Read by the liquid on the graphics chip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bucket {
+    /// Its dye's colour, sRGB 0..1.
+    pub colour: [f32; 3],
+    /// How much dye it holds, 0 (clear water) to 1 (full ink: its colour, solid).
+    pub dye: f32,
+    /// How much its dye glows (fluorescent), 0 none.
+    pub glow: f32,
+    /// How thick it is, mm² a second (as `Layer::nu`). Mixed by the shares of its logarithm
+    /// (Arrhenius's rule for liquid mixtures).
+    pub nu: f32,
+    /// How heavy it is, g/cm³ (water 1).
+    pub density: f32,
+    /// Its surface tension, mN/m (clean water 72, soapy water 30, oil 32, alcohol 22).
+    pub tension: f32,
+    /// 1: oily, it keeps apart from watery liquids (mixes with oily ones only); 0 watery.
+    pub oily: f32,
+    /// Which of a reaction's two reagents it is: 1 or 2, 0 none.
+    pub reacts: f32,
+}
+
+impl Bucket {
+    /// Clear water.
+    pub const WATER: Bucket = Bucket {
+        colour: [1.0, 1.0, 1.0],
+        dye: 0.0,
+        glow: 0.0,
+        nu: 1.0,
+        density: 1.0,
+        tension: 72.0,
+        oily: 0.0,
+        reacts: 0.0,
+    };
+}
+
+/// What two reagents make where they meet (each [`Bucket::reacts`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reaction {
+    /// The product's dye: its colour (sRGB), amount (0 to 1), and how much it glows.
+    pub colour: [f32; 3],
+    pub dye: f32,
+    pub glow: f32,
+    /// How fast they react where both are, a second (for each share of each).
+    pub speed: f32,
+    /// How long the product glows after it forms, seconds (chemiluminescence: a glow stick's).
+    pub light: f32,
+}
+
+impl Reaction {
+    /// None.
+    pub const NONE: Reaction = Reaction {
+        colour: [1.0, 1.0, 1.0],
+        dye: 0.0,
+        glow: 0.0,
+        speed: 0.0,
+        light: 1.0,
+    };
+}
+
 /// What one step reads ([swipely `FluidInput`]).
 #[derive(Clone, Debug)]
 pub struct FluidInput {
@@ -265,6 +329,11 @@ pub struct FluidInput {
     /// How long the inks take to fade back to clear water, seconds (the liquid on the graphics
     /// chip; 0 never).
     pub ink_fade: f32,
+    /// The base liquid, and what pours in (as much of it as `ink_color`'s alpha says), and what
+    /// reagents make (the liquid on the graphics chip).
+    pub base: Bucket,
+    pub bucket: Bucket,
+    pub reaction: Reaction,
 }
 
 impl Default for FluidInput {
@@ -319,6 +388,9 @@ impl Default for FluidInput {
             shallow_rise: 0.15,
             shallow_margin: 0.0,
             ink_fade: 0.0,
+            base: Bucket::WATER,
+            bucket: Bucket::WATER,
+            reaction: Reaction::NONE,
         }
     }
 }
