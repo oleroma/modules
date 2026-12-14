@@ -27,24 +27,25 @@ const MAPS: &str = include_str!("maps.wgsl");
 /// liquid's depth over its rest depth.
 const TOP_UP: f32 = 1e4;
 const GROUP: u32 = 8;
-const MAPS_BYTES: u64 = 29 * 16;
+const MAPS_BYTES: u64 = 19 * 16;
 /// The most liquids that pour (maps.wgsl's fields 0 on): the base liquid in a colour of its own,
 /// and each bucket there may be.
 const POURED: usize = 1 + FluidInput::BUCKETS;
 /// The fields the water's liquids are carried in (maps.wgsl), a layer each of one texture
-/// array: each poured liquid's share.
-const FIELDS: usize = POURED;
+/// array: each poured liquid's share of the water times the water, and last the water.
+const FIELDS: usize = POURED + 1;
+const WATER: usize = POURED;
 /// The most cells the flow sweeps through a side of a cell in one substep of the ink's carry
-/// (maps.wgsl's `through`, which reads a cell past it too: fewer is sharper and costs more
-/// substeps), the room left for the flow to have sped up since it was read (a frame late), and
-/// the most substeps a frame.
-const SWEPT_STEP: f32 = 2.0;
+/// (maps.wgsl's `through`): a quarter, so a cell gives at most half its water in a substep and its
+/// liquids' shares stay within those they came from (at two cells a cell could give all its
+/// water, and its shares over the crumb left ran away: Olex's "grainy glitch", 2026-12-14). The
+/// room left for the flow to have sped up since it was read (a frame late), and the most
+/// substeps a frame.
+const SWEPT_STEP: f32 = 0.25;
 const CARRY_SPARE: f32 = 1.5;
-const MOST_SUBSTEPS: usize = 16;
+const MOST_SUBSTEPS: usize = 64;
 
 const DYE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
-/// What the water is made of, for the flow: full floats, as the flow reads its slopes.
-const PHYS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 /// How long the water remembers the shear it went through, seconds: about a swirl's own spin
 /// across the spots where its shear and a neighbour's cancel, so the stretch the ink shows stays
@@ -213,11 +214,10 @@ struct Passes {
 
 /// The water's liquids' fields and the surface (each twice: the last step's and this one's; each
 /// field's third, carried forward before it's corrected) and the maps, one
-/// cell a texel, and what the water is made of for the flow.
+/// cell a texel.
 struct Grids {
     size: [u32; 2],
     dye: [wgpu::Texture; 3],
-    phys: wgpu::Texture,
     height: [wgpu::Texture; 2],
     /// Flow, ink, height.
     maps: [wgpu::Texture; 3],
@@ -247,8 +247,10 @@ fn texture(
     })
 }
 
-/// Where cs_maps reads every field (maps.wgsl's t_f).
+/// Where cs_maps reads every field (maps.wgsl's t_f), and where the carry reads those it
+/// carries from (t_src).
 const EVERY_FIELD: u32 = 20;
+const SOURCE_FIELDS: u32 = 21;
 
 /// Every field, as cs_maps reads them (maps.wgsl's t_f).
 fn every_entry() -> wgpu::BindGroupLayoutEntry {
@@ -358,12 +360,20 @@ impl Passes {
                 entries: &entries,
             })
         };
+        let every = every_entry();
+        let source = wgpu::BindGroupLayoutEntry {
+            binding: SOURCE_FIELDS,
+            ..every
+        };
         let step_layout = layout(
             "liquid step",
-            &[write_entry(5, DYE_FORMAT), write_entry(6, HEIGHT_FORMAT)],
+            &[
+                source,
+                write_entry(5, DYE_FORMAT),
+                write_entry(6, HEIGHT_FORMAT),
+            ],
         );
-        let ink_layout = layout("liquid ink", &[read_entry(10), write_entry(5, DYE_FORMAT)]);
-        let every = every_entry();
+        let ink_layout = layout("liquid ink", &[source, write_entry(5, DYE_FORMAT)]);
         let maps_layout = layout(
             "liquid maps",
             &[
@@ -371,7 +381,6 @@ impl Passes {
                 write_entry(7, MAP_FORMAT),
                 write_entry(8, MAP_FORMAT),
                 write_entry(9, MAP_FORMAT),
-                write_entry(18, PHYS_FORMAT),
             ],
         );
         let fastest_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -448,7 +457,6 @@ impl Grids {
                     grid | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
                 )
             }),
-            phys: texture(device, size, PHYS_FORMAT, grid),
             height: [0, 1].map(|_| texture(device, size, HEIGHT_FORMAT, grid)),
             maps: [0, 1, 2].map(|_| texture(device, size, MAP_FORMAT, map)),
             now: 0,
@@ -546,10 +554,8 @@ impl Liquid {
         let size = [cols as u32, rows as u32];
         self.fluid.feed(KEY, size, cells);
         self.grid = [rx, ry, (cols - 2) as f32, (rows - 2) as f32];
-        // How the water's weight pushes it (liquid.wgsl's k2): half its waves' speed squared.
-        let wave = layer.wave() / mm;
         let step = Step {
-            uniforms: [TOP_UP, 0.0, 0.0, 0.0, 0.5 * wave * wave, 0.0, 0.0, 0.0]
+            uniforms: [TOP_UP, 0.0, 0.0, 0.0]
                 .iter()
                 .flat_map(|v| v.to_le_bytes())
                 .collect(),
@@ -622,7 +628,6 @@ impl Liquid {
     ) {
         if self.grids.as_ref().is_none_or(|g| g.size != size) {
             let g = Grids::new(device, size);
-            self.fluid.mixture(KEY, Some(&g.phys));
             self.grids = Some(g);
             self.made += 1;
             fresh = true;
@@ -659,7 +664,7 @@ impl Liquid {
             queue.write_buffer(buffer, 0, &uniforms(i, size, h, dt, depth, shallow, k));
         }
         self.pouring = pouring;
-        let fields: Vec<usize> = (0..pouring).collect();
+        let fields: Vec<usize> = (0..pouring).chain([WATER]).collect();
         let now = 1 - g.now;
         let (steps, at) = record(device, &self.passes, g, [read, fed], &fields, substeps);
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
@@ -710,6 +715,14 @@ impl Liquid {
     /// less 1 (see [`Fluid::mass`]). `None` until the first step.
     pub fn mass(&self) -> Option<&wgpu::Texture> {
         self.fluid.mass(KEY)
+    }
+
+    /// The liquids each cell holds, a layer each (Rgba32Float): the base liquid and the
+    /// buckets as their amount (rgb premultiplied, alpha the amount), the last layer the
+    /// water's amount. `None` until the first step.
+    pub fn fields(&self) -> Option<&wgpu::Texture> {
+        let g = self.grids.as_ref()?;
+        Some(&g.dye[g.now])
     }
 
     /// Counts the maps made anew (a new grid size): bind them again when it changes.
@@ -773,6 +786,7 @@ fn record<'a>(
                         (2, view(fed)),
                         (3, layer(&g.dye[from], f)),
                         (4, view(&g.height[was])),
+                        (SOURCE_FIELDS, layers(&g.dye[from])),
                         (5, layer(&g.dye[2], f)),
                         (6, view(&g.height[now])),
                     ],
@@ -790,7 +804,7 @@ fn record<'a>(
                         (2, view(fed)),
                         (3, layer(&g.dye[from], f)),
                         (4, view(&g.height[was])),
-                        (10, layer(&g.dye[2], f)),
+                        (SOURCE_FIELDS, layers(&g.dye[2])),
                         (5, layer(&g.dye[into], f)),
                     ],
                 ),
@@ -811,7 +825,6 @@ fn record<'a>(
         (7, view(&g.maps[0])),
         (8, view(&g.maps[1])),
         (9, view(&g.maps[2])),
-        (18, view(&g.phys)),
     ]);
     steps.push((&passes.maps, bind(&passes.maps_layout, 0, &views)));
     (steps, at)
@@ -872,8 +885,8 @@ fn remove(device: &wgpu::Device, queue: &wgpu::Queue, g: &mut Grids, k: usize, p
             },
         );
     };
-    for f in 0..pouring {
-        if f < k {
+    for f in (0..pouring).chain([WATER]) {
+        if f < k || f == WATER {
             copy(&mut encoder, f, f);
         } else if f > k {
             copy(&mut encoder, f, f - 1);
@@ -896,12 +909,6 @@ fn liquid(i: &FluidInput, k: usize) -> &Bucket {
 fn looks(b: &Bucket) -> [f32; 4] {
     let dye = b.dye.clamp(0.0, 1.0);
     [dye, dye * b.glow.max(0.0), 0.0, 0.0]
-}
-
-/// What of liquid `b` pushes the flow: its weight (density less 1, g/cm³) and its viscosity's
-/// log (mm²/s).
-fn makeup(b: &Bucket) -> [f32; 2] {
-    [b.density - 1.0, b.nu.max(1e-4).ln()]
 }
 
 /// The maps' uniforms (maps.wgsl's `Maps`) for step `i` on a grid `size` cells of `h` radii, of
@@ -945,7 +952,6 @@ fn uniforms(
     let on = |b: bool| if b { 1.0 } else { 0.0 };
     let base = &i.base;
     let dye = base.dye.clamp(0.0, 1.0);
-    let [w, _] = makeup(base);
     let mut floats: Vec<f32> = vec![
         size[0] as f32,
         size[1] as f32,
@@ -981,16 +987,10 @@ fn uniforms(
         0.0,
     ];
     floats.extend(base.colour.map(|v| v.clamp(0.0, 1.0) * dye));
-    floats.extend([0.0, w, 0.0, 0.0, 0.0]);
+    floats.push(0.0);
     floats.extend(looks(base));
     for j in 0..POURED {
         floats.extend(looks(liquid(i, j)));
-    }
-    // Each poured liquid less the base, worked out here once: liquids alike are none apart.
-    let own = makeup(base);
-    for j in 0..POURED {
-        let m = makeup(liquid(i, j));
-        floats.extend([m[0] - own[0], m[1] - own[1], 0.0, 0.0]);
     }
     debug_assert_eq!(floats.len() * 4, MAPS_BYTES as usize);
     floats.iter().flat_map(|v| v.to_le_bytes()).collect()

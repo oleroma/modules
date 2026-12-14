@@ -270,54 +270,47 @@ are no longer still. The flow map's alpha holds it (square-rooted against 80 a s
 255, the processor's, means none remembered and the look reads the shear at that instant).
 
 **Liquids mixed: buckets** (0.38.0). The water holds the base liquid and up to eight buckets,
-each a `Bucket` (the base liquid too, with the same settings): colour, dye (0 clear water to 1
-full ink), glow, viscosity, density. The water carries only how much of it each poured liquid
-is, its share, one layer of a texture array each (with the colour it was poured in, times its
-share); the rest of the water is the base liquid. What
-each cell is made of is worked out from those shares where it is used, from what each liquid is
-now (read live: changing a bucket changes all of it in the water), each property against the
-base liquid's, in full floats. So liquids that are the same are the same in the water whatever
-their shares, to the bit, and nothing carried apart from its share can drift from it. (Olex
-2026-12-14: with every bucket set as the base, where they met the water "boiled", even long after
-it settled: each liquid's surface tension was carried beside its share in half floats, each
-corrected on its own, and the two drifting apart pulled the surface a cell at a time. Test
-`liquids_alike_but_for_their_colour_move_the_water_as_one_liquid_does`: on 0766824 the pour
-moved the water at 9000 cells; now at none.) A bucket costs one layer more; one taken away
-(`FluidInput::removed`) turns its liquid back into base liquid and those after it move down a
-layer; a new one starts from none. The base liquid poured in a colour of its own (`Host::pour`,
-an app's ink) is a layer too, with the base's properties. The layers are carried by the flow
-cell by cell, in full floats: what flows through each side of a cell (the strip the flow sweeps
-through it, read off a limited slope, Lin and Rood's flux-form semi-Lagrangian, one way then the
-other, in substeps of at most two cells) leaves one cell and enters the next, so what's poured
-stays in the water; only Fade and pours take it out. (Until 2026-12-14 the ink was traced back to
-where it came from, in half floats: every pour drained, a drop of oil about 5 % a second even in
-still water. Test `a_pour_keeps_all_of_itself_however_the_water_moves`.) A pour takes the place
-of what's under it at Pour's rate and at the rate the water flows through it, so a stream carries
-off only the poured liquid (until 2026-12-14 only at Pour's rate: a stream sucked the water round
-the pour through it, and a bucket poured over another never washed it out; test
-`a_stream_poured_over_other_liquids_carries_only_its_own`). How each mixes:
-- colour: a straight blend by how much dye each brings (premultiplied, sRGB); dye and glow by
-  share (glow by dye);
-- viscosity: by its logarithm (Arrhenius: ln ν = Σ φ ln ν), times both the friction solve's
-  viscosity and the floor's drag in that cell (`gas_thickness`);
-- weight: density by share; a heavier spot presses outward along the floor, − g h ∇ρ / 2ρ
-  (Ripa's depth-averaged layer, g h its waves' speed squared), so heavy pours slump and spread;
-- surface tension: none (0.38.0 had a Marangoni pull toward higher tension; Olex 2026-12-14:
-  "either clean mixing effect or nothing". In the depth-averaged layer a drop of lower tension
-  kept the water churning in cell-sized noise long after it spread (at Goo lab's thin
-  viscosities for seconds on end), and an oily one ran away for good: the phase field kept
-  rebuilding the sharp tension step the pull fed on);
-- oily liquids and reagents: none (0.38.0 had oily liquids kept apart by a phase field and two
-  reagents that reacted into a glowing product; Olex 2026-12-14: "lets take them out and focus
-  on mixing just liquids").
-Tests: `a_pour_of_the_base_liquid_itself_cannot_be_seen`,
+each a `Bucket` (the base liquid too, with the same settings): colour, vividness, dye (0 clear
+water to 1 full ink), glow. Every liquid moves as the one liquid does (Liquid › Viscosity, Flow
+index, Layer depth, Gravity): a pour changes only how the water looks, never how it moves (Olex
+2026-12-14: "it should be just very nice effect of dyed liquid mixing"; liquids of their own
+weight or thickness shook the flow a cell at a time and left a grain).
+
+The water carries how much water each cell holds (the WATER layer, 1 at rest) and, a layer each
+of one texture array, how much of each poured liquid it holds (its share of the water times the
+water, with the colour it was poured in, times that); the rest of the water is the base liquid.
+Dye and glow are worked out from the shares where they are used, from what each liquid is now
+(read live), in full floats, so liquids that are the same are the same in the water to the bit.
+A bucket costs one layer more; one taken away (`FluidInput::removed`) turns its liquid back into
+base liquid and those after it move down a layer. The base liquid poured in a colour of its own
+(`Host::pour`, an app's ink) is a layer too.
+
+The carry moves the water cell by cell, in full floats: what flows through each side of a cell
+(the strip the flow sweeps through it, read off a limited slope: Lin and Rood's flux-form
+semi-Lagrangian, one way then the other) leaves one cell and enters the next, and each liquid
+goes with that water as its share of it. So a liquid's share in a cell is always a blend of the
+shares it came from: never below none or past all, however the flow gathers or spreads the
+water, and what's poured stays in the water exactly; only Fade and pours take it out. The water
+levels out across each side as its weight would push it, and liquids spread into each other
+(Spread). Substeps sweep at most a quarter of a cell through a side, so a cell never gives more
+than half its water in one. History (all 2026-12-14): the ink was traced back in half floats and
+every pour drained; then each liquid was carried on its own, its shares came to more than the
+water in one cell and less in the next (a grain) and, set back to none where they went below,
+made liquid out of nothing (a little pour took over the shape); then substeps of two cells let a
+cell give all its water, its shares over the crumb left ran to millions, and spread as a lattice
+of dots. Tests `a_pour_keeps_all_of_itself_however_the_water_moves`,
+`a_little_poured_stays_a_little_however_long_it_mixes`,
+`buckets_poured_into_thin_stirred_water_stay_within_the_water`.
+
+A pour takes the place of what's under it at Pour's rate and at the rate the water flows through
+it, so a stream carries off only the poured liquid (test
+`a_stream_poured_over_other_liquids_carries_only_its_own`). Colour is a straight blend by how
+much dye each brings (premultiplied, sRGB); dye and glow by share (glow by dye). No surface
+tension, oily liquids or reagents (Olex 2026-12-14: "lets take them out and focus on mixing just
+liquids"). Tests also `a_pour_of_the_base_liquid_itself_cannot_be_seen`,
 `clear_water_poured_into_ink_dilutes_it_and_keeps_its_colour`,
-`a_heavy_liquid_slumps_and_spreads_along_the_floor`,
-`a_thick_pour_holds_while_the_thin_water_round_it_runs`,
-`fade_turns_every_pour_back_into_the_base_liquid`, and
-`any_two_liquids_meet_without_a_seam_and_come_to_rest` (two buckets and the base, differing in
-dye, glow, weight or thickness, stirred and left: no seam, no specks, the water as still as with
-liquids alike).
+`fade_turns_every_pour_back_into_the_base_liquid`,
+`any_two_liquids_meet_without_a_seam_and_come_to_rest`.
 
 ## Safety nets removed
 

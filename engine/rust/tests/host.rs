@@ -37,6 +37,7 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     assert_eq!(
         names("Liquid"),
         [
+            "Viscosity",
             "Flow index",
             "Layer depth",
             "Gravity",
@@ -49,19 +50,12 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     assert_eq!(names("Glow"), ["From depth", "From stirring", "From speed"]);
     // Olex 2026-12-14: buckets of liquids, each dyed 0 (clear water) to 100 (full ink), each with
     // its own properties; the base liquid is described as a bucket is.
-    let bucket = [
-        "Hue",
-        "Vividness",
-        "Dye",
-        "Glow",
-        "Viscosity",
-        "Density",
-        "Random colours",
-    ];
+    let bucket = ["Hue", "Vividness", "Dye", "Glow", "Random colours"];
     // Olex 2026-12-14: each bucket has its own Random colours tick, not one for every pour.
     let mut base = bucket.to_vec();
-    // Olex 2026-12-14: "base liquid should not be different from any other buckets liquid":
-    // its viscosity is the liquid's (Viscosity, `nu`), among its own settings.
+    // Olex 2026-12-14: "base liquid should not be different from any other buckets liquid", "it
+    // should be just very nice effect of dyed liquid mixing": every liquid only looks different
+    // (no weight or thickness of its own); the base isn't poured from a bucket.
     base.retain(|l| *l != "Random colours");
     assert_eq!(names("Base liquid"), base);
     // Olex 2026-12-14: buckets added and taken away, up to eight.

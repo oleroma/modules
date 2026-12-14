@@ -828,9 +828,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             groups.push(d.group);
         }
     }
-    // Each category a tab, in a row that scrolls sideways; while searching, every category with
-    // a match, one after another.
-    let mut tabs = row().gap(6.0).py(2.0);
+    // Each category a tab, the tabs wrapping onto as many lines as they take, so every one is in
+    // sight (until 2026-12-14 they sat in one row that scrolled sideways, and the categories past
+    // the panel's edge could be reached only by searching); while searching, every category
+    // with a match, one after another.
+    let mut tabs = row().w(298.0).flex_wrap().gap(6.0).py(2.0);
     for g in &groups {
         let name = g.to_string();
         let on = s.category == *g;
@@ -844,7 +846,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .build(&kit),
         );
     }
-    panel = panel.child(rune::el().w(298.0).scroll_x().scroll_edge_fade(16.0).child(tabs));
+    panel = panel.child(tabs);
     if q.is_empty() {
         let g = groups.iter().find(|g| **g == s.category).copied().unwrap_or(groups[0]);
         panel = panel.child(col().gap(10.0).padding(4.0).children(group_rows(&kit, s, g, &q, &mut layer)));

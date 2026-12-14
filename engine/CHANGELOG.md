@@ -2,12 +2,24 @@
 
 ## 0.38.0
 
+- Liquids only look different; they all move alike (Olex 2026-12-14: "it should be just very
+  nice effect of dyed liquid mixing"). `Bucket::nu` and `Bucket::density` are gone with the
+  settings Base liquid › Viscosity, Density and Bucket › Viscosity, Density; Viscosity is back
+  in the Liquid group (key `nu`). Each liquid's weight shook the flow a cell at a time (a grain
+  in the colours). The liquid no longer hands the flow a mixture texture.
+- A little poured stays a little (Olex 2026-12-14: "poured liquid eventually wins over base one
+  even if i poured a little"). The water's amount is carried too (a layer of its own) and each
+  liquid moves as its share of that water, in substeps of at most a quarter of a cell: shares
+  stay between none and all and the amounts are kept exactly. Before, each liquid was carried on
+  its own and set back to none where it went below, which made liquid from nothing; and a cell
+  could give all its water in a substep, its shares running away into a lattice of dots.
+- Goo lab: the right panel's category tabs wrap onto as many lines as they take; past the
+  panel's edge they could be reached only by searching.
 - Liquids only mix (Olex 2026-12-14: "lets take them out and focus on mixing just liquids";
   "base liquid should not be different from any other buckets liquid"). Oily liquids and
   reagents are gone: `Bucket::oily`, `Bucket::reacts`, `Reaction`, `FluidInput::reaction`,
   `Host::reaction`, the settings Oily, Reagent and the Reaction group, and the passes that kept
-  oily liquids apart and made reagents react (cs_mix). The base liquid's settings are a bucket's:
-  Liquid › Viscosity moved to Base liquid › Viscosity (key `nu` as before).
+  oily liquids apart and made reagents react (cs_mix). The base liquid's settings are a bucket's.
 - A pour takes the place of what flows through it (Olex 2026-12-14: "when i pour one bucket
   and then other one, first one does not change"): at Pour's rate and, besides, at the rate the
   water flows through the pour, so what a stream carries off is the poured liquid. Before, a

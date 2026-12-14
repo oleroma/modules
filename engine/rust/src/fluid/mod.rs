@@ -186,8 +186,8 @@ impl FluidLook {
 
 /// One liquid you can pour (a bucket of it), or the base liquid the shape holds: every liquid is
 /// described alike, so the base is a bucket too. Liquids mix by their shares of the water: each
-/// cell's colour, dye, glow, weight and thickness are its liquids' shares'
-/// (linear in the shares, so any number of liquids costs the same), as real mixtures' are.
+/// cell's colour, dye and glow are its liquids' shares' (linear in the shares, so any number of
+/// liquids costs the same), as real mixtures' are. Every liquid moves as the base does.
 /// Read by the liquid on the graphics chip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bucket {
@@ -197,11 +197,6 @@ pub struct Bucket {
     pub dye: f32,
     /// How much its dye glows (fluorescent), 0 none.
     pub glow: f32,
-    /// How thick it is, mm² a second (as `Layer::nu`). Mixed by the shares of its logarithm
-    /// (Arrhenius's rule for liquid mixtures).
-    pub nu: f32,
-    /// How heavy it is, g/cm³ (water 1).
-    pub density: f32,
 }
 
 impl Bucket {
@@ -210,8 +205,6 @@ impl Bucket {
         colour: [1.0, 1.0, 1.0],
         dye: 0.0,
         glow: 0.0,
-        nu: 1.0,
-        density: 1.0,
     };
 }
 

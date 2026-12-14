@@ -1605,6 +1605,64 @@ mod liquid {
             .collect()
     }
 
+    /// Layer `layer` of a Rgba32Float texture array, texel by texel, row by row.
+    fn layer_texels(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tex: &wgpu::Texture,
+        layer: u32,
+    ) -> Vec<Vec<[f32; 4]>> {
+        let (w, h) = (tex.width(), tex.height());
+        let row = (w * 16).div_ceil(256) * 256;
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = buf.slice(..).get_mapped_range().unwrap();
+        let f = |k: usize| f32::from_le_bytes([data[k], data[k + 1], data[k + 2], data[k + 3]]);
+        (0..h as usize)
+            .map(|j| {
+                (0..w as usize)
+                    .map(|i| {
+                        let k = j * row as usize + i * 16;
+                        [f(k), f(k + 4), f(k + 8), f(k + 12)]
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// A pill 240 × 120 px.
     const SHAPE: Shape = Shape {
         cx: 200.0,
@@ -3022,8 +3080,6 @@ mod liquid {
             ("gravity".into(), 0.05),
             ("b1_dye".into(), 100.0),
             ("b1_glow".into(), 0.0),
-            ("b1_nu".into(), 0.012),
-            ("b1_density".into(), 1.0),
         ];
         for (k, v) in more {
             set.retain(|(n, _)| n != k);
@@ -3070,14 +3126,7 @@ mod liquid {
         // flows and stands exactly as it does with nothing poured, to the bit (a heavy, thick
         // pair, so each of what pushes is there to differ).
         let (device, queue, _turn) = device();
-        let alike = [
-            ("liquid_density", 1.2),
-            ("nu", 0.5),
-            ("b1_density", 1.2),
-            ("b1_nu", 0.5),
-            ("b1_hue", 20.0),
-            ("b1_dye", 100.0),
-        ];
+        let alike = [("nu", 0.5), ("b1_hue", 20.0), ("b1_dye", 100.0)];
         let run = |pour: bool| {
             let mut run = clear_and_bucket(&device, &alike);
             run.go(&device, &queue, 0.1, |_| None);
@@ -3135,123 +3184,6 @@ mod liquid {
     }
 
     #[test]
-    fn a_heavy_liquid_slumps_and_spreads_along_the_floor() {
-        // Ripa's layer: where the water is heavier it presses outward along the floor, so a
-        // heavy pour slumps and spreads out under the light water round it (a gravity current);
-        // one as heavy as the water stays where it was poured. At full gravity: at Goo lab's
-        // twentieth a gravity current crawls (it goes as the root of gravity), and the count of
-        // dyed cells this test once read held mostly the grain the carried properties made, not
-        // the slump.
-        let (device, queue, _turn) = device();
-        let reach = |set: &[(&str, f32)]| {
-            let mut run = clear_and_bucket(&device, set);
-            run.go(&device, &queue, 0.1, |_| None);
-            pour_bucket(&mut run, 1, (0.0, 0.0));
-            run.go(&device, &queue, 0.3, |_| None);
-            run.host.pour(&SHAPE, (0.0, 0.0), 0);
-            run.go(&device, &queue, 2.0, |_| None);
-            dye_reach(&run, &device, &queue)
-        };
-        let (same, heavy) = (
-            reach(&[("gravity", 1.0)]),
-            reach(&[("gravity", 1.0), ("b1_density", 2.0)]),
-        );
-        eprintln!("how far the dye reaches, cells: as heavy {same:.1}, twice as heavy {heavy:.1}");
-        assert!(
-            heavy > 1.3 * same,
-            "the heavy pour stayed: {heavy:.1} against {same:.1}"
-        );
-    }
-
-    /// How far the poured dye reaches from its middle, cells: the root of its mean square
-    /// distance, each open cell weighed by its dye.
-    fn dye_reach(run: &Run, device: &wgpu::Device, queue: &wgpu::Queue) -> f64 {
-        let (ink, open) = (run.map(device, queue, 1), run.open(device, queue));
-        let mut cells = Vec::new();
-        for (j, (row, o)) in ink.iter().zip(&open).enumerate() {
-            for (i, (t, o)) in row.iter().zip(o).enumerate() {
-                if o[3] > 0 {
-                    cells.push((i as f64, j as f64, f64::from(t[3])));
-                }
-            }
-        }
-        let all: f64 = cells.iter().map(|c| c.2).sum::<f64>().max(1e-9);
-        let (x, y) = cells
-            .iter()
-            .fold((0.0, 0.0), |(x, y), c| (x + c.0 * c.2, y + c.1 * c.2));
-        let (x, y) = (x / all, y / all);
-        (cells
-            .iter()
-            .map(|c| c.2 * ((c.0 - x).powi(2) + (c.1 - y).powi(2)))
-            .sum::<f64>()
-            / all)
-            .sqrt()
-    }
-
-    /// How fast the flow runs in the poured liquid's cells and outside them, the water stirred
-    /// beside it, with bucket 1 as `more` makes it.
-    fn speeds(device: &wgpu::Device, queue: &wgpu::Queue, more: &[(&str, f32)]) -> (f64, f64) {
-        let mut run = clear_and_bucket(device, more);
-        run.go(device, queue, 0.1, |_| None);
-        pour_bucket(&mut run, 1, (-50.0, 0.0));
-        run.go(device, queue, 2.5, |_| None);
-        run.host.pour(&SHAPE, (0.0, 0.0), 0);
-        run.go(device, queue, 0.5, |t| {
-            let w = 8.0;
-            Some(Finger {
-                x: -50.0 + 25.0 * (w * t).cos(),
-                y: 25.0 * (w * t).sin(),
-                vx: -25.0 * w * (w * t).sin(),
-                vy: 25.0 * w * (w * t).cos(),
-            })
-        });
-        // (Stirred round the pour itself: stirred beside it, the pour as thin as the water only
-        // moved as much as it did by the grain carried properties made.)
-        let flow = opened(&run, device, queue, 0);
-        let ink = opened(&run, device, queue, 1);
-        let fast = |t: &[u8; 4]| f64::from(t[0].abs_diff(128).max(t[1].abs_diff(128)));
-        // The pour's core: its 40 most dyed cells.
-        let mut most: Vec<u8> = ink.iter().map(|t| t[3]).collect();
-        most.sort_unstable();
-        let core = most[most.len() - 40].max(1);
-        let (mut i, mut o) = (Vec::new(), Vec::new());
-        for (f, d) in flow.iter().zip(&ink) {
-            if d[3] >= core {
-                i.push(fast(f));
-            } else if d[3] < 5 {
-                o.push(fast(f));
-            }
-        }
-        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
-        eprintln!(
-            "cells in the pour {} (dye from {core}), outside {}",
-            i.len(),
-            o.len()
-        );
-        (mean(&i), mean(&o))
-    }
-
-    #[test]
-    fn a_thick_pour_holds_while_the_thin_water_round_it_runs() {
-        // Each liquid as thick as its viscosity, mixed by their logarithms (Arrhenius), the floor
-        // holding each as hard as it is thick: with the water stirred beside it, a pour of honey
-        // hardly moves where a pour as thin as the water swirls along with it. (Honey a fifth part
-        // water is still some hundred times thicker than water: Arrhenius's mixing is by the
-        // logarithm.)
-        let (device, queue, _turn) = device();
-        let (thin_in, thin_out) = speeds(&device, &queue, &[("nu", 1.0), ("b1_nu", 1.0)]);
-        let (thick_in, thick_out) = speeds(&device, &queue, &[("nu", 1.0), ("b1_nu", 2000.0)]);
-
-        eprintln!(
-            "speed in/out: as thin {thin_in:.1}/{thin_out:.1}, thick {thick_in:.1}/{thick_out:.1}"
-        );
-        assert!(
-            thick_in < 0.6 * thin_in,
-            "the thick pour runs as the thin one does: {thick_in:.1} against {thin_in:.1}"
-        );
-    }
-
-    #[test]
     fn a_stream_poured_over_other_liquids_carries_only_its_own() {
         // Olex 2026-12-14: "when i pour one bucket and then other one, first one does not
         // change". A stream rushes the water round the pour through it: until 2026-12-14 the pour
@@ -3271,8 +3203,6 @@ mod liquid {
                 ("b2_vivid", 1.0),
                 ("b2_dye", 100.0),
                 ("b2_glow", 0.0),
-                ("b2_nu", 0.012),
-                ("b2_density", 1.0),
                 ("ink_pour", 2.0),
                 ("ink_spread", 1.0),
                 ("gravity", 1.0),
@@ -3330,8 +3260,6 @@ mod liquid {
             ("b2_hue", 120.0),
             ("b2_dye", 100.0),
             ("b2_glow", 0.0),
-            ("b2_nu", 0.012),
-            ("b2_density", 1.0),
             ("gravity", 1.0),
         ];
         set.extend(one.iter().map(|&(k, v)| (k, v)));
@@ -3396,15 +3324,9 @@ mod liquid {
             alike.0, alike.1, alike.2
         );
         type Set<'a> = &'a [(&'a str, f32)];
-        let ways: [(&str, Set, Set); 4] = [
+        let ways: [(&str, Set, Set); 2] = [
             ("dyes", &[("b1_dye", 20.0)], &[("b2_dye", 100.0)]),
             ("glows", &[("b1_glow", 3.0)], &[("b2_glow", 0.0)]),
-            (
-                "heavy and light",
-                &[("b1_density", 1.4)],
-                &[("b2_density", 0.8)],
-            ),
-            ("thick and thin", &[("b1_nu", 5.0)], &[("b2_nu", 0.005)]),
         ];
         for (name, one, two) in ways {
             let (rest, step, specks) = met(&device, &queue, one, two);
@@ -3423,10 +3345,142 @@ mod liquid {
     }
 
     #[test]
+    fn a_little_poured_stays_a_little_however_long_it_mixes() {
+        // Olex 2026-12-14: "poured liquied eventually wins over base one even if i poured a
+        // little"; "we want so that poured liquid jsut mixes". A short pour into clear water,
+        // stirred and spread for seconds on end (Goo lab's own thin water, stream and Spread):
+        // there is as much of it at the end as was poured, never more.
+        let (device, queue, _turn) = device();
+        let mut run = clear_and_bucket(
+            &device,
+            &[
+                ("ink_spread", 3.0),
+                ("nu", 0.005),
+                ("detail", 2.0),
+                ("gravity", 1.0),
+                ("depth", 1.0),
+            ],
+        );
+        run.go(&device, &queue, 0.1, |_| None);
+        for _ in 0..6 {
+            pour_bucket(&mut run, 1, (-40.0, 0.0));
+            run.go(&device, &queue, 1.0 / 60.0, |_| None);
+        }
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        // The poured liquid's own amount, cell by cell, as the liquid holds it.
+        let all = |run: &Run| -> f64 {
+            let tex = run.liquid.fields().unwrap();
+            layer_texels(&device, &queue, tex, 1)
+                .iter()
+                .flatten()
+                .map(|t| f64::from(t[3]))
+                .sum()
+        };
+        run.go(&device, &queue, 0.2, |_| None);
+        let poured = all(&run);
+        let mut most: f64 = poured;
+        for _ in 0..4 {
+            run.go(&device, &queue, 1.0, sweep);
+            run.go(&device, &queue, 1.0, |_| None);
+            most = most.max(all(&run));
+        }
+        let left = all(&run);
+        eprintln!("poured {poured:.2}, most since {most:.2}, at the end {left:.2}");
+        assert!(poured > 1.0, "too little poured: {poured}");
+        assert!(
+            most < 1.05 * poured && left > 0.9 * poured,
+            "what was poured grew or shrank: {poured:.2}, most {most:.2}, at the end {left:.2}"
+        );
+    }
+
+    #[test]
+    fn buckets_poured_into_thin_stirred_water_stay_within_the_water() {
+        // Olex 2026-12-14, Goo lab with his settings (thin water, strong Spread, a fine grid):
+        // "grainy glitch", a lattice of dots over the liquid. The carry moved a cell's water out
+        // across both its sides at once, up to two cells a substep: where the flow pulled apart,
+        // a cell gave all its water and was left with a crumb, its liquids' shares (what each
+        // holds over that crumb) ran to millions, and spread from there. Three buckets poured
+        // in turn by a stream: in every cell each liquid's share stays between
+        // none and all, and all of them together never more than the water.
+        let (device, queue, _turn) = device();
+        let mut run = clear_and_bucket(
+            &device,
+            &[
+                ("buckets", 3.0),
+                ("b2_dye", 100.0),
+                ("b3_dye", 100.0),
+                ("ink_pour", 2.0),
+                ("ink_spread", 3.0),
+                ("nu", 0.005),
+                ("flow", 1.51),
+                ("feature", 30.0),
+                ("detail", 2.0),
+                ("gravity", 1.0),
+                ("depth", 1.0),
+            ],
+        );
+        run.go(&device, &queue, 0.1, |_| None);
+        // Goo lab's stream (Stream 3), its nozzle drawn round the shape as Olex's mouse went,
+        // pouring each bucket in turn for a second.
+        let jet = 75.0 * run.host.ripple(&SHAPE);
+        let at = |t: f32| {
+            let (w, rx, ry) = (1.3, 70.0, 30.0);
+            let v = (-rx * w * (w * t).sin(), ry * 1.7 * w * (1.7 * w * t).cos());
+            let n = (v.0 * v.0 + v.1 * v.1).sqrt().max(1e-3);
+            Finger {
+                x: rx * (w * t).cos(),
+                y: ry * (1.7 * w * t).sin(),
+                vx: v.0 + jet * v.0 / n,
+                vy: v.1 + jet * v.1 / n,
+            }
+        };
+        for f in 0..180 {
+            let t = f as f32 / 60.0;
+            let p = at(t);
+            pour_bucket(&mut run, 1 + f / 60, (p.x, p.y));
+            run.go(&device, &queue, 1.0 / 60.0, |_| Some(at(t)));
+        }
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        run.go(&device, &queue, 1.0, sweep);
+        let tex = run.liquid.fields().unwrap();
+        let water = layer_texels(&device, &queue, tex, 9);
+        let layers: Vec<_> = (0..4)
+            .map(|k| layer_texels(&device, &queue, tex, k))
+            .collect();
+        let open = run.open(&device, &queue);
+        let (mut most, mut all_most, mut bad) = (0.0f32, 0.0f32, 0usize);
+        for (j, row) in water.iter().enumerate() {
+            for (i, w) in row.iter().enumerate() {
+                if open[j][i][3] == 0 {
+                    continue;
+                }
+                let mut all = 0.0;
+                for l in &layers {
+                    let a = l[j][i][3];
+                    if !a.is_finite() || a < -1e-4 {
+                        bad += 1;
+                    }
+                    most = most.max(a / w[3].max(1e-6));
+                    all += a;
+                }
+                all_most = all_most.max(all / w[3].max(1e-6));
+            }
+        }
+        eprintln!(
+            "most share {most:.4}, all liquids at most {all_most:.4} of the water, bad {bad}"
+        );
+        assert_eq!(bad, 0, "cells with liquid below none or no number");
+        assert!(
+            most < 1.01 && all_most < 1.01,
+            "a share past all the water: {most}, {all_most}"
+        );
+    }
+
+    #[test]
     fn fade_turns_every_pour_back_into_the_base_liquid() {
         // Pouring › Fade: what's poured turns back into the base liquid, whatever it was.
         let (device, queue, _turn) = device();
-        let mut run = clear_and_bucket(&device, &[("b1_density", 1.5)]);
+        let mut run = clear_and_bucket(&device, &[]);
         run.go(&device, &queue, 0.1, |_| None);
         pour_bucket(&mut run, 1, (0.0, 0.0));
         run.go(&device, &queue, 0.5, sweep);

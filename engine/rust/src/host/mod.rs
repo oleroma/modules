@@ -515,14 +515,12 @@ impl Host {
         (self.get(S::LIQUID_DYE) / 100.0).clamp(0.0, 1.0)
     }
 
-    /// The base liquid, as a bucket (its viscosity is its own Viscosity, `nu`).
+    /// The base liquid, as a bucket.
     pub fn base_bucket(&self) -> Bucket {
         Bucket {
             colour: self.body(),
             dye: self.dye(),
             glow: self.get(S::GLOW_LIQUID).max(0.0),
-            nu: self.layer().nu,
-            density: self.get(S::LIQUID_DENSITY),
         }
     }
 
@@ -539,8 +537,6 @@ impl Host {
             colour: hsv(hue, at(1)),
             dye: at(2) / 100.0,
             glow: at(3),
-            nu: at(4),
-            density: at(5),
         }
     }
 
