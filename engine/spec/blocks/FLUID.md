@@ -125,7 +125,11 @@ equations with different materials; the plan is the doc "Physically based fluid 
   liquid gets over the text however it is stirred or poured, and the margin's soft rim is a
   beach the water thins up onto (Olex 2026-12-15: "if that spot is 0 depth, how liquid pass
   there?", "it still must falloff smoothly"; test
-  `at_text_depth_0_no_liquid_gets_onto_the_text_however_it_is_stirred_or_poured`). Tests
+  `at_text_depth_0_no_liquid_gets_onto_the_text_however_it_is_stirred_or_poured`); land shows
+  as land right to its edge (`a_small_label_at_margin_0_is_land_to_its_edge`). Parts the app
+  names (`Host::set_text_parts`: an icon, its label) keep zones of their own with their own
+  margin, out of the lines: a circle round an icon's backplate, a box round a label (test
+  `an_icon_and_its_label_keep_zones_of_their_own`). Tests
   `the_water_runs_off_the_text_and_stays_thin_over_it`,
   `thin_water_over_the_text_rubs_on_it_and_flows_slower`. (Engine 0.37 and before: the chip's
   liquid had no shallows.)
