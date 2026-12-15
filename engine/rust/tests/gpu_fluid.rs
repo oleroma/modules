@@ -3151,6 +3151,74 @@ mod liquid {
         );
     }
 
+    #[test]
+    fn the_text_zone_lies_where_its_cover_is_in_a_shape_of_any_outline() {
+        // Olex 2026-12-15 (Oryx build 278): the tab's shallow area "does not look centered
+        // correctly around icon and label". Oryx's shape is its input with a tab on top, off
+        // the middle: the zone a box in the cover makes, dry at Text depth 0, lies on that box.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(
+            &device,
+            &[
+                ("shallow", 0.0),
+                ("shallow_margin", 0.0),
+                ("shallow_soft", 0.0),
+                ("shallow_round", 0.0),
+            ],
+        );
+        // The well 240 × 80 below, a tab 80 × 40 on top from x -100 to -20 (px from the box's middle).
+        let outline = [
+            (-120.0, -20.0),
+            (-100.0, -20.0),
+            (-100.0, -60.0),
+            (-20.0, -60.0),
+            (-20.0, -20.0),
+            (120.0, -20.0),
+            (120.0, 60.0),
+            (-120.0, 60.0),
+        ];
+        run.host.set_outline(Some(&outline));
+        // A box 30 × 12 px in the tab, its middle at (-60, -44).
+        let (tw, th) = ((2.0 * SHAPE.hx) as u32, (2.0 * SHAPE.hy) as u32);
+        let at = |x: u32, y: u32| (x as f32 - SHAPE.hx + 0.5, y as f32 - SHAPE.hy + 0.5);
+        let cover: Vec<u8> = (0..tw * th)
+            .map(|k| {
+                let (x, y) = at(k % tw, k / tw);
+                if (x + 60.0).abs() < 15.0 && (y + 44.0).abs() < 6.0 {
+                    255
+                } else {
+                    0
+                }
+            })
+            .collect();
+        run.host.set_text(tw, th, &cover);
+        run.go(&device, &queue, 0.2, |_| None);
+        let height = run.map(&device, &queue, 2);
+        let [rx, ry, nx, ny] = run.liquid.grid();
+        let r = run.host.ripple(&SHAPE);
+        let (mut sum, mut n) = ((0.0, 0.0), 0.0);
+        for (j, row) in height.iter().enumerate() {
+            for (i, t) in row.iter().enumerate() {
+                // The maps hold a cell more round the grid each way.
+                let x = ((i as f32 - 0.5) / nx * 2.0 - 1.0) * rx * r;
+                let y = ((j as f32 - 0.5) / ny * 2.0 - 1.0) * ry * r;
+                let inside = (x.abs() < 118.0 && y > -18.0 && y < 58.0) || (x > -98.0 && x < -22.0 && y > -58.0 && y < -18.0);
+                if inside && t[2] == 0 {
+                    sum = (sum.0 + x, sum.1 + y);
+                    n += 1.0;
+                }
+            }
+        }
+        assert!(n > 0.0, "no dry land");
+        let middle = (sum.0 / n, sum.1 / n);
+        let cell = 2.0 * rx * r / nx;
+        eprintln!("dry land's middle {middle:?}, a cell {cell} px");
+        assert!(
+            (middle.0 + 60.0).abs() < 1.5 * cell && (middle.1 + 44.0).abs() < 1.5 * cell,
+            "the zone's middle is at {middle:?}, its box's at (-60, -44)"
+        );
+    }
+
     /// Bucket `k` (Pouring › From bucket's) poured where the finger is, from the next step on.
     fn pour_bucket(run: &mut Run, k: usize, at: (f32, f32)) {
         run.host.pour_from(&SHAPE, at, k, None);
