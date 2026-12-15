@@ -3051,9 +3051,54 @@ mod liquid {
             height[2] < 80,
             "the water over the text isn't thin: {height:?}"
         );
+        // (Its middle dry land since 2026-12-15: no liquid there at all.)
         assert!(
-            height[3] < 40,
+            height[2] == 0 || height[3] < 40,
             "the look sees no shallows over the text: {height:?}"
+        );
+    }
+
+    #[test]
+    fn at_text_depth_0_no_liquid_gets_onto_the_text_however_it_is_stirred_or_poured() {
+        // Olex 2026-12-15: "if text depth is at 0, it should not allow any liquid behind it",
+        // "if that spot is 0 depth, how liquid pass there?", "it still must falloff smoothly".
+        // At Text depth 0 the zone's middle is dry land: the liquid, stirred hard across it and
+        // poured onto it, goes round it; over the soft rim the water thins smoothly toward it.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(
+            &device,
+            &[
+                ("gravity", 0.1),
+                ("shallow", 0.0),
+                ("shallow_margin", 10.0),
+                ("shallow_soft", 0.6),
+            ],
+        );
+        text_bar(&mut run, 80, 20);
+        run.go(&device, &queue, 0.5, |_| None);
+        run.host.pour(&SHAPE, (0.0, 0.0), 0xFFE0_1818_u32 as i32);
+        run.go(&device, &queue, 2.0, sweep);
+        let (height, ink) = (run.map(&device, &queue, 2), run.map(&device, &queue, 1));
+        let (mid, centre) = (height.len() / 2, height[0].len() / 2);
+        let over = height[mid][centre];
+        eprintln!("over the text {over:?} ink {:?}", ink[mid][centre]);
+        assert_eq!(over[2], 0, "liquid over the text at depth 0: {over:?}");
+        assert!(
+            ink[mid][centre][3] == 0,
+            "ink on the text at depth 0: {:?}",
+            ink[mid][centre]
+        );
+        // From the open water in to the land the water only thins, never steps up again.
+        let row = &height[mid];
+        let edge = (0..centre)
+            .rev()
+            .find(|&i| row[i][2] > 0)
+            .expect("water beside the text");
+        let beside = row[edge.saturating_sub(12)][2];
+        assert!(
+            row[edge][2] < beside,
+            "no thinner by the land: {} vs {beside}",
+            row[edge][2]
         );
     }
 

@@ -1,5 +1,18 @@
 # engine changelog
 
+## 0.39.0
+
+- At Text depth 0 no liquid gets onto the text (Olex 2026-12-15: "if text depth is at 0, it
+  should not allow any liquid behind it", "it still must falloff smoothly"). Where the text's
+  zone covers a cell fully, the cell is dry land; the zone's soft rim (Text › Margin, Edge
+  softness) is a beach the water thins up onto. Above 0 nothing changes.
+- An app runs its liquid exactly as Goo lab does through `Host` (Olex 2026-12-15: "There should
+  be 0 difference between how goolab and oryx win work!"): `Host::set_outline` gives the shape's
+  own outline (CSS px from its middle) in place of the rounded box, `Host::shifted` says where a
+  resized box's middle went (the liquid keeps its place on the screen), and `Host::stir` keeps
+  it stirred for a frame (an answer being written). Nothing changes for an app that doesn't
+  call them.
+
 ## 0.38.0
 
 - Liquids only look different; they all move alike (Olex 2026-12-14: "it should be just very

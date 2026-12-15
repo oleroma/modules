@@ -119,7 +119,12 @@ equations with different materials; the plan is the doc "Physically based fluid 
   water there is a twentieth deep and rubs so hard on its floor that stirring and swirls die
   down there, so the flow passes round it and it stays clear (Olex 2026-12-14: a text field must
   stay readable; "water is harder to pass through there so it avoids those zones naturally";
-  test `at_shallows_0_the_water_round_the_text_is_thin_and_calm`). Tests
+  test `at_shallows_0_the_water_round_the_text_is_thin_and_calm`). At Text depth 0 itself the
+  floor reaches the top: where the zone covers a cell fully the cell is dry land (a wall), so no
+  liquid gets over the text however it is stirred or poured, and the margin's soft rim is a
+  beach the water thins up onto (Olex 2026-12-15: "if that spot is 0 depth, how liquid pass
+  there?", "it still must falloff smoothly"; test
+  `at_text_depth_0_no_liquid_gets_onto_the_text_however_it_is_stirred_or_poured`). Tests
   `the_water_runs_off_the_text_and_stays_thin_over_it`,
   `thin_water_over_the_text_rubs_on_it_and_flows_slower`. (Engine 0.37 and before: the chip's
   liquid had no shallows.)
