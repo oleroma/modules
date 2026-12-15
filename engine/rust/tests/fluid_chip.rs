@@ -69,3 +69,58 @@ fn sparkles_ride_the_chips_flow_without_its_squeeze() {
         "spread as they were: mean distance from the middle {was} radii, then {now}"
     );
 }
+
+#[test]
+fn outside_the_liquid_the_ink_map_shows_the_nearest_liquids_dye() {
+    // Swipely 2026-12-15: the chip leaves its ink map empty outside the liquid, the processor
+    // fills it with the nearest liquid's dye. Swipely's look reads the dye between cells, so the
+    // empty cells paled the goo's rim.
+    let mut core = FluidCore::new();
+    let i = FluidInput {
+        cx: 100.0,
+        cy: 100.0,
+        r: 30.0,
+        cells: 24,
+        dt: 1.0 / 60.0,
+        look: FluidLook {
+            ink: 1.0,
+            ..FluidLook::default()
+        },
+        ..FluidInput::default()
+    };
+    let mut o = FluidOutput::default();
+    for _ in 0..3 {
+        let (cols, rows, solid) = {
+            let f = core.feed(&i);
+            (f.cols, f.rows, f.solid.to_vec())
+        };
+        let n = cols * rows;
+        let flow = vec![0f32; 4 * n];
+        let maps = vec![128u8; 4 * n];
+        // Inside the liquid one dye, premultiplied (colour 0x3366cc at 60 %); outside nothing.
+        let mut ink = vec![0u8; 4 * n];
+        for c in 0..n {
+            if !solid[c] {
+                ink[4 * c..4 * c + 4].copy_from_slice(&[31, 61, 122, 153]);
+            }
+        }
+        let back = ChipBack {
+            cols,
+            rows,
+            flow: &flow,
+            liquid: &maps,
+            ink: &ink,
+            height: &maps,
+        };
+        o.ink.resize(n, 0);
+        o.liquid.resize(n, 0);
+        o.height.resize(n, 0);
+        core.read_chip(&i, &back, &mut o);
+        let walls = solid.iter().filter(|s| **s).count();
+        assert!(walls > 0, "the dot's grid has room round it");
+        for (c, (ink, wall)) in o.ink.iter().zip(&solid).enumerate() {
+            let a = (*ink as u32) >> 24;
+            assert!(a > 140, "cell {c} (wall {wall}) has dye {ink:08x}");
+        }
+    }
+}

@@ -59,6 +59,7 @@ impl FluidCore {
         self.wall(
             i.shape, i.squash, i.angle, i.cx, i.cy, i.r, &i.parts, i.part_n,
         );
+        self.ink.near_known = false;
         let rr = jm::max(i.r, 1.0);
         self.last_vx = i.body_vx / rr;
         self.last_vy = i.body_vy / rr;
@@ -177,6 +178,17 @@ impl FluidCore {
                 }
             };
             o.ink[c] = i32::from_be_bytes([a, straight(p[0]), straight(p[1]), straight(p[2])]);
+        }
+        // Outside the liquid each cell shows the nearest liquid's dye, as on the processor
+        // ([`FluidCore::dye_out`]): the look reads the dye between cells, and the chip's empty
+        // cells (no colour at all) washed the dye out of the goo's rim (Swipely 2026-12-15: the
+        // goo pale and pink along its edge where the processor's was even).
+        self.near();
+        for k in 0..n {
+            let s = self.ink.dye_near[k];
+            if s >= 0 && s as usize != k {
+                o.ink[k] = o.ink[s as usize];
+            }
         }
         o.liquid_drawn = true;
         o.height_drawn = true;
