@@ -33,7 +33,12 @@ const TICK_N: usize = TICK_AY + FluidInput::TICKS;
 const RIM: usize = TICK_N + 9;
 /// Device px a dp (the chip's layer is reckoned in dp).
 const DENSITY: usize = RIM + 5;
-pub const IN: usize = DENSITY + 1;
+/// How many icons lie on the liquid (an int), then each icon's middle and radius (x, y, r: px).
+const ICON_N: usize = DENSITY + 1;
+const ICONS: usize = ICON_N + 1;
+/// The most icons on the liquid.
+pub const ICONS_MAX: usize = 12;
+pub const IN: usize = ICONS + 3 * ICONS_MAX;
 // Output slots, after the input.
 const OUT: usize = IN;
 pub const SCALARS: usize = 48;
@@ -51,6 +56,93 @@ pub struct Fluid {
     chip: Option<Chip>,
     /// The layer the chip's liquid is (the app's Liquid settings, [`fluid_values`]).
     layer: Layer,
+    /// How the water stands over the icons on it (the app's Text settings, [`fluid_values`]).
+    shallows: Shallows,
+}
+
+/// How the water over the icons lying on the chip's liquid stands: Text › Text depth (1 its
+/// usual depth: none), Drag, Edge softness, Rise time, and Margin and Corner radius (px).
+#[derive(Clone, Copy)]
+struct Shallows {
+    depth: f32,
+    drag: f32,
+    soft: f32,
+    rise: f32,
+    margin: f32,
+    round: f32,
+}
+
+impl Shallows {
+    /// The settings' own (Text depth 1: none) or those in `vals` (the Liquid settings in their
+    /// order).
+    fn of(vals: Option<&[f32]>) -> Shallows {
+        let v = |name: &str| {
+            let k = engine::host::settings::SETTINGS
+                .iter()
+                .position(|s| s.name == name);
+            k.map_or(0.0, |k| {
+                vals.map_or(engine::host::settings::SETTINGS[k].default, |v| v[k])
+            })
+        };
+        Shallows {
+            depth: if vals.is_some() { v("shallow") } else { 1.0 },
+            drag: v("shallow_drag"),
+            soft: v("shallow_soft"),
+            rise: v("shallow_rise"),
+            margin: v("shallow_margin"),
+            round: v("shallow_round"),
+        }
+    }
+
+    /// `p`'s water held shallow over the `icons` lying on it (x, y, r: px, as `p`'s dot): each
+    /// a round mark, with a round zone of its own (its backplate), Margin round it.
+    fn lay(&self, p: &mut FluidInput, icons: &[[f32; 3]]) {
+        use engine::blocks::shape::Shape;
+        use engine::fluid::{Floor, Marks, Placed, TextPart};
+        let r = p.r.max(1e-3);
+        p.shallow = self.depth.clamp(0.0, 1.0);
+        p.shallow_drag = self.drag.clamp(0.0, 1.0);
+        p.shallow_soft = self.soft.clamp(0.0, 1.0);
+        p.shallow_rise = self.rise.max(0.0);
+        p.shallow_margin = self.margin.max(0.0) / r;
+        p.shallow_round = self.round.max(0.0) / r;
+        if icons.is_empty() || p.shallow >= 1.0 {
+            p.floor = None;
+            p.marks = None;
+            return;
+        }
+        let at = |c: &[f32; 3]| ((c[0] - p.cx) / r, (c[1] - p.cy) / r, c[2].max(0.0) / r);
+        let shapes = icons
+            .iter()
+            .map(|c| {
+                let (x, y, ir) = at(c);
+                Placed {
+                    x,
+                    y,
+                    shape: Shape::Circle { r: ir },
+                }
+            })
+            .collect();
+        let parts = icons
+            .iter()
+            .map(|c| {
+                let (x, y, ir) = at(c);
+                TextPart {
+                    x0: x - ir,
+                    y0: y - ir,
+                    x1: x + ir,
+                    y1: y + ir,
+                    circle: true,
+                    margin: p.shallow_margin,
+                }
+            })
+            .collect();
+        p.marks = Some(Arc::new(Marks { shapes, blend: 0.0 }));
+        p.floor = Some(Arc::new(Floor {
+            parts,
+            ..Floor::empty()
+        }));
+    }
 }
 
 /// The graphics chip's liquid: being made, made, or why it couldn't be.
@@ -196,6 +288,15 @@ impl Fluid {
     fn put_i(&self, i: usize, v: i32) {
         // SAFETY: as in `f`.
         unsafe { (self.buf.add(4 * i) as *mut i32).write_unaligned(v) }
+    }
+
+    /// The icons lying on the liquid (x, y, r: px).
+    fn icons(&self) -> Vec<[f32; 3]> {
+        let n = (self.i(ICON_N).max(0) as usize).min(ICONS_MAX);
+        (0..n)
+            .map(|k| [0, 1, 2].map(|j| self.f(ICONS + 3 * k + j)))
+            .filter(|c| c.iter().all(|v| v.is_finite()) && c[2] > 0.0)
+            .collect()
     }
 
     fn read_input(&mut self) {
@@ -459,10 +560,12 @@ impl Fluid {
         }
         self.read_input();
         let px_per_dp = self.f(DENSITY);
+        let icons = self.icons();
         if let Some(chip) = &mut self.chip {
             if let Some(c) = chip.get() {
                 let mut i = self.input.clone();
                 on_chip(&mut i);
+                self.shallows.lay(&mut i, &icons);
                 c.liquid.set_px_per_dp(px_per_dp);
                 let stepped =
                     c.liquid
@@ -496,6 +599,7 @@ pub extern "system" fn fluid_values(
     if env.get_float_array_region(&vals, 0, &mut v).is_err() {
         return 0;
     }
+    t.shallows = Shallows::of(Some(&v));
     host.vals = v;
     t.layer = host.layer();
     1
@@ -547,6 +651,7 @@ pub extern "system" fn fluid_new(_env: JNIEnv, _c: JClass) -> jlong {
         buf: std::ptr::null_mut(),
         chip: None,
         layer: swipely_layer(),
+        shallows: Shallows::of(None),
     })
 }
 
@@ -605,6 +710,7 @@ mod tests {
             buf: words.as_mut_ptr() as *mut u8,
             chip: None,
             layer: swipely_layer(),
+            shallows: Shallows::of(None),
         };
         t.input.cx = 100.0;
         t.input.cy = 100.0;
@@ -647,6 +753,55 @@ mod tests {
             liquid & 0xFF,
             0x40,
             "the flow map's blue: it glows as the look's own liquid glow (1, a quarter): {liquid:08x}"
+        );
+    }
+
+    #[test]
+    fn an_icon_on_the_dot_holds_the_water_over_it_shallow() {
+        // Olex 2026-12-15: "does our icons can be shallowed?" ... "Add it, and put something like
+        // 0.5": the icon lying on Swipely's goo dot holds the water under it half as deep.
+        let height_at_icon = |icon: bool| {
+            let mut words = vec![0u32; SIZE];
+            let mut vals = engine::host::profile::values("swipely").unwrap();
+            let k = engine::host::settings::SETTINGS
+                .iter()
+                .position(|s| s.name == "shallow")
+                .unwrap();
+            vals[k] = 0.5;
+            let mut t = Fluid {
+                core: FluidCore::new(),
+                input: FluidInput::default(),
+                out: FluidOutput::default(),
+                buf: words.as_mut_ptr() as *mut u8,
+                chip: None,
+                layer: swipely_layer(),
+                shallows: Shallows::of(Some(&vals)),
+            };
+            t.input.cx = 100.0;
+            t.input.cy = 100.0;
+            t.input.r = 30.0;
+            t.input.cells = 24;
+            t.input.dt = 1.0 / 60.0;
+            t.input.base_color = 0xCC_20_80_F0u32 as i32;
+            t.input.look.ink = 1.0;
+            t.input.look.brightness = 1.0;
+            t.write_input();
+            t.put_i(ICON_N, i32::from(icon));
+            for (j, v) in [100.0, 100.0, 12.0].into_iter().enumerate() {
+                t.put_f(ICONS + j, v);
+            }
+            t.start_chip();
+            for _ in 0..60 {
+                t.step();
+            }
+            let w = 26;
+            t.i(MAPS + FluidCore::G * FluidCore::G + 13 * w + 13) as u32
+        };
+        let (bare, under) = (height_at_icon(false), height_at_icon(true));
+        eprintln!("bare {bare:08x}, under the icon {under:08x}");
+        assert!(
+            (under & 0xFF) + 20 < (bare & 0xFF) && (under >> 24) < (bare >> 24),
+            "the water under the icon is held shallow: {bare:08x} without, {under:08x} with"
         );
     }
 

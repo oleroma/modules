@@ -42,7 +42,13 @@ public final class GelFluid implements AutoCloseable {
     public static final int RIM = TICK_N + 9, WANT_PUSH = RIM + 4;
     /** Device px a dp (the graphics chip's layer is reckoned in dp). */
     public static final int DENSITY = WANT_PUSH + 1;
-    public static final int IN = DENSITY + 1;
+    /**
+     * The icons lying on the liquid: how many (int), then each one's middle and radius (x, y, r:
+     * px), up to {@link #ICONS_MAX}. The water over them stands as the Liquid settings' Text
+     * depth says ({@link #values}; graphics chip only).
+     */
+    public static final int ICONS_MAX = 12, ICON_N = DENSITY + 1, ICONS = ICON_N + 1;
+    public static final int IN = ICONS + 3 * ICONS_MAX;
 
     // What a step gives, from IN.
     public static final int INK_UNREST = IN, REACH = IN + 1, TOP = IN + 2, SWIRL = IN + 3, FLOW_X = IN + 4, FLOW_Y = IN + 5,
