@@ -481,6 +481,36 @@ impl Grids {
 /// The step's settings for the fluid from the layer it is (real units), on a grid whose design
 /// unit is `mm` millimetres, of cells `h` design units: its waves, viscosity, flow index, depth
 /// and its own 3D eddies (turbulence and their backscatter, swirls as wide as it is deep).
+/// Each wall cell's way back to the open liquid, a cell across or down ([`Effects::walls_give_back`]):
+/// toward its neighbour nearest the open liquid, counted in steps through the walls (none where
+/// no open liquid is: `wall(k)` above 0.5 everywhere). Open cells: none.
+fn ways_back(wall: &impl Fn(usize) -> f32, cols: usize, rows: usize) -> Vec<[f32; 2]> {
+    let mut way = vec![[0.0f32; 2]; cols * rows];
+    let mut known: Vec<bool> = (0..cols * rows).map(|k| wall(k) <= 0.5).collect();
+    let mut now: Vec<usize> = (0..cols * rows).filter(|&k| known[k]).collect();
+    let steps: [(isize, isize); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    while !now.is_empty() {
+        let mut next = Vec::new();
+        for &k in &now {
+            let (x, y) = ((k % cols) as isize, (k / cols) as isize);
+            for (dx, dy) in steps {
+                let (qx, qy) = (x + dx, y + dy);
+                if qx < 0 || qy < 0 || qx >= cols as isize || qy >= rows as isize {
+                    continue;
+                }
+                let q = qy as usize * cols + qx as usize;
+                if !known[q] {
+                    known[q] = true;
+                    way[q] = [-dx as f32, -dy as f32];
+                    next.push(q);
+                }
+            }
+        }
+        now = next;
+    }
+    way
+}
+
 fn effects(layer: &Layer, mm: f32, h: f32) -> Effects {
     Effects {
         share: 1.0,
@@ -492,6 +522,7 @@ fn effects(layer: &Layer, mm: f32, h: f32) -> Effects {
         turbulence: layer.eddy_mix() / mm,
         backscatter: layer.backscatter,
         backscatter_size: (layer.depth / mm / h.max(1e-6)).max(3.0),
+        walls_give_back: true,
         ..Effects::default()
     }
 }
@@ -576,9 +607,15 @@ impl Liquid {
                 0.0
             }
         };
+        // A wall cell's two pushes are the way it gives its liquid back instead (the flow in a
+        // wall is the wall's own): a part of the shape that closes hands its liquid back to
+        // the liquid that stays.
+        let back = ways_back(&wall, cols, rows);
+        let push = |k: usize, own: [f32; 2]| if wall(k) > 0.5 { back[k] } else { own };
         let mut cells = Vec::with_capacity(cols * rows * 4);
         for k in 0..cols * rows {
-            cells.extend([wall(k), feed.push_u[k], feed.push_v[k], cover(k)]);
+            let [u, v] = push(k, [feed.push_u[k], feed.push_v[k]]);
+            cells.extend([wall(k), u, v, cover(k)]);
         }
         let size = [cols as u32, rows as u32];
         self.fluid.feed(KEY, size, cells);
@@ -603,7 +640,10 @@ impl Liquid {
         for k in 0..parts {
             if k > 0 {
                 let still = (0..cols * rows)
-                    .flat_map(|k| [wall(k), 0.0, 0.0, cover(k)])
+                    .flat_map(|k| {
+                        let [u, v] = push(k, [0.0, 0.0]);
+                        [wall(k), u, v, cover(k)]
+                    })
                     .collect();
                 self.fluid.feed(KEY, size, still);
             }

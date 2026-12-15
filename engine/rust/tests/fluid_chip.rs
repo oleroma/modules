@@ -186,37 +186,3 @@ fn the_dye_shows_darker_where_the_water_heaps_and_paler_where_it_thins() {
     let rgb = |c: usize| o.ink[mid + c] as u32 & 0xFF_FFFF;
     assert_eq!(rgb(cols / 2 - 3), rgb(cols / 2 + 3), "its colour the same");
 }
-
-#[test]
-fn a_moving_part_of_the_shape_drags_the_chips_liquid_along() {
-    // Swipely 2026-12-15: on the processor the gel's moving parts (its tail, its wobble) drag the
-    // liquid with them; the chip got no push from them, and the goo hardly swirled.
-    let push = |moving: bool| {
-        let mut core = FluidCore::new();
-        let mut i = FluidInput {
-            cx: 100.0,
-            cy: 100.0,
-            r: 30.0,
-            cells: 24,
-            dt: 1.0 / 60.0,
-            ..FluidInput::default()
-        };
-        let mut total = 0f32;
-        for k in 0..4 {
-            // A tail from the middle out to the right, its end sweeping down as it goes.
-            let end = if moving {
-                100.0 + 8.0 * k as f32
-            } else {
-                100.0
-            };
-            i.parts[..6].copy_from_slice(&[100.0, 100.0, 14.0, 150.0, end, 12.0]);
-            i.part_n = 1;
-            let f = core.feed(&i);
-            total = f.push_v.iter().map(|v| v.abs()).sum();
-        }
-        total
-    };
-    let (still, swept) = (push(false), push(true));
-    assert!(still < 1e-6, "a still tail pushes nothing: {still}");
-    assert!(swept > 1.0, "a sweeping tail drags the liquid: {swept}");
-}

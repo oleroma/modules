@@ -448,6 +448,13 @@ pub struct Effects {
     /// How hard the raised floor rubs besides, a second, over water a whole rest depth thin, and
     /// as one over the water's depth thinner (a rough floor: the text's). 0: none.
     pub shallow_drag: f32,
+    /// Whether the walls give back what they hold (a liquid's vessel): each wall cell hands the
+    /// mass it holds a cell along the way the fed grid's second and third floats say there (a
+    /// whole cell across or down, toward the open fluid; none: it keeps it), a cell a step,
+    /// until it reaches the open fluid. So a part of the shape that closes gives its fluid back
+    /// to the fluid that stays, and a cell that opens starts at rest. Off, a wall holds the mean
+    /// of its open neighbours, so a cell a wall leaves starts as the fluid round it.
+    pub walls_give_back: bool,
 }
 
 impl Default for Effects {
@@ -473,6 +480,7 @@ impl Default for Effects {
             backscatter_size: 3.0,
             shallow: 0.0,
             shallow_drag: 0.0,
+            walls_give_back: false,
         }
     }
 }
@@ -702,7 +710,7 @@ impl Step {
             0.0,
             e.shallow.clamp(0.0, 0.99),
             e.shallow_drag.max(0.0),
-            0.0,
+            if e.walls_give_back { 1.0 } else { 0.0 },
             0.0,
         ]
     }
