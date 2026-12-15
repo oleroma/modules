@@ -170,6 +170,16 @@ impl FluidCore {
             o.height[c] = argb(back.height, c);
             let p = &back.ink[4 * c..4 * c + 4];
             let a = p[3];
+            // How solid its dye shows as the processor's: its share of dye times how deep the
+            // water is here (the processor carries the dye's amount, so a heap shows darker and
+            // thinned water paler; the chip's share alone left the goo one even colour, its
+            // swirls unseen: Swipely 2026-12-15).
+            let shown = if a == 0 {
+                0
+            } else {
+                let deep = Self::amount_of(a as f32 / 255.0) * self.depth.dep[c].max(0.0);
+                (Self::alpha_of(deep) * 255.0).round().clamp(1.0, 255.0) as u8
+            };
             let straight = |v: u8| {
                 if a == 0 {
                     0
@@ -177,7 +187,7 @@ impl FluidCore {
                     ((v as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8
                 }
             };
-            o.ink[c] = i32::from_be_bytes([a, straight(p[0]), straight(p[1]), straight(p[2])]);
+            o.ink[c] = i32::from_be_bytes([shown, straight(p[0]), straight(p[1]), straight(p[2])]);
         }
         // Outside the liquid each cell shows the nearest liquid's dye, as on the processor
         // ([`FluidCore::dye_out`]): the look reads the dye between cells, and the chip's empty

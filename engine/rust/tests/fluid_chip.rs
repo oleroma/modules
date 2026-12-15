@@ -95,7 +95,10 @@ fn outside_the_liquid_the_ink_map_shows_the_nearest_liquids_dye() {
             (f.cols, f.rows, f.solid.to_vec())
         };
         let n = cols * rows;
-        let flow = vec![0f32; 4 * n];
+        // Water at rest (as deep as it settles) and still.
+        let flow: Vec<f32> = (0..4 * n)
+            .map(|k| if k % 4 == 0 { 1.0 } else { 0.0 })
+            .collect();
         let maps = vec![128u8; 4 * n];
         // Inside the liquid one dye, premultiplied (colour 0x3366cc at 60 %); outside nothing.
         let mut ink = vec![0u8; 4 * n];
@@ -123,4 +126,63 @@ fn outside_the_liquid_the_ink_map_shows_the_nearest_liquids_dye() {
             assert!(a > 140, "cell {c} (wall {wall}) has dye {ink:08x}");
         }
     }
+}
+
+#[test]
+fn the_dye_shows_darker_where_the_water_heaps_and_paler_where_it_thins() {
+    // Swipely 2026-12-15: the processor carries the dye's amount, so its goo is darker where the
+    // liquid heaps and paler where it thins, and its swirls show; the chip's dye share alone left
+    // the goo one even colour.
+    let mut core = FluidCore::new();
+    let i = FluidInput {
+        cx: 100.0,
+        cy: 100.0,
+        r: 30.0,
+        cells: 24,
+        dt: 1.0 / 60.0,
+        look: FluidLook {
+            ink: 1.0,
+            ..FluidLook::default()
+        },
+        ..FluidInput::default()
+    };
+    let mut o = FluidOutput::default();
+    let (cols, rows) = {
+        let f = core.feed(&i);
+        (f.cols, f.rows)
+    };
+    let n = cols * rows;
+    // Deep on the left half, thin on the right; one dye everywhere.
+    let mut flow = vec![0f32; 4 * n];
+    for j in 0..rows {
+        for c in 0..cols {
+            flow[4 * (j * cols + c)] = if c < cols / 2 { 1.6 } else { 0.4 };
+        }
+    }
+    let maps = vec![128u8; 4 * n];
+    let mut ink = vec![0u8; 4 * n];
+    for c in 0..n {
+        ink[4 * c..4 * c + 4].copy_from_slice(&[61, 31, 61, 122]);
+    }
+    let back = ChipBack {
+        cols,
+        rows,
+        flow: &flow,
+        liquid: &maps,
+        ink: &ink,
+        height: &maps,
+    };
+    o.ink.resize(n, 0);
+    o.liquid.resize(n, 0);
+    o.height.resize(n, 0);
+    core.read_chip(&i, &back, &mut o);
+    let mid = rows / 2 * cols;
+    let alpha = |c: usize| (o.ink[mid + c] as u32) >> 24;
+    let (deep, thin) = (alpha(cols / 2 - 3), alpha(cols / 2 + 3));
+    assert!(
+        deep > 122 + 10 && thin < 122 - 10,
+        "deep {deep}, thin {thin}, at rest 122"
+    );
+    let rgb = |c: usize| o.ink[mid + c] as u32 & 0xFF_FFFF;
+    assert_eq!(rgb(cols / 2 - 3), rgb(cols / 2 + 3), "its colour the same");
 }

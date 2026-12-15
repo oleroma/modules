@@ -1849,8 +1849,9 @@ mod liquid {
         let argb = |v: i32| (v as u32).to_be_bytes();
         let [a, r, g, b] = argb(o.ink[mid]);
         assert!(
-            (a as i32 - 153).abs() <= 2,
-            "the dye map holds the base liquid's dye straight, its alpha its dye: {a}"
+            (110..=220).contains(&a),
+            "the dye map holds the base liquid's dye straight, its alpha its dye (153) as deep as \
+             the water is there: {a}"
         );
         for (got, want) in [(r, 51), (g, 102), (b, 204)] {
             assert!((got as i32 - want).abs() <= 3, "its colour: {r} {g} {b}");
