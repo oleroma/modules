@@ -3152,6 +3152,119 @@ mod liquid {
     }
 
     #[test]
+    fn a_small_label_at_margin_0_is_land_to_its_edge() {
+        // Olex 2026-12-15: "with margin 0 it seem our shallow area suddenly disappears". Land
+        // took the water of the nearest open cell within three cells, as the shape's walls do,
+        // so a label 10 px tall showed no land at all. Land shows as land right to its edge.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(
+            &device,
+            &[
+                ("shallow", 0.0),
+                ("shallow_margin", 0.0),
+                ("shallow_soft", 0.0),
+                ("shallow_round", 0.0),
+            ],
+        );
+        text_bar(&mut run, 40, 10);
+        run.go(&device, &queue, 0.3, |_| None);
+        let height = run.map(&device, &queue, 2);
+        let [rx, ry, nx, ny] = run.liquid.grid();
+        let r = run.host.ripple(&SHAPE);
+        let dry = |x: f32, y: f32| {
+            let i = ((x / r / rx + 1.0) / 2.0 * nx + 0.5).round() as usize;
+            let j = ((y / r / ry + 1.0) / 2.0 * ny + 0.5).round() as usize;
+            height[j][i][2] == 0
+        };
+        assert!(
+            dry(0.0, 0.0) && dry(17.0, 0.0) && dry(0.0, 3.0),
+            "the label is land to near its edge"
+        );
+        assert!(!dry(0.0, 8.0) && !dry(24.0, 0.0), "water past it");
+    }
+
+    #[test]
+    fn an_icon_and_its_label_keep_zones_of_their_own() {
+        // Olex 2026-12-15 (Oryx build 279): the tab's icon "should have separate shallow zone
+        // that goes all around its circle backplate", the label its own, with the tab's own
+        // margin (the text's Margin, wide for the input's text, filled the whole tab). At Text
+        // depth 0 with a hard edge: a circle of land round the icon's backplate, a box round the
+        // label, each out to its part's margin, water between them and round them.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(
+            &device,
+            &[
+                ("shallow", 0.0),
+                ("shallow_margin", 14.0),
+                ("shallow_soft", 0.0),
+                ("shallow_round", 0.0),
+            ],
+        );
+        let (tw, th) = ((2.0 * SHAPE.hx) as u32, (2.0 * SHAPE.hy) as u32);
+        // Px from the shape's middle to the cover's px and back.
+        let (mx, my) = (tw as f32 / 2.0, th as f32 / 2.0);
+        // The icon's backplate: a disc 24 px across at (-40, 0); the label 40 × 10 px from x -10.
+        let cover: Vec<u8> = (0..tw * th)
+            .map(|k| {
+                let (x, y) = ((k % tw) as f32 + 0.5 - mx, (k / tw) as f32 + 0.5 - my);
+                let disc = (x + 40.0).hypot(y) < 12.0;
+                let label = (-10.0..30.0).contains(&x) && y.abs() < 5.0;
+                if disc || label {
+                    255
+                } else {
+                    0
+                }
+            })
+            .collect();
+        run.host.set_text(tw, th, &cover);
+        let part = |x0: f32, y0: f32, x1: f32, y1: f32, circle: bool| engine::host::Part {
+            x0: x0 + mx,
+            y0: y0 + my,
+            x1: x1 + mx,
+            y1: y1 + my,
+            circle,
+            margin: 3.0,
+        };
+        run.host.set_text_parts(&[
+            part(-52.0, -12.0, -28.0, 12.0, true),
+            part(-18.0, -12.0, 40.0, 12.0, false),
+        ]);
+        run.go(&device, &queue, 0.3, |_| None);
+        let height = run.map(&device, &queue, 2);
+        let [rx, ry, nx, ny] = run.liquid.grid();
+        let r = run.host.ripple(&SHAPE);
+        let cell = 2.0 * rx * r / nx;
+        // Dry at (x, y) px from the middle: the map's texel there (a cell more round the grid).
+        let dry = |x: f32, y: f32| {
+            let i = ((x / r / rx + 1.0) / 2.0 * nx + 0.5).round() as usize;
+            let j = ((y / r / ry + 1.0) / 2.0 * ny + 0.5).round() as usize;
+            height[j][i][2] == 0
+        };
+        assert!(cell < 2.5, "a fine enough grid: {cell} px a cell");
+        // The icon's land: a circle of 12 + 3 px round its middle.
+        assert!(
+            dry(-40.0, 0.0) && dry(-40.0, 13.0) && dry(-53.0, 0.0),
+            "land round the icon's backplate"
+        );
+        assert!(
+            !dry(-40.0 - 12.0, 12.0),
+            "the backplate's box corner, past the circle, is water"
+        );
+        assert!(
+            !dry(-40.0, 19.0),
+            "water past the icon's margin, not the text's 14 px"
+        );
+        // The label's land: its box and 3 px round it.
+        assert!(
+            dry(10.0, 0.0) && dry(28.0, 6.0) && dry(-12.0, -6.0),
+            "land round the label"
+        );
+        assert!(!dry(10.0, 11.0), "water past the label's margin");
+        // Between them: the icon's land ends 15 px from its middle (x -25), the label's at -13.
+        assert!(!dry(-19.0, 0.0), "water between the icon and its label");
+    }
+
+    #[test]
     fn the_text_zone_lies_where_its_cover_is_in_a_shape_of_any_outline() {
         // Olex 2026-12-15 (Oryx build 278): the tab's shallow area "does not look centered
         // correctly around icon and label". Oryx's shape is its input with a tab on top, off
@@ -3202,7 +3315,8 @@ mod liquid {
                 // The maps hold a cell more round the grid each way.
                 let x = ((i as f32 - 0.5) / nx * 2.0 - 1.0) * rx * r;
                 let y = ((j as f32 - 0.5) / ny * 2.0 - 1.0) * ry * r;
-                let inside = (x.abs() < 118.0 && y > -18.0 && y < 58.0) || (x > -98.0 && x < -22.0 && y > -58.0 && y < -18.0);
+                let inside = (x.abs() < 118.0 && y > -18.0 && y < 58.0)
+                    || (x > -98.0 && x < -22.0 && y > -58.0 && y < -18.0);
                 if inside && t[2] == 0 {
                     sum = (sum.0 + x, sum.1 + y);
                     n += 1.0;

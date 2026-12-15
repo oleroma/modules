@@ -17,6 +17,13 @@
   resized box's middle went (the liquid keeps its place on the screen), and `Host::stir` keeps
   it stirred for a frame (an answer being written). Nothing changes for an app that doesn't
   call them.
+- Parts of the text can keep zones of their own (Olex 2026-12-15: the tab's icon "should have
+  separate shallow zone that goes all around its circle backplate", its label its own, with the
+  tab's own margin): `Host::set_text_parts(&[Part])` (a box of the text's device px, a circle
+  round it or a box round what the cover holds there, its own margin in px),
+  `Floor::parts`/`TextPart`. Without parts nothing changes.
+- Dry land under the text shows as land right to its edge: it showed the nearest water within
+  three cells, as the shape's walls do, so a small zone (a label at Margin 0) looked gone.
 
 ## 0.38.0
 
