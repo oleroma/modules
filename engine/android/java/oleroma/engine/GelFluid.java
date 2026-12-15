@@ -105,6 +105,19 @@ public final class GelFluid implements AutoCloseable {
         maps.get(dest, 0, n);
     }
 
+    /**
+     * The liquid moved on the graphics chip from now on (the engine's, Goo lab's): the same input
+     * in, the same maps and readings out. Its device is made on a thread of its own; a step waits
+     * for it, so step off the main thread.
+     */
+    public void chip() { J.nChip(handle.h); }
+
+    /** The Liquid settings ({@link GelChip#settings}' values in order) the chip's liquid is made of. */
+    public boolean values(float[] vals) { return J.nValues(handle.h, vals); }
+
+    /** Where the liquid runs and how it does, for the recorder. */
+    public String status() { return J.nStatus(handle.h); }
+
     /** How many flakes the liquid holds. */
     public int sparkleCount() {
         return FAST ? C.nSparkles(handle.h) : J.nSparkles(handle.h);
@@ -127,5 +140,8 @@ public final class GelFluid implements AutoCloseable {
         static native void nRegion(long h, boolean[] mask);
         static native void nStep(long h);
         static native int nSparkles(long h);
+        static native void nChip(long h);
+        static native boolean nValues(long h, float[] vals);
+        static native String nStatus(long h);
     }
 }

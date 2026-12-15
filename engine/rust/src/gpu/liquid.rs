@@ -12,7 +12,7 @@
 
 use super::{Effects, Fluid, Step};
 use crate::blocks::push::shallows::DRAG_RATE;
-use crate::fluid::{Bucket, FluidCore, FluidInput};
+use crate::fluid::{Bucket, ChipBack, FluidCore, FluidInput, FluidOutput};
 use crate::material::{Layer, MM_PER_DIP};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -510,6 +510,11 @@ impl Liquid {
         }
     }
 
+    /// How many sparkles [`Liquid::step_out`] carries.
+    pub fn sparkle_count(&self) -> usize {
+        self.feeder.sparkle_count()
+    }
+
     /// How many times its fluid's passes were compiled ([`Fluid::compiled`]).
     pub fn compiled(&self) -> u32 {
         self.fluid.compiled()
@@ -620,6 +625,40 @@ impl Liquid {
             dt,
             fresh,
         );
+        Ok(())
+    }
+
+    /// One step of `i` as [`Liquid::step`], then what it gave read back into `o` as the
+    /// processor's liquid gives it ([`FluidCore::read_chip`]): an app that draws the liquid
+    /// itself (swipely's goo shader) takes the chip's liquid as it took the processor's. Waits
+    /// for the graphics chip: call it off the app's own thread.
+    pub fn step_out(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        i: &FluidInput,
+        layer: &Layer,
+        o: &mut FluidOutput,
+    ) -> Result<(), String> {
+        self.step(device, queue, i, layer)?;
+        let (Some(read), Some(g)) = (self.fluid.read(KEY), self.grids.as_ref()) else {
+            return Ok(());
+        };
+        let [flow, liquid, ink, height] =
+            read_back(device, queue, [read, &g.maps[0], &g.maps[1], &g.maps[2]])?;
+        let flow: Vec<f32> = flow
+            .chunks_exact(2)
+            .map(|h| half(u16::from_le_bytes([h[0], h[1]])))
+            .collect();
+        let back = ChipBack {
+            cols: g.size[0] as usize,
+            rows: g.size[1] as usize,
+            flow: &flow,
+            liquid: &liquid,
+            ink: &ink,
+            height: &height,
+        };
+        self.feeder.read_chip(i, &back, o);
         Ok(())
     }
 
@@ -1244,4 +1283,71 @@ fn lines(grid: &[f32], cols: usize, rows: usize) -> Vec<LineBox> {
         });
     }
     boxes
+}
+
+/// Textures `t` (each the same size) read back, their texels row by row with no padding.
+fn read_back<const N: usize>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    t: [&wgpu::Texture; N],
+) -> Result<[Vec<u8>; N], String> {
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let bufs = t.map(|tex| {
+        let px = tex.format().block_copy_size(None).unwrap_or(4);
+        let row = tex.width() * px;
+        let padded =
+            row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("liquid read back"),
+            size: u64::from(padded * tex.height()),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: None,
+                },
+            },
+            tex.size(),
+        );
+        (buf, row as usize, padded as usize, tex.height() as usize)
+    });
+    queue.submit([encoder.finish()]);
+    for (buf, ..) in &bufs {
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| format!("read back: {e}"))?;
+    let mut out = Vec::with_capacity(N);
+    for (buf, row, padded, rows) in &bufs {
+        let mapped = buf
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|e| format!("read back: {e}"))?;
+        let mut v = Vec::with_capacity(row * rows);
+        for r in 0..*rows {
+            v.extend_from_slice(&mapped[r * padded..r * padded + row]);
+        }
+        out.push(v);
+    }
+    out.try_into().map_err(|_| "read back".to_string())
+}
+
+/// A half float's value.
+fn half(h: u16) -> f32 {
+    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exp = i32::from((h >> 10) & 0x1F);
+    let man = f32::from(h & 0x3FF);
+    sign * match exp {
+        0 => man * 2f32.powi(-24),
+        31 if man == 0.0 => f32::INFINITY,
+        31 => f32::NAN,
+        e => (1.0 + man / 1024.0) * 2f32.powi(e - 15),
+    }
 }

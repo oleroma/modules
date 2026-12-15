@@ -1,12 +1,23 @@
 //! `oleroma.engine.GelFluid`: the goo dot's liquid (swipely's `FluidCore`). Its buffer holds the
 //! step's input, then what the step gives, then its four maps, each slot four bytes (an `f32` or an
 //! `i32`, as `GelFluid.java` lays them out).
+//!
+//! On the graphics chip ([`fluid_chip`]) the same input moves the chip's liquid
+//! (`engine::gpu::liquid`, Goo lab's and Oryx's) and the same output comes back
+//! (`Liquid::step_out`): the app draws it with its own goo shader as before. The device is made
+//! on a thread of its own; a step waits for it (call steps off the app's main thread).
 
 use crate::io::{free, new, obj};
+use engine::fluid::Bucket;
 use engine::fluid::{FluidCore, FluidInput, FluidOutput};
+use engine::gpu::liquid::Liquid;
+use engine::material::Layer;
+use jni::objects::JFloatArray;
 use jni::objects::{JBooleanArray, JByteBuffer, JClass};
+use jni::sys::jstring;
 use jni::sys::{jboolean, jint, jlong};
 use jni::JNIEnv;
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
 // Input slots.
@@ -34,6 +45,122 @@ pub struct Fluid {
     input: FluidInput,
     out: FluidOutput,
     buf: *mut u8,
+    /// The liquid on the graphics chip, once asked for ([`fluid_chip`]).
+    chip: Option<Chip>,
+    /// The layer the chip's liquid is (the app's Liquid settings, [`fluid_values`]).
+    layer: Layer,
+}
+
+/// The graphics chip's liquid: being made, made, or why it couldn't be.
+enum Chip {
+    Coming(Receiver<Result<OnChip, String>>),
+    Ready(Box<OnChip>),
+    Failed(String),
+}
+
+struct OnChip {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    liquid: Liquid,
+    /// What went wrong last.
+    error: Option<String>,
+    steps: u64,
+}
+
+impl OnChip {
+    /// A device on the first Vulkan adapter, the liquid's passes compiled by one small step.
+    fn ready() -> Result<OnChip, String> {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu::Backends::VULKAN;
+        let instance = wgpu::Instance::new(desc);
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .map_err(|e| format!("adapter: {e}"))?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
+            .map_err(|e| format!("device: {e}"))?;
+        let mut liquid = Liquid::new(&device);
+        let i = FluidInput {
+            r: 30.0,
+            dt: 1.0 / 60.0,
+            ..FluidInput::default()
+        };
+        liquid.step_out(
+            &device,
+            &queue,
+            &i,
+            &swipely_layer(),
+            &mut FluidOutput::default(),
+        )?;
+        Ok(OnChip {
+            device,
+            queue,
+            liquid,
+            error: None,
+            steps: 0,
+        })
+    }
+}
+
+impl Chip {
+    /// The liquid, waited for if still coming; `None` if it couldn't be made.
+    fn get(&mut self) -> Option<&mut OnChip> {
+        if let Chip::Coming(rx) = self {
+            *self = match rx.recv() {
+                Ok(Ok(c)) => Chip::Ready(Box::new(c)),
+                Ok(Err(e)) => Chip::Failed(e),
+                Err(_) => Chip::Failed("the graphics chip's thread ended".into()),
+            };
+        }
+        match self {
+            Chip::Ready(c) => Some(c),
+            _ => None,
+        }
+    }
+}
+
+/// Swipely's own layer, as its engine profile has it (until the app gives its settings).
+fn swipely_layer() -> Layer {
+    let mut host = engine::host::Host::default();
+    if let Some(v) = engine::host::profile::values("swipely") {
+        if v.len() == host.vals.len() {
+            host.vals = v;
+        }
+    }
+    host.layer()
+}
+
+/// What the chip's liquid takes besides the app's input: the base liquid (the body colour, its
+/// alpha its dye) and what pours (the item's ink, as strong as Ink opacity and its alpha say, in
+/// water that keeps the rest of the base liquid; no ink: the base liquid itself pours back).
+fn on_chip(p: &mut FluidInput) {
+    let rgb = |c: i32| {
+        let c = c as u32;
+        [16, 8, 0].map(|s| ((c >> s) & 0xFF) as f32 / 255.0)
+    };
+    let alpha = |c: i32| (c as u32 >> 24) as f32 / 255.0;
+    p.base = Bucket {
+        colour: rgb(p.base_color),
+        dye: alpha(p.base_color),
+        glow: 0.0,
+    };
+    p.bucket_count = 0;
+    p.pour_from = 0;
+    (p.pour_x, p.pour_y) = (0.0, 0.0);
+    let pour = if p.ink_color != 0 {
+        (p.look.ink.clamp(0.0, 1.0) * alpha(p.ink_color), p.ink_color)
+    } else {
+        (1.0, p.base_color)
+    };
+    let a = (pour.0 * 255.0).round() as u32;
+    p.ink_color = if a == 0 {
+        0
+    } else {
+        ((a << 24) | (pour.1 as u32 & 0xFF_FFFF)) as i32
+    };
 }
 
 impl Fluid {
@@ -278,17 +405,113 @@ impl Fluid {
 }
 
 pub fn fluid_step(h: jlong) {
-    let Some(t) = obj::<Fluid>(h) else { return };
-    if t.buf.is_null() {
-        return;
+    if let Some(t) = obj::<Fluid>(h) {
+        t.step();
     }
-    t.read_input();
-    t.core.step(&t.input, &mut t.out);
-    t.write_output();
+}
+
+/// The liquid moved on the graphics chip from now on: its device made on a thread of its own
+/// (the first step waits for it). Once is enough.
+pub extern "system" fn fluid_chip(_env: JNIEnv, _c: JClass, h: jlong) {
+    if let Some(t) = obj::<Fluid>(h) {
+        t.start_chip();
+    }
+}
+
+impl Fluid {
+    fn start_chip(&mut self) {
+        if self.chip.is_some() {
+            return;
+        }
+        let (tx, rx) = channel();
+        let spawned = std::thread::Builder::new()
+            .name("gel-fluid-chip".into())
+            .spawn(move || {
+                let _ = tx.send(OnChip::ready());
+            });
+        self.chip = Some(match spawned {
+            Ok(_) => Chip::Coming(rx),
+            Err(e) => Chip::Failed(format!("thread: {e}")),
+        });
+    }
+
+    fn step(&mut self) {
+        if self.buf.is_null() {
+            return;
+        }
+        self.read_input();
+        if let Some(chip) = &mut self.chip {
+            if let Some(c) = chip.get() {
+                let mut i = self.input.clone();
+                on_chip(&mut i);
+                let stepped =
+                    c.liquid
+                        .step_out(&c.device, &c.queue, &i, &self.layer, &mut self.out);
+                c.error = stepped.err();
+                c.steps += 1;
+            }
+        } else {
+            self.core.step(&self.input, &mut self.out);
+        }
+        self.write_output();
+    }
+}
+
+/// The app's Liquid settings (`GelChip.settings`' values, in their order): the layer the
+/// chip's liquid is (Viscosity, Flow, Depth, Gravity, Turbulence, Backscatter). False: not
+/// those settings.
+pub extern "system" fn fluid_values(
+    env: JNIEnv,
+    _c: JClass,
+    h: jlong,
+    vals: JFloatArray,
+) -> jboolean {
+    let Some(t) = obj::<Fluid>(h) else { return 0 };
+    let mut host = engine::host::Host::default();
+    let n = env.get_array_length(&vals).unwrap_or(0) as usize;
+    if n != host.vals.len() {
+        return 0;
+    }
+    let mut v = vec![0f32; n];
+    if env.get_float_array_region(&vals, 0, &mut v).is_err() {
+        return 0;
+    }
+    host.vals = v;
+    t.layer = host.layer();
+    1
+}
+
+/// Where the liquid runs and how it does, for the app's recorder.
+pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstring {
+    let text = match obj::<Fluid>(h).map(|t| &t.chip) {
+        None | Some(None) => "processor".to_string(),
+        Some(Some(Chip::Coming(_))) => "graphics chip being made ready".to_string(),
+        Some(Some(Chip::Failed(e))) => format!("graphics chip failed: {e}"),
+        Some(Some(Chip::Ready(c))) => {
+            let g = c.liquid.grid();
+            let mut s = format!(
+                "graphics chip: {} steps, {}x{} cells, {} compiled",
+                c.steps,
+                g[2],
+                g[3],
+                c.liquid.compiled()
+            );
+            if let Some(e) = &c.error {
+                s += &format!(", error: {e}");
+            }
+            s
+        }
+    };
+    env.new_string(text)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 pub fn fluid_sparkles(h: jlong) -> jint {
-    obj::<Fluid>(h).map_or(0, |t| t.core.sparkle_count() as jint)
+    obj::<Fluid>(h).map_or(0, |t| match &t.chip {
+        Some(Chip::Ready(c)) => c.liquid.sparkle_count() as jint,
+        _ => t.core.sparkle_count() as jint,
+    })
 }
 
 pub extern "system" fn fluid_new(_env: JNIEnv, _c: JClass) -> jlong {
@@ -297,6 +520,8 @@ pub extern "system" fn fluid_new(_env: JNIEnv, _c: JClass) -> jlong {
         input: FluidInput::default(),
         out: FluidOutput::default(),
         buf: std::ptr::null_mut(),
+        chip: None,
+        layer: swipely_layer(),
     })
 }
 
@@ -338,4 +563,66 @@ pub extern "system" fn fluid_region(env: JNIEnv, _c: JClass, h: jlong, mask: JBo
         return;
     }
     t.input.region = Some(Arc::new(v.into_iter().map(|b| b != 0).collect()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dots_liquid_on_the_graphics_chip_fills_the_apps_buffer_as_the_processors_did() {
+        // Swipely 2026-12-15: its goo dot keeps its own look; only its liquid moves on the chip.
+        let mut words = vec![0u32; SIZE];
+        let mut t = Fluid {
+            core: FluidCore::new(),
+            input: FluidInput::default(),
+            out: FluidOutput::default(),
+            buf: words.as_mut_ptr() as *mut u8,
+            chip: None,
+            layer: swipely_layer(),
+        };
+        t.input.cx = 100.0;
+        t.input.cy = 100.0;
+        t.input.r = 30.0;
+        t.input.cells = 24;
+        t.input.dt = 1.0 / 60.0;
+        t.input.sparkles = 1.0;
+        t.input.base_color = 0xCC_20_80_F0u32 as i32;
+        t.input.look.ink = 1.0;
+        t.input.look.brightness = 1.0;
+        t.write_input();
+        t.start_chip();
+        for _ in 0..10 {
+            t.step();
+        }
+        let Some(Chip::Ready(c)) = &t.chip else {
+            panic!("the chip's liquid made");
+        };
+        assert_eq!(c.error, None);
+        assert_eq!(c.steps, 10);
+        assert_eq!(t.i(OUT + 17), 24, "its cells");
+        let drawn = t.i(OUT + 18);
+        assert_eq!(drawn, 0b1111, "every map drawn");
+        let w = 26;
+        let ink = |k: usize| t.i(MAPS + FluidCore::G * FluidCore::G + 2 * MW + k) as u32;
+        let mid = ink(13 * w + 13);
+        assert_eq!(
+            mid >> 24,
+            0xCC,
+            "the base liquid's dye, its alpha: {mid:08x}"
+        );
+        assert!(
+            (((mid >> 16) & 0xFF) as i32 - 0x20).abs() <= 2
+                && ((mid & 0xFF) as i32 - 0xF0).abs() <= 2,
+            "its colour, straight: {mid:08x}"
+        );
+        assert!(fluid_sparkles_of(&t) > 0, "sparkles carried");
+    }
+
+    fn fluid_sparkles_of(t: &Fluid) -> usize {
+        match &t.chip {
+            Some(Chip::Ready(c)) => c.liquid.sparkle_count(),
+            _ => 0,
+        }
+    }
 }

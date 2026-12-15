@@ -311,7 +311,15 @@ fast_calls! {
 // ---- Calls that need the JNI env (made, bound and freed once per object; bound only in `J`) --
 
 fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
-    [engine_calls(), gel_calls(), chip_calls(), sound_calls(), frame_calls()].concat()
+    [
+        engine_calls(),
+        gel_calls(),
+        fluid_calls(),
+        chip_calls(),
+        sound_calls(),
+        frame_calls(),
+    ]
+    .concat()
 }
 
 /// The engine's own: its look, live tuning and profiles.
@@ -424,19 +432,6 @@ fn gel_calls() -> Vec<(&'static str, Vec<Native>)> {
             ],
         ),
         (
-            "oleroma/engine/GelFluid",
-            vec![
-                ("nNew", "()J", f(fluid::fluid_new as *const ())),
-                ("nFree", "(J)V", f(fluid::fluid_free as *const ())),
-                (
-                    "nBind",
-                    "(JLjava/nio/ByteBuffer;)Z",
-                    f(fluid::fluid_bind as *const ()),
-                ),
-                ("nRegion", "(J[Z)V", f(fluid::fluid_region as *const ())),
-            ],
-        ),
-        (
             "oleroma/engine/GelSlosh",
             vec![
                 ("nNew", "(J)J", f(slosh::slosh_new as *const ())),
@@ -451,28 +446,75 @@ fn gel_calls() -> Vec<(&'static str, Vec<Native>)> {
     ]
 }
 
+/// The goo dot's liquid, on the processor or the graphics chip.
+fn fluid_calls() -> Vec<(&'static str, Vec<Native>)> {
+    let f = |p: *const ()| p as *mut c_void;
+    vec![(
+        "oleroma/engine/GelFluid",
+        vec![
+            ("nNew", "()J", f(fluid::fluid_new as *const ())),
+            ("nFree", "(J)V", f(fluid::fluid_free as *const ())),
+            (
+                "nBind",
+                "(JLjava/nio/ByteBuffer;)Z",
+                f(fluid::fluid_bind as *const ()),
+            ),
+            ("nRegion", "(J[Z)V", f(fluid::fluid_region as *const ())),
+            ("nChip", "(J)V", f(fluid::fluid_chip as *const ())),
+            ("nValues", "(J[F)Z", f(fluid::fluid_values as *const ())),
+            (
+                "nStatus",
+                "(J)Ljava/lang/String;",
+                f(fluid::fluid_status as *const ()),
+            ),
+        ],
+    )]
+}
+
 /// The goo dot on the graphics chip, and the settings list an app's page shows.
 fn chip_calls() -> Vec<(&'static str, Vec<Native>)> {
     let f = |p: *const ()| p as *mut c_void;
-    vec![
-        (
-            "oleroma/engine/GelChip",
-            vec![
-                ("nNew", "(Ljava/lang/String;)J", f(chip::chip_new as *const ())),
-                ("nFree", "(J)V", f(chip::chip_free as *const ())),
-                ("nBind", "(JLjava/nio/ByteBuffer;)Z", f(chip::chip_bind as *const ())),
-                ("nAttach", "(JLandroid/view/Surface;II)Ljava/lang/String;", f(chip::chip_attach as *const ())),
-                ("nDetach", "(J)V", f(chip::chip_detach as *const ())),
-                ("nSet", "(JLjava/lang/String;F)Z", f(chip::chip_set as *const ())),
-                ("nStatus", "(J)Ljava/lang/String;", f(chip::chip_status as *const ())),
-                ("nSettings", "(Ljava/lang/String;)Ljava/lang/String;", f(chip::chip_settings as *const ())),
-                ("nShown", "([F)[Z", f(chip::chip_shown as *const ())),
-                ("nBuckets", "([FI)[F", f(chip::chip_buckets as *const ())),
-                ("nValues", "(J[F)Z", f(chip::chip_values as *const ())),
-                ("nPrepare", "(J)V", f(chip::chip_prepare as *const ())),
-            ],
-        ),
-    ]
+    vec![(
+        "oleroma/engine/GelChip",
+        vec![
+            (
+                "nNew",
+                "(Ljava/lang/String;)J",
+                f(chip::chip_new as *const ()),
+            ),
+            ("nFree", "(J)V", f(chip::chip_free as *const ())),
+            (
+                "nBind",
+                "(JLjava/nio/ByteBuffer;)Z",
+                f(chip::chip_bind as *const ()),
+            ),
+            (
+                "nAttach",
+                "(JLandroid/view/Surface;II)Ljava/lang/String;",
+                f(chip::chip_attach as *const ()),
+            ),
+            ("nDetach", "(J)V", f(chip::chip_detach as *const ())),
+            (
+                "nSet",
+                "(JLjava/lang/String;F)Z",
+                f(chip::chip_set as *const ()),
+            ),
+            (
+                "nStatus",
+                "(J)Ljava/lang/String;",
+                f(chip::chip_status as *const ()),
+            ),
+            (
+                "nSettings",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                f(chip::chip_settings as *const ()),
+            ),
+            ("nShown", "([F)[Z", f(chip::chip_shown as *const ())),
+            ("nBuckets", "([FI)[F", f(chip::chip_buckets as *const ())),
+            ("nValues", "(J[F)Z", f(chip::chip_values as *const ())),
+            ("nPrepare", "(J)V", f(chip::chip_prepare as *const ())),
+        ],
+    )]
 }
 
 /// The sound: the synth mixer and the bank.

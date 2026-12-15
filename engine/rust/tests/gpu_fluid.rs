@@ -1791,6 +1791,80 @@ mod liquid {
     }
 
     #[test]
+    fn swipelys_dot_stepped_on_the_chip_gives_back_what_its_goo_shader_reads() {
+        // Swipely 2026-12-15: its goo dot must look as it did, its liquid moved by the chip's.
+        // Its own input (the dot, the finger) goes in; out come its maps in the processor's
+        // form, sparkles carried by the chip's flow, and the flow's readings.
+        use engine::fluid::{Bucket, FluidCore, FluidInput, FluidLook, FluidOutput};
+        let (device, queue, _turn) = device();
+        let mut liquid = Liquid::new(&device);
+        let layer = Host::default().layer();
+        let base = 0x99_33_66_CCu32 as i32;
+        let mut i = FluidInput {
+            cx: 200.0,
+            cy: 300.0,
+            r: 40.0,
+            cells: 30,
+            sparkles: 1.0,
+            base_color: base,
+            base: Bucket {
+                colour: [0.2, 0.4, 0.8],
+                dye: 0.6,
+                glow: 0.0,
+            },
+            look: FluidLook {
+                ink: 1.0,
+                brightness: 1.0,
+                ..FluidLook::default()
+            },
+            dt: 1.0 / 60.0,
+            ..FluidInput::default()
+        };
+        let mut o = FluidOutput::default();
+        let mut kinetic = 0f32;
+        for k in 0..60 {
+            // A finger drawn across the dot for half a second, then let go.
+            let pressed = k < 30;
+            i.finger_x = if pressed {
+                170.0 + 2.0 * k as f32
+            } else {
+                f32::NAN
+            };
+            i.finger_y = if pressed { 300.0 } else { f32::NAN };
+            i.finger_vx = if pressed { 120.0 } else { 0.0 };
+            i.fresh = k == 0;
+            liquid
+                .step_out(&device, &queue, &i, &layer, &mut o)
+                .unwrap();
+            kinetic = kinetic.max(o.kinetic);
+        }
+        assert_eq!(o.cells, 30, "the dot's grid as asked");
+        assert!(o.liquid_drawn && o.ink_drawn && o.height_drawn && o.glints_drawn);
+        let w = 32;
+        let mid = 16 * w + 16;
+        let argb = |v: i32| (v as u32).to_be_bytes();
+        let [a, r, g, b] = argb(o.ink[mid]);
+        assert!(
+            (a as i32 - 153).abs() <= 2,
+            "the dye map holds the base liquid's dye straight, its alpha its dye: {a}"
+        );
+        for (got, want) in [(r, 51), (g, 102), (b, 204)] {
+            assert!((got as i32 - want).abs() <= 3, "its colour: {r} {g} {b}");
+        }
+        assert!(
+            kinetic > 0.05,
+            "the finger stirred it, as its readings say: {kinetic}"
+        );
+        assert!(o.reach >= FluidCore::MIN_R, "the grid's reach: {}", o.reach);
+        let stirred = o.liquid[..w * w]
+            .iter()
+            .any(|&v| argb(v)[1] != 128 || argb(v)[2] != 128);
+        assert!(stirred, "the flow map shows it flowing");
+        let lit = o.glints.iter().filter(|&&v| argb(v)[3] > 0).count();
+        assert!(lit > 10, "sparkles ride the liquid: {lit}");
+    }
+
+    #[test]
     fn a_shape_that_grows_gets_new_grids_but_its_passes_are_compiled_once() {
         // Swipely 2026-12-15: the goo dot grew a little and the phone's graphics chip spent 2 s
         // compiling every pass again for the new grid size, the app frozen meanwhile.

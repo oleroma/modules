@@ -20,7 +20,7 @@ mod sparkles;
 mod step;
 mod surface;
 
-pub use feed::Feed;
+pub use feed::{ChipBack, Feed};
 
 use crate::blocks::field::{Depth, Ink, Liquid, Sparkles};
 pub use crate::blocks::grid::Domain;
@@ -507,6 +507,9 @@ pub struct FluidCore {
     drift: Drift,
     flow_acc: f32,
     top_now: f32,
+    /// Each cell's dye as the graphics chip's liquid last gave it back ([`FluidCore::read_chip`]),
+    /// for how fast it still changes.
+    chip_dye: Vec<f32>,
     crowd_mean: f32,
     shed: Vec<f32>,
     count: Vec<f32>,
@@ -698,6 +701,7 @@ impl FluidCore {
             },
             flow_acc: 0.0,
             top_now: 0.0,
+            chip_dye: Vec::new(),
             crowd_mean: 0.0,
             shed: z(),
             count: z(),
