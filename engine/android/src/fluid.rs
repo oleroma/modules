@@ -157,10 +157,12 @@ fn on_chip(p: &mut FluidInput) {
         [16, 8, 0].map(|s| ((c >> s) & 0xFF) as f32 / 255.0)
     };
     let alpha = |c: i32| (c as u32 >> 24) as f32 / 255.0;
+    // Its glow as the app's look has it: Liquid glow's own (1), as the look gives a liquid not
+    // mixed (0 left the goo's whole liquid glow out: Swipely 2026-12-15, a grey dot).
     p.base = Bucket {
         colour: rgb(p.base_color),
         dye: alpha(p.base_color),
-        glow: 0.0,
+        glow: 1.0,
     };
     p.bucket_count = 0;
     p.pour_from = 0;
@@ -640,6 +642,12 @@ mod tests {
             "its colour, straight: {mid:08x}"
         );
         assert!(fluid_sparkles_of(&t) > 0, "sparkles carried");
+        let liquid = t.i(MAPS + FluidCore::G * FluidCore::G + MW + 13 * w + 13) as u32;
+        assert_eq!(
+            liquid & 0xFF,
+            0x40,
+            "the flow map's blue: it glows as the look's own liquid glow (1, a quarter): {liquid:08x}"
+        );
     }
 
     fn fluid_sparkles_of(t: &Fluid) -> usize {
