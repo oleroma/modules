@@ -114,7 +114,8 @@ equations with different materials; the plan is the doc "Physically based fluid 
   besides (`Effects::shallow_drag`, Text › Drag: DRAG_RATE over the water's thinness). The
   surface the look reads is the floor and the water over it; the height map's alpha is what the
   text doesn't cover. The liquid on the chip raises the floor under the text's zone: what it
-  covers, widened by Text › Margin (px) and softened at the edge, so the water keeps clear round
+  covers, a box round each line widened by Text › Margin (px), its corners rounded by Text ›
+  Corner radius (px) and softened at the edge, so the water keeps clear round
   the text too, easing back to full depth across the margin. No hard edge: at Shallows 0 the
   water there is a twentieth deep and rubs so hard on its floor that stirring and swirls die
   down there, so the flow passes round it and it stays clear (Olex 2026-12-14: a text field must

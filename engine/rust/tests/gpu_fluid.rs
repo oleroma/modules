@@ -3102,6 +3102,55 @@ mod liquid {
         );
     }
 
+    #[test]
+    fn the_shallows_corners_are_as_round_as_corner_radius_asks() {
+        // Olex 2026-12-15: "make corners of that shallow area rounded, controllable". At Text
+        // depth 0 with a hard edge the dry land is the text's zone: square at Corner radius 0,
+        // its corners cut round when the radius is large, so water stands where a square's
+        // corner would be.
+        let (device, queue, _turn) = device();
+        let land = |round: f32| {
+            let mut run = Run::new(
+                &device,
+                &[
+                    ("shallow", 0.0),
+                    ("shallow_margin", 12.0),
+                    ("shallow_soft", 0.0),
+                    ("shallow_round", round),
+                ],
+            );
+            text_bar(&mut run, 80, 20);
+            run.go(&device, &queue, 0.3, |_| None);
+            run.map(&device, &queue, 2)
+        };
+        let (square, round) = (land(0.0), land(40.0));
+        let (mid, centre) = (square.len() / 2, square[0].len() / 2);
+        let dry = |h: &Vec<Vec<[u8; 4]>>, x: usize, y: usize| h[y][x][2] == 0;
+        // How far the land reaches from the middle across and down.
+        let ax = (centre..square[0].len())
+            .take_while(|&x| dry(&square, x, mid))
+            .count()
+            - 1;
+        let ay = (mid..square.len())
+            .take_while(|&y| dry(&square, centre, y))
+            .count()
+            - 1;
+        let corner = (centre + ax, mid + ay);
+        assert!(ax > ay && ay > 2, "a land bar: {ax}×{ay}");
+        assert!(
+            dry(&square, corner.0, corner.1),
+            "a square zone's corner is land"
+        );
+        assert!(
+            !dry(&round, corner.0, corner.1),
+            "a round zone's corner is water"
+        );
+        assert!(
+            dry(&round, centre + ax - 1, mid) && dry(&round, centre, mid + ay - 1),
+            "rounding keeps the zone's sides"
+        );
+    }
+
     /// Bucket `k` (Pouring › From bucket's) poured where the finger is, from the next step on.
     fn pour_bucket(run: &mut Run, k: usize, at: (f32, f32)) {
         run.host.pour_from(&SHAPE, at, k, None);

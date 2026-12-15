@@ -6,6 +6,11 @@
   should not allow any liquid behind it", "it still must falloff smoothly"). Where the text's
   zone covers a cell fully, the cell is dry land; the zone's soft rim (Text › Margin, Edge
   softness) is a beach the water thins up onto. Above 0 nothing changes.
+- The shallows' zone round each line is a rounded box (Olex 2026-12-15: "make corners of that
+  shallow area rounded, controllable"): new setting Text › Corner radius (`shallow_round`, px,
+  10; 0 square, at most half the zone's height), `FluidInput::shallow_round`. The zone is worked
+  out from each line's box straight (out to the margin, eased over Edge softness) in place of
+  widening and blurring the cover.
 - An app runs its liquid exactly as Goo lab does through `Host` (Olex 2026-12-15: "There should
   be 0 difference between how goolab and oryx win work!"): `Host::set_outline` gives the shape's
   own outline (CSS px from its middle) in place of the rounded box, `Host::shifted` says where a
