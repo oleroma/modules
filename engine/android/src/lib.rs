@@ -469,6 +469,7 @@ fn chip_calls() -> Vec<(&'static str, Vec<Native>)> {
                 ("nShown", "([F)[Z", f(chip::chip_shown as *const ())),
                 ("nBuckets", "([FI)[F", f(chip::chip_buckets as *const ())),
                 ("nValues", "(J[F)Z", f(chip::chip_values as *const ())),
+                ("nPrepare", "(J)V", f(chip::chip_prepare as *const ())),
             ],
         ),
     ]

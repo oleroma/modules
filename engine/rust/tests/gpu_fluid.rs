@@ -1791,6 +1791,37 @@ mod liquid {
     }
 
     #[test]
+    fn a_shape_that_grows_gets_new_grids_but_its_passes_are_compiled_once() {
+        // Swipely 2026-12-15: the goo dot grew a little and the phone's graphics chip spent 2 s
+        // compiling every pass again for the new grid size, the app frozen meanwhile.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        let mut sizes = Vec::new();
+        for grow in [1.0, 1.3, 0.8] {
+            let shape = Shape {
+                hx: SHAPE.hx * grow,
+                hy: SHAPE.hy * grow,
+                rc: SHAPE.rc * grow,
+                ..SHAPE
+            };
+            for _ in 0..3 {
+                let len = run.host.step_len();
+                run.host.step(len, &shape, None);
+                let layer = run.host.layer();
+                for i in run.host.take_fed() {
+                    run.liquid.step(&device, &queue, &i, &layer).unwrap();
+                }
+            }
+            sizes.push(run.liquid.grid()[2..].to_vec());
+        }
+        assert!(
+            sizes[0] != sizes[1] && sizes[1] != sizes[2],
+            "each size its own grid: {sizes:?}"
+        );
+        assert_eq!(run.liquid.compiled(), 1);
+    }
+
+    #[test]
     fn the_liquid_fills_its_shape_and_only_drifts_when_nothing_moves_it() {
         // Left alone the liquid is never quite still: it drifts, slowly, as the processor's
         // does (its fastest cell under a twentieth of what the flow map holds after a second).

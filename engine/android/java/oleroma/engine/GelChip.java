@@ -50,6 +50,9 @@ public final class GelChip implements AutoCloseable {
     /** The graphics chip, the surface, the grid and what went wrong last, for a status line. */
     public String status() { return J.nStatus(handle.h); }
 
+    /** Makes the graphics chip ready (device, look, the liquid's compiled passes) on a thread of its own: call it as the app starts, so no swipe waits for it. */
+    public void prepare() { J.nPrepare(handle.h); }
+
     /** Every setting at once, one number a setting in {@link #settings}' order, as the app's page saved them; false if the count is wrong. */
     public boolean values(float[] vals) { return J.nValues(handle.h, vals); }
 
@@ -117,6 +120,7 @@ public final class GelChip implements AutoCloseable {
         static native boolean[] nShown(float[] vals);
         static native float[] nBuckets(float[] vals, int k);
         static native boolean nValues(long h, float[] vals);
+        static native void nPrepare(long h);
         static native int nFrame(long h, long now, float x, float y, float r, float fx, float fy, boolean pressed, float density);
         static native void nPour(long h, float x, float y, float r, int argb);
     }

@@ -510,6 +510,11 @@ impl Liquid {
         }
     }
 
+    /// How many times its fluid's passes were compiled ([`Fluid::compiled`]).
+    pub fn compiled(&self) -> u32 {
+        self.fluid.compiled()
+    }
+
     /// One step of `i`'s length (`i.dt`) of a liquid layer `layer` (real units), its maps drawn.
     /// The error, the first time a shader doesn't compile.
     pub fn step(

@@ -79,6 +79,8 @@ pub struct GelChip {
     names: Vec<&'static str>,
     uniforms: Vec<f32>,
     instance: wgpu::Instance,
+    /// The device being made on another thread ([`GelChip::prepare`]), taken on first need.
+    coming: Option<std::sync::mpsc::Receiver<Result<Card, String>>>,
     card: Option<Card>,
     attached: Option<Attached>,
     /// The last frame's time (ns), the dot's middle (CSS px) and the finger, if any.
@@ -113,6 +115,7 @@ impl GelChip {
             names: engine::look::wgsl_uniforms(),
             uniforms: Vec::new(),
             instance: wgpu::Instance::new(desc),
+            coming: None,
             card: None,
             attached: None,
             last: None,
@@ -126,8 +129,35 @@ impl GelChip {
         }
     }
 
-    /// The device, on first need, for an adapter that can draw on `surface`.
+    /// The device, the look and the liquid made ready on a thread of their own, so no swipe
+    /// waits for them: a phone's graphics chip takes seconds to compile the liquid's passes
+    /// (Swipely 2026-12-15, the app frozen 2 s on its first swipe). Once is enough.
+    fn prepare(&mut self) {
+        if self.card.is_some() || self.coming.is_some() {
+            return;
+        }
+        let (instance, floats) = (self.instance.clone(), self.names.len() * 4);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("gel-chip".into())
+            .spawn(move || {
+                let _ = tx.send(Card::ready(&instance, floats));
+            });
+        if spawned.is_ok() {
+            self.coming = Some(rx);
+        }
+    }
+
+    /// The device, on first need, for an adapter that can draw on `surface` (the one being
+    /// made by [`GelChip::prepare`], waited for, when there is one).
     fn card(&mut self, surface: &wgpu::Surface<'_>) -> Result<&mut Card, String> {
+        if let Some(rx) = self.coming.take() {
+            match rx.recv() {
+                Ok(Ok(card)) => self.card = Some(card),
+                Ok(Err(e)) => self.error = e,
+                Err(_) => {}
+            }
+        }
         if self.card.is_none() {
             let adapter =
                 pollster::block_on(self.instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -397,6 +427,39 @@ fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 }
 
 impl Card {
+    /// A device on the first Vulkan adapter, with the look's pipeline for the plain 8-bit
+    /// format and the liquid's passes compiled (by one small step), ready to draw.
+    fn ready(instance: &wgpu::Instance, look_floats: usize) -> Result<Card, String> {
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .map_err(|e| format!("adapter: {e}"))?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
+            .map_err(|e| format!("device: {e}"))?;
+        let mut card = Card::new(device, queue, adapter, look_floats);
+        card.pipeline_for(wgpu::TextureFormat::Rgba8Unorm);
+        let mut host = Host::default();
+        host.gpu = true;
+        let r = 24.0;
+        let shape = Shape {
+            cx: 0.0,
+            cy: 0.0,
+            hx: r,
+            hy: r,
+            rc: r,
+        };
+        host.step(host.step_len(), &shape, None);
+        let layer = host.layer();
+        for i in host.take_fed() {
+            card.liquid.step(&card.device, &card.queue, &i, &layer)?;
+        }
+        let _ = card.device.poll(wgpu::PollType::wait_indefinitely());
+        Ok(card)
+    }
+
     fn new(
         device: wgpu::Device,
         queue: wgpu::Queue,
@@ -712,6 +775,14 @@ pub extern "system" fn chip_set(
     obj::<GelChip>(h).is_some_and(|t| t.host.set(&name, v)) as jboolean
 }
 
+/// The graphics chip made ready on a thread of its own (`GelChip::prepare`): the app calls it
+/// as it starts, long before the first swipe.
+pub extern "system" fn chip_prepare(_env: JNIEnv, _c: JClass, h: jlong) {
+    if let Some(t) = obj::<GelChip>(h) {
+        t.prepare();
+    }
+}
+
 /// Every setting as Goo lab lists them (`engine::host::settings::json_with`), each one's default
 /// app `app`'s own (its profile): what the app's settings page shows.
 pub extern "system" fn chip_settings(mut env: JNIEnv, _c: JClass, app: JString) -> jstring {
@@ -870,6 +941,24 @@ mod tests {
         card.pipeline_for(wgpu::TextureFormat::Rgba8Unorm);
         t.card = Some(card);
         true
+    }
+
+    #[test]
+    fn the_chip_is_made_ready_on_its_own_thread_with_the_liquid_compiled() {
+        let mut t = GelChip::new("swipely");
+        if pollster::block_on(t.instance.request_adapter(&Default::default())).is_err() {
+            eprintln!("no Vulkan device here: nothing to make ready");
+            return;
+        }
+        t.prepare();
+        let card = t.coming.take().expect("being made").recv().expect("made");
+        let card = card.expect("a device");
+        assert_eq!(
+            card.liquid.compiled(),
+            1,
+            "the liquid's passes compiled before any swipe"
+        );
+        assert!(card.pipeline.is_some(), "and the look's");
     }
 
     /// The picture's pixels, RGBA.
