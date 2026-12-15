@@ -67,6 +67,7 @@ impl FluidCore {
         let n = self.g.w * self.g.wy;
         self.liquid.flow_u[..n].fill(0.0);
         self.liquid.flow_v[..n].fill(0.0);
+        self.walls_carry(dt);
         if i.drift_x != 0.0 || i.drift_y != 0.0 {
             let l = &mut self.liquid;
             l.u[..n].fill(0.0);
@@ -116,6 +117,34 @@ impl FluidCore {
 }
 
 impl FluidCore {
+    /// The shape's moving parts dragging the liquid along, as on the processor
+    /// ([`walls::carried`](crate::blocks::push::walls::carried)), toward their speed from the
+    /// flow the chip last gave back: what that adds to this step's push. (Without it the gel's
+    /// own wobble and its tail stirred nothing on the chip, and Swipely's goo, a dot carried
+    /// along under a finger, hardly swirled: Swipely 2026-12-15.)
+    fn walls_carry(&mut self, dt: f32) {
+        if self.dot.prev_count == 0 {
+            return;
+        }
+        let n = self.g.w * self.g.wy;
+        let l = &mut self.liquid;
+        l.su[..n].copy_from_slice(&l.u[..n]);
+        l.sv[..n].copy_from_slice(&l.v[..n]);
+        crate::blocks::push::walls::carried(
+            &self.g,
+            l,
+            &mut self.dot,
+            self.domain.as_deref(),
+            1.0 / dt.max(0.004),
+        );
+        for c in 0..n {
+            l.flow_u[c] += l.u[c] - l.su[c];
+            l.flow_v[c] += l.v[c] - l.sv[c];
+            l.u[c] = l.su[c];
+            l.v[c] = l.sv[c];
+        }
+    }
+
     /// What the graphics chip's liquid gave back for step `i` ([`ChipBack`], after
     /// [`FluidCore::feed`] for the same step) into `o`, as the processor's liquid gives it: its
     /// maps (ARGB, the dye's straight, not premultiplied), the sparkles carried by its flow, and
