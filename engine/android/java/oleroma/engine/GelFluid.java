@@ -40,7 +40,9 @@ public final class GelFluid implements AutoCloseable {
     public static final int CELLS = TICK_N + 6, FRESH = TICK_N + 7, FORGET = TICK_N + 8;
     /** Four floats, then the int wantPush. */
     public static final int RIM = TICK_N + 9, WANT_PUSH = RIM + 4;
-    public static final int IN = WANT_PUSH + 1;
+    /** Device px a dp (the graphics chip's layer is reckoned in dp). */
+    public static final int DENSITY = WANT_PUSH + 1;
+    public static final int IN = DENSITY + 1;
 
     // What a step gives, from IN.
     public static final int INK_UNREST = IN, REACH = IN + 1, TOP = IN + 2, SWIRL = IN + 3, FLOW_X = IN + 4, FLOW_Y = IN + 5,

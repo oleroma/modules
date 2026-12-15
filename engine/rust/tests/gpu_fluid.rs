@@ -1798,12 +1798,16 @@ mod liquid {
         use engine::fluid::{Bucket, FluidCore, FluidInput, FluidLook, FluidOutput};
         let (device, queue, _turn) = device();
         let mut liquid = Liquid::new(&device);
-        let layer = Host::default().layer();
+        // As on the phone: device px, 3.5 a dp; Swipely's own layer.
+        liquid.set_px_per_dp(3.5);
+        let mut host = Host::default();
+        host.vals = engine::host::profile::values("swipely").unwrap();
+        let layer = host.layer();
         let base = 0x99_33_66_CCu32 as i32;
         let mut i = FluidInput {
-            cx: 200.0,
-            cy: 300.0,
-            r: 40.0,
+            cx: 600.0,
+            cy: 900.0,
+            r: 70.0,
             cells: 30,
             sparkles: 1.0,
             base_color: base,
@@ -1826,12 +1830,12 @@ mod liquid {
             // A finger drawn across the dot for half a second, then let go.
             let pressed = k < 30;
             i.finger_x = if pressed {
-                170.0 + 2.0 * k as f32
+                530.0 + 6.0 * k as f32
             } else {
                 f32::NAN
             };
-            i.finger_y = if pressed { 300.0 } else { f32::NAN };
-            i.finger_vx = if pressed { 120.0 } else { 0.0 };
+            i.finger_y = if pressed { 900.0 } else { f32::NAN };
+            i.finger_vx = if pressed { 360.0 } else { 0.0 };
             i.fresh = k == 0;
             liquid
                 .step_out(&device, &queue, &i, &layer, &mut o)
@@ -1854,6 +1858,16 @@ mod liquid {
         assert!(
             kinetic > 0.05,
             "the finger stirred it, as its readings say: {kinetic}"
+        );
+        let [ha, _, _, hb] = argb(o.height[mid]);
+        assert!(
+            ha == 255 && (120..=200).contains(&hb),
+            "the height map holds the layer about as deep as at rest: alpha {ha}, blue {hb}"
+        );
+        assert_eq!(
+            argb(o.liquid[mid])[0],
+            255,
+            "the flow map's alpha as the processor's"
         );
         assert!(o.reach >= FluidCore::MIN_R, "the grid's reach: {}", o.reach);
         let stirred = o.liquid[..w * w]

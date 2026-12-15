@@ -91,6 +91,8 @@ pub struct Liquid {
     pouring: usize,
     /// The last [`Liquid::step_out`]'s flow and maps on their way back, with its input.
     coming: Option<(Coming, FluidInput)>,
+    /// Px a dp of the app's input ([`Liquid::set_px_per_dp`]).
+    px_per_dp: f32,
 }
 
 /// The fastest the liquid flows (cells a second), read back from the card a frame late: each
@@ -510,7 +512,14 @@ impl Liquid {
             carries: 0,
             pouring: 0,
             coming: None,
+            px_per_dp: 1.0,
         }
+    }
+
+    /// The app's input is in device px, `d` of them a dp (CSS px, as Goo lab's and Oryx's are):
+    /// the layer's millimetres are reckoned in dp.
+    pub fn set_px_per_dp(&mut self, d: f32) {
+        self.px_per_dp = d.max(0.1);
     }
 
     /// How many sparkles [`Liquid::step_out`] carries.
@@ -533,7 +542,7 @@ impl Liquid {
         layer: &Layer,
     ) -> Result<(), String> {
         // One design unit (a ripple) is `i.r` px on the screen.
-        let mm = i.r.max(1e-3) * MM_PER_DIP;
+        let mm = (i.r / self.px_per_dp).max(1e-3) * MM_PER_DIP;
         let feed = self.feeder.feed(i);
         let (cols, rows, h) = (feed.cols, feed.rows, feed.h);
         let (rx, ry, dt, fresh) = (feed.rx, feed.ry, feed.dt, feed.fresh);

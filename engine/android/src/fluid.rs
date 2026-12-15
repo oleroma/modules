@@ -31,7 +31,9 @@ const TICK_AX: usize = BASE + 9;
 const TICK_AY: usize = TICK_AX + FluidInput::TICKS;
 const TICK_N: usize = TICK_AY + FluidInput::TICKS;
 const RIM: usize = TICK_N + 9;
-pub const IN: usize = RIM + 5;
+/// Device px a dp (the chip's layer is reckoned in dp).
+const DENSITY: usize = RIM + 5;
+pub const IN: usize = DENSITY + 1;
 // Output slots, after the input.
 const OUT: usize = IN;
 pub const SCALARS: usize = 48;
@@ -355,6 +357,7 @@ impl Fluid {
             self.put_f(RIM + k, p.rim[k]);
         }
         self.put_i(RIM + 4, p.want_push as i32);
+        self.put_f(DENSITY, 1.0);
     }
 
     fn write_output(&self) {
@@ -453,10 +456,12 @@ impl Fluid {
             return;
         }
         self.read_input();
+        let px_per_dp = self.f(DENSITY);
         if let Some(chip) = &mut self.chip {
             if let Some(c) = chip.get() {
                 let mut i = self.input.clone();
                 on_chip(&mut i);
+                c.liquid.set_px_per_dp(px_per_dp);
                 let stepped =
                     c.liquid
                         .step_out(&c.device, &c.queue, &i, &self.layer, &mut self.out);
