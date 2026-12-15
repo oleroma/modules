@@ -70,6 +70,13 @@ public final class GelChip implements AutoCloseable {
     public static float[] buckets(float[] vals, int k) { return J.nBuckets(vals, k); }
 
     /**
+     * Every setting, one number a setting in {@link #settings}' order, as app {@code app}'s own
+     * settings make them: its profile, each of {@code keys} (the app's own setting names) read
+     * from the app's value in {@code vals}. Null if the counts differ.
+     */
+    public static float[] appValues(String app, String[] keys, float[] vals) { return J.nAppValues(app, keys, vals); }
+
+    /**
      * One frame at {@code nowNs}: the dot at ({@code x}, {@code y}) on the surface, {@code r} round,
      * in dp; pressed at ({@code fx}, {@code fy}) when {@code pressed}; {@code density} px a dp.
      * {@code r} 0: no dot (the surface is cleared once). True while a dot is drawn.
@@ -121,6 +128,7 @@ public final class GelChip implements AutoCloseable {
         static native float[] nBuckets(float[] vals, int k);
         static native boolean nValues(long h, float[] vals);
         static native void nPrepare(long h);
+        static native float[] nAppValues(String app, String[] keys, float[] vals);
         static native int nFrame(long h, long now, float x, float y, float r, float fx, float fy, boolean pressed, float density);
         static native void nPour(long h, float x, float y, float r, int argb);
     }

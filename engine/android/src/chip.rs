@@ -15,7 +15,7 @@ use engine::gpu::liquid::Liquid;
 use engine::host::settings;
 use engine::host::{Host, Shape, Shown};
 use engine::pushes::Finger;
-use jni::objects::{JByteBuffer, JClass, JFloatArray, JObject, JString};
+use jni::objects::{JByteBuffer, JClass, JFloatArray, JObject, JObjectArray, JString};
 use jni::sys::{jboolean, jbooleanArray, jfloat, jfloatArray, jint, jlong, jstring};
 use jni::JNIEnv;
 use std::time::Instant;
@@ -864,6 +864,56 @@ fn app_values(app: &str) -> Vec<f32> {
         .unwrap_or(made)
 }
 
+/// App `app`'s value of every setting made from its own settings: its profile, each of `keys`
+/// (the app's own setting names, as its [`engine::host::profile::keys`] table has them) read
+/// from the app's value of it in `vals` (`profile::from_app`). So an app's liquid on the
+/// graphics chip runs as its own settings say (Swipely's Viscosity step, Flow index,
+/// Compressibility), not as Goo lab lays them out. Null when the counts differ.
+pub extern "system" fn chip_app_values(
+    mut env: JNIEnv,
+    _c: JClass,
+    app: JString,
+    keys: JObjectArray,
+    vals: JFloatArray,
+) -> jfloatArray {
+    let app = env.get_string(&app).map(String::from).unwrap_or_default();
+    let n = env.get_array_length(&keys).unwrap_or(0) as usize;
+    let mut v = vec![0.0; n];
+    if env.get_array_length(&vals).ok() != Some(n as i32)
+        || env.get_float_array_region(&vals, 0, &mut v).is_err()
+    {
+        return std::ptr::null_mut();
+    }
+    let mut keyed = Vec::with_capacity(n);
+    for (k, x) in v.iter().enumerate() {
+        let Ok(o) = env.get_object_array_element(&keys, k as i32) else {
+            return std::ptr::null_mut();
+        };
+        let key = env
+            .get_string(&JString::from(o))
+            .map(String::from)
+            .unwrap_or_default();
+        keyed.push((key, *x));
+    }
+    let out = with_app(&app, &keyed);
+    env.new_float_array(out.len() as i32)
+        .and_then(|a| env.set_float_array_region(&a, 0, &out).map(|()| a))
+        .map_or(std::ptr::null_mut(), |a| a.into_raw())
+}
+
+/// [`app_values`] with each of the app's own settings `keyed` (name, value in its units) read in.
+fn with_app(app: &str, keyed: &[(String, f32)]) -> Vec<f32> {
+    let mut out = app_values(app);
+    for (key, v) in keyed {
+        if let Some((i, x)) = engine::host::profile::from_app(app, key, *v) {
+            if i < out.len() {
+                out[i] = x;
+            }
+        }
+    }
+    out
+}
+
 /// A float array's numbers, when it holds one for every setting.
 fn values_of(env: &JNIEnv, vals: &JFloatArray) -> Option<Vec<f32>> {
     let n = env.get_array_length(vals).ok()? as usize;
@@ -997,6 +1047,41 @@ pub fn chip_pour(h: jlong, x: jfloat, y: jfloat, r: jfloat, argb: jint) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_apps_own_viscosity_flow_and_compressibility_set_its_liquid() {
+        // Swipely 2026-12-15: its liquid on the chip runs as its own Goo settings say, not as
+        // Goo lab lays them out.
+        let profile = app_values("swipely");
+        let at = |name: &str| {
+            settings::SETTINGS
+                .iter()
+                .position(|s| s.name == name)
+                .unwrap()
+        };
+        let own = with_app(
+            "swipely",
+            &[
+                ("goo_viscosity_step".into(), 80.0),
+                ("goo_flow_index".into(), 150.0),
+                ("goo_compress_pct".into(), 100.0),
+            ],
+        );
+        assert!(
+            own[at("nu")] > profile[at("nu")],
+            "a thicker step, a thicker liquid"
+        );
+        assert!((own[at("flow")] - 1.5).abs() < 1e-4);
+        assert!(
+            own[at("gravity")] < profile[at("gravity")],
+            "softer, less weight"
+        );
+        assert_eq!(
+            own[at("depth")],
+            profile[at("depth")],
+            "the rest the profile's"
+        );
+    }
 
     /// A device to draw on (Vulkan: on Linux without a graphics card, Mesa's lavapipe); None
     /// where there's none, and the test says so.
