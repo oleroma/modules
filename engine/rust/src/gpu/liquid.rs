@@ -89,6 +89,8 @@ pub struct Liquid {
     carries: u64,
     /// How many liquids poured last step (the fields in use: a new one starts from none).
     pouring: usize,
+    /// The last [`Liquid::step_out`]'s flow and maps on their way back, with its input.
+    coming: Option<(Coming, FluidInput)>,
 }
 
 /// The fastest the liquid flows (cells a second), read back from the card a frame late: each
@@ -507,6 +509,7 @@ impl Liquid {
             zone: Vec::new(),
             carries: 0,
             pouring: 0,
+            coming: None,
         }
     }
 
@@ -628,10 +631,12 @@ impl Liquid {
         Ok(())
     }
 
-    /// One step of `i` as [`Liquid::step`], then what it gave read back into `o` as the
+    /// One step of `i` as [`Liquid::step`], and what a step gave read back into `o` as the
     /// processor's liquid gives it ([`FluidCore::read_chip`]): an app that draws the liquid
-    /// itself (swipely's goo shader) takes the chip's liquid as it took the processor's. Waits
-    /// for the graphics chip: call it off the app's own thread.
+    /// itself (swipely's goo shader) takes the chip's liquid as it took the processor's. What
+    /// comes back is the step before's (this one's, the first time): it was done by the time
+    /// this one is asked for, so nothing waits for the graphics chip but the first. Call it off
+    /// the app's own thread.
     pub fn step_out(
         &mut self,
         device: &wgpu::Device,
@@ -640,25 +645,39 @@ impl Liquid {
         layer: &Layer,
         o: &mut FluidOutput,
     ) -> Result<(), String> {
+        let before = self.coming.take();
         self.step(device, queue, i, layer)?;
-        let (Some(read), Some(g)) = (self.fluid.read(KEY), self.grids.as_ref()) else {
-            return Ok(());
+        if let (Some(read), Some(g)) = (self.fluid.read(KEY), self.grids.as_ref()) {
+            let now = Coming::ask(device, queue, [read, &g.maps[0], &g.maps[1], &g.maps[2]]);
+            self.coming = Some((now, i.clone()));
+        }
+        let (c, input) = match before {
+            Some(b) => b,
+            None => match self.coming.take() {
+                Some((c, input)) => {
+                    // The first: this step's own, waited for. (It is asked for again below,
+                    // so the next step reads it, not nothing.)
+                    let out = (c.clone_ask(device, queue), input.clone());
+                    self.coming = Some((c, input));
+                    out
+                }
+                None => return Ok(()),
+            },
         };
-        let [flow, liquid, ink, height] =
-            read_back(device, queue, [read, &g.maps[0], &g.maps[1], &g.maps[2]])?;
+        let (size, [flow, liquid, ink, height]) = c.take(device)?;
         let flow: Vec<f32> = flow
             .chunks_exact(2)
             .map(|h| half(u16::from_le_bytes([h[0], h[1]])))
             .collect();
         let back = ChipBack {
-            cols: g.size[0] as usize,
-            rows: g.size[1] as usize,
+            cols: size[0] as usize,
+            rows: size[1] as usize,
             flow: &flow,
             liquid: &liquid,
             ink: &ink,
             height: &height,
         };
-        self.feeder.read_chip(i, &back, o);
+        self.feeder.read_chip(&input, &back, o);
         Ok(())
     }
 
@@ -1285,58 +1304,88 @@ fn lines(grid: &[f32], cols: usize, rows: usize) -> Vec<LineBox> {
     boxes
 }
 
-/// Textures `t` (each the same size) read back, their texels row by row with no padding.
-fn read_back<const N: usize>(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    t: [&wgpu::Texture; N],
-) -> Result<[Vec<u8>; N], String> {
-    let mut encoder = device.create_command_encoder(&Default::default());
-    let bufs = t.map(|tex| {
-        let px = tex.format().block_copy_size(None).unwrap_or(4);
-        let row = tex.width() * px;
-        let padded =
-            row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("liquid read back"),
-            size: u64::from(padded * tex.height()),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        encoder.copy_texture_to_buffer(
-            tex.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buf,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded),
-                    rows_per_image: None,
-                },
-            },
-            tex.size(),
-        );
-        (buf, row as usize, padded as usize, tex.height() as usize)
-    });
-    queue.submit([encoder.finish()]);
-    for (buf, ..) in &bufs {
-        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-    }
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|e| format!("read back: {e}"))?;
-    let mut out = Vec::with_capacity(N);
-    for (buf, row, padded, rows) in &bufs {
-        let mapped = buf
-            .slice(..)
-            .get_mapped_range()
-            .map_err(|e| format!("read back: {e}"))?;
-        let mut v = Vec::with_capacity(row * rows);
-        for r in 0..*rows {
-            v.extend_from_slice(&mapped[r * padded..r * padded + row]);
+/// Textures (each the same size) on their way back to the processor: a buffer each, their
+/// copies asked for and the buffers' mapping with them.
+struct Coming {
+    bufs: Vec<(wgpu::Buffer, usize, usize, usize)>,
+    textures: Vec<wgpu::Texture>,
+    size: [u32; 2],
+    asked: wgpu::SubmissionIndex,
+}
+
+impl Coming {
+    /// Textures `t` copied out after what is asked of the graphics chip so far.
+    fn ask(device: &wgpu::Device, queue: &wgpu::Queue, t: [&wgpu::Texture; 4]) -> Coming {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let bufs: Vec<_> = t
+            .iter()
+            .map(|tex| {
+                let px = tex.format().block_copy_size(None).unwrap_or(4);
+                let row = tex.width() * px;
+                let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+                    * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+                let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("liquid read back"),
+                    size: u64::from(padded * tex.height()),
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                encoder.copy_texture_to_buffer(
+                    tex.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(padded),
+                            rows_per_image: None,
+                        },
+                    },
+                    tex.size(),
+                );
+                (buf, row as usize, padded as usize, tex.height() as usize)
+            })
+            .collect();
+        let asked = queue.submit([encoder.finish()]);
+        for (buf, ..) in &bufs {
+            buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         }
-        out.push(v);
+        Coming {
+            bufs,
+            textures: t.iter().map(|&x| x.clone()).collect(),
+            size: [t[0].width(), t[0].height()],
+            asked,
+        }
     }
-    out.try_into().map_err(|_| "read back".to_string())
+
+    /// The same textures asked for again (their copies now).
+    fn clone_ask(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Coming {
+        let t = &self.textures;
+        Coming::ask(device, queue, [&t[0], &t[1], &t[2], &t[3]])
+    }
+
+    /// Their texels, row by row with no padding, waited for if not back yet; and their size.
+    fn take(self, device: &wgpu::Device) -> Result<([u32; 2], [Vec<u8>; 4]), String> {
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(self.asked),
+                timeout: None,
+            })
+            .map_err(|e| format!("read back: {e}"))?;
+        let mut out = Vec::with_capacity(4);
+        for (buf, row, padded, rows) in &self.bufs {
+            let mapped = buf
+                .slice(..)
+                .get_mapped_range()
+                .map_err(|e| format!("read back: {e}"))?;
+            let mut v = Vec::with_capacity(row * rows);
+            for r in 0..*rows {
+                v.extend_from_slice(&mapped[r * padded..r * padded + row]);
+            }
+            out.push(v);
+        }
+        let maps = out.try_into().map_err(|_| "read back".to_string())?;
+        Ok((self.size, maps))
+    }
 }
 
 /// A half float's value.

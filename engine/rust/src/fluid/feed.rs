@@ -147,18 +147,25 @@ impl FluidCore {
             let s = &back.flow[4 * c..4 * c + 4];
             self.depth.dep[c] = s[0];
             (l.u[c], l.v[c]) = (s[1], s[2]);
-            (l.su[c], l.sv[c]) = (s[1], s[2]);
         }
+        self.without_squeeze();
         o.cells = self.g.n as i32;
         if f.brightness > 0.0 {
-            self.particles(dt, &f, o);
+            // The chip's layer always squeezes: they ride its flow without that.
+            let riding = FluidLook {
+                compress: f.compress.max(1.0),
+                ..f
+            };
+            self.particles(dt, &riding, o);
         }
         let argb = |m: &[u8], c: usize| {
             let p = &m[4 * c..4 * c + 4];
             i32::from_be_bytes([p[3], p[0], p[1], p[2]])
         };
         for c in 0..n {
-            o.liquid[c] = argb(back.liquid, c);
+            // Its alpha as the processor's (255): the shear the chip's water remembers can't
+            // ride an app's premultiplied bitmap (Android scales the flow by it).
+            o.liquid[c] = argb(back.liquid, c) | (0xFF << 24);
             o.height[c] = argb(back.height, c);
             let p = &back.ink[4 * c..4 * c + 4];
             let a = p[3];
@@ -196,5 +203,64 @@ impl FluidCore {
         self.top_now = self.top_speed();
         self.read_flow(o);
         self.report(i, o);
+    }
+}
+
+impl FluidCore {
+    /// The flow without its squeeze, into `su` and `sv`: the chip's flow heaps and thins the
+    /// layer, and what does that (its divergence) taken out leaves how the water turns and runs
+    /// along, which the sparkles ride (as on the processor, [`FluidLook::compress`]): riding the
+    /// squeeze too, they gathered in strings where the water heaped (Swipely 2026-12-15).
+    fn without_squeeze(&mut self) {
+        const SWEEPS: usize = 60;
+        let (w, wy, h) = (self.g.w, self.g.wy, self.g.h);
+        let n = w * wy;
+        let solid = &self.g.solid;
+        let (u, v) = (&self.liquid.u, &self.liquid.v);
+        let open = |c: usize| !solid[c];
+        let mut div = vec![0f32; n];
+        for j in 1..wy - 1 {
+            for i in 1..w - 1 {
+                let c = j * w + i;
+                if !open(c) {
+                    continue;
+                }
+                // A wall's side carries nothing through it.
+                let side = |q: usize, f: &[f32]| if open(q) { f[q] } else { -f[c] };
+                div[c] =
+                    (side(c + 1, u) - side(c - 1, u) + side(c + w, v) - side(c - w, v)) / (2.0 * h);
+            }
+        }
+        // ∇²p = div, by sweeps (a wall's p is its open neighbour's: nothing pushes through it).
+        let mut p = vec![0f32; n];
+        let mut q = vec![0f32; n];
+        for _ in 0..SWEEPS {
+            for j in 1..wy - 1 {
+                for i in 1..w - 1 {
+                    let c = j * w + i;
+                    if !open(c) {
+                        continue;
+                    }
+                    let at = |k: usize| if open(k) { p[k] } else { p[c] };
+                    q[c] = (at(c + 1) + at(c - 1) + at(c + w) + at(c - w) - h * h * div[c]) / 4.0;
+                }
+            }
+            std::mem::swap(&mut p, &mut q);
+        }
+        let l = &mut self.liquid;
+        for c in 0..n {
+            (l.su[c], l.sv[c]) = (l.u[c], l.v[c]);
+        }
+        for j in 1..wy - 1 {
+            for i in 1..w - 1 {
+                let c = j * w + i;
+                if !open(c) {
+                    continue;
+                }
+                let at = |k: usize| if open(k) { p[k] } else { p[c] };
+                l.su[c] -= (at(c + 1) - at(c - 1)) / (2.0 * h);
+                l.sv[c] -= (at(c + w) - at(c - w)) / (2.0 * h);
+            }
+        }
     }
 }

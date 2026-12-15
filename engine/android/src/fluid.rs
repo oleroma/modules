@@ -64,6 +64,9 @@ struct OnChip {
     liquid: Liquid,
     /// What went wrong last.
     error: Option<String>,
+    /// What the graphics chip refused (a pass that didn't compile on this phone's driver), first
+    /// few kept.
+    refused: Arc<std::sync::Mutex<Vec<String>>>,
     steps: u64,
 }
 
@@ -82,6 +85,15 @@ impl OnChip {
         .map_err(|e| format!("adapter: {e}"))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
             .map_err(|e| format!("device: {e}"))?;
+        let refused = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = refused.clone();
+        device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+            if let Ok(mut k) = kept.lock() {
+                if k.len() < 4 {
+                    k.push(e.to_string().chars().take(400).collect());
+                }
+            }
+        }));
         let mut liquid = Liquid::new(&device);
         let i = FluidInput {
             r: 30.0,
@@ -100,6 +112,7 @@ impl OnChip {
             queue,
             liquid,
             error: None,
+            refused,
             steps: 0,
         })
     }
@@ -498,6 +511,11 @@ pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstrin
             );
             if let Some(e) = &c.error {
                 s += &format!(", error: {e}");
+            }
+            if let Ok(r) = c.refused.lock() {
+                for e in r.iter() {
+                    s += &format!(", refused: {}", e.replace('\n', " "));
+                }
             }
             s
         }
