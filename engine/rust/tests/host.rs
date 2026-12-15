@@ -419,3 +419,45 @@ fn a_bucket_taken_away_moves_those_after_it_down_and_one_added_is_as_made() {
     while h.remove_bucket(1) {}
     assert_eq!(h.buckets(), 1, "one is always left");
 }
+
+#[test]
+fn settings_saved_with_a_bucket_taken_away_turn_its_liquid_back_into_base_liquid() {
+    // An app's settings page saves every setting at once (swipely, 2026-12-15): a bucket its
+    // Remove took away must leave the water as Goo lab's Remove does, any other change not.
+    let step = |h: &mut Host| {
+        h.gpu = true;
+        h.step(1.0 / 60.0, &pill(), None);
+        h.take_fed().pop().unwrap().removed
+    };
+    let mut h = Host::default();
+    let mut page = Host::default();
+    page.vals = h.vals.clone();
+    assert!(page.remove_bucket(2));
+    h.set_vals(&page.vals);
+    assert_eq!(h.buckets(), 3);
+    assert_eq!(
+        step(&mut h),
+        Some(2),
+        "bucket 2's liquid turns back into base"
+    );
+    let mut other = h.vals.clone();
+    other[S::NU as usize] = 3.0;
+    other[S::BUCKETS as usize] = 2.0;
+    h.set_vals(&other);
+    assert_eq!(
+        step(&mut h),
+        None,
+        "fewer buckets by Buckets alone isn't a Remove"
+    );
+    assert_eq!(h.get(S::NU), 3.0);
+}
+
+#[test]
+fn the_settings_list_says_each_ones_default_and_whether_its_goo_labs_own() {
+    let mut defaults: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
+    defaults[S::NU as usize] = 7.5;
+    let json = settings::json_with(&defaults);
+    assert!(json.contains("\"name\":\"nu\",\"label\":\"Viscosity\",\"default\":7.5,"));
+    assert!(json.contains("\"name\":\"zoom\"") && json.contains("\"lab\":true"));
+    assert_eq!(settings::json().matches("\"lab\":").count(), SETTINGS.len());
+}

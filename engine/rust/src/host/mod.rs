@@ -670,6 +670,30 @@ impl Host {
         true
     }
 
+    /// Every setting at once (`vals`, in [`SETTINGS`]' order), as an app's settings page saved
+    /// them. When they are the old ones with one bucket taken away (as [`Host::remove_bucket`]
+    /// leaves them), that bucket's liquid in the water turns back into base liquid, as Goo lab's
+    /// Remove does; any other change only changes the settings.
+    pub fn set_vals(&mut self, vals: &[f32]) {
+        if vals.len() != self.vals.len() {
+            return;
+        }
+        let n = self.buckets();
+        let all = S::B1_HUE as usize..S::B1_HUE as usize + Self::BUCKETS * BUCKET_SETTINGS;
+        let fewer = (vals[S::BUCKETS as usize].round() as usize) + 1 == n;
+        let removed = (1..=n).filter(|_| fewer).find(|&k| {
+            let mut was = Host {
+                vals: self.vals.clone(),
+                ..Host::default()
+            };
+            was.remove_bucket(k) && was.vals[all.clone()] == vals[all.clone()]
+        });
+        self.vals.copy_from_slice(vals);
+        if removed.is_some() {
+            self.removed = removed;
+        }
+    }
+
     /// Bucket `k` pours in at `at` (from the shape's middle) from the next step on, its hue `hue`
     /// (0..1) if given.
     pub fn pour_from(&mut self, shape: &Shape, at: (f32, f32), k: usize, hue: Option<f32>) {

@@ -12,10 +12,11 @@
 
 use crate::io::{free, new, obj, Io};
 use engine::gpu::liquid::Liquid;
+use engine::host::settings;
 use engine::host::{Host, Shape, Shown};
 use engine::pushes::Finger;
-use jni::objects::{JByteBuffer, JClass, JObject, JString};
-use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
+use jni::objects::{JByteBuffer, JClass, JFloatArray, JObject, JString};
+use jni::sys::{jboolean, jbooleanArray, jfloat, jfloatArray, jint, jlong, jstring};
 use jni::JNIEnv;
 use std::time::Instant;
 
@@ -709,6 +710,88 @@ pub extern "system" fn chip_set(
 ) -> jboolean {
     let name = env.get_string(&name).map(String::from).unwrap_or_default();
     obj::<GelChip>(h).is_some_and(|t| t.host.set(&name, v)) as jboolean
+}
+
+/// Every setting as Goo lab lists them (`engine::host::settings::json_with`), each one's default
+/// app `app`'s own (its profile): what the app's settings page shows.
+pub extern "system" fn chip_settings(mut env: JNIEnv, _c: JClass, app: JString) -> jstring {
+    let app = env.get_string(&app).map(String::from).unwrap_or_default();
+    string(&env, &settings::json_with(&app_values(&app)))
+}
+
+/// App `app`'s own value of every setting: its profile, else the engine's defaults.
+fn app_values(app: &str) -> Vec<f32> {
+    let made: Vec<f32> = settings::SETTINGS.iter().map(|s| s.default).collect();
+    engine::host::profile::values(app)
+        .filter(|v| v.len() == made.len())
+        .unwrap_or(made)
+}
+
+/// A float array's numbers, when it holds one for every setting.
+fn values_of(env: &JNIEnv, vals: &JFloatArray) -> Option<Vec<f32>> {
+    let n = env.get_array_length(vals).ok()? as usize;
+    if n != settings::SETTINGS.len() {
+        return None;
+    }
+    let mut out = vec![0.0; n];
+    env.get_float_array_region(vals, 0, &mut out).ok()?;
+    Some(out)
+}
+
+/// Whether each setting does anything with the settings `vals` (`settings::shown`): the page
+/// hides the rest. Null when `vals` isn't one number a setting.
+pub extern "system" fn chip_shown(env: JNIEnv, _c: JClass, vals: JFloatArray) -> jbooleanArray {
+    let Some(v) = values_of(&env, &vals) else {
+        return std::ptr::null_mut();
+    };
+    let shown: Vec<u8> = (0..v.len()).map(|i| settings::shown(i, &v) as u8).collect();
+    env.new_boolean_array(shown.len() as i32)
+        .and_then(|a| env.set_boolean_array_region(&a, 0, &shown).map(|()| a))
+        .map_or(std::ptr::null_mut(), |a| a.into_raw())
+}
+
+/// The settings `vals` with a bucket added (`k` 0: `Host::add_bucket`) or bucket `k` taken away
+/// (`Host::remove_bucket`), as Goo lab's buttons do; null when it can't be (eight already, or
+/// the last one).
+pub extern "system" fn chip_buckets(
+    env: JNIEnv,
+    _c: JClass,
+    vals: JFloatArray,
+    k: jint,
+) -> jfloatArray {
+    let Some(v) = values_of(&env, &vals) else {
+        return std::ptr::null_mut();
+    };
+    let mut host = Host::default();
+    host.vals = v;
+    let changed = if k <= 0 {
+        host.add_bucket().is_some()
+    } else {
+        host.remove_bucket(k as usize)
+    };
+    if !changed {
+        return std::ptr::null_mut();
+    }
+    env.new_float_array(host.vals.len() as i32)
+        .and_then(|a| env.set_float_array_region(&a, 0, &host.vals).map(|()| a))
+        .map_or(std::ptr::null_mut(), |a| a.into_raw())
+}
+
+/// Every setting at once, as the app's page saved them (`Host::set_vals`: a bucket taken away
+/// leaves the water as Goo lab's Remove does). False when `vals` isn't one number a setting.
+pub extern "system" fn chip_values(
+    env: JNIEnv,
+    _c: JClass,
+    h: jlong,
+    vals: JFloatArray,
+) -> jboolean {
+    let Some(v) = values_of(&env, &vals) else {
+        return 0;
+    };
+    obj::<GelChip>(h).is_some_and(|t| {
+        t.host.set_vals(&v);
+        true
+    }) as jboolean
 }
 
 /// The device, the grid and what went wrong last, for the app's status.

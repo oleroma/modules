@@ -283,23 +283,32 @@ pub fn log_scale(name: &str) -> bool {
 }
 
 /// Every setting as JSON: a list of {group, name, label, default, min, max, step, about, log
-/// (its slider runs over its logarithm)}.
+/// (its slider runs over its logarithm), lab (one of Goo lab's own controls: [`lab_only`])}.
 pub fn json() -> String {
+    let defaults: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
+    json_with(&defaults)
+}
+
+/// [`json`] with `defaults` (one a setting, in [`SETTINGS`]' order) as each one's default: an
+/// app's profile (`profile::values`), so a slider put back goes to the app's own value.
+pub fn json_with(defaults: &[f32]) -> String {
     let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
     let items: Vec<String> = SETTINGS
         .iter()
-        .map(|s| {
+        .zip(defaults)
+        .map(|(s, d)| {
             format!(
-                "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"log\":{}{}}}",
+                "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"log\":{},\"lab\":{}{}}}",
                 esc(s.group),
                 esc(s.name),
                 esc(s.label),
-                s.default,
+                d,
                 s.min,
                 s.max,
                 s.step,
                 esc(s.about),
                 log_scale(s.name),
+                lab_only(s.name),
                 if s.name == "shape" { ",\"options\":[\"Circle\",\"Square\",\"Pill\",\"Oryx\"]" } else { "" }
             )
         })

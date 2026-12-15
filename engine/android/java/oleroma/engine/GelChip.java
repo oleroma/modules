@@ -50,6 +50,22 @@ public final class GelChip implements AutoCloseable {
     /** The graphics chip, the surface, the grid and what went wrong last, for a status line. */
     public String status() { return J.nStatus(handle.h); }
 
+    /** Every setting at once, one number a setting in {@link #settings}' order, as the app's page saved them; false if the count is wrong. */
+    public boolean values(float[] vals) { return J.nValues(handle.h, vals); }
+
+    /**
+     * Every setting as Goo lab lists them, JSON: a list of {group, name, label, default (app
+     * {@code app}'s own), min, max, step, about, log (its slider runs over its logarithm), lab
+     * (Goo lab's own control, no app shows it)}.
+     */
+    public static String settings(String app) { return J.nSettings(app); }
+
+    /** Whether each setting does anything with the settings {@code vals} (the page hides the rest); null if the count is wrong. */
+    public static boolean[] shown(float[] vals) { return J.nShown(vals); }
+
+    /** {@code vals} with a bucket added ({@code k} 0) or bucket {@code k} taken away, as Goo lab's buttons do; null when it can't be. */
+    public static float[] buckets(float[] vals, int k) { return J.nBuckets(vals, k); }
+
     /**
      * One frame at {@code nowNs}: the dot at ({@code x}, {@code y}) on the surface, {@code r} round,
      * in dp; pressed at ({@code fx}, {@code fy}) when {@code pressed}; {@code density} px a dp.
@@ -97,6 +113,10 @@ public final class GelChip implements AutoCloseable {
         static native void nDetach(long h);
         static native boolean nSet(long h, String name, float value);
         static native String nStatus(long h);
+        static native String nSettings(String app);
+        static native boolean[] nShown(float[] vals);
+        static native float[] nBuckets(float[] vals, int k);
+        static native boolean nValues(long h, float[] vals);
         static native int nFrame(long h, long now, float x, float y, float r, float fx, float fy, boolean pressed, float density);
         static native void nPour(long h, float x, float y, float r, int argb);
     }

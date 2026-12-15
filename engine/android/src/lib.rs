@@ -451,7 +451,7 @@ fn gel_calls() -> Vec<(&'static str, Vec<Native>)> {
     ]
 }
 
-/// The sound: the synth mixer and the bank.
+/// The goo dot on the graphics chip, and the settings list an app's page shows.
 fn chip_calls() -> Vec<(&'static str, Vec<Native>)> {
     let f = |p: *const ()| p as *mut c_void;
     vec![
@@ -465,11 +465,16 @@ fn chip_calls() -> Vec<(&'static str, Vec<Native>)> {
                 ("nDetach", "(J)V", f(chip::chip_detach as *const ())),
                 ("nSet", "(JLjava/lang/String;F)Z", f(chip::chip_set as *const ())),
                 ("nStatus", "(J)Ljava/lang/String;", f(chip::chip_status as *const ())),
+                ("nSettings", "(Ljava/lang/String;)Ljava/lang/String;", f(chip::chip_settings as *const ())),
+                ("nShown", "([F)[Z", f(chip::chip_shown as *const ())),
+                ("nBuckets", "([FI)[F", f(chip::chip_buckets as *const ())),
+                ("nValues", "(J[F)Z", f(chip::chip_values as *const ())),
             ],
         ),
     ]
 }
 
+/// The sound: the synth mixer and the bank.
 fn sound_calls() -> Vec<(&'static str, Vec<Native>)> {
     let f = |p: *const ()| p as *mut c_void;
     vec![
