@@ -61,6 +61,15 @@ struct Attached {
     _window: Window,
 }
 
+/// A surface given before the device was ready ([`GelChip::prepare`] still making it): taken on
+/// at the first frame after, so the app never waits for the graphics chip.
+struct Waiting {
+    surface: wgpu::Surface<'static>,
+    px: [u32; 2],
+    #[cfg(target_os = "android")]
+    window: Window,
+}
+
 /// The native window under a surface, released when dropped (after the surface).
 #[cfg(target_os = "android")]
 struct Window(*mut ndk_sys::ANativeWindow);
@@ -81,6 +90,8 @@ pub struct GelChip {
     instance: wgpu::Instance,
     /// The device being made on another thread ([`GelChip::prepare`]), taken on first need.
     coming: Option<std::sync::mpsc::Receiver<Result<Card, String>>>,
+    /// A surface waiting for that device.
+    waiting: Option<Waiting>,
     card: Option<Card>,
     attached: Option<Attached>,
     /// The last frame's time (ns), the dot's middle (CSS px) and the finger, if any.
@@ -116,6 +127,7 @@ impl GelChip {
             uniforms: Vec::new(),
             instance: wgpu::Instance::new(desc),
             coming: None,
+            waiting: None,
             card: None,
             attached: None,
             last: None,
@@ -145,6 +157,49 @@ impl GelChip {
             });
         if spawned.is_ok() {
             self.coming = Some(rx);
+        }
+    }
+
+    /// Whether the device being made is still on its way (and not taken yet).
+    fn still_coming(&mut self) -> bool {
+        let Some(rx) = &self.coming else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(made) => {
+                self.coming = None;
+                match made {
+                    Ok(card) => self.card = Some(card),
+                    Err(e) => self.error = e,
+                }
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.coming = None;
+                false
+            }
+        }
+    }
+
+    /// A waiting surface taken on once the device is ready.
+    fn settle(&mut self) {
+        if self.waiting.is_none() || self.still_coming() {
+            return;
+        }
+        let Some(w) = self.waiting.take() else {
+            return;
+        };
+        match self.attach(&w.surface, w.px) {
+            Ok(config) => {
+                self.attached = Some(Attached {
+                    surface: w.surface,
+                    config,
+                    #[cfg(target_os = "android")]
+                    _window: w.window,
+                });
+            }
+            Err(e) => self.error = e,
         }
     }
 
@@ -350,6 +405,7 @@ impl GelChip {
         pressed: bool,
         density: f32,
     ) -> bool {
+        self.settle();
         let t0 = Instant::now();
         let dt = self.last.map_or(FIRST_GAP, |l| {
             ((now - l) as f32 * 1e-9).clamp(0.0, LONGEST_GAP)
@@ -736,6 +792,15 @@ fn attach_surface(
     // SAFETY: `window` is kept with the surface and released after it (field order in Attached).
     let s =
         unsafe { t.instance.create_surface_unsafe(target) }.map_err(|e| format!("surface: {e}"))?;
+    t.waiting = None;
+    if t.still_coming() {
+        t.waiting = Some(Waiting {
+            surface: s,
+            px,
+            window,
+        });
+        return Ok(());
+    }
     let config = t.attach(&s, px)?;
     t.attached = Some(Attached {
         surface: s,
@@ -759,6 +824,7 @@ fn attach_surface(
 pub extern "system" fn chip_detach(_env: JNIEnv, _c: JClass, h: jlong) {
     if let Some(t) = obj::<GelChip>(h) {
         t.attached = None;
+        t.waiting = None;
         t.shown = false;
     }
 }
@@ -870,7 +936,12 @@ pub extern "system" fn chip_status(env: JNIEnv, _c: JClass, h: jlong) -> jstring
     let Some(t) = obj::<GelChip>(h) else {
         return string(&env, "");
     };
-    let card = t.card.as_ref().map_or("no device yet".to_owned(), |c| {
+    let none = if t.coming.is_some() {
+        "the graphics chip still being made ready"
+    } else {
+        "no device yet"
+    };
+    let card = t.card.as_ref().map_or(none.to_owned(), |c| {
         let i = c.adapter.get_info();
         let fmt = t.attached.as_ref().map_or("not attached".to_owned(), |a| {
             format!("{:?} {:?}", a.config.format, a.config.alpha_mode)
