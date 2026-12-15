@@ -114,12 +114,22 @@ equations with different materials; the plan is the doc "Physically based fluid 
   besides (`Effects::shallow_drag`, Text › Drag: DRAG_RATE over the water's thinness). The
   surface the look reads is the floor and the water over it; the height map's alpha is what the
   text doesn't cover. The liquid on the chip raises the floor under the text's zone: what it
-  covers, widened by Text › Margin (px) and softened at the edge, so the water keeps clear round
+  covers, a box round each line widened by Text › Margin (px), its corners rounded by Text ›
+  Corner radius (px) and softened at the edge, so the water keeps clear round
   the text too, easing back to full depth across the margin. No hard edge: at Shallows 0 the
   water there is a twentieth deep and rubs so hard on its floor that stirring and swirls die
   down there, so the flow passes round it and it stays clear (Olex 2026-12-14: a text field must
   stay readable; "water is harder to pass through there so it avoids those zones naturally";
-  test `at_shallows_0_the_water_round_the_text_is_thin_and_calm`). Tests
+  test `at_shallows_0_the_water_round_the_text_is_thin_and_calm`). At Text depth 0 itself the
+  floor reaches the top: where the zone covers a cell fully the cell is dry land (a wall), so no
+  liquid gets over the text however it is stirred or poured, and the margin's soft rim is a
+  beach the water thins up onto (Olex 2026-12-15: "if that spot is 0 depth, how liquid pass
+  there?", "it still must falloff smoothly"; test
+  `at_text_depth_0_no_liquid_gets_onto_the_text_however_it_is_stirred_or_poured`); land shows
+  as land right to its edge (`a_small_label_at_margin_0_is_land_to_its_edge`). Parts the app
+  names (`Host::set_text_parts`: an icon, its label) keep zones of their own with their own
+  margin, out of the lines: a circle round an icon's backplate, a box round a label (test
+  `an_icon_and_its_label_keep_zones_of_their_own`). Tests
   `the_water_runs_off_the_text_and_stays_thin_over_it`,
   `thin_water_over_the_text_rubs_on_it_and_flows_slower`. (Engine 0.37 and before: the chip's
   liquid had no shallows.)

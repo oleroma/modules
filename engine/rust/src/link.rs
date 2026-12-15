@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The engine release this crate is: `engine/VERSION` (a test keeps them the same).
-pub const VERSION: &str = "0.38.0";
+pub const VERSION: &str = "0.39.0";
 
 /// The table an engine file gives. `call` returns 0 when it worked; its output stays valid until
 /// the next call on the same object.
@@ -285,6 +285,7 @@ fn take_shared(i: &mut FluidInput, name: &str, v: &Val) -> bool {
                     cols: f[3] as usize,
                     rows: f[4] as usize,
                     cover: f[5..].to_vec(),
+                    parts: Vec::new(),
                 })
             })
         }

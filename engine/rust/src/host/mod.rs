@@ -11,7 +11,7 @@ pub mod profile;
 pub mod settings;
 
 use crate::fluid::FluidCore;
-use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput};
+use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput, TextPart};
 use crate::frame::{glow, lamp::Lamp};
 use crate::link::{Fluid, LinkedPushes};
 use crate::material::LiquidPhysics;
@@ -234,6 +234,8 @@ pub struct Host {
     /// device px it was made for.
     text: bool,
     floor: Option<((f32, f32), Arc<Floor>)>,
+    /// Parts of the text with zones of their own ([`Host::set_text_parts`]).
+    parts: Vec<Part>,
     /// The liquid runs on the graphics chip (`engine::gpu::liquid`): a step only works out its
     /// input, kept for [`Host::take_fed`], and the processor's liquid stands still.
     pub gpu: bool,
@@ -242,6 +244,14 @@ pub struct Host {
     chip_step: f32,
     /// The bucket taken away since the last step, if one was (for the next step's input).
     removed: Option<usize>,
+    /// The shape's own outline, if it isn't the rounded box (CSS px from the shape's middle,
+    /// clockwise), and the engine's shape made of it for a ripple.
+    outline: Option<Vec<(f32, f32)>>,
+    outline_domain: Option<(f32, Arc<Domain>)>,
+    /// How far the shape's middle moved through the liquid since the last step, CSS px.
+    shift: (f32, f32),
+    /// How much the app keeps the liquid stirred now (0..1, as Kept stirred), till the next step.
+    stir: f32,
 }
 
 impl Default for Host {
@@ -264,10 +274,15 @@ impl Default for Host {
             maps: Default::default(),
             text: false,
             floor: None,
+            parts: Vec::new(),
             gpu: false,
             fed: Vec::new(),
             chip_step: 1.0 / 60.0,
             removed: None,
+            outline: None,
+            outline_domain: None,
+            stir: 0.0,
+            shift: (0.0, 0.0),
         };
         h.maps[4].fill(1, 1, None, 0, false);
         h.make_maps();
@@ -296,12 +311,14 @@ impl Host {
         let vals = std::mem::take(&mut self.vals);
         let (dpr, back, text, gpu) = (self.dpr, self.back, self.text, self.gpu);
         let mask = std::mem::take(&mut self.maps[4]);
+        let outline = self.outline.take();
         *self = Host {
             vals,
             dpr,
             back,
             text,
             gpu,
+            outline,
             ..Host::default()
         };
         self.maps[4] = mask;
@@ -312,6 +329,29 @@ impl Host {
     pub fn typed(&mut self, at: (f32, f32), added: bool) {
         let rate = 1.0 / self.step_len();
         self.pushes.typed(at, added, rate);
+    }
+
+    /// The shape's outline when it isn't the rounded box (an app's own frame, as Oryx's tab and
+    /// input): CSS px from the shape's middle, clockwise; `None` the box again. The shape's box
+    /// still sizes the ripple (at most half its smaller side) and the sparkles' count.
+    pub fn set_outline(&mut self, outline: Option<&[(f32, f32)]>) {
+        if self.outline.as_deref() != outline {
+            self.outline = outline.map(<[_]>::to_vec);
+            self.outline_domain = None;
+        }
+    }
+
+    /// The shape's middle moved (dx, dy) CSS px through the liquid without the liquid feeling it
+    /// (an app's frame resized round it: the liquid stays where it is on the screen).
+    pub fn shifted(&mut self, dx: f32, dy: f32) {
+        self.shift.0 += dx;
+        self.shift.1 += dy;
+    }
+
+    /// The app keeps the liquid stirred at `level` (0..1) till the next step (as an answer being
+    /// written in Oryx), on top of Kept stirred.
+    pub fn stir(&mut self, level: f32) {
+        self.stir = self.stir.max(level.clamp(0.0, 1.0));
     }
 
     /// One burst of random swirls all through the liquid (a launcher opening).
@@ -380,6 +420,15 @@ impl Host {
         self.floor = None;
     }
 
+    /// Parts of the text that keep a zone of their own rather than joining the lines round them
+    /// (an app's icon and its label), in the text's device px ([`Host::set_text`]).
+    pub fn set_text_parts(&mut self, parts: &[Part]) {
+        if parts != self.parts.as_slice() {
+            self.parts = parts.to_vec();
+            self.floor = None;
+        }
+    }
+
     /// The floor under the text, in ripples from the shape's middle: one spot a device px.
     fn floor(&mut self, r: f32) -> Option<Arc<Floor>> {
         if !self.text {
@@ -400,6 +449,18 @@ impl Host {
             cols: m.w as usize,
             rows: m.h as usize,
             cover: m.rgba.chunks(4).map(|p| p[3] as f32 / 255.0).collect(),
+            parts: self
+                .parts
+                .iter()
+                .map(|p| TextPart {
+                    x0: -(m.w as f32) / 2.0 * step + p.x0 * step,
+                    y0: -(m.h as f32) / 2.0 * step + p.y0 * step,
+                    x1: -(m.w as f32) / 2.0 * step + p.x1 * step,
+                    y1: -(m.h as f32) / 2.0 * step + p.y1 * step,
+                    circle: p.circle,
+                    margin: p.margin / key.0,
+                })
+                .collect(),
         });
         self.floor = Some((key, f.clone()));
         Some(f)
@@ -472,6 +533,17 @@ impl Host {
     /// The shape, in ripples, made anew when its size in ripples changed: a rounded rectangle
     /// (a circle when its corners are as round as it is big).
     fn domain(&mut self, b: &Shape, r: f32) -> Arc<Domain> {
+        if let Some(outline) = &self.outline {
+            if let Some((was, d)) = &self.outline_domain {
+                if (was - r).abs() < 1e-4 {
+                    return d.clone();
+                }
+            }
+            let pts: Vec<(f32, f32)> = outline.iter().map(|&(x, y)| (x / r, y / r)).collect();
+            let d = Arc::new(Domain::polygon(&pts, 0.05));
+            self.outline_domain = Some((r, d.clone()));
+            return d;
+        }
         let key = [b.hx / r, b.hy / r, b.rc / r];
         match &self.domain {
             Some((was, d)) if was.iter().zip(&key).all(|(a, b)| (a - b).abs() < 1e-3) => d.clone(),
@@ -756,7 +828,7 @@ impl Host {
             carry: self.get(S::CARRY),
             move_swirls: self.get(S::MOVE_SWIRLS),
             typing: self.get(S::TYPING),
-            stirred: self.get(S::STIRRED),
+            stirred: self.get(S::STIRRED).max(std::mem::take(&mut self.stir)),
         };
         self.input.cx = b.cx;
         self.input.cy = b.cy;
@@ -784,6 +856,8 @@ impl Host {
             i.finger_vy += jy;
         }
         i.domain = Some(domain);
+        let shift = std::mem::take(&mut self.shift);
+        (i.shift_x, i.shift_y) = (shift.0 / r, shift.1 / r);
         // One grid: cells of Detail, coarsened (the ripple kept) only past the cost limit.
         i.cells = dot_cells;
         i.most_cells = most_cells;
@@ -794,6 +868,7 @@ impl Host {
         i.shallow_soft = self.vals[S::SHALLOW_SOFT as usize].clamp(0.0, 1.0);
         i.shallow_rise = self.vals[S::SHALLOW_RISE as usize].max(0.0);
         i.shallow_margin = self.vals[S::SHALLOW_MARGIN as usize].max(0.0) / r.max(1e-3);
+        i.shallow_round = self.vals[S::SHALLOW_ROUND as usize].max(0.0) / r.max(1e-3);
         i.ink_fade = self.vals[S::INK_FADE as usize].max(0.0);
         i.base_color = argb(body, dye);
         i.sparkles = 1.0;
@@ -1078,4 +1153,17 @@ impl Host {
             [b.hx * s, b.hy * s, half, if self.text { 1.0 } else { 0.0 }],
         ]
     }
+}
+
+/// A part of the text with a zone of its own ([`Host::set_text_parts`]): the box `x0..x1`,
+/// `y0..y1` (the text's device px) holding it, a circle round that box (an icon's round
+/// backplate) or a box round what the cover holds in it (a label), out to `margin` CSS px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub circle: bool,
+    pub margin: f32,
 }

@@ -1,5 +1,30 @@
 # engine changelog
 
+## 0.39.0
+
+- At Text depth 0 no liquid gets onto the text (Olex 2026-12-15: "if text depth is at 0, it
+  should not allow any liquid behind it", "it still must falloff smoothly"). Where the text's
+  zone covers a cell fully, the cell is dry land; the zone's soft rim (Text › Margin, Edge
+  softness) is a beach the water thins up onto. Above 0 nothing changes.
+- The shallows' zone round each line is a rounded box (Olex 2026-12-15: "make corners of that
+  shallow area rounded, controllable"): new setting Text › Corner radius (`shallow_round`, px,
+  10; 0 square, at most half the zone's height), `FluidInput::shallow_round`. The zone is worked
+  out from each line's box straight (out to the margin, eased over Edge softness) in place of
+  widening and blurring the cover.
+- An app runs its liquid exactly as Goo lab does through `Host` (Olex 2026-12-15: "There should
+  be 0 difference between how goolab and oryx win work!"): `Host::set_outline` gives the shape's
+  own outline (CSS px from its middle) in place of the rounded box, `Host::shifted` says where a
+  resized box's middle went (the liquid keeps its place on the screen), and `Host::stir` keeps
+  it stirred for a frame (an answer being written). Nothing changes for an app that doesn't
+  call them.
+- Parts of the text can keep zones of their own (Olex 2026-12-15: the tab's icon "should have
+  separate shallow zone that goes all around its circle backplate", its label its own, with the
+  tab's own margin): `Host::set_text_parts(&[Part])` (a box of the text's device px, a circle
+  round it or a box round what the cover holds there, its own margin in px),
+  `Floor::parts`/`TextPart`. Without parts nothing changes.
+- Dry land under the text shows as land right to its edge: it showed the nearest water within
+  three cells, as the shape's walls do, so a small zone (a label at Margin 0) looked gone.
+
 ## 0.38.0
 
 - Liquids only look different; they all move alike (Olex 2026-12-14: "it should be just very
