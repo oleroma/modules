@@ -11,7 +11,7 @@
 //! Not here yet: sparkles (the glints map is empty), and readings for sound.
 
 use super::{Effects, Fluid, Step};
-use crate::blocks::push::shallows::DRAG_RATE;
+use crate::blocks::push::shallows::{DRAG_RATE, SOFT_R};
 use crate::fluid::{Bucket, ChipBack, FluidCore, FluidInput, FluidOutput};
 use crate::material::{Layer, MM_PER_DIP};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -1210,7 +1210,15 @@ fn text_zone(
             } else {
                 PartShape::Box
             };
-            let part = PartZone::take(zone, cols, rows, (x0, y0, x1, y1), shape)?;
+            // The floor's cover is blurred (Edge softness) past what lies on the liquid: the
+            // part takes that too, or it was left behind as stray boxes round the part
+            // (Swipely 2026-12-16, rough edges round an icon).
+            let spill = if p.outline || p.circle {
+                (i.shallow_soft.clamp(0.0, 1.0) * SOFT_R + 0.5 * cell) / cell + 1.0
+            } else {
+                0.0
+            };
+            let part = PartZone::take(zone, cols, rows, (x0, y0, x1, y1), spill, shape)?;
             Some((part, p.margin / cell))
         })
         .collect();
@@ -1255,11 +1263,11 @@ enum PartShape {
     Box,
 }
 
-/// A part's cover as it lies on the grid (an icon's own shape): its edge cells, each with how
-/// far inside its own edge its cover puts it (a cell's cover c reaches c − 0.5 cells past its
-/// middle), and the cells it covers fully.
+/// A part's cover as it lies on the grid (an icon's own shape): where its outline crosses the
+/// grid (where the cover, as a share of its most, passes a half between two cells, placed
+/// between them straight-line), and the cells inside it.
 struct Outline {
-    edge: Vec<(f32, f32, f32)>,
+    edge: Vec<(f32, f32)>,
     full: Vec<usize>,
     lo: (usize, usize),
     hi: (usize, usize),
@@ -1267,34 +1275,48 @@ struct Outline {
 }
 
 impl Outline {
-    /// Where the cover's outline lies from cell (`x`, `y`): below 0 inside it, cells.
+    /// How far the cover's outline lies from cell (`x`, `y`), cells.
     fn edge_from(&self, x: f32, y: f32) -> f32 {
         self.edge
             .iter()
-            .map(|&(ex, ey, past)| (x - ex).hypot(y - ey) - past)
+            .map(|&(ex, ey)| (x - ex).hypot(y - ey))
             .fold(f32::MAX, f32::min)
     }
 }
 
 impl PartZone {
     /// The part in the box `x0..x1`, `y0..y1` (cells, a cell's middle at a whole number) of
-    /// `grid`'s cover, taken out of it; `None` when the cover holds nothing there.
+    /// `grid`'s cover, taken out of it with `spill` cells round the box (the cover's blur: an
+    /// outline keeps it, a circle only clears it); `None` when the cover holds nothing in the
+    /// box.
     fn take(
         grid: &mut [f32],
         cols: usize,
         rows: usize,
         (x0, y0, x1, y1): (f32, f32, f32, f32),
+        spill: f32,
         shape: PartShape,
     ) -> Option<PartZone> {
         let last = |v: f32, n: usize| (v.max(0.0) as usize).min(n - 1);
         let (c0, c1) = (last(x0.round(), cols), last(x1.round(), cols));
         let (r0, r1) = (last(y0.round(), rows), last(y1.round(), rows));
+        let (s0, s1) = (
+            last((x0 - spill).round(), cols),
+            last((x1 + spill).round(), cols),
+        );
+        let (t0, t1) = (
+            last((y0 - spill).round(), rows),
+            last((y1 + spill).round(), rows),
+        );
         let (mut lo, mut hi, mut most) = ((cols, rows), (0, 0), 0f32);
         let mut taken = Vec::new();
-        for y in r0..=r1 {
-            for x in c0..=c1 {
+        let mut held = false;
+        for y in t0..=t1 {
+            for x in s0..=s1 {
                 let c = &mut grid[y * cols + x];
-                if *c > 1e-3 {
+                let own = (c0..=c1).contains(&x) && (r0..=r1).contains(&y);
+                held |= own && *c > 1e-3;
+                if *c > 1e-3 && (own || shape == PartShape::Outline) {
                     lo = (lo.0.min(x), lo.1.min(y));
                     hi = (hi.0.max(x), hi.1.max(y));
                     most = most.max(*c);
@@ -1303,15 +1325,18 @@ impl PartZone {
                 *c = 0.0;
             }
         }
-        if most <= 0.0 {
+        if !held {
             return None;
         }
         if shape == PartShape::Outline {
             // Its cover as a share of its most, so a part that is all thin still has an edge.
-            let covered = |x: usize, y: usize| {
+            // (Until 2026-12-16 each cell the cover touched counted as an edge of its own: the
+            // blur's faint fringe two cells out read nearly as the icon's edge, and its zone
+            // rose to full in a cell or two, a step on Swipely's grid.)
+            let share = |x: i64, y: i64| {
                 taken
                     .iter()
-                    .find(|t| t.0 == x && t.1 == y)
+                    .find(|t| t.0 as i64 == x && t.1 as i64 == y)
                     .map_or(0.0, |t| t.2 / most)
             };
             let mut outline = Outline {
@@ -1321,18 +1346,21 @@ impl PartZone {
                 hi,
                 most,
             };
-            for &(x, y, c) in &taken {
-                let share = c / most;
-                let inner = [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)]
-                    .iter()
-                    .all(|(dx, dy)| {
-                        let (nx, ny) = (x as i64 + dx, y as i64 + dy);
-                        nx >= 0 && ny >= 0 && covered(nx as usize, ny as usize) >= 0.999
-                    });
-                if share >= 0.999 && inner {
-                    outline.full.push(y * cols + x);
-                } else {
-                    outline.edge.push((x as f32, y as f32, share - 0.5));
+            for y in t0 as i64 - 1..=t1 as i64 + 1 {
+                for x in s0 as i64 - 1..=s1 as i64 + 1 {
+                    let a = share(x, y);
+                    if a >= 0.5 && x >= 0 && y >= 0 {
+                        outline.full.push(y as usize * cols + x as usize);
+                    }
+                    for (dx, dy) in [(1i64, 0i64), (0, 1)] {
+                        let b = share(x + dx, y + dy);
+                        if (a >= 0.5) != (b >= 0.5) {
+                            let t = (0.5 - a) / (b - a);
+                            outline
+                                .edge
+                                .push((x as f32 + t * dx as f32, y as f32 + t * dy as f32));
+                        }
+                    }
                 }
             }
             return Some(PartZone::Outline(outline));

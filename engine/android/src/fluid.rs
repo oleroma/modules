@@ -879,13 +879,26 @@ mod tests {
         icon: Option<([f32; 3], Option<Vec<u8>>)>,
         cells: &[(usize, usize)],
     ) -> Vec<u32> {
+        height_with(icon, cells, &[], 30.0, 24)
+    }
+
+    /// [`height_under`] with `settings` too, on a dot `r` px round of `n` cells.
+    fn height_with(
+        icon: Option<([f32; 3], Option<Vec<u8>>)>,
+        cells: &[(usize, usize)],
+        settings: &[(&str, f32)],
+        r: f32,
+        n: i32,
+    ) -> Vec<u32> {
         let mut words = vec![0u32; SIZE];
         let mut vals = engine::host::profile::values("swipely").unwrap();
-        let k = engine::host::settings::SETTINGS
-            .iter()
-            .position(|s| s.name == "shallow")
-            .unwrap();
-        vals[k] = 0.5;
+        for &(name, v) in [("shallow", 0.5)].iter().chain(settings) {
+            let k = engine::host::settings::SETTINGS
+                .iter()
+                .position(|s| s.name == name)
+                .unwrap();
+            vals[k] = v;
+        }
         let mut t = Fluid {
             core: FluidCore::new(),
             input: FluidInput::default(),
@@ -898,8 +911,8 @@ mod tests {
         };
         t.input.cx = 100.0;
         t.input.cy = 100.0;
-        t.input.r = 30.0;
-        t.input.cells = 24;
+        t.input.r = r;
+        t.input.cells = n;
         t.input.dt = 1.0 / 60.0;
         t.input.base_color = 0xCC_20_80_F0u32 as i32;
         t.input.look.ink = 1.0;
@@ -926,7 +939,7 @@ mod tests {
         for _ in 0..60 {
             t.step();
         }
-        let w = 26;
+        let w = t.i(OUT + 17) as usize + 2;
         cells
             .iter()
             .map(|&(x, y)| t.i(MAPS + FluidCore::G * FluidCore::G + y * w + x) as u32)
@@ -972,6 +985,47 @@ mod tests {
             bare[1],
             shaped[1]
         );
+    }
+
+    #[test]
+    fn an_icons_shallows_ease_off_across_all_their_margin() {
+        // Olex 2026-12-16: "there's still very rough edges around icon depth". Each grid cell
+        // the blurred cover touched counted as the icon's edge, so its zone rose to full within
+        // a cell or two of the margin's end, and the blur left behind boxes round it. Now the
+        // zone rises along the whole margin from the icon's outline out: at Margin 4 cells,
+        // the zone's cover (the height map's alpha down) steps no more than half its way a cell.
+        let n = 32;
+        let round: Vec<u8> = (0..n * n)
+            .map(|k| {
+                let (x, y) = ((k % n) as f32 - 15.5, (k / n) as f32 - 15.5);
+                if x.hypot(y) < 14.0 {
+                    255
+                } else {
+                    0
+                }
+            })
+            .collect();
+        // A dot 110 px round of 56 cells (its grid reaching past it), the icon 70 px round in
+        // its middle, Margin 42 px (about 4 cells), eased across all of it.
+        let row: Vec<(usize, usize)> = (0..58).map(|x| (x, 29)).collect();
+        let a = height_with(
+            Some(([100.0, 100.0, 70.0], Some(round))),
+            &row,
+            &[("shallow_margin", 42.0), ("shallow_soft", 1.0)],
+            110.0,
+            56,
+        )
+        .iter()
+        .map(|t| (t >> 24) as i32)
+        .collect::<Vec<_>>();
+        eprintln!("alpha across the middle: {a:?}");
+        let steps = a.windows(2).map(|w| (w[1] - w[0]).abs()).max().unwrap();
+        assert!(
+            steps <= 128,
+            "the zone steps {steps} of 255 in a cell: {a:?}"
+        );
+        let between = a.iter().filter(|&&v| v > 20 && v < 235).count();
+        assert!(between >= 4, "only {between} cells ease off: {a:?}");
     }
 
     fn fluid_sparkles_of(t: &Fluid) -> usize {
