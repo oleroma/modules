@@ -121,7 +121,11 @@ public final class GelFluid implements AutoCloseable {
      */
     public void chip() { J.nChip(handle.h); }
 
-    /** The Liquid settings ({@link GelChip#settings}' values in order) the chip's liquid is made of. */
+    /**
+     * The app's settings ({@link GelChip#settings}' values in order): from now on they make the
+     * liquid and its look (its layer, base liquid, sparkles, pouring, glow and light; the icons'
+     * shallows), the input giving only where the dot is, how it moves and what pours.
+     */
     public boolean values(float[] vals) { return J.nValues(handle.h, vals); }
 
     /**
@@ -129,6 +133,14 @@ public final class GelFluid implements AutoCloseable {
      * row by row. The water over it then stands shallow in its shape. Kept while this lives.
      */
     public void iconMask(int id, int size, byte[] alpha) { J.nIconMask(handle.h, id, size, alpha); }
+
+    /**
+     * The goo look's uniforms as the settings {@code vals} ({@link GelChip#settings}' values in
+     * order) make them, the same Oryx's goo is drawn with: four floats each for the uniforms
+     * {@code names} (the goo shader's), in that order; null when {@code vals} aren't the settings.
+     * Only what the settings say: they change only with them.
+     */
+    public static float[] look(float[] vals, String... names) { return J.nLook(vals, String.join(",", names)); }
 
     /** Where the liquid runs and how it does, for the recorder. */
     public String status() { return J.nStatus(handle.h); }
@@ -158,6 +170,7 @@ public final class GelFluid implements AutoCloseable {
         static native void nChip(long h);
         static native boolean nValues(long h, float[] vals);
         static native void nIconMask(long h, int id, int size, byte[] alpha);
+        static native float[] nLook(float[] vals, String names);
         static native String nStatus(long h);
     }
 }

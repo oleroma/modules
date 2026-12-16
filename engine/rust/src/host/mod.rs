@@ -867,14 +867,11 @@ impl Host {
             &self.grid,
             &mut self.input,
         );
-        let body = self.body();
         let dot_cells = self.dot_cells(b);
         let most_cells = self.most_cells();
-        // The layer in the grid's units: a ripple is `r` px on the screen.
-        let layer = self.layer();
+        // Millimetres a grid unit: a ripple is `r` px on the screen.
         let mm = r.max(1e-3) * crate::material::MM_PER_DIP;
         self.liquids_in();
-        let dye = self.dye();
         let i = &mut self.input;
         if let Some((_, (jx, jy))) = finger {
             i.finger_vx += jx;
@@ -894,14 +891,37 @@ impl Host {
         i.shallow_rise = self.vals[S::SHALLOW_RISE as usize].max(0.0);
         i.shallow_margin = self.vals[S::SHALLOW_MARGIN as usize].max(0.0) / r.max(1e-3);
         i.shallow_round = self.vals[S::SHALLOW_ROUND as usize].max(0.0) / r.max(1e-3);
-        i.ink_fade = self.vals[S::INK_FADE as usize].max(0.0);
-        i.base_color = argb(body, dye);
         i.sparkles = 1.0;
-        let v = |s: S| self.vals[s as usize];
-        let lamp = self.lamp();
         // Sparkles' count over swipely's 260 a dot, for a shape as big as so many dots.
         let dots = b.area() / (std::f32::consts::PI * r * r);
-        self.input.look = FluidLook {
+        let mut i = std::mem::take(&mut self.input);
+        i.look.motion = motion;
+        self.settled(&mut i, dots, mm);
+        self.input = i;
+        if self.gpu {
+            self.fed.push(self.input.clone());
+        } else {
+            self.core.step(&self.input, &mut self.out);
+        }
+        self.input.fresh = false;
+        self.input.forget = false;
+        self.grid = Pushes::measured(&self.out);
+        self.steps += 1;
+    }
+
+    /// What the settings make of the liquid's `i`nput, wherever it runs: the base liquid (its
+    /// colour and dye), Pouring's Fade, and its look (Sparkles, Pouring, Glow, Body, Light),
+    /// keeping `i`'s own motion. `dots`: how many swipely dots the shape is as big as (sparkles
+    /// are counted a dot); `mm`: millimetres a grid unit (a ripple). An app that steps the
+    /// liquid itself (swipely's goo dot) runs its input through this, as [`Host::step`] does.
+    pub fn settled(&self, i: &mut FluidInput, dots: f32, mm: f32) {
+        let v = |s: S| self.vals[s as usize];
+        let layer = self.layer();
+        let lamp = self.lamp();
+        i.ink_fade = v(S::INK_FADE).max(0.0);
+        i.base_color = argb(self.body(), self.dye());
+        let motion = std::mem::take(&mut i.look.motion);
+        i.look = FluidLook {
             density: (v(S::SPARKLE_COUNT) / (260.0 * dots).max(1.0)).clamp(0.0, 400.0),
             brightness: v(S::SPARKLES),
             size: v(S::SPARKLE_SIZE),
@@ -939,15 +959,12 @@ impl Host {
             },
             ..FluidLook::default()
         };
-        if self.gpu {
-            self.fed.push(self.input.clone());
-        } else {
-            self.core.step(&self.input, &mut self.out);
-        }
-        self.input.fresh = false;
-        self.input.forget = false;
-        self.grid = Pushes::measured(&self.out);
-        self.steps += 1;
+    }
+
+    /// The input the look's uniforms are worked out from ([`Host::uniforms`]): an app that
+    /// steps the liquid itself puts its last step's in here.
+    pub fn input_mut(&mut self) -> &mut FluidInput {
+        &mut self.input
     }
 
     /// The steps' input since the last call, oldest first, for the liquid on the graphics chip

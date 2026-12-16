@@ -352,14 +352,15 @@ fn a_profile_from_an_older_engine_still_reads() {
 
 #[test]
 fn swipelys_profile_is_swipelys_defaults_today() {
-    // Prefs.kt's defaults (LiquidPhysics, FanLook, Lamp): the profile changes nothing until
-    // Goo lab saves a new one.
+    // Prefs.kt's old defaults (FanLook, Lamp) for its look; its liquid moves as the graphics
+    // chip's does well on its dot (2026-12-16: Swipely takes the engine's settings whole, this
+    // profile its defaults): Oryx's viscosity and flow (step -42, index 200), Compressibility 0.
     use engine::host::profile;
     let vals = profile::values("swipely").unwrap();
     assert_eq!(
         profile::app_json("swipely", &vals),
         concat!(
-            "{\"goo_density_pct\":100,\"goo_viscosity_step\":37,\"goo_flow_index\":140,",
+            "{\"goo_density_pct\":100,\"goo_viscosity_step\":-42,\"goo_flow_index\":200,",
             "\"goo_temperature_c\":20,\"goo_eddies_pct\":100,\"goo_slosh_pct\":0,",
             "\"goo_compress_pct\":0,\"goo_gel_pct\":0,\"goo_cloudiness_pct\":0,",
             "\"goo_clear_where_thin_pct\":0,\"goo_flow_clear_pct\":0,\"goo_reflect_pct\":10,",

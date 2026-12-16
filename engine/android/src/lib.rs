@@ -468,6 +468,11 @@ fn fluid_calls() -> Vec<(&'static str, Vec<Native>)> {
                 f(fluid::fluid_icon_mask as *const ()),
             ),
             (
+                "nLook",
+                "([FLjava/lang/String;)[F",
+                f(fluid::fluid_look as *const ()),
+            ),
+            (
                 "nStatus",
                 "(J)Ljava/lang/String;",
                 f(fluid::fluid_status as *const ()),

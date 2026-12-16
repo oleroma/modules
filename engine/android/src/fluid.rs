@@ -13,9 +13,9 @@ use engine::fluid::{FluidCore, FluidInput, FluidOutput};
 use engine::gpu::liquid::Liquid;
 use engine::material::Layer;
 use jni::objects::JFloatArray;
-use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass};
-use jni::sys::jstring;
+use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass, JString};
 use jni::sys::{jboolean, jint, jlong};
+use jni::sys::{jfloatArray, jstring};
 use jni::JNIEnv;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver};
@@ -62,10 +62,14 @@ pub struct Fluid {
     shallows: Shallows,
     /// The icons' outlines by id ([`fluid_icon_mask`]).
     masks: HashMap<i32, Mask>,
+    /// The app's settings (the engine's, [`fluid_values`]), once given: everything they say of
+    /// the liquid and its look (its base liquid, sparkles, pouring, glow, light) is theirs, the
+    /// app's input giving only where the dot is, how it moves and what pours.
+    host: Option<Box<engine::host::Host>>,
 }
 
 /// How the water over the icons lying on the chip's liquid stands: Text › Text depth (1 its
-/// usual depth: none), Drag, Edge softness, Rise time, and Margin and Corner radius (px).
+/// usual depth: none), Drag, Edge softness, Rise time, and Margin and Corner radius (dp).
 #[derive(Clone, Copy)]
 struct Shallows {
     depth: f32,
@@ -101,7 +105,8 @@ impl Shallows {
     /// `p`'s water held shallow over the `icons` lying on it (as `p`'s dot, px): each in its own
     /// shape where the app gave its outline (`masks`, [`fluid_icon_mask`]), else round, with a
     /// zone of its own that shape, Margin round it.
-    fn lay(&self, p: &mut FluidInput, icons: &[Icon], masks: &HashMap<i32, Mask>) {
+    /// Margin and Corner radius are dp (Oryx's px, at 1 px a dp): `px_per_dp` device px each.
+    fn lay(&self, p: &mut FluidInput, icons: &[Icon], masks: &HashMap<i32, Mask>, px_per_dp: f32) {
         use engine::blocks::shape::Shape;
         use engine::fluid::{Floor, Marks, Placed, TextPart};
         let r = p.r.max(1e-3);
@@ -109,8 +114,8 @@ impl Shallows {
         p.shallow_drag = self.drag.clamp(0.0, 1.0);
         p.shallow_soft = self.soft.clamp(0.0, 1.0);
         p.shallow_rise = self.rise.max(0.0);
-        p.shallow_margin = self.margin.max(0.0) / r;
-        p.shallow_round = self.round.max(0.0) / r;
+        p.shallow_margin = self.margin.max(0.0) * px_per_dp / r;
+        p.shallow_round = self.round.max(0.0) * px_per_dp / r;
         if icons.is_empty() || p.shallow >= 1.0 {
             p.floor = None;
             p.marks = None;
@@ -331,7 +336,7 @@ fn swipely_layer() -> Layer {
 /// What the chip's liquid takes besides the app's input: the base liquid (the body colour, its
 /// alpha its dye) and what pours (the item's ink, as strong as Ink opacity and its alpha say, in
 /// water that keeps the rest of the base liquid; no ink: the base liquid itself pours back).
-fn on_chip(p: &mut FluidInput) {
+fn on_chip(p: &mut FluidInput, host: Option<&engine::host::Host>) {
     let rgb = |c: i32| {
         let c = c as u32;
         [16, 8, 0].map(|s| ((c >> s) & 0xFF) as f32 / 255.0)
@@ -339,10 +344,14 @@ fn on_chip(p: &mut FluidInput) {
     let alpha = |c: i32| (c as u32 >> 24) as f32 / 255.0;
     // Its glow as the app's look has it: Liquid glow's own (1), as the look gives a liquid not
     // mixed (0 left the goo's whole liquid glow out: Swipely 2026-12-15, a grey dot).
-    p.base = Bucket {
-        colour: rgb(p.base_color),
-        dye: alpha(p.base_color),
-        glow: 1.0,
+    p.base = match host {
+        // The app's settings: Base liquid's colour, dye and glow.
+        Some(h) => h.base_bucket(),
+        None => Bucket {
+            colour: rgb(p.base_color),
+            dye: alpha(p.base_color),
+            glow: 1.0,
+        },
     };
     p.bucket_count = 0;
     p.pour_from = 0;
@@ -647,6 +656,19 @@ impl Fluid {
         });
     }
 
+    /// The input as the app's settings have it ([`engine::host::Host::settled`]), once given.
+    fn settle(&mut self, px_per_dp: f32) {
+        let Some(host) = self.host.as_deref_mut() else {
+            return;
+        };
+        let dp = self.input.r / px_per_dp.max(1e-3);
+        let mm = dp.max(1e-3) * engine::material::MM_PER_DIP;
+        // The app's own share of the sparkles (its frame budget) is kept.
+        let sparkles = self.input.sparkles;
+        host.settled(&mut self.input, 1.0, mm);
+        self.input.sparkles = sparkles;
+    }
+
     fn step(&mut self) {
         if self.buf.is_null() {
             return;
@@ -654,11 +676,12 @@ impl Fluid {
         self.read_input();
         let px_per_dp = self.f(DENSITY);
         let icons = self.icons();
+        self.settle(px_per_dp);
         if let Some(chip) = &mut self.chip {
             if let Some(c) = chip.get() {
                 let mut i = self.input.clone();
-                on_chip(&mut i);
-                self.shallows.lay(&mut i, &icons, &self.masks);
+                on_chip(&mut i, self.host.as_deref());
+                self.shallows.lay(&mut i, &icons, &self.masks, px_per_dp);
                 c.liquid.set_px_per_dp(px_per_dp);
                 let stepped =
                     c.liquid
@@ -694,8 +717,69 @@ pub extern "system" fn fluid_values(
     }
     t.shallows = Shallows::of(Some(&v));
     host.vals = v;
+    host.gpu = true;
     t.layer = host.layer();
+    t.host = Some(Box::new(host));
     1
+}
+
+/// The look's uniforms as the settings `vals` (the engine's, in their order) make them
+/// ([`engine::host::Host::uniforms`], the same Oryx's goo is drawn with): four floats each for
+/// the uniforms named in `names` (comma between), in that order; null when `vals` aren't the
+/// settings. Only what the settings say: where the dot is, how its surface drifts and the
+/// finger are the app's own. They change only with the settings: work them out once for each.
+pub extern "system" fn fluid_look(
+    mut env: JNIEnv,
+    _c: JClass,
+    vals: JFloatArray,
+    names: JString,
+) -> jfloatArray {
+    let null = std::ptr::null_mut();
+    let mut host = engine::host::Host::default();
+    let n = env.get_array_length(&vals).unwrap_or(0) as usize;
+    if n != host.vals.len()
+        || env
+            .get_float_array_region(&vals, 0, &mut host.vals)
+            .is_err()
+    {
+        return null;
+    }
+    let Ok(names) = env.get_string(&names) else {
+        return null;
+    };
+    let names: String = names.into();
+    let names: Vec<&str> = names
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let v = look_of(host, &names);
+    let Ok(out) = env.new_float_array(v.len() as i32) else {
+        return null;
+    };
+    if env.set_float_array_region(&out, 0, &v).is_err() {
+        return null;
+    }
+    out.into_raw()
+}
+
+/// [`fluid_look`]'s uniforms, from `host`'s settings.
+fn look_of(mut host: engine::host::Host, names: &[&str]) -> Vec<f32> {
+    host.gpu = true;
+    let mut i = FluidInput::default();
+    host.settled(&mut i, 1.0, 1.0);
+    *host.input_mut() = i;
+    let shape = engine::host::Shape {
+        cx: 0.0,
+        cy: 0.0,
+        hx: 1.0,
+        hy: 1.0,
+        rc: 1.0,
+    };
+    let mut v = Vec::new();
+    host.uniforms(names, &shape, &engine::host::Shown::default(), &mut v);
+    v.truncate(4 * names.len());
+    v
 }
 
 /// Icon `id`'s outline (`size` × `size` spots of its picture's alpha, 0..255, row by row): the
@@ -768,6 +852,7 @@ pub extern "system" fn fluid_new(_env: JNIEnv, _c: JClass) -> jlong {
         layer: swipely_layer(),
         shallows: Shallows::of(None),
         masks: HashMap::new(),
+        host: None,
     })
 }
 
@@ -828,6 +913,7 @@ mod tests {
             layer: swipely_layer(),
             shallows: Shallows::of(None),
             masks: HashMap::new(),
+            host: None,
         };
         t.input.cx = 100.0;
         t.input.cy = 100.0;
@@ -908,6 +994,7 @@ mod tests {
             layer: swipely_layer(),
             shallows: Shallows::of(Some(&vals)),
             masks: HashMap::new(),
+            host: None,
         };
         t.input.cx = 100.0;
         t.input.cy = 100.0;
@@ -1026,6 +1113,77 @@ mod tests {
         );
         let between = a.iter().filter(|&&v| v > 20 && v < 235).count();
         assert!(between >= 4, "only {between} cells ease off: {a:?}");
+    }
+
+    #[test]
+    fn the_apps_settings_make_its_liquid_and_its_look() {
+        // Olex 2026-12-16: "align all swipely settings to our new engine ... get rid of
+        // incompatible parameters, and just follow coherent pathway". Once the app gives its
+        // settings, they are the liquid's base colour, sparkles and pouring, whatever the app's
+        // own input said, and the look's uniforms come from them as Oryx's do.
+        let mut words = vec![0u32; SIZE];
+        let mut vals = engine::host::profile::values("swipely").unwrap();
+        let set = |vals: &mut Vec<f32>, name: &str, v: f32| {
+            let k = engine::host::settings::SETTINGS
+                .iter()
+                .position(|s| s.name == name)
+                .unwrap();
+            vals[k] = v;
+        };
+        set(&mut vals, "liquid_hue", 120.0);
+        set(&mut vals, "liquid_saturation", 1.0);
+        set(&mut vals, "liquid_dye", 100.0);
+        set(&mut vals, "sparkles", 0.25);
+        set(&mut vals, "ink_spread", 2.0);
+        set(&mut vals, "glow_depth", 0.3);
+        let mut t = Fluid {
+            core: FluidCore::new(),
+            input: FluidInput::default(),
+            out: FluidOutput::default(),
+            buf: words.as_mut_ptr() as *mut u8,
+            chip: None,
+            layer: swipely_layer(),
+            shallows: Shallows::of(None),
+            masks: HashMap::new(),
+            host: None,
+        };
+        t.input.cx = 100.0;
+        t.input.cy = 100.0;
+        t.input.r = 30.0;
+        t.input.cells = 24;
+        t.input.dt = 1.0 / 60.0;
+        t.input.sparkles = 0.5;
+        // The app's own (old) colour and sparkles: the settings win.
+        t.input.base_color = 0xCC_20_80_F0u32 as i32;
+        t.input.look.brightness = 1.0;
+        t.write_input();
+        let mut host = engine::host::Host::default();
+        host.vals = vals;
+        host.gpu = true;
+        t.layer = host.layer();
+        t.host = Some(Box::new(host));
+        t.step();
+        let i = &t.input;
+        assert_eq!(
+            i.base_color as u32, 0xFF_00_FF_00,
+            "Base liquid: full green dye"
+        );
+        assert_eq!(i.look.brightness, 0.25, "Sparkles");
+        assert!(
+            (i.look.ink_diffusion - 0.6).abs() < 1e-6,
+            "Pouring › Spread"
+        );
+        assert_eq!(i.sparkles, 0.5, "the app's own share of its sparkles kept");
+        let mut host = engine::host::Host::default();
+        host.vals.copy_from_slice(&t.host.as_deref().unwrap().vals);
+        let v = look_of(host, &["glw", "wdy", "mapSmooth"]);
+        assert!(
+            (v[0] - 0.7).abs() < 1e-6,
+            "Glow › From depth 0.3: glw.x {}",
+            v[0]
+        );
+        assert_eq!(v[4], 1.0, "the maps hold the liquids mixed");
+        assert_eq!(v[8], 1.0, "the maps read smooth");
     }
 
     fn fluid_sparkles_of(t: &Fluid) -> usize {
