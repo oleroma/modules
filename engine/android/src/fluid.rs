@@ -1429,13 +1429,12 @@ mod tests {
         }
     }
     #[test]
-    fn an_icon_that_turns_active_eases_its_shallows_in_without_a_ring() {
-        // Olex 2026-12-16 on build 609: "its like shallowness gets applied, but also there
-        // something else running that effect ... i see it briefly but then it disappears". The
-        // chip's floor rose in one step whenever a cover was laid on a running liquid (or its
-        // grid changed size), so the water it pushed out stood as a ring round the icon for a
-        // moment. Now it rises over Rise time (Swipely's 0.5 s): the water round it never
-        // stands higher than where it settles, and the icon's cover comes in over a few steps.
+    fn an_icon_that_turns_active_makes_its_shallows_at_once() {
+        // Olex 2026-12-16 on build 612: "this effect takes time to come between different icons?
+        // i want it to be applied right away without any easing. when i talked ease i meant
+        // actually soft borders where depth transitions gradually not animation". Swipely's
+        // Rise time is 0: the icon's cover is all there a step or two after it turns active,
+        // its edge soft by Edge softness alone.
         let n = 32;
         let round: Vec<u8> = (0..n * n)
             .map(|k| {
@@ -1505,6 +1504,7 @@ mod tests {
                 .map(|(_, v)| *v & 0xFF)
                 .collect()
         };
+        // Read back a step late, as the chip hands its maps over.
         t.step();
         t.step();
         let first = row(&t);
@@ -1516,19 +1516,21 @@ mod tests {
         let last = row(&t);
         let settled = round_it(&last).into_iter().max().unwrap_or(0);
         let mid = last.len() / 2;
-        assert!(
-            (first[mid] >> 24) > 200,
-            "a step after it turns active the icon's cover has only begun to come in: alpha {}",
-            first[mid] >> 24
-        );
-        assert!(
-            (last[mid] >> 24) < 128,
-            "then it covers the icon: alpha {}",
+        eprintln!(
+            "cover alpha at the middle: {} after two steps, {} settled; round it at most {most}, settled {settled}",
+            first[mid] >> 24,
             last[mid] >> 24
         );
         assert!(
-            most <= settled + 4,
-            "the water round the icon never stands higher than where it settles: {most} against {settled}"
+            (first[mid] >> 24) <= (last[mid] >> 24) + 4,
+            "two steps after it turns active the icon's cover is all there: alpha {} against {}",
+            first[mid] >> 24,
+            last[mid] >> 24
+        );
+        assert!(
+            (last[mid] >> 24) < 128,
+            "it covers the icon: alpha {}",
+            last[mid] >> 24
         );
     }
 }

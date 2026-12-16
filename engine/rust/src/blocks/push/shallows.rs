@@ -23,8 +23,6 @@ pub const DRAG_RATE: f32 = 4.0;
 pub const BLOCK_RATE: f32 = 400.0;
 /// How far Softness 1 blurs a shallow's edge, radii.
 pub const SOFT_R: f32 = 0.2;
-/// How long the floor takes to rise at Rise time 0, seconds: a step or two, never a jump.
-pub const RISE_MIN_S: f32 = 0.01;
 /// The thinnest water a sparkle swims in, of the liquid's full depth: over a shallow thinner than
 /// that it can't pass, and turns off the shallow's slope as off a wall.
 pub const FLAKE_DEPTH: f32 = 0.7;
@@ -317,7 +315,13 @@ impl Shallows {
             self.now.extend_from_slice(&self.target);
         }
         self.laid = here;
-        let k = 1.0 - jm::exp(-dt / jm::max(rise, RISE_MIN_S));
+        // Rise time 0: the floor is where it's heading at once (Olex 2026-12-16, Swipely's icons:
+        // "applied right away without any easing").
+        let k = if rise > 0.0 {
+            1.0 - jm::exp(-dt / rise)
+        } else {
+            1.0
+        };
         let (mut lo, mut hi) = (usize::MAX, 0);
         for q in 0..len {
             let n = self.now[q] + (self.target[q] - self.now[q]) * k;
