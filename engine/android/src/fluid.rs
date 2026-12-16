@@ -630,13 +630,22 @@ impl Fluid {
             + 2)
         .min(FluidCore::MAX_W);
         let mut at = MAPS;
-        for (map, drawn, size) in [
-            (&o.glints, o.glints_drawn, o.glints.len()),
-            (&o.height, o.height_drawn, w * w),
-            (&o.liquid, o.liquid_drawn, w * w),
-            (&o.ink, o.ink_drawn, w * w),
+        for (map, drawn, size, whole) in [
+            (&o.glints, o.glints_drawn, o.glints.len(), false),
+            (&o.height, o.height_drawn, w * w, true),
+            (&o.liquid, o.liquid_drawn, w * w, false),
+            (&o.ink, o.ink_drawn, w * w, false),
         ] {
-            if drawn {
+            if drawn && whole {
+                // The height map whole (alpha 255): the engine's holds in its alpha what of the
+                // cell the shallows leave open, and an Android bitmap scales each colour by its
+                // alpha (`Bitmap.setPixels` premultiplies), so under an icon the look read the
+                // slope and the depth as next to none: a dark band round the icon, then, past
+                // where it reads no liquid at all, full depth again in the icon's middle.
+                for (k, v) in map[..size].iter().enumerate() {
+                    self.put_i(at + k, *v | (0xFF << 24));
+                }
+            } else if drawn {
                 // SAFETY: as in `f`; the maps' region holds MAP_SLOTS slots.
                 unsafe {
                     std::ptr::copy_nonoverlapping(
@@ -1115,10 +1124,12 @@ mod tests {
         for _ in 0..60 {
             t.step();
         }
+        // The step's own map: its alpha is what of the cell the shallows leave open (the app's
+        // has none, [`Fluid::write_output`]).
         let w = t.i(OUT + 17) as usize + 2;
         cells
             .iter()
-            .map(|&(x, y)| t.i(MAPS + FluidCore::G * FluidCore::G + y * w + x) as u32)
+            .map(|&(x, y)| t.out.height[y * w + x] as u32)
             .collect()
     }
 
@@ -1134,6 +1145,64 @@ mod tests {
             (under & 0xFF) + 20 < (bare & 0xFF) && (under >> 24) < (bare >> 24),
             "the water under the icon is held shallow: {bare:08x} without, {under:08x} with"
         );
+    }
+
+    #[test]
+    fn the_height_map_reaches_the_app_whole_under_an_icon() {
+        // Olex 2026-12-16: "transition to shallow and then suddenly at centre of icon there is
+        // deep again", "there is still a double ring of depth". The height map's alpha is what
+        // of the cell the shallows leave open (next to none under an icon), and Swipely's
+        // bitmap scales each colour by its alpha (Android premultiplies): the look read the
+        // depth as thinner and thinner up the icon's margin and the slope as steep (a dark
+        // band), then under the icon no liquid at all, so full depth there. The app's map is
+        // whole: as its bitmap holds it, the depth under the icon is the step's own.
+        let mut words = vec![0u32; SIZE];
+        let vals = engine::host::profile::values("swipely").unwrap();
+        let mut t = Fluid {
+            core: FluidCore::new(),
+            input: FluidInput::default(),
+            out: FluidOutput::default(),
+            buf: words.as_mut_ptr() as *mut u8,
+            chip: None,
+            layer: swipely_layer(),
+            shallows: Shallows::of(Some(&vals)),
+            masks: HashMap::new(),
+            host: None,
+        };
+        t.input.cx = 100.0;
+        t.input.cy = 100.0;
+        t.input.r = 70.0;
+        t.input.cells = 48;
+        t.input.dt = 1.0 / 60.0;
+        t.write_input();
+        t.put_i(ICON_N, 1);
+        for (j, v) in [100.0f32, 100.0, 24.0].into_iter().enumerate() {
+            t.put_f(ICONS + j, v);
+        }
+        t.start_chip();
+        for _ in 0..60 {
+            t.step();
+        }
+        let w = t.i(OUT + 17) as usize + 2;
+        let mid = (w / 2) * w + w / 2;
+        let own = t.out.height[mid] as u32;
+        assert!(
+            own >> 24 < 64 && own & 0xFF >= 64,
+            "the icon covers the cell under it, the water there shallow: {own:08x}"
+        );
+        // As the app's bitmap holds each texel: its colours times its alpha.
+        let held = |v: u32| [16, 8, 0].map(|s| ((v >> s) & 0xFF) * (v >> 24) / 255);
+        for k in 0..w * w {
+            let (own, app) = (
+                t.out.height[k] as u32,
+                t.i(MAPS + FluidCore::G * FluidCore::G + k) as u32,
+            );
+            assert_eq!(
+                held(app),
+                [16, 8, 0].map(|s| (own >> s) & 0xFF),
+                "cell {k}'s slope and depth as the app's bitmap holds them: {app:08x} of {own:08x}"
+            );
+        }
     }
 
     #[test]
@@ -1424,7 +1493,7 @@ mod tests {
         let row = |t: &Fluid| -> Vec<u32> {
             let w = t.i(OUT + 17) as usize + 2;
             (0..w)
-                .map(|x| t.i(MAPS + FluidCore::G * FluidCore::G + (w / 2) * w + x) as u32)
+                .map(|x| t.out.height[(w / 2) * w + x] as u32)
                 .collect()
         };
         // Outside the icon's zone (its 24 px and 12 dp margin: 36 px of a 70 px dot).
