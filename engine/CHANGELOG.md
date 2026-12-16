@@ -1,5 +1,29 @@
 # engine changelog
 
+## 0.40.0
+
+- An app's own liquid runs on the graphics chip (Swipely, Olex 2026-12-15: "same look like
+  before, just with new better engine"). Android bridge `GelFluid.chip()` steps the app's liquid
+  input on the chip and hands back the flow and maps its own goo shader reads (API 9 to 16):
+  sizes in dp from device px (`DENSITY`), a fluid's passes compiled once whatever its size,
+  `GelChip.prepare` making the device ready on a thread of its own, what the chip gives back read
+  a step late (no step waits for it), the app's settings making its liquid and look whole
+  (`Host::settled`, `GelFluid.look`), the app's own pushes as Oryx's (`Host::push`,
+  `Host::measured`) and the surface liquid handed back (`SURFACE`). The height map reaches the
+  app with alpha 255 (Android premultiplies bitmaps).
+- On the chip, moving parts of the shape drag the liquid as on the processor, and the liquid in a
+  part that closes flows back to the liquid that stays (walls give back): before, the dot slowly
+  drained swipe after swipe. The chip's dye shows as the processor's, its share times the depth.
+- An icon on an app's liquid is a dip drawn by the look at every pixel (`GelFluid.DIP`): its
+  smooth distance zone, from the icon's own picture grown then shrunk (holes closed), worked out
+  once, measured to the outline's segments and read as a cubic B-spline, easing over Edge softness
+  (1 = the icon's radius); the liquid itself runs as with no icon. Text › Grow and Shrink;
+  `TextPart.given`. An app may declare the look's optional `shoal` and `shoalAt` itself: the
+  look's stubs are left out where the app declares them (`look::splice`, `GooLook.splice`).
+- Text › Rise time 0 lays shallows at once; above it a new cover or a resized grid eases in.
+- A cell's shallows cover is the exact share of it the floor covers (`Floor::mean`): it read up
+  to 1.5 times too full, unevenly cell by cell, which also roughened Oryx's text shallows.
+
 ## 0.39.0
 
 - At Text depth 0 no liquid gets onto the text (Olex 2026-12-15: "if text depth is at 0, it
