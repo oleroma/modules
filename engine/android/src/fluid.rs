@@ -1192,4 +1192,107 @@ mod tests {
             _ => 0,
         }
     }
+    #[test]
+    fn an_icon_that_turns_active_eases_its_shallows_in_without_a_ring() {
+        // Olex 2026-12-16 on build 609: "its like shallowness gets applied, but also there
+        // something else running that effect ... i see it briefly but then it disappears". The
+        // chip's floor rose in one step whenever a cover was laid on a running liquid (or its
+        // grid changed size), so the water it pushed out stood as a ring round the icon for a
+        // moment. Now it rises over Rise time (Swipely's 0.5 s): the water round it never
+        // stands higher than where it settles, and the icon's cover comes in over a few steps.
+        let n = 32;
+        let round: Vec<u8> = (0..n * n)
+            .map(|k| {
+                let (x, y) = ((k % n) as f32 - 15.5, (k / n) as f32 - 15.5);
+                if x.hypot(y) < 14.0 {
+                    255
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let mut words = vec![0u32; SIZE];
+        let mut vals = engine::host::profile::values("swipely").unwrap();
+        let k = engine::host::settings::SETTINGS
+            .iter()
+            .position(|s| s.name == "shallow")
+            .unwrap();
+        vals[k] = 0.5;
+        let mut t = Fluid {
+            core: FluidCore::new(),
+            input: FluidInput::default(),
+            out: FluidOutput::default(),
+            buf: words.as_mut_ptr() as *mut u8,
+            chip: None,
+            layer: swipely_layer(),
+            shallows: Shallows::of(Some(&vals)),
+            masks: HashMap::new(),
+            host: None,
+        };
+        t.input.cx = 100.0;
+        t.input.cy = 100.0;
+        t.input.r = 70.0;
+        t.input.cells = 48;
+        t.input.dt = 1.0 / 60.0;
+        t.input.base_color = 0xCC_20_80_F0u32 as i32;
+        t.input.look.ink = 1.0;
+        t.input.look.brightness = 1.0;
+        t.write_input();
+        t.start_chip();
+        for _ in 0..30 {
+            t.step();
+        }
+        t.masks.insert(
+            7,
+            Mask {
+                size: n,
+                alpha: round.iter().map(|&v| f32::from(v) / 255.0).collect(),
+            },
+        );
+        t.put_i(ICON_N, 1);
+        for (j, v) in [100.0f32, 100.0, 24.0].into_iter().enumerate() {
+            t.put_f(ICONS + j, v);
+        }
+        t.put_i(ICONS + 3, 7);
+        let row = |t: &Fluid| -> Vec<u32> {
+            let w = t.i(OUT + 17) as usize + 2;
+            (0..w)
+                .map(|x| t.i(MAPS + FluidCore::G * FluidCore::G + (w / 2) * w + x) as u32)
+                .collect()
+        };
+        // Outside the icon's zone (its 24 px and 12 dp margin: 36 px of a 70 px dot).
+        let round_it = |r: &[u32]| -> Vec<u32> {
+            let w = r.len() as f32;
+            r.iter()
+                .enumerate()
+                .filter(|(x, v)| (**v & 0xFF) > 0 && ((*x as f32) - w / 2.0).abs() > 7.0)
+                .map(|(_, v)| *v & 0xFF)
+                .collect()
+        };
+        t.step();
+        t.step();
+        let first = row(&t);
+        let mut most = 0;
+        for _ in 0..118 {
+            t.step();
+            most = most.max(round_it(&row(&t)).into_iter().max().unwrap_or(0));
+        }
+        let last = row(&t);
+        let settled = round_it(&last).into_iter().max().unwrap_or(0);
+        let mid = last.len() / 2;
+        assert!(
+            (first[mid] >> 24) > 200,
+            "a step after it turns active the icon's cover has only begun to come in: alpha {}",
+            first[mid] >> 24
+        );
+        assert!(
+            (last[mid] >> 24) < 128,
+            "then it covers the icon: alpha {}",
+            last[mid] >> 24
+        );
+        assert!(
+            most <= settled + 4,
+            "the water round the icon never stands higher than where it settles: {most} against {settled}"
+        );
+    }
 }

@@ -92,7 +92,9 @@ impl FluidCore {
             self.shaken(i, 0, i.tick_n as i32, dt, rr);
         }
         self.burst(i, dt);
-        // The shallows under the text, risen toward where it lies now.
+        // The shallows under the text, risen toward where it lies now; on a liquid already
+        // running they ease in and out over Rise time, whatever the grid does.
+        self.shallows.carry = !fresh;
         self.shallows_rise(i, dt);
         for k in 0..n {
             self.liquid.flow_u[k] += self.liquid.u0[k] * dt;

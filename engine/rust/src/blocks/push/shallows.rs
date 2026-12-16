@@ -171,6 +171,37 @@ pub fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
     jm::min(a, b) - h * h * k * 0.25
 }
 
+/// `old` (a cover on the grid `laid`: columns, rows, cell size, reach) read at each of `g`'s
+/// cells by place, between its cells; none outside it or where there was none.
+fn carried(old: &[f32], laid: (usize, usize, f32, f32, f32), g: &Grid) -> Vec<f32> {
+    let (w, wy, h, rx, ry) = laid;
+    let mut now = vec![0.0; g.w * g.wy];
+    if old.len() != w * wy || w < 2 || wy < 2 || h <= 0.0 {
+        return now;
+    }
+    for j in 1..=g.ny {
+        for i in 1..=g.nx {
+            let q = j * g.w + i;
+            if g.solid[q] {
+                continue;
+            }
+            // The old grid's column and row there ([`Grid::at`] backwards).
+            let fx = (g.at(i) + rx) / h + 0.5;
+            let fy = (g.at_y(j) + ry) / h + 0.5;
+            if !(0.0..=(w - 1) as f32).contains(&fx) || !(0.0..=(wy - 1) as f32).contains(&fy) {
+                continue;
+            }
+            let i0 = (fx as usize).min(w - 2);
+            let j0 = (fy as usize).min(wy - 2);
+            let (s, t) = (fx - i0 as f32, fy - j0 as f32);
+            let at = |i: usize, j: usize| old[j * w + i];
+            now[q] = (1.0 - s) * ((1.0 - t) * at(i0, j0) + t * at(i0, j0 + 1))
+                + s * ((1.0 - t) * at(i0 + 1, j0) + t * at(i0 + 1, j0 + 1));
+        }
+    }
+    now
+}
+
 /// The Shallows block's own state: the cover each cell is heading for and has now.
 #[derive(Clone, Debug, Default)]
 pub struct Shallows {
@@ -187,6 +218,12 @@ pub struct Shallows {
     rows: (usize, usize),
     /// The depth asked for over the shallows this step (1 off).
     pub level: f32,
+    /// Set by a liquid already running: a cover laid where there was none eases in from none
+    /// (Rise time), and on a new grid the floor stays where it had risen (carried over by
+    /// place). Unset, a new grid starts with its floor already risen.
+    pub carry: bool,
+    /// The grid `now` lies on: columns and rows (with walls), cell size and reach (radii).
+    laid: (usize, usize, f32, f32, f32),
 }
 
 impl Shallows {
@@ -232,7 +269,12 @@ impl Shallows {
             (None, None) => true,
             _ => false,
         };
-        let regrid = self.now.len() != len || self.made.0 != g.w || self.made.1 != g.wy;
+        let here = (g.w, g.wy, g.h, g.rx, g.ry);
+        let regrid = if self.carry {
+            self.now.len() != len || self.laid != here
+        } else {
+            self.now.len() != len || self.made.0 != g.w || self.made.1 != g.wy
+        };
         if !same_floor || key != self.made || self.target.len() != len {
             self.floor = floor.cloned();
             self.marks = marks.cloned();
@@ -264,12 +306,17 @@ impl Shallows {
                 }
             }
         }
-        if regrid {
+        if regrid && self.carry {
+            // The liquid runs on: the floor stays where it had risen (none where there was
+            // none), so a new grid or a new cover never jolts the water.
+            self.now = carried(&self.now, self.laid, g);
+        } else if regrid {
             // A new grid starts with its floor already risen: only what's put on the liquid
             // afterwards pushes it.
             self.now.clear();
             self.now.extend_from_slice(&self.target);
         }
+        self.laid = here;
         let k = 1.0 - jm::exp(-dt / jm::max(rise, RISE_MIN_S));
         let (mut lo, mut hi) = (usize::MAX, 0);
         for q in 0..len {
