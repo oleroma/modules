@@ -72,7 +72,17 @@ public final class GelFluid implements AutoCloseable {
     public static final int GLINTS = 0, HEIGHT = 1, LIQUID = 2, INK = 3;
     public static final int G = 128, MAX_W = 82, MASK_N = 256;
     private static final int[] MAP_AT = {MAPS, MAPS + G * G, MAPS + G * G + MAX_W * MAX_W, MAPS + G * G + 2 * MAX_W * MAX_W};
-    private static final int SIZE = MAPS + G * G + 3 * MAX_W * MAX_W;
+    /**
+     * The icons' dip, for the look to draw at every pixel (its {@code shoal}): {@link #DIP} its
+     * version (an int, up by one each time it changes), then where its first spot's corner lies
+     * (x, y px), its spots' spacing (px), how many across and down (ints, none 0), how much
+     * shallower it takes the water at most (the look's {@code shoal}); its spots ({@link #dip}) are
+     * ARGB ints, alpha 255 and red, green and blue how far down it takes the water.
+     */
+    public static final int DIP = MAPS + G * G + 3 * MAX_W * MAX_W, DIP_X0 = DIP + 1, DIP_Y0 = DIP + 2,
+        DIP_STEP = DIP + 3, DIP_COLS = DIP + 4, DIP_ROWS = DIP + 5, DIP_SHOAL = DIP + 6, DIP_MOST = 256;
+    private static final int DIP_PX = DIP + 8;
+    private static final int SIZE = DIP_PX + DIP_MOST * DIP_MOST;
 
     private static final boolean FAST = Engine.fastCalls();
 
@@ -118,6 +128,12 @@ public final class GelFluid implements AutoCloseable {
     /** The first {@code n} values of a map the last step drew into {@code dest}. */
     public void map(int which, int[] dest, int n) {
         maps.position(MAP_AT[which]);
+        maps.get(dest, 0, n);
+    }
+
+    /** The dip's first {@code n} spots ({@link #DIP}) into {@code dest}, row by row. */
+    public void dip(int[] dest, int n) {
+        maps.position(DIP_PX);
         maps.get(dest, 0, n);
     }
 

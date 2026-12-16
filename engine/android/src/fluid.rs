@@ -51,7 +51,14 @@ pub const SCALARS: usize = 64;
 pub const MAPS: usize = OUT + SCALARS;
 const MW: usize = FluidCore::MAX_W * FluidCore::MAX_W;
 pub const MAP_SLOTS: usize = FluidCore::G * FluidCore::G + 3 * MW;
-pub const SIZE: usize = MAPS + MAP_SLOTS;
+/// The icons' dip ([`Dip`]), for the look to draw at every pixel: its version (an int, up by one
+/// each time it changes), where its first spot's corner lies (x, y px), its spots' spacing (px),
+/// how many across and down (ints, none 0), how much shallower it takes the water at most (the
+/// look's `shoal`), then a free slot; then its spots row by row, `cols` a row, each an ARGB int
+/// (alpha 255, red, green and blue how far down it takes the water, 0 to 255).
+pub const DIP: usize = MAPS + MAP_SLOTS;
+const DIP_HEAD: usize = 8;
+pub const SIZE: usize = DIP + DIP_HEAD + DIP_MOST * DIP_MOST;
 
 pub struct Fluid {
     core: FluidCore,
@@ -72,24 +79,50 @@ pub struct Fluid {
     host: Option<Box<engine::host::Host>>,
 }
 
-/// How the water over the icons lying on the chip's liquid stands: Text › Text depth (1 its
-/// usual depth: none), Drag, Edge softness and Rise time, and each icon's zone: its picture grown and
-/// shrunk (Grow, Shrink, dp), its edge easing back to full depth over Edge softness.
+/// The dip the icons lying on the liquid make in it, as the app draws it (Olex 2026-12-16: "icon
+/// is basically a dip in liquid, and dip could be created using sdf mask"): the water over an icon
+/// stands Text › Text depth of its usual depth, easing back to full depth over Edge softness, in
+/// the icon's own zone (its picture grown and shrunk: Grow, Shrink, dp). The look draws it at
+/// every pixel from [`Dip`] (its `shoal`): the liquid's grid is far coarser than an icon's edge,
+/// so a floor under the liquid came out stepped and rough, and the liquid moves as it would
+/// with no icon on it.
 struct Shallows {
     depth: f32,
-    drag: f32,
     soft: f32,
     grow: f32,
     shrink: f32,
-    rise: f32,
     /// Each icon's zone as last worked out ([`Zone::of`]), by what makes it: worked out once,
     /// not each step (Olex 2026-12-16: "must be done once right, so that its not heavy").
     zones: HashMap<ZoneKey, Arc<Zone>>,
+    /// The dip as last drawn.
+    dip: Dip,
 }
 
 /// What an icon's zone is made of: its outline's id (0: round), its radius, Grow, Shrink and
 /// the soft edge's width (px, to a hundredth).
 type ZoneKey = (i32, [i32; 4]);
+
+/// The icons' dip as a picture the app draws with: how deep each spot of it is taken down, 0 to
+/// 1 (`cover`), spots `step` px apart from (`x0`, `y0`) px (the dot's screen), `cols` × `rows`
+/// of them; none when 0 × 0. `version` goes up each time it changes, so the app takes a new one
+/// only then.
+#[derive(Default)]
+struct Dip {
+    made: Vec<i32>,
+    version: i32,
+    x0: f32,
+    y0: f32,
+    step: f32,
+    cols: usize,
+    rows: usize,
+    cover: Vec<f32>,
+    /// How much shallower the water is where it is fully taken down, of the look's depth (1 its
+    /// usual: `shoal`).
+    shoal: f32,
+}
+
+/// The most spots a side of the dip's picture: past it, its spots are spaced wider.
+pub const DIP_MOST: usize = 256;
 
 impl Shallows {
     /// The settings' own (Text depth 1: none) or those in `vals` (the Liquid settings in their
@@ -105,23 +138,21 @@ impl Shallows {
         };
         Shallows {
             depth: if vals.is_some() { v("shallow") } else { 1.0 },
-            drag: v("shallow_drag"),
             soft: v("shallow_soft"),
             grow: v("shallow_grow"),
             shrink: v("shallow_shrink"),
-            rise: v("shallow_rise"),
             zones: HashMap::new(),
+            dip: Dip::default(),
         }
     }
 
-    /// `p`'s water held shallow over the `icons` lying on it (as `p`'s dot, px), each in its own
-    /// zone ([`Zone`]: its picture's transparency where the app gave it, `masks`
-    /// ([`fluid_icon_mask`]), else round, grown by Grow and shrunk by Shrink), the zones melted
-    /// into one where they meet (a smooth minimum), easing back to full depth over Edge softness
-    /// ([`ICON_SOFT_R`] of the dot's radius at 1). The zone is the floor's
-    /// cover as it is ([`engine::fluid::TextPart::given`]): the liquid blurs and widens it no
-    /// more, and the floor stands at once (Swipely's Rise time 0). Grow and Shrink are dp:
-    /// `px_per_dp` device px each.
+    /// The dip of the `icons` lying on the liquid ([`Dip`]): each in its own zone ([`Zone`]: its
+    /// picture's transparency where the app gave it, `masks` ([`fluid_icon_mask`]), else round,
+    /// grown by Grow and shrunk by Shrink), the zones melted into one where they meet (a smooth
+    /// minimum), easing back to full depth over Edge softness ([`ICON_SOFT_R`] of the icon's
+    /// radius at 1). Worked out again only when the icons or the settings change. Grow and
+    /// Shrink are dp: `px_per_dp` device px each. The liquid gets no floor from them: `p` is
+    /// left with none.
     fn lay(
         &mut self,
         p: &mut FluidInput,
@@ -129,24 +160,35 @@ impl Shallows {
         masks: &HashMap<i32, Mask>,
         px_per_dp: f32,
     ) {
-        use engine::fluid::{Floor, TextPart};
-        let r = p.r.max(1e-3);
-        p.shallow = self.depth.clamp(0.0, 1.0);
-        p.shallow_drag = self.drag.clamp(0.0, 1.0);
-        p.shallow_rise = self.rise.max(0.0);
-        // The zones' edges are their own: the liquid's blur and margin add nothing.
-        p.shallow_soft = 0.0;
-        p.shallow_margin = 0.0;
-        p.shallow_round = 0.0;
+        p.floor = None;
         p.marks = None;
-        if icons.is_empty() || p.shallow >= 1.0 {
-            p.floor = None;
-            return;
-        }
+        p.shallow = 1.0;
+        let depth = self.depth.clamp(0.0, 1.0);
         let dp = px_per_dp.max(1e-3);
         let grow = self.grow.max(0.0) * dp;
         let shrink = self.shrink.max(0.0) * dp;
-        let ease = self.soft.clamp(0.0, 1.0) * ICON_SOFT_R * r;
+        let soft = self.soft.clamp(0.0, 1.0);
+        let q = |v: f32| (v * 100.0).round() as i32;
+        let none = icons.is_empty() || depth >= 1.0;
+        let made: Vec<i32> = if none {
+            Vec::new()
+        } else {
+            [q(depth), q(grow), q(shrink), q(soft)]
+                .into_iter()
+                .chain(icons.iter().flat_map(|c| [q(c.x), q(c.y), q(c.r), c.mask]))
+                .collect()
+        };
+        if made == self.dip.made && self.dip.version != 0 {
+            return;
+        }
+        let version = self.dip.version.wrapping_add(1).max(1);
+        if none {
+            self.dip = Dip {
+                version,
+                ..Dip::default()
+            };
+            return;
+        }
         if self.zones.len() > 64 {
             self.zones.clear();
         }
@@ -156,7 +198,7 @@ impl Shallows {
             .map(|c| {
                 let mask = masks.get(&c.mask).filter(|m| m.size > 1);
                 let id = if mask.is_some() { c.mask } else { 0 };
-                let q = |v: f32| (v * 100.0).round() as i32;
+                let ease = soft * ICON_SOFT_R * c.r;
                 let key = (id, [q(c.r), q(grow), q(shrink), q(ease)]);
                 let z = self
                     .zones
@@ -166,12 +208,6 @@ impl Shallows {
                 (c.x, c.y, z)
             })
             .collect();
-        // The floor over all of them, as fine as the finest zone, radii from the dot's middle.
-        let step = placed
-            .iter()
-            .map(|z| z.2.step)
-            .fold(f32::MAX, f32::min)
-            .max(1e-3);
         let x0 = placed
             .iter()
             .map(|z| z.0 - z.2.half)
@@ -188,8 +224,20 @@ impl Shallows {
             .iter()
             .map(|z| z.1 + z.2.half)
             .fold(f32::MIN, f32::max);
-        let cols = (((x1 - x0) / step).ceil() as usize).clamp(1, 512);
-        let rows = (((y1 - y0) / step).ceil() as usize).clamp(1, 512);
+        // As fine as the finest zone, and no more than DIP_MOST spots a side.
+        let finest = placed
+            .iter()
+            .map(|z| z.2.step)
+            .fold(f32::MAX, f32::min)
+            .max(1e-3);
+        let step = finest.max((x1 - x0).max(y1 - y0) / DIP_MOST as f32);
+        let cols = (((x1 - x0) / step).ceil() as usize).clamp(1, DIP_MOST);
+        let rows = (((y1 - y0) / step).ceil() as usize).clamp(1, DIP_MOST);
+        // The widest icon's soft edge (the zones' distances are melted into one).
+        let ease = icons
+            .iter()
+            .map(|c| soft * ICON_SOFT_R * c.r)
+            .fold(0.0, f32::max);
         let mut cover = vec![0f32; cols * rows];
         for (j, row) in cover.chunks_mut(cols).enumerate() {
             let y = y0 + (j as f32 + 0.5) * step;
@@ -204,35 +252,23 @@ impl Shallows {
                 *spot = eased(d, ease, step);
             }
         }
-        let parts = placed
-            .iter()
-            .map(|(zx, zy, z)| TextPart {
-                x0: (zx - z.half - p.cx) / r,
-                y0: (zy - z.half - p.cy) / r,
-                x1: (zx + z.half - p.cx) / r,
-                y1: (zy + z.half - p.cy) / r,
-                circle: false,
-                outline: false,
-                given: true,
-                margin: 0.0,
-            })
-            .collect();
-        p.floor = Some(Arc::new(Floor {
-            x0: (x0 - p.cx) / r,
-            y0: (y0 - p.cy) / r,
-            step: step / r,
+        self.dip = Dip {
+            made,
+            version,
+            x0,
+            y0,
+            step,
             cols,
             rows,
             cover,
-            parts,
-        }));
+            shoal: 1.0 - depth,
+        };
     }
 }
 
-/// How far an icon's shallows ease back to full depth at Edge softness 1, of the dot's radius:
-/// several of the liquid's cells (a cell is about a tenth of the radius), so the depth changes
-/// gradually, not in a step or two.
-const ICON_SOFT_R: f32 = 0.5;
+/// How far an icon's dip eases back to full depth at Edge softness 1, of the icon's radius: as far
+/// out again as the icon reaches, so the water deepens gradually all round it.
+const ICON_SOFT_R: f32 = 1.0;
 
 /// How many spots across an icon its zone is worked out at.
 const MASK_SPOTS: f32 = 32.0;
@@ -787,22 +823,13 @@ impl Fluid {
             + 2)
         .min(FluidCore::MAX_W);
         let mut at = MAPS;
-        for (map, drawn, size, whole) in [
-            (&o.glints, o.glints_drawn, o.glints.len(), false),
-            (&o.height, o.height_drawn, w * w, true),
-            (&o.liquid, o.liquid_drawn, w * w, false),
-            (&o.ink, o.ink_drawn, w * w, false),
+        for (map, drawn, size) in [
+            (&o.glints, o.glints_drawn, o.glints.len()),
+            (&o.height, o.height_drawn, w * w),
+            (&o.liquid, o.liquid_drawn, w * w),
+            (&o.ink, o.ink_drawn, w * w),
         ] {
-            if drawn && whole {
-                // The height map whole (alpha 255): the engine's holds in its alpha what of the
-                // cell the shallows leave open, and an Android bitmap scales each colour by its
-                // alpha (`Bitmap.setPixels` premultiplies), so under an icon the look read the
-                // slope and the depth as next to none: a dark band round the icon, then, past
-                // where it reads no liquid at all, full depth again in the icon's middle.
-                for (k, v) in map[..size].iter().enumerate() {
-                    self.put_i(at + k, *v | (0xFF << 24));
-                }
-            } else if drawn {
+            if drawn {
                 // SAFETY: as in `f`; the maps' region holds MAP_SLOTS slots.
                 unsafe {
                     std::ptr::copy_nonoverlapping(
@@ -813,6 +840,37 @@ impl Fluid {
                 };
             }
             at += map.len();
+        }
+        self.write_dip();
+    }
+}
+
+impl Fluid {
+    /// The icons' dip ([`DIP`]), when it is new.
+    fn write_dip(&self) {
+        let d = &self.shallows.dip;
+        if self.i(DIP) != d.version {
+            let (version, cols, rows) = (d.version, d.cols, d.rows);
+            let head = [d.x0, d.y0, d.step];
+            let shoal = d.shoal;
+            let px: Vec<i32> = d
+                .cover
+                .iter()
+                .map(|c| {
+                    let v = (c.clamp(0.0, 1.0) * 255.0).round() as i32;
+                    (0xFF << 24) | (v << 16) | (v << 8) | v
+                })
+                .collect();
+            for (k, v) in px.into_iter().enumerate() {
+                self.put_i(DIP + DIP_HEAD + k, v);
+            }
+            for (k, v) in head.into_iter().enumerate() {
+                self.put_f(DIP + 1 + k, v);
+            }
+            self.put_i(DIP + 4, cols as i32);
+            self.put_i(DIP + 5, rows as i32);
+            self.put_f(DIP + 6, shoal);
+            self.put_i(DIP, version);
         }
     }
 }
@@ -1214,23 +1272,15 @@ mod tests {
         );
     }
 
-    /// The height map's texel at cell (`x`, `y`) after a second of `icon` (x, y, r, outline:
-    /// alpha rows) lying on a still dot of 24 cells at Text depth 0.5.
-    fn height_under(
-        icon: Option<([f32; 3], Option<Vec<u8>>)>,
-        cells: &[(usize, usize)],
-    ) -> Vec<u32> {
-        height_with(icon, cells, &[], 30.0, 24)
-    }
-
-    /// [`height_under`] with `settings` too, on a dot `r` px round of `n` cells.
-    fn height_with(
-        icon: Option<([f32; 3], Option<Vec<u8>>)>,
-        cells: &[(usize, usize)],
+    /// A Swipely dot (`r` px round, `n` cells, 2.975 px a dp) with Text depth 0.5 and the swipely
+    /// profile's other settings, `settings` over them, stepped on the chip with `icons` (x, y, r
+    /// px, outline id) lying on it, outlines `masks` (id, size, alpha): the buffer after `steps`.
+    fn dot_with(
+        icons: &[[f32; 4]],
+        masks: &[(i32, usize, Vec<u8>)],
         settings: &[(&str, f32)],
-        r: f32,
-        n: i32,
-    ) -> Vec<u32> {
+        steps: usize,
+    ) -> (Fluid, Vec<u32>) {
         let mut words = vec![0u32; SIZE];
         let mut vals = engine::host::profile::values("swipely").unwrap();
         for &(name, v) in [("shallow", 0.5)].iter().chain(settings) {
@@ -1253,113 +1303,194 @@ mod tests {
         };
         t.input.cx = 100.0;
         t.input.cy = 100.0;
-        t.input.r = r;
-        t.input.cells = n;
+        t.input.r = 70.0;
+        t.input.cells = 48;
         t.input.dt = 1.0 / 60.0;
         t.input.base_color = 0xCC_20_80_F0u32 as i32;
         t.input.look.ink = 1.0;
         t.input.look.brightness = 1.0;
         t.write_input();
-        if let Some((at, outline)) = icon {
-            t.put_i(ICON_N, 1);
-            for (j, v) in at.into_iter().enumerate() {
-                t.put_f(ICONS + j, v);
+        t.put_f(DENSITY, 2.975);
+        for (id, size, a) in masks {
+            t.masks.insert(
+                *id,
+                Mask {
+                    size: *size,
+                    alpha: a.iter().map(|&v| f32::from(v) / 255.0).collect(),
+                },
+            );
+        }
+        t.put_i(ICON_N, icons.len() as i32);
+        for (k, c) in icons.iter().enumerate() {
+            for (j, v) in c[..3].iter().enumerate() {
+                t.put_f(ICONS + 4 * k + j, *v);
             }
-            if let Some(a) = outline {
-                let size = (a.len() as f32).sqrt() as usize;
-                t.masks.insert(
-                    7,
-                    Mask {
-                        size,
-                        alpha: a.iter().map(|&v| f32::from(v) / 255.0).collect(),
-                    },
-                );
-                t.put_i(ICONS + 3, 7);
-            }
+            t.put_i(ICONS + 4 * k + 3, c[3] as i32);
         }
         t.start_chip();
-        for _ in 0..60 {
+        for _ in 0..steps {
             t.step();
         }
-        // The step's own map: its alpha is what of the cell the shallows leave open (the app's
-        // has none, [`Fluid::write_output`]).
-        let w = t.i(OUT + 17) as usize + 2;
-        cells
-            .iter()
-            .map(|&(x, y)| t.out.height[y * w + x] as u32)
+        (t, words)
+    }
+
+    /// How far the dip takes the water down at (`x`, `y`) px, 0 to 255, as the app reads it; 0
+    /// off the dip.
+    fn dip_at(t: &Fluid, x: f32, y: f32) -> u32 {
+        let (cols, rows) = (t.i(DIP + 4) as f32, t.i(DIP + 5) as f32);
+        let (i, j) = (
+            ((x - t.f(DIP + 1)) / t.f(DIP + 3)).floor(),
+            ((y - t.f(DIP + 2)) / t.f(DIP + 3)).floor(),
+        );
+        if i < 0.0 || j < 0.0 || i >= cols || j >= rows {
+            return 0;
+        }
+        t.i(DIP + DIP_HEAD + j as usize * cols as usize + i as usize) as u32 & 0xFF
+    }
+
+    /// A round picture `n` spots square, its alpha 255 within `r` spots of the middle.
+    fn round_picture(n: usize, r: f32) -> Vec<u8> {
+        (0..n * n)
+            .map(|k| {
+                let (x, y) = (
+                    (k % n) as f32 - (n as f32 - 1.0) / 2.0,
+                    (k / n) as f32 - (n as f32 - 1.0) / 2.0,
+                );
+                if x.hypot(y) < r {
+                    255
+                } else {
+                    0
+                }
+            })
             .collect()
     }
 
     #[test]
-    fn an_icon_on_the_dot_holds_the_water_over_it_shallow() {
-        // Olex 2026-12-15: "does our icons can be shallowed?" ... "Add it, and put something like
-        // 0.5": the icon lying on Swipely's goo dot holds the water under it half as deep.
-        let mid = [(13, 13)];
-        let bare = height_under(None, &mid)[0];
-        let under = height_under(Some(([100.0, 100.0, 12.0], None)), &mid)[0];
-        eprintln!("bare {bare:08x}, under the icon {under:08x}");
+    fn an_icon_makes_a_dip_for_the_look_and_leaves_the_liquid_as_it_was() {
+        // Olex 2026-12-16 on build 615: "Icon - shallow, transition smooth, everything smooth";
+        // "icon is basically a dip in liquid, and dip could be created using sdf mask". The
+        // liquid's grid is far coarser than an icon's edge: a floor under the liquid came out
+        // stepped and rough however smooth its cover. The dip goes to the look instead, to draw
+        // at every pixel, and the liquid moves as it would with no icon on it.
+        let (bare, _wb) = dot_with(&[], &[], &[], 40);
+        let (t, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &[], 40);
+        assert_eq!(
+            bare.out.height, t.out.height,
+            "the liquid is the same with the icon on it"
+        );
+        assert_eq!(bare.i(DIP + 4), 0, "no icon, no dip");
+        assert!(t.i(DIP) > 0, "the dip is handed over");
         assert!(
-            (under & 0xFF) + 20 < (bare & 0xFF) && (under >> 24) < (bare >> 24),
-            "the water under the icon is held shallow: {bare:08x} without, {under:08x} with"
+            (t.f(DIP + 6) - 0.5).abs() < 1e-6,
+            "Text depth 0.5: half as deep, {}",
+            t.f(DIP + 6)
+        );
+        assert_eq!(
+            dip_at(&t, 100.0, 100.0),
+            255,
+            "all the way down over the icon"
+        );
+        assert_eq!(
+            dip_at(&t, 100.0 + 70.0, 100.0),
+            0,
+            "none past its soft edge (24 px past its 24)"
         );
     }
 
     #[test]
-    fn the_height_map_reaches_the_app_whole_under_an_icon() {
-        // Olex 2026-12-16: "transition to shallow and then suddenly at centre of icon there is
-        // deep again", "there is still a double ring of depth". The height map's alpha is what
-        // of the cell the shallows leave open (next to none under an icon), and Swipely's
-        // bitmap scales each colour by its alpha (Android premultiplies): the look read the
-        // depth as thinner and thinner up the icon's margin and the slope as steep (a dark
-        // band), then under the icon no liquid at all, so full depth there. The app's map is
-        // whole: as its bitmap holds it, the depth under the icon is the step's own.
-        let mut words = vec![0u32; SIZE];
-        let vals = engine::host::profile::values("swipely").unwrap();
-        let mut t = Fluid {
-            core: FluidCore::new(),
-            input: FluidInput::default(),
-            out: FluidOutput::default(),
-            buf: words.as_mut_ptr() as *mut u8,
-            chip: None,
-            layer: swipely_layer(),
-            shallows: Shallows::of(Some(&vals)),
-            masks: HashMap::new(),
-            host: None,
-        };
-        t.input.cx = 100.0;
-        t.input.cy = 100.0;
-        t.input.r = 70.0;
-        t.input.cells = 48;
-        t.input.dt = 1.0 / 60.0;
-        t.write_input();
-        t.put_i(ICON_N, 1);
-        for (j, v) in [100.0f32, 100.0, 24.0].into_iter().enumerate() {
-            t.put_f(ICONS + j, v);
-        }
-        t.start_chip();
-        for _ in 0..60 {
-            t.step();
-        }
-        let w = t.i(OUT + 17) as usize + 2;
-        let mid = (w / 2) * w + w / 2;
-        let own = t.out.height[mid] as u32;
-        assert!(
-            own >> 24 < 64 && own & 0xFF >= 64,
-            "the icon covers the cell under it, the water there shallow: {own:08x}"
+    fn an_icons_dip_eases_back_to_full_depth_smoothly_over_its_soft_edge() {
+        // Olex 2026-12-16: "why depth transition is not gradual?" ... "transition smooth,
+        // everything smooth". From the icon's edge the dip eases off over Edge softness (the
+        // icon's radius at 1), spot by spot, with no step anywhere.
+        let (t, _w) = dot_with(
+            &[[100.0, 100.0, 24.0, 7.0]],
+            &[(7, 32, round_picture(32, 14.0))],
+            &[
+                ("shallow_grow", 0.0),
+                ("shallow_shrink", 0.0),
+                ("shallow_soft", 1.0),
+            ],
+            2,
         );
-        // As the app's bitmap holds each texel: its colours times its alpha.
-        let held = |v: u32| [16, 8, 0].map(|s| ((v >> s) & 0xFF) * (v >> 24) / 255);
-        for k in 0..w * w {
-            let (own, app) = (
-                t.out.height[k] as u32,
-                t.i(MAPS + FluidCore::G * FluidCore::G + k) as u32,
-            );
-            assert_eq!(
-                held(app),
-                [16, 8, 0].map(|s| (own >> s) & 0xFF),
-                "cell {k}'s slope and depth as the app's bitmap holds them: {app:08x} of {own:08x}"
-            );
+        let step = t.f(DIP + 3);
+        assert!(
+            step <= 2.0,
+            "spots {step} px apart: finer than the liquid's cells"
+        );
+        let along: Vec<u32> = (0..(60.0 / step) as usize)
+            .map(|k| dip_at(&t, 100.0 + k as f32 * step, 100.0))
+            .collect();
+        eprintln!("dip along the middle: {along:?}");
+        let easing = along.iter().filter(|&&v| v > 0 && v < 255).count() as f32 * step;
+        assert!(
+            easing >= 20.0,
+            "it eases off over {easing} px, not 24 (the icon's radius)"
+        );
+        // Its steepest a smoothstep's (1.5 times the mean) over 24 px, a spot at a time.
+        let most = (1.6 * 255.0 / 24.0 * step).ceil() as u32;
+        for w in along.windows(2) {
+            assert!(w[1] <= w[0], "it only lessens outward: {along:?}");
+            assert!(w[0] - w[1] <= most, "no step over {most}: {along:?}");
         }
+    }
+
+    #[test]
+    fn an_icons_dip_takes_its_pictures_shape_with_its_holes_closed() {
+        // Olex 2026-12-16: "each icon, use sdf math and grow, holes will naturally close and we
+        // will get clean depth mask with shape of an icon ... then we want to shrink it". A ring:
+        // its hole closes, its outline stays where the picture's was.
+        let n = 32;
+        let ring: Vec<u8> = (0..n * n)
+            .map(|k| {
+                let (x, y) = ((k % n) as f32 - 15.5, (k / n) as f32 - 15.5);
+                let d = x.hypot(y);
+                if (6.0..14.0).contains(&d) {
+                    255
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let (t, _w) = dot_with(
+            &[[100.0, 100.0, 32.0, 7.0]],
+            &[(7, n, ring)],
+            &[
+                ("shallow_grow", 4.0),
+                ("shallow_shrink", 4.0),
+                ("shallow_soft", 0.0),
+            ],
+            2,
+        );
+        assert_eq!(dip_at(&t, 100.0, 100.0), 255, "the hole is closed");
+        assert_eq!(dip_at(&t, 100.0 + 24.0, 100.0), 255, "on the ring");
+        assert_eq!(dip_at(&t, 100.0 + 32.0, 100.0), 0, "past its outline");
+    }
+
+    #[test]
+    fn an_icons_dip_moves_to_another_at_once_and_is_worked_out_only_when_it_changes() {
+        // Olex 2026-12-16: shallows "applied right away without any easing", and "this must be
+        // done once right, so that its not heavy".
+        let (mut t, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &[], 2);
+        let first = t.i(DIP);
+        t.step();
+        t.step();
+        assert_eq!(t.i(DIP), first, "the same icon: not worked out again");
+        t.put_f(ICONS, 130.0);
+        t.step();
+        assert!(t.i(DIP) != first, "a new place: a new dip");
+        assert_eq!(
+            dip_at(&t, 130.0, 100.0),
+            255,
+            "at once over the icon's new place"
+        );
+        assert_eq!(
+            dip_at(&t, 100.0 - 40.0, 100.0),
+            0,
+            "and gone from its old one"
+        );
+        t.put_i(ICON_N, 0);
+        t.step();
+        assert_eq!(t.i(DIP + 4), 0, "no icon, no dip");
     }
 
     #[test]
@@ -1419,86 +1550,6 @@ mod tests {
         // plain one, and rounds the join by up to a quarter of its reach.
         assert_eq!(smooth_min(3.0, 30.0, 4.0), 3.0);
         assert!((smooth_min(2.0, 2.0, 4.0) - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn an_icon_holds_the_water_shallow_in_its_own_shape() {
-        // Olex 2026-12-16: "shallow area should be shape of icon". An icon whose picture fills
-        // only its left half: the water stands shallow there, and full deep on its right.
-        let n = 16;
-        let left: Vec<u8> = (0..n * n)
-            .map(|k| if k % n < n / 2 { 255 } else { 0 })
-            .collect();
-        // The icon 40 px across on a dot 30 px round, 24 cells: a cell 6.5 px (the grid reaches
-        // 2.6 radii each way), cell 11 10 px left of the icon's middle, 14 10 px right.
-        let cells = [(11, 13), (14, 13)];
-        let bare = height_under(None, &cells);
-        // Its own shape: not grown, a sharp edge.
-        let shaped = height_with(
-            Some(([100.0, 100.0, 20.0], Some(left))),
-            &cells,
-            &[
-                ("shallow_grow", 0.0),
-                ("shallow_shrink", 0.0),
-                ("shallow_soft", 0.0),
-            ],
-            30.0,
-            24,
-        );
-        eprintln!("bare {bare:08x?}, shaped {shaped:08x?}");
-        assert!(
-            (shaped[0] & 0xFF) + 20 < (bare[0] & 0xFF),
-            "shallow under its left half: {:08x} without, {:08x} with",
-            bare[0],
-            shaped[0]
-        );
-        assert!(
-            shaped[1] >> 24 == bare[1] >> 24,
-            "no zone past its right half's empty picture: {:08x} without, {:08x} with",
-            bare[1],
-            shaped[1]
-        );
-    }
-
-    #[test]
-    fn an_icons_shallows_ease_off_gradually_across_their_soft_edge() {
-        // Olex 2026-12-16: "there's still very rough edges around icon depth", then "why depth
-        // transition is not gradual?". The icon's zone eases back to full depth over Edge
-        // softness (half the dot's radius at 1: several of the liquid's cells), from the
-        // distance to its shape: the zone's cover (the height map's alpha down) steps no more
-        // than half its way a cell, and eases over at least four.
-        let n = 32;
-        let round: Vec<u8> = (0..n * n)
-            .map(|k| {
-                let (x, y) = ((k % n) as f32 - 15.5, (k / n) as f32 - 15.5);
-                if x.hypot(y) < 14.0 {
-                    255
-                } else {
-                    0
-                }
-            })
-            .collect();
-        // A dot 110 px round of 56 cells (its grid reaching past it), the icon 70 px round in
-        // its middle, Margin 42 px (about 4 cells), eased across all of it.
-        let row: Vec<(usize, usize)> = (0..58).map(|x| (x, 29)).collect();
-        let a = height_with(
-            Some(([100.0, 100.0, 70.0], Some(round))),
-            &row,
-            &[("shallow_soft", 1.0)],
-            110.0,
-            56,
-        )
-        .iter()
-        .map(|t| (t >> 24) as i32)
-        .collect::<Vec<_>>();
-        eprintln!("alpha across the middle: {a:?}");
-        let steps = a.windows(2).map(|w| (w[1] - w[0]).abs()).max().unwrap();
-        assert!(
-            steps <= 128,
-            "the zone steps {steps} of 255 in a cell: {a:?}"
-        );
-        let between = a.iter().filter(|&&v| v > 20 && v < 235).count();
-        assert!(between >= 4, "only {between} cells ease off: {a:?}");
     }
 
     #[test]
@@ -1655,110 +1706,5 @@ mod tests {
             Some(Chip::Ready(c)) => c.liquid.sparkle_count(),
             _ => 0,
         }
-    }
-    #[test]
-    fn an_icon_that_turns_active_makes_its_shallows_at_once() {
-        // Olex 2026-12-16 on build 612: "this effect takes time to come between different icons?
-        // i want it to be applied right away without any easing. when i talked ease i meant
-        // actually soft borders where depth transitions gradually not animation". Swipely's
-        // Rise time is 0: the icon's cover is all there a step or two after it turns active,
-        // its edge soft by Edge softness alone.
-        let n = 32;
-        let round: Vec<u8> = (0..n * n)
-            .map(|k| {
-                let (x, y) = ((k % n) as f32 - 15.5, (k / n) as f32 - 15.5);
-                if x.hypot(y) < 14.0 {
-                    255
-                } else {
-                    0
-                }
-            })
-            .collect();
-        let mut words = vec![0u32; SIZE];
-        let mut vals = engine::host::profile::values("swipely").unwrap();
-        let k = engine::host::settings::SETTINGS
-            .iter()
-            .position(|s| s.name == "shallow")
-            .unwrap();
-        vals[k] = 0.5;
-        let mut t = Fluid {
-            core: FluidCore::new(),
-            input: FluidInput::default(),
-            out: FluidOutput::default(),
-            buf: words.as_mut_ptr() as *mut u8,
-            chip: None,
-            layer: swipely_layer(),
-            shallows: Shallows::of(Some(&vals)),
-            masks: HashMap::new(),
-            host: None,
-        };
-        t.input.cx = 100.0;
-        t.input.cy = 100.0;
-        t.input.r = 70.0;
-        t.input.cells = 48;
-        t.input.dt = 1.0 / 60.0;
-        t.input.base_color = 0xCC_20_80_F0u32 as i32;
-        t.input.look.ink = 1.0;
-        t.input.look.brightness = 1.0;
-        t.write_input();
-        t.start_chip();
-        for _ in 0..30 {
-            t.step();
-        }
-        t.masks.insert(
-            7,
-            Mask {
-                size: n,
-                alpha: round.iter().map(|&v| f32::from(v) / 255.0).collect(),
-            },
-        );
-        t.put_i(ICON_N, 1);
-        for (j, v) in [100.0f32, 100.0, 24.0].into_iter().enumerate() {
-            t.put_f(ICONS + j, v);
-        }
-        t.put_i(ICONS + 3, 7);
-        let row = |t: &Fluid| -> Vec<u32> {
-            let w = t.i(OUT + 17) as usize + 2;
-            (0..w)
-                .map(|x| t.out.height[(w / 2) * w + x] as u32)
-                .collect()
-        };
-        // Outside the icon's zone (its 24 px and 12 dp margin: 36 px of a 70 px dot).
-        let round_it = |r: &[u32]| -> Vec<u32> {
-            let w = r.len() as f32;
-            r.iter()
-                .enumerate()
-                .filter(|(x, v)| (**v & 0xFF) > 0 && ((*x as f32) - w / 2.0).abs() > 7.0)
-                .map(|(_, v)| *v & 0xFF)
-                .collect()
-        };
-        // Read back a step late, as the chip hands its maps over.
-        t.step();
-        t.step();
-        let first = row(&t);
-        let mut most = 0;
-        for _ in 0..118 {
-            t.step();
-            most = most.max(round_it(&row(&t)).into_iter().max().unwrap_or(0));
-        }
-        let last = row(&t);
-        let settled = round_it(&last).into_iter().max().unwrap_or(0);
-        let mid = last.len() / 2;
-        eprintln!(
-            "cover alpha at the middle: {} after two steps, {} settled; round it at most {most}, settled {settled}",
-            first[mid] >> 24,
-            last[mid] >> 24
-        );
-        assert!(
-            (first[mid] >> 24) <= (last[mid] >> 24) + 4,
-            "two steps after it turns active the icon's cover is all there: alpha {} against {}",
-            first[mid] >> 24,
-            last[mid] >> 24
-        );
-        assert!(
-            (last[mid] >> 24) < 128,
-            "it covers the icon: alpha {}",
-            last[mid] >> 24
-        );
     }
 }

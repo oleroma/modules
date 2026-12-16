@@ -32,14 +32,24 @@ public final class GooLook {
         return agsl;
     }
 
-    /** The app's shader with the look put in where it says "// @look" (alone on its line). */
+    /**
+     * The app's shader with the look put in where it says "// @look" (alone on its line), as
+     * engine::look::splice does: what the look lets an app leave out (an optional uniform, or a
+     * function standing in with nothing) is left out of it where the app gives its own.
+     */
     public static String splice(String app) {
         StringBuilder out = new StringBuilder(app.length() + agsl().length());
         boolean done = false;
         for (String line : app.split("\n", -1)) {
             if (!done && line.trim().equals("// @look")) {
-                out.append(agsl());
-                if (!agsl().endsWith("\n")) out.append('\n');
+                String look = agsl();
+                for (String l : look.split("\n", -1)) {
+                    String name = stubOf(l);
+                    if (name == null || !declares(app, name)) out.append(l).append('\n');
+                }
+                // The look's own last line break is the split's empty last piece's.
+                out.setLength(out.length() - 1);
+                if (!look.endsWith("\n")) out.append('\n');
                 done = true;
             } else {
                 out.append(line).append('\n');
@@ -48,5 +58,32 @@ public final class GooLook {
         if (!done) throw new IllegalArgumentException("the app's shader has no \"// @look\" line");
         out.setLength(out.length() - 1);
         return out.toString();
+    }
+
+    /** The name a look line declares that an app may give instead: "uniform T name;" or "T name(…) { return …; }". */
+    static String stubOf(String line) {
+        String l = line.stripTrailing();
+        if (l.isEmpty() || Character.isWhitespace(l.charAt(0))) return null;
+        if (l.startsWith("uniform ") && l.endsWith(";")) {
+            String[] w = l.substring(8, l.length() - 1).trim().split("\\s+");
+            return w.length >= 2 ? w[1] : null;
+        }
+        int at = l.indexOf(") { return ");
+        if (at < 0 || !l.endsWith("; }")) return null;
+        String[] w = l.substring(0, at).split("\\(")[0].trim().split("\\s+");
+        return w.length >= 2 ? w[1] : null;
+    }
+
+    /** Whether the app declares {@code name} itself, as a uniform or a function. */
+    static boolean declares(String app, String name) {
+        for (String raw : app.split("\n")) {
+            String l = raw.trim();
+            if (l.startsWith("//")) continue;
+            String[] w = l.split("[^A-Za-z0-9_]+");
+            int k = w.length > 0 && w[0].isEmpty() ? 1 : 0;
+            if (w.length - k >= 3 && w[k].equals("uniform") && w[k + 2].equals(name)) return true;
+            if (w.length - k >= 2 && !w[k].equals("uniform") && w[k + 1].equals(name) && l.contains(name + "(")) return true;
+        }
+        return false;
     }
 }
