@@ -358,27 +358,46 @@ impl Zone {
     }
 }
 
-/// The exact distance of each spot of an `n` × `n` field `f` (spots `step` px apart) from where
-/// `f` crosses 0 (placed between spots straight-line), below 0 where `f` is: a signed distance
-/// field of the shape `f` < 0. With no edge at all, far off (outside) or far in.
+/// The exact distance of each spot of an `n` × `n` field `f` (spots `step` px apart) from the
+/// line where `f` crosses 0, below 0 where `f` is: a signed distance field of the shape `f` < 0.
+/// The line runs straight across each square of four spots between where `f` crosses its sides
+/// (marching squares), so the distance grows smoothly along it; measured to the crossings alone,
+/// it rippled once a spot, a grid showing in the icon's dip (Olex 2026-12-16 on build 616: "This
+/// SDF is drawn like grid?"). With no line at all, far off (outside) or far in.
 fn signed_distance(f: &[f32], n: usize, step: f32) -> Vec<f32> {
-    let mut edge: Vec<(f32, f32)> = Vec::new();
-    for j in 0..n {
-        for i in 0..n {
-            let a = f[j * n + i];
-            for (di, dj) in [(1usize, 0usize), (0, 1)] {
-                let (i2, j2) = (i + di, j + dj);
-                if i2 >= n || j2 >= n {
-                    continue;
-                }
-                let b = f[j2 * n + i2];
+    let mut lines: Vec<[(f32, f32); 2]> = Vec::new();
+    let at = |i: usize, j: usize| f[j * n + i];
+    for j in 0..n.saturating_sub(1) {
+        for i in 0..n - 1 {
+            // The square's corners in turn round it, and where its sides cross 0.
+            let c = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            let v = c.map(|(x, y)| at(x, y));
+            let mut cross: Vec<(f32, f32)> = Vec::with_capacity(4);
+            for k in 0..4 {
+                let (a, b) = (v[k], v[(k + 1) % 4]);
                 if (a < 0.0) != (b < 0.0) {
                     let t = a / (a - b);
-                    edge.push((
-                        (i as f32 + t * di as f32) * step,
-                        (j as f32 + t * dj as f32) * step,
+                    let (p, q) = (c[k], c[(k + 1) % 4]);
+                    cross.push((
+                        (p.0 as f32 + t * (q.0 as f32 - p.0 as f32)) * step,
+                        (p.1 as f32 + t * (q.1 as f32 - p.1 as f32)) * step,
                     ));
                 }
+            }
+            match cross.len() {
+                2 => lines.push([cross[0], cross[1]]),
+                4 => {
+                    // A saddle: the middle's side keeps its two corners joined.
+                    let mid = v.iter().sum::<f32>() / 4.0;
+                    if (mid < 0.0) == (v[0] < 0.0) {
+                        lines.push([cross[0], cross[3]]);
+                        lines.push([cross[1], cross[2]]);
+                    } else {
+                        lines.push([cross[0], cross[1]]);
+                        lines.push([cross[2], cross[3]]);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -386,11 +405,21 @@ fn signed_distance(f: &[f32], n: usize, step: f32) -> Vec<f32> {
     (0..n * n)
         .map(|k| {
             let (x, y) = ((k % n) as f32 * step, (k / n) as f32 * step);
-            let d = edge
+            let d = lines
                 .iter()
-                .map(|&(ex, ey)| (x - ex) * (x - ex) + (y - ey) * (y - ey))
+                .map(|&[(ax, ay), (bx, by)]| {
+                    let (dx, dy) = (bx - ax, by - ay);
+                    let len = dx * dx + dy * dy;
+                    let t = if len > 0.0 {
+                        (((x - ax) * dx + (y - ay) * dy) / len).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let (ex, ey) = (ax + t * dx - x, ay + t * dy - y);
+                    ex * ex + ey * ey
+                })
                 .fold(f32::MAX, f32::min);
-            let d = if edge.is_empty() { far } else { d.sqrt() };
+            let d = if lines.is_empty() { far } else { d.sqrt() };
             if f[k] < 0.0 {
                 -d
             } else {
@@ -1431,6 +1460,84 @@ mod tests {
         for w in along.windows(2) {
             assert!(w[1] <= w[0], "it only lessens outward: {along:?}");
             assert!(w[0] - w[1] <= most, "no step over {most}: {along:?}");
+        }
+    }
+
+    #[test]
+    fn a_round_icons_dip_is_as_round_as_it_with_no_grid_in_it() {
+        // Olex 2026-12-16 on build 616: "This SDF is drawn like grid?" Its distances were measured
+        // to the outline's crossings alone, rippling once a spot. Round an icon's middle, every
+        // way, the dip's distance is the same, at its edge and well out in its soft edge alike.
+        // A round picture as an app draws one, its edge smoothed (32 spots, as Swipely's).
+        let mask = Mask {
+            size: 32,
+            alpha: (0..32 * 32)
+                .map(|k| {
+                    let (x, y) = ((k % 32) as f32 - 15.5, (k / 32) as f32 - 15.5);
+                    (14.0 - x.hypot(y) + 0.5).clamp(0.0, 1.0)
+                })
+                .collect(),
+        };
+        let r = 65.0;
+        let made = std::time::Instant::now();
+        let z = Zone::of(Some(&mask), r, 18.0, 12.0, r);
+        eprintln!("worked out in {:?}", made.elapsed());
+        for at in [60.0f32, 75.0, 95.0, 115.0] {
+            let d: Vec<f32> = (0..720)
+                .map(|k| {
+                    let a = k as f32 * std::f32::consts::PI / 360.0;
+                    z.distance(at * a.cos(), at * a.sin())
+                })
+                .collect();
+            let (lo, hi) = d
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+            eprintln!("{at} px out: {lo:.2} to {hi:.2}");
+            assert!(
+                hi - lo < 1.5,
+                "{at} px from the middle the distance runs {lo} to {hi}"
+            );
+            // Ripple: how far it wanders from its neighbours' mean, a spot or so around.
+            let most = (0..720)
+                .map(|k| (d[k] - 0.5 * (d[(k + 719) % 720] + d[(k + 1) % 720])).abs())
+                .fold(0.0, f32::max);
+            assert!(most < 0.05, "{at} px out it ripples {most} px");
+        }
+    }
+
+    #[test]
+    fn with_no_soft_edge_an_icons_dip_ends_in_a_clean_line_a_px_wide() {
+        // Olex 2026-12-16 on build 616: "still a bit rough when using no smooth edges": the
+        // edge was a zone's spot wide (about 4 px), its stairs showing. Every way round the
+        // icon it now ends within a px or two, at the same distance.
+        let (t, _w) = dot_with(
+            &[[100.0, 100.0, 24.0, 0.0]],
+            &[],
+            &[
+                ("shallow_grow", 0.0),
+                ("shallow_shrink", 0.0),
+                ("shallow_soft", 0.0),
+            ],
+            2,
+        );
+        for k in 0..16 {
+            let a = k as f32 * std::f32::consts::PI / 8.0;
+            let along: Vec<u32> = (0..80)
+                .map(|s| {
+                    let d = 15.0 + s as f32 * 0.25;
+                    dip_at(&t, 100.0 + d * a.cos(), 100.0 + d * a.sin())
+                })
+                .collect();
+            let between = along.iter().filter(|&&v| v > 5 && v < 250).count() as f32 * 0.25;
+            let end = along.iter().position(|&v| v < 128).unwrap() as f32 * 0.25 + 15.0;
+            assert!(
+                between <= 2.5,
+                "its edge {between} px wide {k}/16 of the way round: {along:?}"
+            );
+            assert!(
+                (end - 24.0).abs() < 1.0,
+                "it ends {end} px out {k}/16 of the way round"
+            );
         }
     }
 
