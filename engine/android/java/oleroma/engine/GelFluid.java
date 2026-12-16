@@ -59,7 +59,14 @@ public final class GelFluid implements AutoCloseable {
     public static final int EVENTS_MAX = 6;
     /** Each {@link #EVENTS_MAX} pairs. */
     public static final int GLINT_EV = IN + 21, WALL_EV = GLINT_EV + 2 * EVENTS_MAX;
-    private static final int MAPS = IN + 48;
+    /**
+     * The surface liquid after the step, as the engine pushed the liquid (Oryx's): its clock,
+     * offset x and y, warp, zoom, swirl clock, turn (m00, m01, m10, m11) and waves (w1x, w1y, w2x,
+     * w2y): the goo look's {@code surf} time, {@code surfM}, {@code surfK}, {@code surfD} and
+     * {@code surfW}. Set once {@link #values} is given.
+     */
+    public static final int SURFACE = IN + 48, SURFACE_N = 14;
+    private static final int MAPS = IN + 64;
 
     /** The maps, as {@link #DRAWN}'s bits. */
     public static final int GLINTS = 0, HEIGHT = 1, LIQUID = 2, INK = 3;
@@ -124,7 +131,8 @@ public final class GelFluid implements AutoCloseable {
     /**
      * The app's settings ({@link GelChip#settings}' values in order): from now on they make the
      * liquid and its look (its layer, base liquid, sparkles, pouring, glow and light; the icons'
-     * shallows), the input giving only where the dot is, how it moves and what pours.
+     * shallows) and push it (its surface's drift and swirls, {@link #SURFACE}), the input giving
+     * only where the dot is, how its body moves, the finger and what pours.
      */
     public boolean values(float[] vals) { return J.nValues(handle.h, vals); }
 
@@ -137,8 +145,11 @@ public final class GelFluid implements AutoCloseable {
     /**
      * The goo look's uniforms as the settings {@code vals} ({@link GelChip#settings}' values in
      * order) make them, the same Oryx's goo is drawn with: four floats each for the uniforms
-     * {@code names} (the goo shader's), in that order; null when {@code vals} aren't the settings.
-     * Only what the settings say: they change only with them.
+     * {@code names} (the goo shader's), in that order, then three more: the water's colour and dye
+     * (r, g, b, dye), the skin's glow (strength, thickness as a share of a shape's half width,
+     * clarity, 0) and its colour (r, g, b, 1); null when {@code vals} aren't the settings. {@code surfF} is
+     * (0, 0) when the settings ring the surface round the finger. Only what the settings say: they
+     * change only with them.
      */
     public static float[] look(float[] vals, String... names) { return J.nLook(vals, String.join(",", names)); }
 

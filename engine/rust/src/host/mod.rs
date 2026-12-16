@@ -15,7 +15,7 @@ use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput, Te
 use crate::frame::{glow, lamp::Lamp};
 use crate::link::{Fluid, LinkedPushes};
 use crate::material::LiquidPhysics;
-use crate::pushes::{Feel, Finger, Pushes};
+use crate::pushes::{Body, Feel, Finger, Pushes};
 use crate::slosh::{Grid, Slosh};
 use settings::{BUCKET_SETTINGS, S, SETTINGS};
 use std::sync::Arc;
@@ -30,7 +30,7 @@ const EDGE_SOFT: f32 = 1.0;
 const GLOSS: f32 = 0.0;
 const FLAKE_GLOSS: f32 = 0.72;
 /// The Emission colour: the skin's glow and the sparkles' own light.
-const EMISSION: f32 = 0x9d as f32 / 255.0;
+pub const EMISSION: f32 = 0x9d as f32 / 255.0;
 /// The gel body's squash (oryx-win's `Body` default): how the surface slosh feels it.
 const SQUASH: f32 = 0.32;
 /// What a map holds where the engine drew none: no flow, a flat surface.
@@ -773,7 +773,8 @@ impl Host {
         )
     }
 
-    fn skin_glow(&self) -> glow::InnerFx {
+    /// The skin's glow as the settings make it (Skin glow, its thickness, clarity and bloom).
+    pub fn skin_glow(&self) -> glow::InnerFx {
         glow::InnerFx {
             thickness: self.get(S::GLOW_THICKNESS),
             strength: self.get(S::GLOW),
@@ -845,28 +846,12 @@ impl Host {
         let r = self.ripple(b);
         let domain = self.domain(b, r);
         let floor = self.floor(r);
-        let lp = self.liquid();
-        let mut motion = self.core.motion(&lp, 0.4, SQUASH);
-        // What the shape's moving, a finger, a switch, typing and a burst do to the liquid.
-        let feel = Feel {
-            r,
-            carry: self.get(S::CARRY),
-            move_swirls: self.get(S::MOVE_SWIRLS),
-            typing: self.get(S::TYPING),
-            stirred: self.get(S::STIRRED).max(std::mem::take(&mut self.stir)),
-        };
         self.input.cx = b.cx;
         self.input.cy = b.cy;
         self.input.r = r;
-        self.pushes.step(
-            dt,
-            &feel,
-            None,
-            finger.map(|f| f.0),
-            &mut motion,
-            &self.grid,
-            &mut self.input,
-        );
+        let mut i = std::mem::take(&mut self.input);
+        self.push(dt, r, None, finger.map(|f| f.0), &mut i);
+        self.input = i;
         let dot_cells = self.dot_cells(b);
         let most_cells = self.most_cells();
         // Millimetres a grid unit: a ripple is `r` px on the screen.
@@ -895,7 +880,6 @@ impl Host {
         // Sparkles' count over swipely's 260 a dot, for a shape as big as so many dots.
         let dots = b.area() / (std::f32::consts::PI * r * r);
         let mut i = std::mem::take(&mut self.input);
-        i.look.motion = motion;
         self.settled(&mut i, dots, mm);
         self.input = i;
         if self.gpu {
@@ -907,6 +891,40 @@ impl Host {
         self.input.forget = false;
         self.grid = Pushes::measured(&self.out);
         self.steps += 1;
+    }
+
+    /// What moves the liquid this step of `dt` s, into its input `i` (`i.cx`, `i.cy` set first):
+    /// the shape's moving (or `body`'s, a body that moves by itself, as swipely's dot), `finger`
+    /// (px from the shape's middle), a switch, typing, a burst and being kept stirred, as the
+    /// settings say; and the liquid's surface motion (`i.look.motion`). `r`: one ripple, px.
+    /// [`Host::step`] runs it; an app that steps its liquid itself runs it too, then hands
+    /// [`Host::measured`] what the step gave, so its liquid is pushed as every app's is.
+    pub fn push(
+        &mut self,
+        dt: f32,
+        r: f32,
+        body: Option<Body>,
+        finger: Option<Finger>,
+        i: &mut FluidInput,
+    ) {
+        let lp = self.liquid();
+        let mut motion = self.core.motion(&lp, 0.4, SQUASH);
+        let feel = Feel {
+            r,
+            carry: self.get(S::CARRY),
+            move_swirls: self.get(S::MOVE_SWIRLS),
+            typing: self.get(S::TYPING),
+            stirred: self.get(S::STIRRED).max(std::mem::take(&mut self.stir)),
+        };
+        self.pushes
+            .step(dt, &feel, body, finger, &mut motion, &self.grid, i);
+        i.look.motion = motion;
+    }
+
+    /// What the liquid measured in a step the app took itself ([`Host::push`]): the surface
+    /// liquid follows it from the next step on.
+    pub fn measured(&mut self, out: &FluidOutput) {
+        self.grid = Pushes::measured(out);
     }
 
     /// What the settings make of the liquid's `i`nput, wherever it runs: the base liquid (its

@@ -43,7 +43,11 @@ pub const ICONS_MAX: usize = 12;
 pub const IN: usize = ICONS + 4 * ICONS_MAX;
 // Output slots, after the input.
 const OUT: usize = IN;
-pub const SCALARS: usize = 48;
+/// The surface liquid after the step (the engine's, as it pushed the liquid): its clock, offset
+/// (x, y), warp, zoom, swirl clock, turn (m00, m01, m10, m11) and waves (w1x, w1y, w2x, w2y),
+/// what the look's `surf`'s time, `surfM`, `surfK`, `surfD` and `surfW` take.
+const SURFACE: usize = OUT + 48;
+pub const SCALARS: usize = 64;
 pub const MAPS: usize = OUT + SCALARS;
 const MW: usize = FluidCore::MAX_W * FluidCore::MAX_W;
 pub const MAP_SLOTS: usize = FluidCore::G * FluidCore::G + 3 * MW;
@@ -598,6 +602,28 @@ impl Fluid {
             self.put_f(OUT + 21 + k, o.glint_ev[k]);
             self.put_f(OUT + 33 + k, o.wall_ev[k]);
         }
+        if let Some(host) = self.host.as_deref() {
+            let st = host.slosh();
+            let surface = [
+                st.time,
+                st.offset_x,
+                st.offset_y,
+                st.warp,
+                st.zoom,
+                st.clock,
+                st.m00,
+                st.m01,
+                st.m10,
+                st.m11,
+                st.w1x,
+                st.w1y,
+                st.w2x,
+                st.w2y,
+            ];
+            for (k, v) in surface.iter().enumerate() {
+                self.put_f(SURFACE + k, *v);
+            }
+        }
         let w = (o
             .cells
             .clamp(FluidCore::MIN_N as i32, FluidCore::MAX_N as i32) as usize
@@ -676,6 +702,7 @@ impl Fluid {
         self.read_input();
         let px_per_dp = self.f(DENSITY);
         let icons = self.icons();
+        self.push(px_per_dp);
         self.settle(px_per_dp);
         if let Some(chip) = &mut self.chip {
             if let Some(c) = chip.get() {
@@ -692,7 +719,40 @@ impl Fluid {
         } else {
             self.core.step(&self.input, &mut self.out);
         }
+        if let Some(host) = self.host.as_deref_mut() {
+            host.measured(&self.out);
+        }
         self.write_output();
+    }
+
+    /// What moves the liquid, as the engine pushes every app's ([`engine::host::Host::push`], as
+    /// Oryx's): its surface's drift and swirls, the finger and the dot's body (its own speed and
+    /// speeding up, the app's: how the goo moves is its own), and the surface motion, once the
+    /// settings are given. Whether to measure the rim's push stays the app's.
+    fn push(&mut self, px_per_dp: f32) {
+        let Some(host) = self.host.as_deref_mut() else {
+            return;
+        };
+        let p = &mut self.input;
+        let r = (host.ripple_asked() * px_per_dp.max(1e-3)).clamp(0.5, p.r.max(0.5));
+        let ticks: Vec<(f32, f32)> = (0..p.tick_n.min(FluidInput::TICKS))
+            .map(|k| (p.tick_ax[k], p.tick_ay[k]))
+            .collect();
+        let body = engine::pushes::Body {
+            vx: p.body_vx,
+            vy: p.body_vy,
+            ticks: &ticks,
+        };
+        let finger =
+            (p.finger_x.is_finite() && p.finger_y.is_finite()).then_some(engine::pushes::Finger {
+                x: p.finger_x - p.cx,
+                y: p.finger_y - p.cy,
+                vx: p.finger_vx,
+                vy: p.finger_vy,
+            });
+        let (dt, want_push) = (p.dt, p.want_push);
+        host.push(dt, r, Some(body), finger, p);
+        p.want_push = want_push;
     }
 }
 
@@ -726,8 +786,12 @@ pub extern "system" fn fluid_values(
 /// The look's uniforms as the settings `vals` (the engine's, in their order) make them
 /// ([`engine::host::Host::uniforms`], the same Oryx's goo is drawn with): four floats each for
 /// the uniforms named in `names` (comma between), in that order; null when `vals` aren't the
-/// settings. Only what the settings say: where the dot is, how its surface drifts and the
-/// finger are the app's own. They change only with the settings: work them out once for each.
+/// settings, then three more: the water's colour and dye (r, g, b, dye), the skin's glow
+/// (strength, thickness as a share of a shape's half width, clarity, 0) and its colour (r, g,
+/// b, 1).
+/// `surfF` is (0, 0) when the settings ring the surface round a finger. Only what the settings
+/// say: where the dot is, the finger and the surface's drift (the step's, [`SURFACE`]) are not
+/// here. They change only with the settings: work them out once for each.
 pub extern "system" fn fluid_look(
     mut env: JNIEnv,
     _c: JClass,
@@ -776,9 +840,34 @@ fn look_of(mut host: engine::host::Host, names: &[&str]) -> Vec<f32> {
         hy: 1.0,
         rc: 1.0,
     };
+    // A finger at the shape's middle: `surfF` is (0, 0) where the settings ring the surface round
+    // the finger, far off where they don't; the app puts its finger there.
+    let at = engine::host::Shown {
+        pointer: Some((0.0, 0.0)),
+        ..Default::default()
+    };
     let mut v = Vec::new();
-    host.uniforms(names, &shape, &engine::host::Shown::default(), &mut v);
+    host.uniforms(names, &shape, &at, &mut v);
     v.truncate(4 * names.len());
+    // The goo's own: the water's colour and dye, the skin's glow (its strength and thickness, a
+    // share of the shape's half width, none: 0; and its clarity) and the glow's colour, as
+    // Oryx's goo takes them.
+    let body = host.body();
+    let fx = host.skin_glow();
+    let inner = if fx.strength > 0.0 {
+        fx.thickness.max(engine::frame::glow::MIN_SHELL)
+    } else {
+        0.0
+    };
+    let e = engine::host::EMISSION;
+    v.extend_from_slice(&[body[0], body[1], body[2], host.dye()]);
+    v.extend_from_slice(&[
+        if inner > 0.0 { fx.strength } else { 0.0 },
+        inner,
+        fx.clarity,
+        0.0,
+    ]);
+    v.extend_from_slice(&[e, e, e, 1.0]);
     v
 }
 
@@ -1184,6 +1273,84 @@ mod tests {
         );
         assert_eq!(v[4], 1.0, "the maps hold the liquids mixed");
         assert_eq!(v[8], 1.0, "the maps read smooth");
+    }
+
+    #[test]
+    fn the_dots_liquid_is_pushed_and_its_surface_drifts_as_the_engine_has_it() {
+        // Olex 2026-12-16: "Just make it match behavior of oryx win ... remove all effects that
+        // swipely has on its own. keep only goo behavior" (how it squashes, wobbles, merges).
+        // Once the settings are given, the liquid's drift, the finger's push and the surface
+        // liquid are the engine's, stepped as Oryx's host steps them; the app's own drift is
+        // dropped, its body's speed kept. The look's extra rows are the water and skin glow.
+        let mut words = vec![0u32; SIZE];
+        let vals = engine::host::profile::values("swipely").unwrap();
+        let mut t = Fluid {
+            core: FluidCore::new(),
+            input: FluidInput::default(),
+            out: FluidOutput::default(),
+            buf: words.as_mut_ptr() as *mut u8,
+            chip: None,
+            layer: swipely_layer(),
+            shallows: Shallows::of(None),
+            masks: HashMap::new(),
+            host: None,
+        };
+        t.input.cx = 100.0;
+        t.input.cy = 100.0;
+        t.input.r = 60.0;
+        t.input.cells = 24;
+        t.input.dt = 1.0 / 60.0;
+        t.input.body_vx = 300.0;
+        // The app's own drift: the engine's replaces it.
+        t.input.drift_x = 9.0;
+        t.input.drift_way = 9.0;
+        t.input.finger_x = 120.0;
+        t.input.finger_y = 100.0;
+        t.input.finger_vx = 500.0;
+        t.write_input();
+        // The same settings stepped as Oryx's host steps its own (no finger, no body: only its
+        // own clock), to read the drift it gives.
+        let mut host = engine::host::Host::default();
+        host.vals = vals.clone();
+        host.gpu = true;
+        t.layer = host.layer();
+        t.host = Some(Box::new(host));
+        let mut times = Vec::new();
+        for _ in 0..30 {
+            t.step();
+            times.push(t.f(SURFACE));
+        }
+        let i = &t.input;
+        let st = t.host.as_deref().unwrap().slosh();
+        assert_eq!(i.drift_x, st.drift_x, "the drift is the surface liquid's");
+        assert_eq!(i.drift_way, st.drift_way);
+        assert_ne!(i.drift_x, 9.0, "the app's own drift is dropped");
+        assert_eq!(i.body_vx, 300.0, "the body's speed is the app's");
+        assert_eq!(i.finger_x, 120.0, "the finger where the app has it");
+        assert_eq!(i.finger_vx, 500.0);
+        assert!(
+            times.windows(2).all(|w| w[1] != w[0]),
+            "the surface moves every step: {times:?}"
+        );
+        assert_eq!(t.f(SURFACE + 4), st.zoom, "the surface handed to the app");
+        let names = ["lamp", "surfF"];
+        let v = look_of(
+            {
+                let mut h = engine::host::Host::default();
+                h.vals = vals;
+                h
+            },
+            &names,
+        );
+        assert_eq!(v.len(), 4 * names.len() + 12, "the names', then three rows");
+        let host = t.host.as_deref().unwrap();
+        let body = host.body();
+        assert_eq!(&v[8..12], &[body[0], body[1], body[2], host.dye()]);
+        assert_eq!(
+            v[12],
+            host.skin_glow().strength.max(0.0) * (v[13] > 0.0) as i32 as f32
+        );
+        assert_eq!(v[19], 1.0);
     }
 
     fn fluid_sparkles_of(t: &Fluid) -> usize {
