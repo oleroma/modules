@@ -40,7 +40,16 @@ public final class GelFluid implements AutoCloseable {
     public static final int CELLS = TICK_N + 6, FRESH = TICK_N + 7, FORGET = TICK_N + 8;
     /** Four floats, then the int wantPush. */
     public static final int RIM = TICK_N + 9, WANT_PUSH = RIM + 4;
-    public static final int IN = WANT_PUSH + 1;
+    /** Device px a dp (the graphics chip's layer is reckoned in dp). */
+    public static final int DENSITY = WANT_PUSH + 1;
+    /**
+     * The icons lying on the liquid: how many (int), then each one's middle and radius (x, y, r:
+     * px) and its outline's id (int, {@link #iconMask}; 0 round), up to {@link #ICONS_MAX}. The
+     * water over them stands as the Liquid settings' Text depth says ({@link #values}; graphics
+     * chip only).
+     */
+    public static final int ICONS_MAX = 12, ICON_N = DENSITY + 1, ICONS = ICON_N + 1;
+    public static final int IN = ICONS + 4 * ICONS_MAX;
 
     // What a step gives, from IN.
     public static final int INK_UNREST = IN, REACH = IN + 1, TOP = IN + 2, SWIRL = IN + 3, FLOW_X = IN + 4, FLOW_Y = IN + 5,
@@ -50,13 +59,30 @@ public final class GelFluid implements AutoCloseable {
     public static final int EVENTS_MAX = 6;
     /** Each {@link #EVENTS_MAX} pairs. */
     public static final int GLINT_EV = IN + 21, WALL_EV = GLINT_EV + 2 * EVENTS_MAX;
-    private static final int MAPS = IN + 48;
+    /**
+     * The surface liquid after the step, as the engine pushed the liquid (Oryx's): its clock,
+     * offset x and y, warp, zoom, swirl clock, turn (m00, m01, m10, m11) and waves (w1x, w1y, w2x,
+     * w2y): the goo look's {@code surf} time, {@code surfM}, {@code surfK}, {@code surfD} and
+     * {@code surfW}. Set once {@link #values} is given.
+     */
+    public static final int SURFACE = IN + 48, SURFACE_N = 14;
+    private static final int MAPS = IN + 64;
 
     /** The maps, as {@link #DRAWN}'s bits. */
     public static final int GLINTS = 0, HEIGHT = 1, LIQUID = 2, INK = 3;
     public static final int G = 128, MAX_W = 82, MASK_N = 256;
     private static final int[] MAP_AT = {MAPS, MAPS + G * G, MAPS + G * G + MAX_W * MAX_W, MAPS + G * G + 2 * MAX_W * MAX_W};
-    private static final int SIZE = MAPS + G * G + 3 * MAX_W * MAX_W;
+    /**
+     * The icons' dip, for the look to draw at every pixel (its {@code shoal}): {@link #DIP} its
+     * version (an int, up by one each time it changes), then where its first spot's corner lies
+     * (x, y px), its spots' spacing (px), how many across and down (ints, none 0), how much
+     * shallower it takes the water at most (the look's {@code shoal}); its spots ({@link #dip}) are
+     * ARGB ints, alpha 255 and red, green and blue how far down it takes the water.
+     */
+    public static final int DIP = MAPS + G * G + 3 * MAX_W * MAX_W, DIP_X0 = DIP + 1, DIP_Y0 = DIP + 2,
+        DIP_STEP = DIP + 3, DIP_COLS = DIP + 4, DIP_ROWS = DIP + 5, DIP_SHOAL = DIP + 6, DIP_MOST = 256;
+    private static final int DIP_PX = DIP + 8;
+    private static final int SIZE = DIP_PX + DIP_MOST * DIP_MOST;
 
     private static final boolean FAST = Engine.fastCalls();
 
@@ -105,6 +131,47 @@ public final class GelFluid implements AutoCloseable {
         maps.get(dest, 0, n);
     }
 
+    /** The dip's first {@code n} spots ({@link #DIP}) into {@code dest}, row by row. */
+    public void dip(int[] dest, int n) {
+        maps.position(DIP_PX);
+        maps.get(dest, 0, n);
+    }
+
+    /**
+     * The liquid moved on the graphics chip from now on (the engine's, Goo lab's): the same input
+     * in, the same maps and readings out. Its device is made on a thread of its own; a step waits
+     * for it, so step off the main thread.
+     */
+    public void chip() { J.nChip(handle.h); }
+
+    /**
+     * The app's settings ({@link GelChip#settings}' values in order): from now on they make the
+     * liquid and its look (its layer, base liquid, sparkles, pouring, glow and light; the icons'
+     * shallows) and push it (its surface's drift and swirls, {@link #SURFACE}), the input giving
+     * only where the dot is, how its body moves, the finger and what pours.
+     */
+    public boolean values(float[] vals) { return J.nValues(handle.h, vals); }
+
+    /**
+     * Icon {@code id}'s outline (not 0): {@code size} × {@code size} spots of its picture's alpha,
+     * row by row. The water over it then stands shallow in its shape. Kept while this lives.
+     */
+    public void iconMask(int id, int size, byte[] alpha) { J.nIconMask(handle.h, id, size, alpha); }
+
+    /**
+     * The goo look's uniforms as the settings {@code vals} ({@link GelChip#settings}' values in
+     * order) make them, the same Oryx's goo is drawn with: four floats each for the uniforms
+     * {@code names} (the goo shader's), in that order, then three more: the water's colour and dye
+     * (r, g, b, dye), the skin's glow (strength, thickness as a share of a shape's half width,
+     * clarity, 0) and its colour (r, g, b, 1); null when {@code vals} aren't the settings. {@code surfF} is
+     * (0, 0) when the settings ring the surface round the finger. Only what the settings say: they
+     * change only with them.
+     */
+    public static float[] look(float[] vals, String... names) { return J.nLook(vals, String.join(",", names)); }
+
+    /** Where the liquid runs and how it does, for the recorder. */
+    public String status() { return J.nStatus(handle.h); }
+
     /** How many flakes the liquid holds. */
     public int sparkleCount() {
         return FAST ? C.nSparkles(handle.h) : J.nSparkles(handle.h);
@@ -127,5 +194,10 @@ public final class GelFluid implements AutoCloseable {
         static native void nRegion(long h, boolean[] mask);
         static native void nStep(long h);
         static native int nSparkles(long h);
+        static native void nChip(long h);
+        static native boolean nValues(long h, float[] vals);
+        static native void nIconMask(long h, int id, int size, byte[] alpha);
+        static native float[] nLook(float[] vals, String names);
+        static native String nStatus(long h);
     }
 }

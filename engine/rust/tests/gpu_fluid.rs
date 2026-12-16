@@ -1791,6 +1791,207 @@ mod liquid {
     }
 
     #[test]
+    fn a_tail_that_opens_and_closes_swipe_after_swipe_never_drains_the_dot() {
+        // Olex 2026-12-15 (Swipely build 601): "i see swirls only on first couple swipes, then
+        // water becomes completely clear". Each swipe Swipely's dot grows a tail (a part of the
+        // shape) and the finger packs liquid into it; when the tail closed the liquid in it was
+        // lost (a wall kept it, then held its open neighbours' mean), and the tail opened again
+        // with the dot's own: each swipe took about 3 % of the dot, 15 % in eight. Now a wall
+        // gives what it holds back to the liquid round it, and a cell that opens starts at rest.
+        use engine::fluid::{Bucket, FluidInput, FluidLook};
+        let (device, queue, _turn) = device();
+        let mut liquid = Liquid::new(&device);
+        liquid.set_px_per_dp(3.5);
+        let mut host = Host::default();
+        host.vals = engine::host::profile::values("swipely").unwrap();
+        assert!(host.set("gravity", 0.03));
+        let layer = host.layer();
+        let mut i = FluidInput {
+            cx: 600.0,
+            cy: 900.0,
+            r: 70.0,
+            cells: 40,
+            sparkles: 1.0,
+            base: Bucket {
+                colour: [1.0, 0.42, 0.96],
+                dye: 0.46,
+                glow: 1.0,
+            },
+            look: FluidLook {
+                ink: 1.0,
+                brightness: 1.0,
+                ..FluidLook::default()
+            },
+            dt: 1.0 / 120.0,
+            ..FluidInput::default()
+        };
+        // The liquid's mass past its rest, over the cells the liquid fills (the dot's, the tail
+        // closed), its mean a cell.
+        let spare = |liquid: &Liquid| {
+            let mass = texels(&device, &queue, liquid.mass().unwrap());
+            let height = texels(&device, &queue, liquid.maps().unwrap()[2]);
+            let (mut sum, mut open) = (0.0, 0usize);
+            for (j, row) in mass.iter().enumerate() {
+                for (k, m) in row.iter().enumerate() {
+                    if height[j][k][2] > 0 {
+                        sum += f64::from(f32::from_le_bytes(*m));
+                        open += 1;
+                    }
+                }
+            }
+            sum / open as f64
+        };
+        for _ in 0..10 {
+            liquid.step(&device, &queue, &i, &layer).unwrap();
+        }
+        let rest = spare(&liquid);
+        for swipe in 0..6 {
+            for k in 0..160 {
+                // Half a second dragged right, the tail out to the right, then let go.
+                let pressed = k < 60;
+                let t = k as f32;
+                i.finger_x = if pressed { 560.0 + 2.0 * t } else { f32::NAN };
+                i.finger_y = if pressed {
+                    900.0 + 30.0 * (t * 0.2).sin()
+                } else {
+                    f32::NAN
+                };
+                i.finger_vx = if pressed { 240.0 } else { 0.0 };
+                i.parts[..6].copy_from_slice(&[600.0, 900.0, 40.0, 680.0, 900.0, 30.0]);
+                i.part_n = usize::from(pressed);
+                liquid.step(&device, &queue, &i, &layer).unwrap();
+            }
+            let now = spare(&liquid) - rest;
+            eprintln!("swipe {swipe}: spare mass {now:+.4} a cell");
+            assert!(
+                now.abs() < MASS_KEPT,
+                "swipe {swipe}: the dot holds {:+.1} % more liquid than at rest",
+                100.0 * now
+            );
+        }
+    }
+
+    #[test]
+    fn swipelys_dot_stepped_on_the_chip_gives_back_what_its_goo_shader_reads() {
+        // Swipely 2026-12-15: its goo dot must look as it did, its liquid moved by the chip's.
+        // Its own input (the dot, the finger) goes in; out come its maps in the processor's
+        // form, sparkles carried by the chip's flow, and the flow's readings.
+        use engine::fluid::{Bucket, FluidCore, FluidInput, FluidLook, FluidOutput};
+        let (device, queue, _turn) = device();
+        let mut liquid = Liquid::new(&device);
+        // As on the phone: device px, 3.5 a dp; Swipely's own layer.
+        liquid.set_px_per_dp(3.5);
+        let mut host = Host::default();
+        host.vals = engine::host::profile::values("swipely").unwrap();
+        let layer = host.layer();
+        let base = 0x99_33_66_CCu32 as i32;
+        let mut i = FluidInput {
+            cx: 600.0,
+            cy: 900.0,
+            r: 70.0,
+            cells: 30,
+            sparkles: 1.0,
+            base_color: base,
+            base: Bucket {
+                colour: [0.2, 0.4, 0.8],
+                dye: 0.6,
+                glow: 0.0,
+            },
+            look: FluidLook {
+                ink: 1.0,
+                brightness: 1.0,
+                ..FluidLook::default()
+            },
+            dt: 1.0 / 60.0,
+            ..FluidInput::default()
+        };
+        let mut o = FluidOutput::default();
+        let mut kinetic = 0f32;
+        for k in 0..60 {
+            // A finger drawn across the dot for half a second, then let go.
+            let pressed = k < 30;
+            i.finger_x = if pressed {
+                530.0 + 6.0 * k as f32
+            } else {
+                f32::NAN
+            };
+            i.finger_y = if pressed { 900.0 } else { f32::NAN };
+            i.finger_vx = if pressed { 360.0 } else { 0.0 };
+            i.fresh = k == 0;
+            liquid
+                .step_out(&device, &queue, &i, &layer, &mut o)
+                .unwrap();
+            kinetic = kinetic.max(o.kinetic);
+        }
+        assert_eq!(o.cells, 30, "the dot's grid as asked");
+        assert!(o.liquid_drawn && o.ink_drawn && o.height_drawn && o.glints_drawn);
+        let w = 32;
+        let mid = 16 * w + 16;
+        let argb = |v: i32| (v as u32).to_be_bytes();
+        let [a, r, g, b] = argb(o.ink[mid]);
+        assert!(
+            (110..=220).contains(&a),
+            "the dye map holds the base liquid's dye straight, its alpha its dye (153) as deep as \
+             the water is there: {a}"
+        );
+        for (got, want) in [(r, 51), (g, 102), (b, 204)] {
+            assert!((got as i32 - want).abs() <= 3, "its colour: {r} {g} {b}");
+        }
+        assert!(
+            kinetic > 0.05,
+            "the finger stirred it, as its readings say: {kinetic}"
+        );
+        let [ha, _, _, hb] = argb(o.height[mid]);
+        assert!(
+            ha == 255 && (120..=200).contains(&hb),
+            "the height map holds the layer about as deep as at rest: alpha {ha}, blue {hb}"
+        );
+        assert_eq!(
+            argb(o.liquid[mid])[0],
+            255,
+            "the flow map's alpha as the processor's"
+        );
+        assert!(o.reach >= FluidCore::MIN_R, "the grid's reach: {}", o.reach);
+        let stirred = o.liquid[..w * w]
+            .iter()
+            .any(|&v| argb(v)[1] != 128 || argb(v)[2] != 128);
+        assert!(stirred, "the flow map shows it flowing");
+        let lit = o.glints.iter().filter(|&&v| argb(v)[3] > 0).count();
+        assert!(lit > 10, "sparkles ride the liquid: {lit}");
+    }
+
+    #[test]
+    fn a_shape_that_grows_gets_new_grids_but_its_passes_are_compiled_once() {
+        // Swipely 2026-12-15: the goo dot grew a little and the phone's graphics chip spent 2 s
+        // compiling every pass again for the new grid size, the app frozen meanwhile.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[]);
+        let mut sizes = Vec::new();
+        for grow in [1.0, 1.3, 0.8] {
+            let shape = Shape {
+                hx: SHAPE.hx * grow,
+                hy: SHAPE.hy * grow,
+                rc: SHAPE.rc * grow,
+                ..SHAPE
+            };
+            for _ in 0..3 {
+                let len = run.host.step_len();
+                run.host.step(len, &shape, None);
+                let layer = run.host.layer();
+                for i in run.host.take_fed() {
+                    run.liquid.step(&device, &queue, &i, &layer).unwrap();
+                }
+            }
+            sizes.push(run.liquid.grid()[2..].to_vec());
+        }
+        assert!(
+            sizes[0] != sizes[1] && sizes[1] != sizes[2],
+            "each size its own grid: {sizes:?}"
+        );
+        assert_eq!(run.liquid.compiled(), 1);
+    }
+
+    #[test]
     fn the_liquid_fills_its_shape_and_only_drifts_when_nothing_moves_it() {
         // Left alone the liquid is never quite still: it drifts, slowly, as the processor's
         // does (its fastest cell under a twentieth of what the flow map holds after a second).
@@ -2767,8 +2968,8 @@ mod liquid {
     }
 
     /// How far the mean mass may read off in a level liquid, and in a torn or sloshing one.
-    /// (The ink's map marks the walls beside the liquid as open too, and each of those holds its
-    /// open neighbours' mean: over the open cells alone the total moves by less than 1e-6.)
+    /// (The ink's map marks the walls beside the liquid as open too; each of those gives what it
+    /// holds back to the liquid, so holds none at rest.)
     const MASS_KEPT: f64 = 0.01;
     const MASS_KEPT_TORN: f64 = 0.1;
 

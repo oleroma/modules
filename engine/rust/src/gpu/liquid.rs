@@ -11,8 +11,8 @@
 //! Not here yet: sparkles (the glints map is empty), and readings for sound.
 
 use super::{Effects, Fluid, Step};
-use crate::blocks::push::shallows::DRAG_RATE;
-use crate::fluid::{Bucket, FluidCore, FluidInput};
+use crate::blocks::push::shallows::{DRAG_RATE, SOFT_R};
+use crate::fluid::{Bucket, ChipBack, FluidCore, FluidInput, FluidOutput};
 use crate::material::{Layer, MM_PER_DIP};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -89,6 +89,10 @@ pub struct Liquid {
     carries: u64,
     /// How many liquids poured last step (the fields in use: a new one starts from none).
     pouring: usize,
+    /// The last [`Liquid::step_out`]'s flow and maps on their way back, with its input.
+    coming: Option<(Coming, FluidInput)>,
+    /// Px a dp of the app's input ([`Liquid::set_px_per_dp`]).
+    px_per_dp: f32,
 }
 
 /// The fastest the liquid flows (cells a second), read back from the card a frame late: each
@@ -477,6 +481,36 @@ impl Grids {
 /// The step's settings for the fluid from the layer it is (real units), on a grid whose design
 /// unit is `mm` millimetres, of cells `h` design units: its waves, viscosity, flow index, depth
 /// and its own 3D eddies (turbulence and their backscatter, swirls as wide as it is deep).
+/// Each wall cell's way back to the open liquid, a cell across or down ([`Effects::walls_give_back`]):
+/// toward its neighbour nearest the open liquid, counted in steps through the walls (none where
+/// no open liquid is: `wall(k)` above 0.5 everywhere). Open cells: none.
+fn ways_back(wall: &impl Fn(usize) -> f32, cols: usize, rows: usize) -> Vec<[f32; 2]> {
+    let mut way = vec![[0.0f32; 2]; cols * rows];
+    let mut known: Vec<bool> = (0..cols * rows).map(|k| wall(k) <= 0.5).collect();
+    let mut now: Vec<usize> = (0..cols * rows).filter(|&k| known[k]).collect();
+    let steps: [(isize, isize); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    while !now.is_empty() {
+        let mut next = Vec::new();
+        for &k in &now {
+            let (x, y) = ((k % cols) as isize, (k / cols) as isize);
+            for (dx, dy) in steps {
+                let (qx, qy) = (x + dx, y + dy);
+                if qx < 0 || qy < 0 || qx >= cols as isize || qy >= rows as isize {
+                    continue;
+                }
+                let q = qy as usize * cols + qx as usize;
+                if !known[q] {
+                    known[q] = true;
+                    way[q] = [-dx as f32, -dy as f32];
+                    next.push(q);
+                }
+            }
+        }
+        now = next;
+    }
+    way
+}
+
 fn effects(layer: &Layer, mm: f32, h: f32) -> Effects {
     Effects {
         share: 1.0,
@@ -488,6 +522,7 @@ fn effects(layer: &Layer, mm: f32, h: f32) -> Effects {
         turbulence: layer.eddy_mix() / mm,
         backscatter: layer.backscatter,
         backscatter_size: (layer.depth / mm / h.max(1e-6)).max(3.0),
+        walls_give_back: true,
         ..Effects::default()
     }
 }
@@ -507,7 +542,25 @@ impl Liquid {
             zone: Vec::new(),
             carries: 0,
             pouring: 0,
+            coming: None,
+            px_per_dp: 1.0,
         }
+    }
+
+    /// The app's input is in device px, `d` of them a dp (CSS px, as Goo lab's and Oryx's are):
+    /// the layer's millimetres are reckoned in dp.
+    pub fn set_px_per_dp(&mut self, d: f32) {
+        self.px_per_dp = d.max(0.1);
+    }
+
+    /// How many sparkles [`Liquid::step_out`] carries.
+    pub fn sparkle_count(&self) -> usize {
+        self.feeder.sparkle_count()
+    }
+
+    /// How many times its fluid's passes were compiled ([`Fluid::compiled`]).
+    pub fn compiled(&self) -> u32 {
+        self.fluid.compiled()
     }
 
     /// One step of `i`'s length (`i.dt`) of a liquid layer `layer` (real units), its maps drawn.
@@ -520,7 +573,7 @@ impl Liquid {
         layer: &Layer,
     ) -> Result<(), String> {
         // One design unit (a ripple) is `i.r` px on the screen.
-        let mm = i.r.max(1e-3) * MM_PER_DIP;
+        let mm = (i.r / self.px_per_dp).max(1e-3) * MM_PER_DIP;
         let feed = self.feeder.feed(i);
         let (cols, rows, h) = (feed.cols, feed.rows, feed.h);
         let (rx, ry, dt, fresh) = (feed.rx, feed.ry, feed.dt, feed.fresh);
@@ -554,9 +607,15 @@ impl Liquid {
                 0.0
             }
         };
+        // A wall cell's two pushes are the way it gives its liquid back instead (the flow in a
+        // wall is the wall's own): a part of the shape that closes hands its liquid back to
+        // the liquid that stays.
+        let back = ways_back(&wall, cols, rows);
+        let push = |k: usize, own: [f32; 2]| if wall(k) > 0.5 { back[k] } else { own };
         let mut cells = Vec::with_capacity(cols * rows * 4);
         for k in 0..cols * rows {
-            cells.extend([wall(k), feed.push_u[k], feed.push_v[k], cover(k)]);
+            let [u, v] = push(k, [feed.push_u[k], feed.push_v[k]]);
+            cells.extend([wall(k), u, v, cover(k)]);
         }
         let size = [cols as u32, rows as u32];
         self.fluid.feed(KEY, size, cells);
@@ -581,7 +640,10 @@ impl Liquid {
         for k in 0..parts {
             if k > 0 {
                 let still = (0..cols * rows)
-                    .flat_map(|k| [wall(k), 0.0, 0.0, cover(k)])
+                    .flat_map(|k| {
+                        let [u, v] = push(k, [0.0, 0.0]);
+                        [wall(k), u, v, cover(k)]
+                    })
                     .collect();
                 self.fluid.feed(KEY, size, still);
             }
@@ -615,6 +677,58 @@ impl Liquid {
             dt,
             fresh,
         );
+        Ok(())
+    }
+
+    /// One step of `i` as [`Liquid::step`], and what a step gave read back into `o` as the
+    /// processor's liquid gives it ([`FluidCore::read_chip`]): an app that draws the liquid
+    /// itself (swipely's goo shader) takes the chip's liquid as it took the processor's. What
+    /// comes back is the step before's (this one's, the first time): it was done by the time
+    /// this one is asked for, so nothing waits for the graphics chip but the first. Call it off
+    /// the app's own thread.
+    pub fn step_out(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        i: &FluidInput,
+        layer: &Layer,
+        o: &mut FluidOutput,
+    ) -> Result<(), String> {
+        let before = self.coming.take();
+        self.step(device, queue, i, layer)?;
+        if let (Some(read), Some(g)) = (self.fluid.read(KEY), self.grids.as_ref()) {
+            let now = Coming::ask(device, queue, [read, &g.maps[0], &g.maps[1], &g.maps[2]]);
+            self.coming = Some((now, i.clone()));
+        }
+        let (c, input) = match before {
+            Some(b) => b,
+            None => match self.coming.take() {
+                Some((c, input)) => {
+                    // The first: this step's own, waited for. (It is asked for again below,
+                    // so the next step reads it, not nothing.)
+                    let out = (c.clone_ask(device, queue), input.clone());
+                    self.coming = Some((c, input));
+                    out
+                }
+                None => return Ok(()),
+            },
+        };
+        let (size, [flow, liquid, ink, height]) = c.take(device)?;
+        let flow: Vec<f32> = flow
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|h| half(u16::from_le_bytes(*h)))
+            .collect();
+        let back = ChipBack {
+            cols: size[0] as usize,
+            rows: size[1] as usize,
+            flow: &flow,
+            liquid: &liquid,
+            ink: &ink,
+            height: &height,
+        };
+        self.feeder.read_chip(&input, &back, o);
         Ok(())
     }
 
@@ -1091,7 +1205,24 @@ fn text_zone(
             let at = |x: f32, r: f32| (x + r + cell) / cell - 0.5;
             let (x0, x1) = (at(p.x0, rx), at(p.x1, rx));
             let (y0, y1) = (at(p.y0, ry), at(p.y1, ry));
-            let part = PartZone::take(zone, cols, rows, (x0, y0, x1, y1), p.circle)?;
+            let shape = if p.given {
+                PartShape::Given
+            } else if p.outline {
+                PartShape::Outline
+            } else if p.circle {
+                PartShape::Circle
+            } else {
+                PartShape::Box
+            };
+            // The floor's cover is blurred (Edge softness) past what lies on the liquid: the
+            // part takes that too, or it was left behind as stray boxes round the part
+            // (Swipely 2026-12-16, rough edges round an icon).
+            let spill = if p.outline || p.circle || p.given {
+                (i.shallow_soft.clamp(0.0, 1.0) * SOFT_R + 0.5 * cell) / cell + 1.0
+            } else {
+                0.0
+            };
+            let part = PartZone::take(zone, cols, rows, (x0, y0, x1, y1), spill, shape)?;
             Some((part, p.margin / cell))
         })
         .collect();
@@ -1117,45 +1248,136 @@ fn text_zone(
 }
 
 /// A part of the text with a zone of its own on the grid ([`crate::fluid::TextPart`]): a circle
-/// round its box, or a box round what the cover holds in it.
+/// round its box, its cover's own outline, or a box round what the cover holds in it.
 enum PartZone {
     Circle {
         middle: (f32, f32),
         radius: f32,
         most: f32,
     },
+    Outline(Outline),
     Box(LineBox),
+    /// The cover as it lies on the grid, cell by cell (an app's whole zone).
+    Given(Vec<(usize, f32)>),
+}
+
+/// Which zone a part keeps ([`PartZone`]).
+#[derive(Clone, Copy, PartialEq)]
+enum PartShape {
+    Circle,
+    Outline,
+    Box,
+    Given,
+}
+
+/// A part's cover as it lies on the grid (an icon's own shape): where its outline crosses the
+/// grid (where the cover, as a share of its most, passes a half between two cells, placed
+/// between them straight-line), and the cells inside it.
+struct Outline {
+    edge: Vec<(f32, f32)>,
+    full: Vec<usize>,
+    lo: (usize, usize),
+    hi: (usize, usize),
+    most: f32,
+}
+
+impl Outline {
+    /// How far the cover's outline lies from cell (`x`, `y`), cells.
+    fn edge_from(&self, x: f32, y: f32) -> f32 {
+        self.edge
+            .iter()
+            .map(|&(ex, ey)| (x - ex).hypot(y - ey))
+            .fold(f32::MAX, f32::min)
+    }
 }
 
 impl PartZone {
     /// The part in the box `x0..x1`, `y0..y1` (cells, a cell's middle at a whole number) of
-    /// `grid`'s cover, taken out of it; `None` when the cover holds nothing there.
+    /// `grid`'s cover, taken out of it with `spill` cells round the box (the cover's blur: an
+    /// outline keeps it, a circle only clears it); `None` when the cover holds nothing in the
+    /// box.
     fn take(
         grid: &mut [f32],
         cols: usize,
         rows: usize,
         (x0, y0, x1, y1): (f32, f32, f32, f32),
-        circle: bool,
+        spill: f32,
+        shape: PartShape,
     ) -> Option<PartZone> {
         let last = |v: f32, n: usize| (v.max(0.0) as usize).min(n - 1);
         let (c0, c1) = (last(x0.round(), cols), last(x1.round(), cols));
         let (r0, r1) = (last(y0.round(), rows), last(y1.round(), rows));
+        let (s0, s1) = (
+            last((x0 - spill).round(), cols),
+            last((x1 + spill).round(), cols),
+        );
+        let (t0, t1) = (
+            last((y0 - spill).round(), rows),
+            last((y1 + spill).round(), rows),
+        );
         let (mut lo, mut hi, mut most) = ((cols, rows), (0, 0), 0f32);
-        for y in r0..=r1 {
-            for x in c0..=c1 {
+        let mut taken = Vec::new();
+        let mut held = false;
+        for y in t0..=t1 {
+            for x in s0..=s1 {
                 let c = &mut grid[y * cols + x];
-                if *c > 1e-3 {
+                let own = (c0..=c1).contains(&x) && (r0..=r1).contains(&y);
+                held |= own && *c > 1e-3;
+                if *c > 1e-3 && (own || matches!(shape, PartShape::Outline | PartShape::Given)) {
                     lo = (lo.0.min(x), lo.1.min(y));
                     hi = (hi.0.max(x), hi.1.max(y));
                     most = most.max(*c);
+                    taken.push((x, y, *c));
                 }
                 *c = 0.0;
             }
         }
-        if most <= 0.0 {
+        if !held {
             return None;
         }
-        Some(if circle {
+        if shape == PartShape::Given {
+            return Some(PartZone::Given(
+                taken.iter().map(|&(x, y, c)| (y * cols + x, c)).collect(),
+            ));
+        }
+        if shape == PartShape::Outline {
+            // Its cover as a share of its most, so a part that is all thin still has an edge.
+            // (Until 2026-12-16 each cell the cover touched counted as an edge of its own: the
+            // blur's faint fringe two cells out read nearly as the icon's edge, and its zone
+            // rose to full in a cell or two, a step on Swipely's grid.)
+            let share = |x: i64, y: i64| {
+                taken
+                    .iter()
+                    .find(|t| t.0 as i64 == x && t.1 as i64 == y)
+                    .map_or(0.0, |t| t.2 / most)
+            };
+            let mut outline = Outline {
+                edge: Vec::new(),
+                full: Vec::new(),
+                lo,
+                hi,
+                most,
+            };
+            for y in t0 as i64 - 1..=t1 as i64 + 1 {
+                for x in s0 as i64 - 1..=s1 as i64 + 1 {
+                    let a = share(x, y);
+                    if a >= 0.5 && x >= 0 && y >= 0 {
+                        outline.full.push(y as usize * cols + x as usize);
+                    }
+                    for (dx, dy) in [(1i64, 0i64), (0, 1)] {
+                        let b = share(x + dx, y + dy);
+                        if (a >= 0.5) != (b >= 0.5) {
+                            let t = (0.5 - a) / (b - a);
+                            outline
+                                .edge
+                                .push((x as f32 + t * dx as f32, y as f32 + t * dy as f32));
+                        }
+                    }
+                }
+            }
+            return Some(PartZone::Outline(outline));
+        }
+        Some(if shape == PartShape::Circle {
             PartZone::Circle {
                 middle: ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
                 radius: (x1 - x0).max(y1 - y0) / 2.0,
@@ -1181,6 +1403,38 @@ impl PartZone {
     ) {
         match self {
             PartZone::Box(b) => b.lay(grid, cols, rows, (reach, round, ease)),
+            PartZone::Given(cells) => {
+                for &(k, c) in cells {
+                    grid[k] = grid[k].max(c);
+                }
+            }
+            PartZone::Outline(o) => {
+                for &k in &o.full {
+                    grid[k] = grid[k].max(o.most);
+                }
+                let span = reach.ceil() as usize + 2;
+                let (x0, x1) = (o.lo.0.saturating_sub(span), (o.hi.0 + span).min(cols - 1));
+                let (y0, y1) = (o.lo.1.saturating_sub(span), (o.hi.1 + span).min(rows - 1));
+                for y in y0..=y1 {
+                    for x in x0..=x1 {
+                        let k = y * cols + x;
+                        if grid[k] >= o.most {
+                            continue;
+                        }
+                        // Out to the margin round its outline, eased as the others are.
+                        let inside = reach - o.edge_from(x as f32, y as f32);
+                        let v = if ease > 0.0 {
+                            let t = (inside / ease).clamp(0.0, 1.0);
+                            t * t * (3.0 - 2.0 * t)
+                        } else if inside >= 0.0 {
+                            1.0
+                        } else {
+                            0.0
+                        };
+                        grid[k] = grid[k].max(v * o.most);
+                    }
+                }
+            }
             PartZone::Circle {
                 middle,
                 radius,
@@ -1239,4 +1493,101 @@ fn lines(grid: &[f32], cols: usize, rows: usize) -> Vec<LineBox> {
         });
     }
     boxes
+}
+
+/// Textures (each the same size) on their way back to the processor: a buffer each, their
+/// copies asked for and the buffers' mapping with them.
+struct Coming {
+    bufs: Vec<(wgpu::Buffer, usize, usize, usize)>,
+    textures: Vec<wgpu::Texture>,
+    size: [u32; 2],
+    asked: wgpu::SubmissionIndex,
+}
+
+impl Coming {
+    /// Textures `t` copied out after what is asked of the graphics chip so far.
+    fn ask(device: &wgpu::Device, queue: &wgpu::Queue, t: [&wgpu::Texture; 4]) -> Coming {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let bufs: Vec<_> = t
+            .iter()
+            .map(|tex| {
+                let px = tex.format().block_copy_size(None).unwrap_or(4);
+                let row = tex.width() * px;
+                let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+                    * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+                let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("liquid read back"),
+                    size: u64::from(padded * tex.height()),
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                encoder.copy_texture_to_buffer(
+                    tex.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(padded),
+                            rows_per_image: None,
+                        },
+                    },
+                    tex.size(),
+                );
+                (buf, row as usize, padded as usize, tex.height() as usize)
+            })
+            .collect();
+        let asked = queue.submit([encoder.finish()]);
+        for (buf, ..) in &bufs {
+            buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        }
+        Coming {
+            bufs,
+            textures: t.iter().map(|&x| x.clone()).collect(),
+            size: [t[0].width(), t[0].height()],
+            asked,
+        }
+    }
+
+    /// The same textures asked for again (their copies now).
+    fn clone_ask(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Coming {
+        let t = &self.textures;
+        Coming::ask(device, queue, [&t[0], &t[1], &t[2], &t[3]])
+    }
+
+    /// Their texels, row by row with no padding, waited for if not back yet; and their size.
+    fn take(self, device: &wgpu::Device) -> Result<([u32; 2], [Vec<u8>; 4]), String> {
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(self.asked),
+                timeout: None,
+            })
+            .map_err(|e| format!("read back: {e}"))?;
+        let mut out = Vec::with_capacity(4);
+        for (buf, row, padded, rows) in &self.bufs {
+            let mapped = buf
+                .slice(..)
+                .get_mapped_range()
+                .map_err(|e| format!("read back: {e}"))?;
+            let mut v = Vec::with_capacity(row * rows);
+            for r in 0..*rows {
+                v.extend_from_slice(&mapped[r * padded..r * padded + row]);
+            }
+            out.push(v);
+        }
+        let maps = out.try_into().map_err(|_| "read back".to_string())?;
+        Ok((self.size, maps))
+    }
+}
+
+/// A half float's value.
+fn half(h: u16) -> f32 {
+    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exp = i32::from((h >> 10) & 0x1F);
+    let man = f32::from(h & 0x3FF);
+    sign * match exp {
+        0 => man * 2f32.powi(-24),
+        31 if man == 0.0 => f32::INFINITY,
+        31 => f32::NAN,
+        e => (1.0 + man / 1024.0) * 2f32.powi(e - 15),
+    }
 }

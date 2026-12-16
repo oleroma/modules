@@ -15,7 +15,7 @@ use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput, Te
 use crate::frame::{glow, lamp::Lamp};
 use crate::link::{Fluid, LinkedPushes};
 use crate::material::LiquidPhysics;
-use crate::pushes::{Feel, Finger, Pushes};
+use crate::pushes::{Body, Feel, Finger, Pushes};
 use crate::slosh::{Grid, Slosh};
 use settings::{BUCKET_SETTINGS, S, SETTINGS};
 use std::sync::Arc;
@@ -30,7 +30,7 @@ const EDGE_SOFT: f32 = 1.0;
 const GLOSS: f32 = 0.0;
 const FLAKE_GLOSS: f32 = 0.72;
 /// The Emission colour: the skin's glow and the sparkles' own light.
-const EMISSION: f32 = 0x9d as f32 / 255.0;
+pub const EMISSION: f32 = 0x9d as f32 / 255.0;
 /// The gel body's squash (oryx-win's `Body` default): how the surface slosh feels it.
 const SQUASH: f32 = 0.32;
 /// What a map holds where the engine drew none: no flow, a flat surface.
@@ -458,6 +458,8 @@ impl Host {
                     x1: -(m.w as f32) / 2.0 * step + p.x1 * step,
                     y1: -(m.h as f32) / 2.0 * step + p.y1 * step,
                     circle: p.circle,
+                    outline: false,
+                    given: false,
                     margin: p.margin / key.0,
                 })
                 .collect(),
@@ -670,6 +672,30 @@ impl Host {
         true
     }
 
+    /// Every setting at once (`vals`, in [`SETTINGS`]' order), as an app's settings page saved
+    /// them. When they are the old ones with one bucket taken away (as [`Host::remove_bucket`]
+    /// leaves them), that bucket's liquid in the water turns back into base liquid, as Goo lab's
+    /// Remove does; any other change only changes the settings.
+    pub fn set_vals(&mut self, vals: &[f32]) {
+        if vals.len() != self.vals.len() {
+            return;
+        }
+        let n = self.buckets();
+        let all = S::B1_HUE as usize..S::B1_HUE as usize + Self::BUCKETS * BUCKET_SETTINGS;
+        let fewer = (vals[S::BUCKETS as usize].round() as usize) + 1 == n;
+        let removed = (1..=n).filter(|_| fewer).find(|&k| {
+            let mut was = Host {
+                vals: self.vals.clone(),
+                ..Host::default()
+            };
+            was.remove_bucket(k) && was.vals[all.clone()] == vals[all.clone()]
+        });
+        self.vals.copy_from_slice(vals);
+        if removed.is_some() {
+            self.removed = removed;
+        }
+    }
+
     /// Bucket `k` pours in at `at` (from the shape's middle) from the next step on, its hue `hue`
     /// (0..1) if given.
     pub fn pour_from(&mut self, shape: &Shape, at: (f32, f32), k: usize, hue: Option<f32>) {
@@ -748,7 +774,8 @@ impl Host {
         )
     }
 
-    fn skin_glow(&self) -> glow::InnerFx {
+    /// The skin's glow as the settings make it (Skin glow, its thickness, clarity and bloom).
+    pub fn skin_glow(&self) -> glow::InnerFx {
         glow::InnerFx {
             thickness: self.get(S::GLOW_THICKNESS),
             strength: self.get(S::GLOW),
@@ -820,36 +847,17 @@ impl Host {
         let r = self.ripple(b);
         let domain = self.domain(b, r);
         let floor = self.floor(r);
-        let lp = self.liquid();
-        let mut motion = self.core.motion(&lp, 0.4, SQUASH);
-        // What the shape's moving, a finger, a switch, typing and a burst do to the liquid.
-        let feel = Feel {
-            r,
-            carry: self.get(S::CARRY),
-            move_swirls: self.get(S::MOVE_SWIRLS),
-            typing: self.get(S::TYPING),
-            stirred: self.get(S::STIRRED).max(std::mem::take(&mut self.stir)),
-        };
         self.input.cx = b.cx;
         self.input.cy = b.cy;
         self.input.r = r;
-        self.pushes.step(
-            dt,
-            &feel,
-            None,
-            finger.map(|f| f.0),
-            &mut motion,
-            &self.grid,
-            &mut self.input,
-        );
-        let body = self.body();
+        let mut i = std::mem::take(&mut self.input);
+        self.push(dt, r, None, finger.map(|f| f.0), &mut i);
+        self.input = i;
         let dot_cells = self.dot_cells(b);
         let most_cells = self.most_cells();
-        // The layer in the grid's units: a ripple is `r` px on the screen.
-        let layer = self.layer();
+        // Millimetres a grid unit: a ripple is `r` px on the screen.
         let mm = r.max(1e-3) * crate::material::MM_PER_DIP;
         self.liquids_in();
-        let dye = self.dye();
         let i = &mut self.input;
         if let Some((_, (jx, jy))) = finger {
             i.finger_vx += jx;
@@ -869,14 +877,70 @@ impl Host {
         i.shallow_rise = self.vals[S::SHALLOW_RISE as usize].max(0.0);
         i.shallow_margin = self.vals[S::SHALLOW_MARGIN as usize].max(0.0) / r.max(1e-3);
         i.shallow_round = self.vals[S::SHALLOW_ROUND as usize].max(0.0) / r.max(1e-3);
-        i.ink_fade = self.vals[S::INK_FADE as usize].max(0.0);
-        i.base_color = argb(body, dye);
         i.sparkles = 1.0;
-        let v = |s: S| self.vals[s as usize];
-        let lamp = self.lamp();
         // Sparkles' count over swipely's 260 a dot, for a shape as big as so many dots.
         let dots = b.area() / (std::f32::consts::PI * r * r);
-        self.input.look = FluidLook {
+        let mut i = std::mem::take(&mut self.input);
+        self.settled(&mut i, dots, mm);
+        self.input = i;
+        if self.gpu {
+            self.fed.push(self.input.clone());
+        } else {
+            self.core.step(&self.input, &mut self.out);
+        }
+        self.input.fresh = false;
+        self.input.forget = false;
+        self.grid = Pushes::measured(&self.out);
+        self.steps += 1;
+    }
+
+    /// What moves the liquid this step of `dt` s, into its input `i` (`i.cx`, `i.cy` set first):
+    /// the shape's moving (or `body`'s, a body that moves by itself, as swipely's dot), `finger`
+    /// (px from the shape's middle), a switch, typing, a burst and being kept stirred, as the
+    /// settings say; and the liquid's surface motion (`i.look.motion`). `r`: one ripple, px.
+    /// [`Host::step`] runs it; an app that steps its liquid itself runs it too, then hands
+    /// [`Host::measured`] what the step gave, so its liquid is pushed as every app's is.
+    pub fn push(
+        &mut self,
+        dt: f32,
+        r: f32,
+        body: Option<Body>,
+        finger: Option<Finger>,
+        i: &mut FluidInput,
+    ) {
+        let lp = self.liquid();
+        let mut motion = self.core.motion(&lp, 0.4, SQUASH);
+        let feel = Feel {
+            r,
+            carry: self.get(S::CARRY),
+            move_swirls: self.get(S::MOVE_SWIRLS),
+            typing: self.get(S::TYPING),
+            stirred: self.get(S::STIRRED).max(std::mem::take(&mut self.stir)),
+        };
+        self.pushes
+            .step(dt, &feel, body, finger, &mut motion, &self.grid, i);
+        i.look.motion = motion;
+    }
+
+    /// What the liquid measured in a step the app took itself ([`Host::push`]): the surface
+    /// liquid follows it from the next step on.
+    pub fn measured(&mut self, out: &FluidOutput) {
+        self.grid = Pushes::measured(out);
+    }
+
+    /// What the settings make of the liquid's `i`nput, wherever it runs: the base liquid (its
+    /// colour and dye), Pouring's Fade, and its look (Sparkles, Pouring, Glow, Body, Light),
+    /// keeping `i`'s own motion. `dots`: how many swipely dots the shape is as big as (sparkles
+    /// are counted a dot); `mm`: millimetres a grid unit (a ripple). An app that steps the
+    /// liquid itself (swipely's goo dot) runs its input through this, as [`Host::step`] does.
+    pub fn settled(&self, i: &mut FluidInput, dots: f32, mm: f32) {
+        let v = |s: S| self.vals[s as usize];
+        let layer = self.layer();
+        let lamp = self.lamp();
+        i.ink_fade = v(S::INK_FADE).max(0.0);
+        i.base_color = argb(self.body(), self.dye());
+        let motion = std::mem::take(&mut i.look.motion);
+        i.look = FluidLook {
             density: (v(S::SPARKLE_COUNT) / (260.0 * dots).max(1.0)).clamp(0.0, 400.0),
             brightness: v(S::SPARKLES),
             size: v(S::SPARKLE_SIZE),
@@ -914,15 +978,12 @@ impl Host {
             },
             ..FluidLook::default()
         };
-        if self.gpu {
-            self.fed.push(self.input.clone());
-        } else {
-            self.core.step(&self.input, &mut self.out);
-        }
-        self.input.fresh = false;
-        self.input.forget = false;
-        self.grid = Pushes::measured(&self.out);
-        self.steps += 1;
+    }
+
+    /// The input the look's uniforms are worked out from ([`Host::uniforms`]): an app that
+    /// steps the liquid itself puts its last step's in here.
+    pub fn input_mut(&mut self) -> &mut FluidInput {
+        &mut self.input
     }
 
     /// The steps' input since the last call, oldest first, for the liquid on the graphics chip
