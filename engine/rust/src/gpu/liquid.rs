@@ -715,8 +715,10 @@ impl Liquid {
         };
         let (size, [flow, liquid, ink, height]) = c.take(device)?;
         let flow: Vec<f32> = flow
-            .chunks_exact(2)
-            .map(|h| half(u16::from_le_bytes([h[0], h[1]])))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|h| half(u16::from_le_bytes(*h)))
             .collect();
         let back = ChipBack {
             cols: size[0] as usize,
