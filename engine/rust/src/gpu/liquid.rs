@@ -1203,7 +1203,14 @@ fn text_zone(
             let at = |x: f32, r: f32| (x + r + cell) / cell - 0.5;
             let (x0, x1) = (at(p.x0, rx), at(p.x1, rx));
             let (y0, y1) = (at(p.y0, ry), at(p.y1, ry));
-            let part = PartZone::take(zone, cols, rows, (x0, y0, x1, y1), p.circle)?;
+            let shape = if p.outline {
+                PartShape::Outline
+            } else if p.circle {
+                PartShape::Circle
+            } else {
+                PartShape::Box
+            };
+            let part = PartZone::take(zone, cols, rows, (x0, y0, x1, y1), shape)?;
             Some((part, p.margin / cell))
         })
         .collect();
@@ -1229,14 +1236,44 @@ fn text_zone(
 }
 
 /// A part of the text with a zone of its own on the grid ([`crate::fluid::TextPart`]): a circle
-/// round its box, or a box round what the cover holds in it.
+/// round its box, its cover's own outline, or a box round what the cover holds in it.
 enum PartZone {
     Circle {
         middle: (f32, f32),
         radius: f32,
         most: f32,
     },
+    Outline(Outline),
     Box(LineBox),
+}
+
+/// Which zone a part keeps ([`PartZone`]).
+#[derive(Clone, Copy, PartialEq)]
+enum PartShape {
+    Circle,
+    Outline,
+    Box,
+}
+
+/// A part's cover as it lies on the grid (an icon's own shape): its edge cells, each with how
+/// far inside its own edge its cover puts it (a cell's cover c reaches c − 0.5 cells past its
+/// middle), and the cells it covers fully.
+struct Outline {
+    edge: Vec<(f32, f32, f32)>,
+    full: Vec<usize>,
+    lo: (usize, usize),
+    hi: (usize, usize),
+    most: f32,
+}
+
+impl Outline {
+    /// Where the cover's outline lies from cell (`x`, `y`): below 0 inside it, cells.
+    fn edge_from(&self, x: f32, y: f32) -> f32 {
+        self.edge
+            .iter()
+            .map(|&(ex, ey, past)| (x - ex).hypot(y - ey) - past)
+            .fold(f32::MAX, f32::min)
+    }
 }
 
 impl PartZone {
@@ -1247,12 +1284,13 @@ impl PartZone {
         cols: usize,
         rows: usize,
         (x0, y0, x1, y1): (f32, f32, f32, f32),
-        circle: bool,
+        shape: PartShape,
     ) -> Option<PartZone> {
         let last = |v: f32, n: usize| (v.max(0.0) as usize).min(n - 1);
         let (c0, c1) = (last(x0.round(), cols), last(x1.round(), cols));
         let (r0, r1) = (last(y0.round(), rows), last(y1.round(), rows));
         let (mut lo, mut hi, mut most) = ((cols, rows), (0, 0), 0f32);
+        let mut taken = Vec::new();
         for y in r0..=r1 {
             for x in c0..=c1 {
                 let c = &mut grid[y * cols + x];
@@ -1260,6 +1298,7 @@ impl PartZone {
                     lo = (lo.0.min(x), lo.1.min(y));
                     hi = (hi.0.max(x), hi.1.max(y));
                     most = most.max(*c);
+                    taken.push((x, y, *c));
                 }
                 *c = 0.0;
             }
@@ -1267,7 +1306,38 @@ impl PartZone {
         if most <= 0.0 {
             return None;
         }
-        Some(if circle {
+        if shape == PartShape::Outline {
+            // Its cover as a share of its most, so a part that is all thin still has an edge.
+            let covered = |x: usize, y: usize| {
+                taken
+                    .iter()
+                    .find(|t| t.0 == x && t.1 == y)
+                    .map_or(0.0, |t| t.2 / most)
+            };
+            let mut outline = Outline {
+                edge: Vec::new(),
+                full: Vec::new(),
+                lo,
+                hi,
+                most,
+            };
+            for &(x, y, c) in &taken {
+                let share = c / most;
+                let inner = [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)]
+                    .iter()
+                    .all(|(dx, dy)| {
+                        let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                        nx >= 0 && ny >= 0 && covered(nx as usize, ny as usize) >= 0.999
+                    });
+                if share >= 0.999 && inner {
+                    outline.full.push(y * cols + x);
+                } else {
+                    outline.edge.push((x as f32, y as f32, share - 0.5));
+                }
+            }
+            return Some(PartZone::Outline(outline));
+        }
+        Some(if shape == PartShape::Circle {
             PartZone::Circle {
                 middle: ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
                 radius: (x1 - x0).max(y1 - y0) / 2.0,
@@ -1293,6 +1363,33 @@ impl PartZone {
     ) {
         match self {
             PartZone::Box(b) => b.lay(grid, cols, rows, (reach, round, ease)),
+            PartZone::Outline(o) => {
+                for &k in &o.full {
+                    grid[k] = grid[k].max(o.most);
+                }
+                let span = reach.ceil() as usize + 2;
+                let (x0, x1) = (o.lo.0.saturating_sub(span), (o.hi.0 + span).min(cols - 1));
+                let (y0, y1) = (o.lo.1.saturating_sub(span), (o.hi.1 + span).min(rows - 1));
+                for y in y0..=y1 {
+                    for x in x0..=x1 {
+                        let k = y * cols + x;
+                        if grid[k] >= o.most {
+                            continue;
+                        }
+                        // Out to the margin round its outline, eased as the others are.
+                        let inside = reach - o.edge_from(x as f32, y as f32);
+                        let v = if ease > 0.0 {
+                            let t = (inside / ease).clamp(0.0, 1.0);
+                            t * t * (3.0 - 2.0 * t)
+                        } else if inside >= 0.0 {
+                            1.0
+                        } else {
+                            0.0
+                        };
+                        grid[k] = grid[k].max(v * o.most);
+                    }
+                }
+            }
             PartZone::Circle {
                 middle,
                 radius,

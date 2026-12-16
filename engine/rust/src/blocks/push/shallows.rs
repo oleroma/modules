@@ -47,8 +47,8 @@ pub struct Floor {
 
 /// A part of what lies on the liquid with its own zone: whatever the cover holds in the box
 /// `x0..x1`, `y0..y1` (radii from the shape's middle, as the floor's spots), round that out to
-/// `margin` radii; a circle round the box (`circle`: an icon's round backplate) or a box round
-/// what the cover holds there (a label).
+/// `margin` radii; a circle round the box (`circle`: an icon's round backplate), the cover's own
+/// outline (`outline`: an icon's own shape), or a box round what the cover holds there (a label).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextPart {
     pub x0: f32,
@@ -56,6 +56,7 @@ pub struct TextPart {
     pub x1: f32,
     pub y1: f32,
     pub circle: bool,
+    pub outline: bool,
     pub margin: f32,
 }
 

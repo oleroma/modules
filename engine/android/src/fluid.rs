@@ -13,10 +13,11 @@ use engine::fluid::{FluidCore, FluidInput, FluidOutput};
 use engine::gpu::liquid::Liquid;
 use engine::material::Layer;
 use jni::objects::JFloatArray;
-use jni::objects::{JBooleanArray, JByteBuffer, JClass};
+use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass};
 use jni::sys::jstring;
 use jni::sys::{jboolean, jint, jlong};
 use jni::JNIEnv;
+use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
@@ -33,12 +34,13 @@ const TICK_N: usize = TICK_AY + FluidInput::TICKS;
 const RIM: usize = TICK_N + 9;
 /// Device px a dp (the chip's layer is reckoned in dp).
 const DENSITY: usize = RIM + 5;
-/// How many icons lie on the liquid (an int), then each icon's middle and radius (x, y, r: px).
+/// How many icons lie on the liquid (an int), then each icon's middle and radius (x, y, r: px)
+/// and its outline's id (an int, [`fluid_icon_mask`]; 0 round).
 const ICON_N: usize = DENSITY + 1;
 const ICONS: usize = ICON_N + 1;
 /// The most icons on the liquid.
 pub const ICONS_MAX: usize = 12;
-pub const IN: usize = ICONS + 3 * ICONS_MAX;
+pub const IN: usize = ICONS + 4 * ICONS_MAX;
 // Output slots, after the input.
 const OUT: usize = IN;
 pub const SCALARS: usize = 48;
@@ -58,6 +60,8 @@ pub struct Fluid {
     layer: Layer,
     /// How the water stands over the icons on it (the app's Text settings, [`fluid_values`]).
     shallows: Shallows,
+    /// The icons' outlines by id ([`fluid_icon_mask`]).
+    masks: HashMap<i32, Mask>,
 }
 
 /// How the water over the icons lying on the chip's liquid stands: Text › Text depth (1 its
@@ -94,9 +98,10 @@ impl Shallows {
         }
     }
 
-    /// `p`'s water held shallow over the `icons` lying on it (x, y, r: px, as `p`'s dot): each
-    /// a round mark, with a round zone of its own (its backplate), Margin round it.
-    fn lay(&self, p: &mut FluidInput, icons: &[[f32; 3]]) {
+    /// `p`'s water held shallow over the `icons` lying on it (as `p`'s dot, px): each in its own
+    /// shape where the app gave its outline (`masks`, [`fluid_icon_mask`]), else round, with a
+    /// zone of its own that shape, Margin round it.
+    fn lay(&self, p: &mut FluidInput, icons: &[Icon], masks: &HashMap<i32, Mask>) {
         use engine::blocks::shape::Shape;
         use engine::fluid::{Floor, Marks, Placed, TextPart};
         let r = p.r.max(1e-3);
@@ -111,9 +116,12 @@ impl Shallows {
             p.marks = None;
             return;
         }
-        let at = |c: &[f32; 3]| ((c[0] - p.cx) / r, (c[1] - p.cy) / r, c[2].max(0.0) / r);
-        let shapes = icons
+        // Radii from the dot's middle.
+        let at = |c: &Icon| ((c.x - p.cx) / r, (c.y - p.cy) / r, c.r.max(0.0) / r);
+        let shaped = |c: &Icon| masks.get(&c.mask).filter(|m| m.size > 1);
+        let shapes: Vec<Placed> = icons
             .iter()
+            .filter(|c| shaped(c).is_none())
             .map(|c| {
                 let (x, y, ir) = at(c);
                 Placed {
@@ -132,16 +140,96 @@ impl Shallows {
                     y0: y - ir,
                     x1: x + ir,
                     y1: y + ir,
-                    circle: true,
+                    circle: shaped(c).is_none(),
+                    outline: shaped(c).is_some(),
                     margin: p.shallow_margin,
                 }
             })
             .collect();
-        p.marks = Some(Arc::new(Marks { shapes, blend: 0.0 }));
-        p.floor = Some(Arc::new(Floor {
+        // The outlined icons drawn on the floor, each spot the most any covers there, finer
+        // than the smallest icon's outline.
+        let outlined: Vec<(f32, f32, f32, &Mask)> = icons
+            .iter()
+            .filter_map(|c| {
+                let (x, y, ir) = at(c);
+                shaped(c).map(|m| (x, y, ir, m))
+            })
+            .collect();
+        let mut floor = Floor {
             parts,
             ..Floor::empty()
-        }));
+        };
+        if !outlined.is_empty() {
+            let x0 = outlined.iter().map(|o| o.0 - o.2).fold(f32::MAX, f32::min);
+            let y0 = outlined.iter().map(|o| o.1 - o.2).fold(f32::MAX, f32::min);
+            let x1 = outlined.iter().map(|o| o.0 + o.2).fold(f32::MIN, f32::max);
+            let y1 = outlined.iter().map(|o| o.1 + o.2).fold(f32::MIN, f32::max);
+            let step = outlined
+                .iter()
+                .map(|o| 2.0 * o.2 / MASK_SPOTS)
+                .fold(f32::MAX, f32::min)
+                .max(1e-3);
+            let cols = (((x1 - x0) / step).ceil() as usize).clamp(1, 256);
+            let rows = (((y1 - y0) / step).ceil() as usize).clamp(1, 256);
+            let mut cover = vec![0f32; cols * rows];
+            for (j, row) in cover.chunks_mut(cols).enumerate() {
+                let y = y0 + (j as f32 + 0.5) * step;
+                for (i, spot) in row.iter_mut().enumerate() {
+                    let x = x0 + (i as f32 + 0.5) * step;
+                    for &(ox, oy, ir, m) in &outlined {
+                        let u = (x - ox + ir) / (2.0 * ir);
+                        let v = (y - oy + ir) / (2.0 * ir);
+                        *spot = spot.max(m.at(u, v));
+                    }
+                }
+            }
+            floor.x0 = x0;
+            floor.y0 = y0;
+            floor.step = step;
+            floor.cols = cols;
+            floor.rows = rows;
+            floor.cover = cover;
+        }
+        p.marks = (!shapes.is_empty()).then(|| Arc::new(Marks { shapes, blend: 0.0 }));
+        p.floor = Some(Arc::new(floor));
+    }
+}
+
+/// How many spots across the floor gives the smallest outlined icon.
+const MASK_SPOTS: f32 = 32.0;
+
+/// An icon lying on the liquid: its middle and radius (px), and its outline's id (0: round).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Icon {
+    x: f32,
+    y: f32,
+    r: f32,
+    mask: i32,
+}
+
+/// An icon's outline: `size` × `size` spots of its picture's alpha (0 to 1), row by row.
+struct Mask {
+    size: usize,
+    alpha: Vec<f32>,
+}
+
+impl Mask {
+    /// Its alpha at (`u`, `v`), 0 to 1 across and down its square, straight-line between spots
+    /// (0 outside).
+    fn at(&self, u: f32, v: f32) -> f32 {
+        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+            return 0.0;
+        }
+        let n = self.size;
+        let fx = (u * n as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+        let fy = (v * n as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+        let (ix, iy) = (fx as usize, fy as usize);
+        let (jx, jy) = ((ix + 1).min(n - 1), (iy + 1).min(n - 1));
+        let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+        let a = |x: usize, y: usize| self.alpha[y * n + x];
+        let top = a(ix, iy) + (a(jx, iy) - a(ix, iy)) * tx;
+        let bottom = a(ix, jy) + (a(jx, jy) - a(ix, jy)) * tx;
+        top + (bottom - top) * ty
     }
 }
 
@@ -290,12 +378,17 @@ impl Fluid {
         unsafe { (self.buf.add(4 * i) as *mut i32).write_unaligned(v) }
     }
 
-    /// The icons lying on the liquid (x, y, r: px).
-    fn icons(&self) -> Vec<[f32; 3]> {
+    /// The icons lying on the liquid.
+    fn icons(&self) -> Vec<Icon> {
         let n = (self.i(ICON_N).max(0) as usize).min(ICONS_MAX);
         (0..n)
-            .map(|k| [0, 1, 2].map(|j| self.f(ICONS + 3 * k + j)))
-            .filter(|c| c.iter().all(|v| v.is_finite()) && c[2] > 0.0)
+            .map(|k| Icon {
+                x: self.f(ICONS + 4 * k),
+                y: self.f(ICONS + 4 * k + 1),
+                r: self.f(ICONS + 4 * k + 2),
+                mask: self.i(ICONS + 4 * k + 3),
+            })
+            .filter(|c| c.x.is_finite() && c.y.is_finite() && c.r > 0.0)
             .collect()
     }
 
@@ -565,7 +658,7 @@ impl Fluid {
             if let Some(c) = chip.get() {
                 let mut i = self.input.clone();
                 on_chip(&mut i);
-                self.shallows.lay(&mut i, &icons);
+                self.shallows.lay(&mut i, &icons, &self.masks);
                 c.liquid.set_px_per_dp(px_per_dp);
                 let stepped =
                     c.liquid
@@ -603,6 +696,28 @@ pub extern "system" fn fluid_values(
     host.vals = v;
     t.layer = host.layer();
     1
+}
+
+/// Icon `id`'s outline (`size` × `size` spots of its picture's alpha, 0..255, row by row): the
+/// water over it stands shallow in its shape ([`Shallows::lay`]). Kept until the liquid goes.
+pub extern "system" fn fluid_icon_mask(
+    env: JNIEnv,
+    _c: JClass,
+    h: jlong,
+    id: jint,
+    size: jint,
+    alpha: JByteArray,
+) {
+    let Some(t) = obj::<Fluid>(h) else { return };
+    let size = size.max(0) as usize;
+    let mut a = vec![0i8; size * size];
+    let n = env.get_array_length(&alpha).unwrap_or(0) as usize;
+    if id == 0 || size < 2 || n != a.len() || env.get_byte_array_region(&alpha, 0, &mut a).is_err()
+    {
+        return;
+    }
+    let alpha = a.iter().map(|&v| f32::from(v as u8) / 255.0).collect();
+    t.masks.insert(id, Mask { size, alpha });
 }
 
 /// Where the liquid runs and how it does, for the app's recorder.
@@ -652,6 +767,7 @@ pub extern "system" fn fluid_new(_env: JNIEnv, _c: JClass) -> jlong {
         chip: None,
         layer: swipely_layer(),
         shallows: Shallows::of(None),
+        masks: HashMap::new(),
     })
 }
 
@@ -711,6 +827,7 @@ mod tests {
             chip: None,
             layer: swipely_layer(),
             shallows: Shallows::of(None),
+            masks: HashMap::new(),
         };
         t.input.cx = 100.0;
         t.input.cy = 100.0;
@@ -756,52 +873,104 @@ mod tests {
         );
     }
 
+    /// The height map's texel at cell (`x`, `y`) after a second of `icon` (x, y, r, outline:
+    /// alpha rows) lying on a still dot of 24 cells at Text depth 0.5.
+    fn height_under(
+        icon: Option<([f32; 3], Option<Vec<u8>>)>,
+        cells: &[(usize, usize)],
+    ) -> Vec<u32> {
+        let mut words = vec![0u32; SIZE];
+        let mut vals = engine::host::profile::values("swipely").unwrap();
+        let k = engine::host::settings::SETTINGS
+            .iter()
+            .position(|s| s.name == "shallow")
+            .unwrap();
+        vals[k] = 0.5;
+        let mut t = Fluid {
+            core: FluidCore::new(),
+            input: FluidInput::default(),
+            out: FluidOutput::default(),
+            buf: words.as_mut_ptr() as *mut u8,
+            chip: None,
+            layer: swipely_layer(),
+            shallows: Shallows::of(Some(&vals)),
+            masks: HashMap::new(),
+        };
+        t.input.cx = 100.0;
+        t.input.cy = 100.0;
+        t.input.r = 30.0;
+        t.input.cells = 24;
+        t.input.dt = 1.0 / 60.0;
+        t.input.base_color = 0xCC_20_80_F0u32 as i32;
+        t.input.look.ink = 1.0;
+        t.input.look.brightness = 1.0;
+        t.write_input();
+        if let Some((at, outline)) = icon {
+            t.put_i(ICON_N, 1);
+            for (j, v) in at.into_iter().enumerate() {
+                t.put_f(ICONS + j, v);
+            }
+            if let Some(a) = outline {
+                let size = (a.len() as f32).sqrt() as usize;
+                t.masks.insert(
+                    7,
+                    Mask {
+                        size,
+                        alpha: a.iter().map(|&v| f32::from(v) / 255.0).collect(),
+                    },
+                );
+                t.put_i(ICONS + 3, 7);
+            }
+        }
+        t.start_chip();
+        for _ in 0..60 {
+            t.step();
+        }
+        let w = 26;
+        cells
+            .iter()
+            .map(|&(x, y)| t.i(MAPS + FluidCore::G * FluidCore::G + y * w + x) as u32)
+            .collect()
+    }
+
     #[test]
     fn an_icon_on_the_dot_holds_the_water_over_it_shallow() {
         // Olex 2026-12-15: "does our icons can be shallowed?" ... "Add it, and put something like
         // 0.5": the icon lying on Swipely's goo dot holds the water under it half as deep.
-        let height_at_icon = |icon: bool| {
-            let mut words = vec![0u32; SIZE];
-            let mut vals = engine::host::profile::values("swipely").unwrap();
-            let k = engine::host::settings::SETTINGS
-                .iter()
-                .position(|s| s.name == "shallow")
-                .unwrap();
-            vals[k] = 0.5;
-            let mut t = Fluid {
-                core: FluidCore::new(),
-                input: FluidInput::default(),
-                out: FluidOutput::default(),
-                buf: words.as_mut_ptr() as *mut u8,
-                chip: None,
-                layer: swipely_layer(),
-                shallows: Shallows::of(Some(&vals)),
-            };
-            t.input.cx = 100.0;
-            t.input.cy = 100.0;
-            t.input.r = 30.0;
-            t.input.cells = 24;
-            t.input.dt = 1.0 / 60.0;
-            t.input.base_color = 0xCC_20_80_F0u32 as i32;
-            t.input.look.ink = 1.0;
-            t.input.look.brightness = 1.0;
-            t.write_input();
-            t.put_i(ICON_N, i32::from(icon));
-            for (j, v) in [100.0, 100.0, 12.0].into_iter().enumerate() {
-                t.put_f(ICONS + j, v);
-            }
-            t.start_chip();
-            for _ in 0..60 {
-                t.step();
-            }
-            let w = 26;
-            t.i(MAPS + FluidCore::G * FluidCore::G + 13 * w + 13) as u32
-        };
-        let (bare, under) = (height_at_icon(false), height_at_icon(true));
+        let mid = [(13, 13)];
+        let bare = height_under(None, &mid)[0];
+        let under = height_under(Some(([100.0, 100.0, 12.0], None)), &mid)[0];
         eprintln!("bare {bare:08x}, under the icon {under:08x}");
         assert!(
             (under & 0xFF) + 20 < (bare & 0xFF) && (under >> 24) < (bare >> 24),
             "the water under the icon is held shallow: {bare:08x} without, {under:08x} with"
+        );
+    }
+
+    #[test]
+    fn an_icon_holds_the_water_shallow_in_its_own_shape() {
+        // Olex 2026-12-16: "shallow area should be shape of icon". An icon whose picture fills
+        // only its left half: the water stands shallow there, and full deep on its right.
+        let n = 16;
+        let left: Vec<u8> = (0..n * n)
+            .map(|k| if k % n < n / 2 { 255 } else { 0 })
+            .collect();
+        // The icon 40 px across on a dot 30 px round, 24 cells: a cell 2.5 px.
+        let cells = [(9, 13), (16, 13)];
+        let bare = height_under(None, &cells);
+        let shaped = height_under(Some(([100.0, 100.0, 20.0], Some(left))), &cells);
+        eprintln!("bare {bare:08x?}, shaped {shaped:08x?}");
+        assert!(
+            (shaped[0] & 0xFF) + 20 < (bare[0] & 0xFF),
+            "shallow under its left half: {:08x} without, {:08x} with",
+            bare[0],
+            shaped[0]
+        );
+        assert!(
+            shaped[1] >> 24 == bare[1] >> 24,
+            "no zone past its right half's empty picture: {:08x} without, {:08x} with",
+            bare[1],
+            shaped[1]
         );
     }
 

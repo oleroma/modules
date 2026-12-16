@@ -463,6 +463,11 @@ fn fluid_calls() -> Vec<(&'static str, Vec<Native>)> {
             ("nChip", "(J)V", f(fluid::fluid_chip as *const ())),
             ("nValues", "(J[F)Z", f(fluid::fluid_values as *const ())),
             (
+                "nIconMask",
+                "(JII[B)V",
+                f(fluid::fluid_icon_mask as *const ()),
+            ),
+            (
                 "nStatus",
                 "(J)Ljava/lang/String;",
                 f(fluid::fluid_status as *const ()),

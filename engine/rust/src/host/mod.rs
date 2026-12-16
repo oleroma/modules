@@ -458,6 +458,7 @@ impl Host {
                     x1: -(m.w as f32) / 2.0 * step + p.x1 * step,
                     y1: -(m.h as f32) / 2.0 * step + p.y1 * step,
                     circle: p.circle,
+                    outline: false,
                     margin: p.margin / key.0,
                 })
                 .collect(),

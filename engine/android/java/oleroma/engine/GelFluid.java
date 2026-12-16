@@ -44,11 +44,12 @@ public final class GelFluid implements AutoCloseable {
     public static final int DENSITY = WANT_PUSH + 1;
     /**
      * The icons lying on the liquid: how many (int), then each one's middle and radius (x, y, r:
-     * px), up to {@link #ICONS_MAX}. The water over them stands as the Liquid settings' Text
-     * depth says ({@link #values}; graphics chip only).
+     * px) and its outline's id (int, {@link #iconMask}; 0 round), up to {@link #ICONS_MAX}. The
+     * water over them stands as the Liquid settings' Text depth says ({@link #values}; graphics
+     * chip only).
      */
     public static final int ICONS_MAX = 12, ICON_N = DENSITY + 1, ICONS = ICON_N + 1;
-    public static final int IN = ICONS + 3 * ICONS_MAX;
+    public static final int IN = ICONS + 4 * ICONS_MAX;
 
     // What a step gives, from IN.
     public static final int INK_UNREST = IN, REACH = IN + 1, TOP = IN + 2, SWIRL = IN + 3, FLOW_X = IN + 4, FLOW_Y = IN + 5,
@@ -123,6 +124,12 @@ public final class GelFluid implements AutoCloseable {
     /** The Liquid settings ({@link GelChip#settings}' values in order) the chip's liquid is made of. */
     public boolean values(float[] vals) { return J.nValues(handle.h, vals); }
 
+    /**
+     * Icon {@code id}'s outline (not 0): {@code size} × {@code size} spots of its picture's alpha,
+     * row by row. The water over it then stands shallow in its shape. Kept while this lives.
+     */
+    public void iconMask(int id, int size, byte[] alpha) { J.nIconMask(handle.h, id, size, alpha); }
+
     /** Where the liquid runs and how it does, for the recorder. */
     public String status() { return J.nStatus(handle.h); }
 
@@ -150,6 +157,7 @@ public final class GelFluid implements AutoCloseable {
         static native int nSparkles(long h);
         static native void nChip(long h);
         static native boolean nValues(long h, float[] vals);
+        static native void nIconMask(long h, int id, int size, byte[] alpha);
         static native String nStatus(long h);
     }
 }
