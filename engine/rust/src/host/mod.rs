@@ -241,6 +241,8 @@ pub struct Host {
     /// for (Margin, Edge softness, Grow, Shrink, device px a px), none once anything changed.
     cover: (u32, u32, Vec<u8>),
     zone_for: Option<[u32; 5]>,
+    /// Zones made so far: the text map's alpha is new when this changes ([`Host::zone`]).
+    pub zones_made: u64,
     /// The liquid runs on the graphics chip (`engine::gpu::liquid`): a step only works out its
     /// input, kept for [`Host::take_fed`], and the processor's liquid stands still.
     pub gpu: bool,
@@ -282,6 +284,7 @@ impl Default for Host {
             parts: Vec::new(),
             cover: (0, 0, Vec::new()),
             zone_for: None,
+            zones_made: 0,
             gpu: false,
             fed: Vec::new(),
             chip_step: 1.0 / 60.0,
@@ -334,6 +337,7 @@ impl Host {
             cover,
             zone_for,
             parts,
+            zones_made,
             ..Host::default()
         };
         self.maps[4] = mask;
@@ -432,6 +436,7 @@ impl Host {
             self.cover.0 = 0;
             self.cover.1 = 0;
             self.maps[4].fill(1, 1, None, 0, false);
+            self.zones_made += 1;
         }
         self.zone_for = None;
         self.zone();
@@ -518,6 +523,7 @@ impl Host {
             m.rgba.extend([c, c, c, z]);
         }
         self.zone_for = Some(key);
+        self.zones_made += 1;
         self.floor = None;
     }
 
