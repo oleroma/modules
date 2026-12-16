@@ -322,10 +322,11 @@ impl Host {
         let (dpr, back, text, gpu) = (self.dpr, self.back, self.text, self.gpu);
         let mask = std::mem::take(&mut self.maps[4]);
         let outline = self.outline.take();
-        let (cover, zone_for, parts) = (
+        let (cover, zone_for, parts, zones_made) = (
             std::mem::take(&mut self.cover),
             self.zone_for,
             std::mem::take(&mut self.parts),
+            self.zones_made,
         );
         *self = Host {
             vals,
