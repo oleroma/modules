@@ -113,10 +113,19 @@ equations with different materials; the plan is the doc "Physically based fluid 
   over the depth squared, so the thin water rubs (1 / (1 − floor)²), and a rough floor rubs
   besides (`Effects::shallow_drag`, Text › Drag: DRAG_RATE over the water's thinness). The
   surface the look reads is the floor and the water over it; the height map's alpha is what the
-  text doesn't cover. The liquid on the chip raises the floor under the text's zone: what it
-  covers, a box round each line widened by Text › Margin (px), its corners rounded by Text ›
-  Corner radius (px) and softened at the edge, so the water keeps clear round
-  the text too, easing back to full depth across the margin. No hard edge: at Shallows 0 the
+  text doesn't cover. The floor rises under the text's zone, which the host makes from the
+  text as drawn, at every pixel, afresh on each change (`Host::zone`, `engine::sdf`): the
+  letters' signed distance (to where they're half covered, straight across each square of four
+  pixels), grown by Text › Grow so their strokes thicken and merge and the gaps and holes between
+  them close, measured again and shrunk by Shrink (as much as Grow hugs the letters, less leaves
+  a margin), out to Text › Margin round that and easing off over Edge softness of it (Olex
+  2026-12-16: "grow it and then shrink merged, so our mask can follow our letters precisely";
+  tests `letters_grown_and_shrunk_merge_into_one_zone_that_follows_them`,
+  `the_texts_zone_follows_its_letters_at_every_pixel_and_closes_their_holes_when_grown`). Each
+  cell takes the share of it the zone covers, and the look thins the water to the zone at every
+  pixel (the text map's alpha, its `shoalAt`), the cells being far coarser than a letter. A whole
+  line is worked out in a couple of milliseconds at most, off the typing's way (test
+  `a_whole_line_of_text_is_measured_well_within_a_frame`). No hard edge: at Shallows 0 the
   water there is a twentieth deep and rubs so hard on its floor that stirring and swirls die
   down there, so the flow passes round it and it stays clear (Olex 2026-12-14: a text field must
   stay readable; "water is harder to pass through there so it avoids those zones naturally";
@@ -127,8 +136,8 @@ equations with different materials; the plan is the doc "Physically based fluid 
   there?", "it still must falloff smoothly"; test
   `at_text_depth_0_no_liquid_gets_onto_the_text_however_it_is_stirred_or_poured`); land shows
   as land right to its edge (`a_small_label_at_margin_0_is_land_to_its_edge`). Parts the app
-  names (`Host::set_text_parts`: an icon, its label) keep zones of their own with their own
-  margin, out of the lines: a circle round an icon's backplate, a box round a label (test
+  names (`Host::set_text_parts`: an icon, its label) keep their own margin; an icon's part is
+  the circle round its backplate in place of what lies there (test
   `an_icon_and_its_label_keep_zones_of_their_own`). Tests
   `the_water_runs_off_the_text_and_stays_thin_over_it`,
   `thin_water_over_the_text_rubs_on_it_and_flows_slower`. (Engine 0.37 and before: the chip's

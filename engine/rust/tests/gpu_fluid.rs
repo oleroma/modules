@@ -3304,51 +3304,57 @@ mod liquid {
     }
 
     #[test]
-    fn the_shallows_corners_are_as_round_as_corner_radius_asks() {
-        // Olex 2026-12-15: "make corners of that shallow area rounded, controllable". At Text
-        // depth 0 with a hard edge the dry land is the text's zone: square at Corner radius 0,
-        // its corners cut round when the radius is large, so water stands where a square's
-        // corner would be.
+    fn letters_grown_and_shrunk_merge_into_one_zone_that_follows_them() {
+        // Olex 2026-12-16: "grow it and then shrink merged, so our mask can follow our letters
+        // precisely if we want". Two letters (bars 10 px apart) at Text depth 0 with a hard edge
+        // and no margin: at Grow 0 each is its own land with water between; grown 8 and shrunk 8
+        // the gap between them closes, while their outer sides stay where the letters end.
         let (device, queue, _turn) = device();
-        let land = |round: f32| {
+        let land = |grow: f32| {
             let mut run = Run::new(
                 &device,
                 &[
                     ("shallow", 0.0),
-                    ("shallow_margin", 12.0),
+                    ("shallow_margin", 0.0),
                     ("shallow_soft", 0.0),
-                    ("shallow_round", round),
+                    ("shallow_grow", grow),
+                    ("shallow_shrink", grow),
                 ],
             );
-            text_bar(&mut run, 80, 20);
+            let (tw, th) = ((2.0 * SHAPE.hx) as u32, (2.0 * SHAPE.hy) as u32);
+            let (mx, my) = (tw as f32 / 2.0, th as f32 / 2.0);
+            let cover: Vec<u8> = (0..tw * th)
+                .map(|k| {
+                    let (x, y) = ((k % tw) as f32 + 0.5 - mx, (k / tw) as f32 + 0.5 - my);
+                    let bar = (x.abs() - 15.0).abs() < 10.0 && y.abs() < 12.0;
+                    if bar {
+                        255
+                    } else {
+                        0
+                    }
+                })
+                .collect();
+            run.host.set_text(tw, th, &cover);
             run.go(&device, &queue, 0.3, |_| None);
-            run.map(&device, &queue, 2)
+            let height = run.map(&device, &queue, 2);
+            let [rx, ry, nx, ny] = run.liquid.grid();
+            let r = run.host.ripple(&SHAPE);
+            move |x: f32, y: f32| {
+                let i = ((x / r / rx + 1.0) / 2.0 * nx + 0.5).round() as usize;
+                let j = ((y / r / ry + 1.0) / 2.0 * ny + 0.5).round() as usize;
+                height[j][i][2] == 0
+            }
         };
-        let (square, round) = (land(0.0), land(40.0));
-        let (mid, centre) = (square.len() / 2, square[0].len() / 2);
-        let dry = |h: &Vec<Vec<[u8; 4]>>, x: usize, y: usize| h[y][x][2] == 0;
-        // How far the land reaches from the middle across and down.
-        let ax = (centre..square[0].len())
-            .take_while(|&x| dry(&square, x, mid))
-            .count()
-            - 1;
-        let ay = (mid..square.len())
-            .take_while(|&y| dry(&square, centre, y))
-            .count()
-            - 1;
-        let corner = (centre + ax, mid + ay);
-        assert!(ax > ay && ay > 2, "a land bar: {ax}×{ay}");
+        let (apart, merged) = (land(0.0), land(8.0));
+        assert!(apart(-15.0, 0.0) && apart(15.0, 0.0), "each letter is land");
+        assert!(!apart(0.0, 0.0), "water between the letters at Grow 0");
         assert!(
-            dry(&square, corner.0, corner.1),
-            "a square zone's corner is land"
+            merged(0.0, 0.0),
+            "grown and shrunk, the gap between them closed"
         );
         assert!(
-            !dry(&round, corner.0, corner.1),
-            "a round zone's corner is water"
-        );
-        assert!(
-            dry(&round, centre + ax - 1, mid) && dry(&round, centre, mid + ay - 1),
-            "rounding keeps the zone's sides"
+            !merged(-30.0, 0.0) && !merged(0.0, 18.0),
+            "and the zone still ends where the letters do"
         );
     }
 
@@ -3364,7 +3370,6 @@ mod liquid {
                 ("shallow", 0.0),
                 ("shallow_margin", 0.0),
                 ("shallow_soft", 0.0),
-                ("shallow_round", 0.0),
             ],
         );
         text_bar(&mut run, 40, 10);
@@ -3398,7 +3403,6 @@ mod liquid {
                 ("shallow", 0.0),
                 ("shallow_margin", 14.0),
                 ("shallow_soft", 0.0),
-                ("shallow_round", 0.0),
             ],
         );
         let (tw, th) = ((2.0 * SHAPE.hx) as u32, (2.0 * SHAPE.hy) as u32);
@@ -3442,9 +3446,10 @@ mod liquid {
             height[j][i][2] == 0
         };
         assert!(cell < 2.5, "a fine enough grid: {cell} px a cell");
-        // The icon's land: a circle of 12 + 3 px round its middle.
+        // The icon's land: a circle of 12 + 3 px round its middle (the cells its edge crosses
+        // only part covered, so dry to within a cell of it).
         assert!(
-            dry(-40.0, 0.0) && dry(-40.0, 13.0) && dry(-53.0, 0.0),
+            dry(-40.0, 0.0) && dry(-40.0, 11.0) && dry(-51.0, 0.0),
             "land round the icon's backplate"
         );
         assert!(
@@ -3455,9 +3460,9 @@ mod liquid {
             !dry(-40.0, 19.0),
             "water past the icon's margin, not the text's 14 px"
         );
-        // The label's land: its box and 3 px round it.
+        // The label's land: its letters and 3 px round them.
         assert!(
-            dry(10.0, 0.0) && dry(28.0, 6.0) && dry(-12.0, -6.0),
+            dry(10.0, 0.0) && dry(26.0, 4.0) && dry(-10.0, -4.0),
             "land round the label"
         );
         assert!(!dry(10.0, 11.0), "water past the label's margin");
@@ -3477,7 +3482,6 @@ mod liquid {
                 ("shallow", 0.0),
                 ("shallow_margin", 0.0),
                 ("shallow_soft", 0.0),
-                ("shallow_round", 0.0),
             ],
         );
         // The well 240 × 80 below, a tab 80 × 40 on top from x -100 to -20 (px from the box's middle).

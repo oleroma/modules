@@ -1,5 +1,20 @@
 # engine changelog
 
+## 0.41.0
+
+- The text's shallows follow its letters (Olex 2026-12-16: "grow it and then shrink merged, so
+  our mask can follow our letters precisely if we want", "really fast and smooth, so that it
+  doesn't interrupt our typing"). `engine::sdf`: a picture's signed distance (marching squares'
+  edge, nearest piece carried in two sweeps, strips on several cores), `sdf::closed` (grown,
+  measured again, shrunk) and `sdf::zone`. `Host::set_text` makes the zone at once from the
+  whole text: Text › Grow and Shrink (now the text's too, default 6 and 6; Oryx 6 and 6), Margin
+  round that, Edge softness over the margin; a part's own margin; an icon's part the circle round
+  its box. The zone is the text map's alpha (red, green and blue stay the cover) and the floor's
+  cover; the look thins the water to it at every pixel on the graphics chip too (`shoal`).
+- Removed: the line boxes round the text (`lines`, `LineBox`, `PartZone`), Text › Corner radius
+  (`shallow_round`), `FluidInput::shallow_margin` and `shallow_round`, `Floor::parts` and
+  `TextPart`. An app hands only its cover and parts (`Host::set_text`, `Host::set_text_parts`).
+
 ## 0.40.0
 
 - An app's own liquid runs on the graphics chip (Swipely, Olex 2026-12-15: "same look like

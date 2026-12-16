@@ -68,7 +68,6 @@ fn frame(i: &mut FluidInput, s: usize) {
             cols: 10,
             rows: 5,
             cover: vec![0.5; 50],
-            parts: Vec::new(),
         }));
         i.marks = Some(Arc::new(Marks {
             shapes: vec![

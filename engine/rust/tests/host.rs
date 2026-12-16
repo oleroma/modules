@@ -462,3 +462,80 @@ fn the_settings_list_says_each_ones_default_and_whether_its_goo_labs_own() {
     assert!(json.contains("\"name\":\"zoom\"") && json.contains("\"lab\":true"));
     assert_eq!(settings::json().matches("\"lab\":").count(), SETTINGS.len());
 }
+
+/// An "o" 24 px round with a stroke 4 px wide, at (`cx`, `cy`) in a `w` × `h` cover.
+fn ring_letter(w: u32, h: u32, (cx, cy): (f32, f32)) -> Vec<u8> {
+    (0..w * h)
+        .map(|k| {
+            let (x, y) = ((k % w) as f32 + 0.5 - cx, (k / w) as f32 + 0.5 - cy);
+            let d = (x.hypot(y) - 10.0).abs() - 2.0;
+            ((0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8
+        })
+        .collect()
+}
+
+#[test]
+fn the_texts_zone_follows_its_letters_at_every_pixel_and_closes_their_holes_when_grown() {
+    // Olex 2026-12-16: "our mask can follow our letters precisely if we want", "grow it and then
+    // shrink merged". The text map's alpha is the zone: with no margin and no Grow it is the
+    // letter itself (the "o"'s hole open); grown and shrunk 10 px the hole (8 px round) is closed, the outside
+    // where the letter ends; a margin reaches that far past it.
+    let (w, h) = (80u32, 40u32);
+    let cover = ring_letter(w, h, (40.0, 20.0));
+    let zone_at = |set: &[(&str, f32)], x: usize, y: usize| {
+        let mut host = Host::default();
+        host.dpr = 1.0;
+        for (k, v) in set {
+            assert!(host.set(k, *v), "{k}");
+        }
+        host.set_text(w, h, &cover);
+        host.maps[4].rgba[(y * w as usize + x) * 4 + 3]
+    };
+    let tight = [
+        ("shallow_margin", 0.0),
+        ("shallow_soft", 0.0),
+        ("shallow_grow", 0.0),
+        ("shallow_shrink", 0.0),
+    ];
+    assert_eq!(zone_at(&tight, 40, 20), 0, "the hole is open");
+    assert_eq!(zone_at(&tight, 50, 20), 255, "on the stroke");
+    assert_eq!(zone_at(&tight, 54, 20), 0, "past the letter");
+    let closed = [
+        ("shallow_margin", 0.0),
+        ("shallow_soft", 0.0),
+        ("shallow_grow", 10.0),
+        ("shallow_shrink", 10.0),
+    ];
+    assert_eq!(zone_at(&closed, 40, 20), 255, "the hole closed");
+    assert_eq!(
+        zone_at(&closed, 54, 20),
+        0,
+        "still ends where the letter does"
+    );
+    let margin = [
+        ("shallow_margin", 4.0),
+        ("shallow_soft", 0.0),
+        ("shallow_grow", 10.0),
+        ("shallow_shrink", 10.0),
+    ];
+    assert_eq!(zone_at(&margin, 54, 20), 255, "the margin reaches past it");
+    assert_eq!(zone_at(&margin, 58, 20), 0, "and no further");
+}
+
+#[test]
+fn a_change_to_grow_remakes_the_zone_without_new_text() {
+    let (w, h) = (80u32, 40u32);
+    let mut host = Host::default();
+    host.dpr = 1.0;
+    host.set("shallow_margin", 0.0);
+    host.set("shallow_soft", 0.0);
+    host.set("shallow_grow", 0.0);
+    host.set("shallow_shrink", 0.0);
+    host.set_text(w, h, &ring_letter(w, h, (40.0, 20.0)));
+    let hole = |host: &Host| host.maps[4].rgba[(20 * w as usize + 40) * 4 + 3];
+    assert_eq!(hole(&host), 0);
+    host.set("shallow_grow", 10.0);
+    host.set("shallow_shrink", 10.0);
+    host.zone();
+    assert_eq!(hole(&host), 255, "made again for the new Grow");
+}
