@@ -95,6 +95,8 @@
     "shallow_drag": 0.5,
     "shallow_soft": 1,
     "shallow_round": 10,
-    "shallow_rise": 0
+    "shallow_rise": 0,
+    "shallow_grow": 6,
+    "shallow_shrink": 4
   }
 }

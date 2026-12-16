@@ -240,6 +240,10 @@ settings! {
         "How round the shallows' corners are, px: 0 square, up to half the zone's height (Olex 2026-12-15).";
     SHALLOW_RISE = "Text" "shallow_rise" "Rise time" 0.15, 0.0, 1.0, 0.01,
         "How long a new letter takes to push the water away, seconds.";
+    SHALLOW_GROW = "Text" "shallow_grow" "Grow" 0.0, 0.0, 40.0, 0.5,
+        "An icon's shallows grown out from its own picture, px: its strokes thicken and merge, so the gaps and holes in it close (Olex 2026-12-16).";
+    SHALLOW_SHRINK = "Text" "shallow_shrink" "Shrink" 0.0, 0.0, 40.0, 0.5,
+        "Then shrunk back, px: a clean shape of the icon with its holes closed; as much as Grow is the icon's own outline, less leaves a margin round it.";
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).

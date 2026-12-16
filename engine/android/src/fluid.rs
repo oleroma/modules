@@ -73,16 +73,23 @@ pub struct Fluid {
 }
 
 /// How the water over the icons lying on the chip's liquid stands: Text › Text depth (1 its
-/// usual depth: none), Drag, Edge softness, Rise time, and Margin and Corner radius (dp).
-#[derive(Clone, Copy)]
+/// usual depth: none), Drag, Edge softness and Rise time, and each icon's zone: its picture grown and
+/// shrunk (Grow, Shrink, dp), its edge easing back to full depth over Edge softness.
 struct Shallows {
     depth: f32,
     drag: f32,
     soft: f32,
+    grow: f32,
+    shrink: f32,
     rise: f32,
-    margin: f32,
-    round: f32,
+    /// Each icon's zone as last worked out ([`Zone::of`]), by what makes it: worked out once,
+    /// not each step (Olex 2026-12-16: "must be done once right, so that its not heavy").
+    zones: HashMap<ZoneKey, Arc<Zone>>,
 }
+
+/// What an icon's zone is made of: its outline's id (0: round), its radius, Grow, Shrink and
+/// the soft edge's width (px, to a hundredth).
+type ZoneKey = (i32, [i32; 4]);
 
 impl Shallows {
     /// The settings' own (Text depth 1: none) or those in `vals` (the Liquid settings in their
@@ -100,112 +107,262 @@ impl Shallows {
             depth: if vals.is_some() { v("shallow") } else { 1.0 },
             drag: v("shallow_drag"),
             soft: v("shallow_soft"),
+            grow: v("shallow_grow"),
+            shrink: v("shallow_shrink"),
             rise: v("shallow_rise"),
-            margin: v("shallow_margin"),
-            round: v("shallow_round"),
+            zones: HashMap::new(),
         }
     }
 
-    /// `p`'s water held shallow over the `icons` lying on it (as `p`'s dot, px): each in its own
-    /// shape where the app gave its outline (`masks`, [`fluid_icon_mask`]), else round, with a
-    /// zone of its own that shape, Margin round it.
-    /// Margin and Corner radius are dp (Oryx's px, at 1 px a dp): `px_per_dp` device px each.
-    fn lay(&self, p: &mut FluidInput, icons: &[Icon], masks: &HashMap<i32, Mask>, px_per_dp: f32) {
-        use engine::blocks::shape::Shape;
-        use engine::fluid::{Floor, Marks, Placed, TextPart};
+    /// `p`'s water held shallow over the `icons` lying on it (as `p`'s dot, px), each in its own
+    /// zone ([`Zone`]: its picture's transparency where the app gave it, `masks`
+    /// ([`fluid_icon_mask`]), else round, grown by Grow and shrunk by Shrink), the zones melted
+    /// into one where they meet (a smooth minimum), easing back to full depth over Edge softness
+    /// ([`ICON_SOFT_R`] of the dot's radius at 1). The zone is the floor's
+    /// cover as it is ([`engine::fluid::TextPart::given`]): the liquid blurs and widens it no
+    /// more, and the floor stands at once (Swipely's Rise time 0). Grow and Shrink are dp:
+    /// `px_per_dp` device px each.
+    fn lay(
+        &mut self,
+        p: &mut FluidInput,
+        icons: &[Icon],
+        masks: &HashMap<i32, Mask>,
+        px_per_dp: f32,
+    ) {
+        use engine::fluid::{Floor, TextPart};
         let r = p.r.max(1e-3);
         p.shallow = self.depth.clamp(0.0, 1.0);
         p.shallow_drag = self.drag.clamp(0.0, 1.0);
-        p.shallow_soft = self.soft.clamp(0.0, 1.0);
         p.shallow_rise = self.rise.max(0.0);
-        p.shallow_margin = self.margin.max(0.0) * px_per_dp / r;
-        p.shallow_round = self.round.max(0.0) * px_per_dp / r;
+        // The zones' edges are their own: the liquid's blur and margin add nothing.
+        p.shallow_soft = 0.0;
+        p.shallow_margin = 0.0;
+        p.shallow_round = 0.0;
+        p.marks = None;
         if icons.is_empty() || p.shallow >= 1.0 {
             p.floor = None;
-            p.marks = None;
             return;
         }
-        // Radii from the dot's middle.
-        let at = |c: &Icon| ((c.x - p.cx) / r, (c.y - p.cy) / r, c.r.max(0.0) / r);
-        let shaped = |c: &Icon| masks.get(&c.mask).filter(|m| m.size > 1);
-        let shapes: Vec<Placed> = icons
-            .iter()
-            .filter(|c| shaped(c).is_none())
-            .map(|c| {
-                let (x, y, ir) = at(c);
-                Placed {
-                    x,
-                    y,
-                    shape: Shape::Circle { r: ir },
-                }
-            })
-            .collect();
-        let parts = icons
-            .iter()
-            .map(|c| {
-                let (x, y, ir) = at(c);
-                TextPart {
-                    x0: x - ir,
-                    y0: y - ir,
-                    x1: x + ir,
-                    y1: y + ir,
-                    circle: shaped(c).is_none(),
-                    outline: shaped(c).is_some(),
-                    margin: p.shallow_margin,
-                }
-            })
-            .collect();
-        // The outlined icons drawn on the floor, each spot the most any covers there, finer
-        // than the smallest icon's outline.
-        let outlined: Vec<(f32, f32, f32, &Mask)> = icons
-            .iter()
-            .filter_map(|c| {
-                let (x, y, ir) = at(c);
-                shaped(c).map(|m| (x, y, ir, m))
-            })
-            .collect();
-        let mut floor = Floor {
-            parts,
-            ..Floor::empty()
-        };
-        if !outlined.is_empty() {
-            let x0 = outlined.iter().map(|o| o.0 - o.2).fold(f32::MAX, f32::min);
-            let y0 = outlined.iter().map(|o| o.1 - o.2).fold(f32::MAX, f32::min);
-            let x1 = outlined.iter().map(|o| o.0 + o.2).fold(f32::MIN, f32::max);
-            let y1 = outlined.iter().map(|o| o.1 + o.2).fold(f32::MIN, f32::max);
-            let step = outlined
-                .iter()
-                .map(|o| 2.0 * o.2 / MASK_SPOTS)
-                .fold(f32::MAX, f32::min)
-                .max(1e-3);
-            let cols = (((x1 - x0) / step).ceil() as usize).clamp(1, 256);
-            let rows = (((y1 - y0) / step).ceil() as usize).clamp(1, 256);
-            let mut cover = vec![0f32; cols * rows];
-            for (j, row) in cover.chunks_mut(cols).enumerate() {
-                let y = y0 + (j as f32 + 0.5) * step;
-                for (i, spot) in row.iter_mut().enumerate() {
-                    let x = x0 + (i as f32 + 0.5) * step;
-                    for &(ox, oy, ir, m) in &outlined {
-                        let u = (x - ox + ir) / (2.0 * ir);
-                        let v = (y - oy + ir) / (2.0 * ir);
-                        *spot = spot.max(m.at(u, v));
-                    }
-                }
-            }
-            floor.x0 = x0;
-            floor.y0 = y0;
-            floor.step = step;
-            floor.cols = cols;
-            floor.rows = rows;
-            floor.cover = cover;
+        let dp = px_per_dp.max(1e-3);
+        let grow = self.grow.max(0.0) * dp;
+        let shrink = self.shrink.max(0.0) * dp;
+        let ease = self.soft.clamp(0.0, 1.0) * ICON_SOFT_R * r;
+        if self.zones.len() > 64 {
+            self.zones.clear();
         }
-        p.marks = (!shapes.is_empty()).then(|| Arc::new(Marks { shapes, blend: 0.0 }));
-        p.floor = Some(Arc::new(floor));
+        // Each icon's zone (px round its middle), worked out once for what makes it.
+        let placed: Vec<(f32, f32, Arc<Zone>)> = icons
+            .iter()
+            .map(|c| {
+                let mask = masks.get(&c.mask).filter(|m| m.size > 1);
+                let id = if mask.is_some() { c.mask } else { 0 };
+                let q = |v: f32| (v * 100.0).round() as i32;
+                let key = (id, [q(c.r), q(grow), q(shrink), q(ease)]);
+                let z = self
+                    .zones
+                    .entry(key)
+                    .or_insert_with(|| Arc::new(Zone::of(mask, c.r, grow, shrink, ease)))
+                    .clone();
+                (c.x, c.y, z)
+            })
+            .collect();
+        // The floor over all of them, as fine as the finest zone, radii from the dot's middle.
+        let step = placed
+            .iter()
+            .map(|z| z.2.step)
+            .fold(f32::MAX, f32::min)
+            .max(1e-3);
+        let x0 = placed
+            .iter()
+            .map(|z| z.0 - z.2.half)
+            .fold(f32::MAX, f32::min);
+        let y0 = placed
+            .iter()
+            .map(|z| z.1 - z.2.half)
+            .fold(f32::MAX, f32::min);
+        let x1 = placed
+            .iter()
+            .map(|z| z.0 + z.2.half)
+            .fold(f32::MIN, f32::max);
+        let y1 = placed
+            .iter()
+            .map(|z| z.1 + z.2.half)
+            .fold(f32::MIN, f32::max);
+        let cols = (((x1 - x0) / step).ceil() as usize).clamp(1, 512);
+        let rows = (((y1 - y0) / step).ceil() as usize).clamp(1, 512);
+        let mut cover = vec![0f32; cols * rows];
+        for (j, row) in cover.chunks_mut(cols).enumerate() {
+            let y = y0 + (j as f32 + 0.5) * step;
+            for (i, spot) in row.iter_mut().enumerate() {
+                let x = x0 + (i as f32 + 0.5) * step;
+                // The zones melted where they meet: a smooth minimum of their distances, as
+                // round as Grow.
+                let d = placed
+                    .iter()
+                    .map(|(zx, zy, z)| z.distance(x - zx, y - zy))
+                    .fold(f32::MAX, |a, b| smooth_min(a, b, grow));
+                *spot = eased(d, ease, step);
+            }
+        }
+        let parts = placed
+            .iter()
+            .map(|(zx, zy, z)| TextPart {
+                x0: (zx - z.half - p.cx) / r,
+                y0: (zy - z.half - p.cy) / r,
+                x1: (zx + z.half - p.cx) / r,
+                y1: (zy + z.half - p.cy) / r,
+                circle: false,
+                outline: false,
+                given: true,
+                margin: 0.0,
+            })
+            .collect();
+        p.floor = Some(Arc::new(Floor {
+            x0: (x0 - p.cx) / r,
+            y0: (y0 - p.cy) / r,
+            step: step / r,
+            cols,
+            rows,
+            cover,
+            parts,
+        }));
     }
 }
 
-/// How many spots across the floor gives the smallest outlined icon.
+/// How far an icon's shallows ease back to full depth at Edge softness 1, of the dot's radius:
+/// several of the liquid's cells (a cell is about a tenth of the radius), so the depth changes
+/// gradually, not in a step or two.
+const ICON_SOFT_R: f32 = 0.5;
+
+/// How many spots across an icon its zone is worked out at.
 const MASK_SPOTS: f32 = 32.0;
+
+/// A smooth minimum of distances `a` and `b`, rounding where they meet over `k` (0: the plain
+/// minimum).
+fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
+    if k <= 0.0 || a >= f32::MAX || b >= f32::MAX {
+        return a.min(b);
+    }
+    let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
+    b + (a - b) * h - k * h * (1.0 - h)
+}
+
+/// How much of the shallows stand `d` px from a zone's edge (inside below 0): all of them
+/// inside, easing back to none over `ease` px outside (a smoothstep); with no ease, a clean
+/// edge a spot (`spot` px) wide.
+fn eased(d: f32, ease: f32, spot: f32) -> f32 {
+    if ease > 0.0 {
+        let t = (1.0 - d / ease).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    } else {
+        (0.5 - d / spot.max(1e-3)).clamp(0.0, 1.0)
+    }
+}
+
+/// An icon's zone: how far each spot round its middle lies from the edge of its shape (px,
+/// below 0 inside), the shape being its picture's transparency (where it is at least half
+/// covered) grown by Grow, so its strokes merge and its holes close, then shrunk by Shrink
+/// (Olex 2026-12-16: "use sdf math and grow, holes will naturally close ... then we want to
+/// shrink it, and it will shrink without holes because its already closed them").
+struct Zone {
+    /// Spots across and the size of one (px); the zone reaches `half` px each way of the
+    /// icon's middle.
+    n: usize,
+    step: f32,
+    half: f32,
+    d: Vec<f32>,
+}
+
+impl Zone {
+    /// The zone of an icon `r` px round with `mask` (none: round), grown `grow` px and shrunk
+    /// `shrink` px, reaching `ease` px past that.
+    fn of(mask: Option<&Mask>, r: f32, grow: f32, shrink: f32, ease: f32) -> Zone {
+        let r = r.max(0.5);
+        let step = 2.0 * r / MASK_SPOTS;
+        let reach = r + grow.max(0.0) + ease.max(0.0) + 2.0 * step;
+        let n = ((2.0 * reach / step).ceil() as usize).max(2);
+        let half = 0.5 * n as f32 * step;
+        let at = |k: usize| -half + (k as f32 + 0.5) * step;
+        // The picture's own edge: where it is half covered (inside below 0).
+        let mut f = vec![0f32; n * n];
+        for j in 0..n {
+            for i in 0..n {
+                let (x, y) = (at(i), at(j));
+                let a = match mask {
+                    Some(m) => m.at((x + r) / (2.0 * r), (y + r) / (2.0 * r)),
+                    None => (r - x.hypot(y) + 0.5 * step).clamp(0.0, step) / step,
+                };
+                f[j * n + i] = 0.5 - a;
+            }
+        }
+        // Grown, then shrunk: each a distance from the last shape's edge, offset.
+        let d = signed_distance(&f, n, step);
+        let grown: Vec<f32> = d.iter().map(|v| v - grow).collect();
+        let d = signed_distance(&grown, n, step);
+        let shrunk: Vec<f32> = d.iter().map(|v| v + shrink).collect();
+        let d = signed_distance(&shrunk, n, step);
+        Zone { n, step, half, d }
+    }
+
+    /// How far (`x`, `y`) px from the icon's middle lies from the zone's edge, px (straight-line
+    /// between spots; far off past the zone).
+    fn distance(&self, x: f32, y: f32) -> f32 {
+        let n = self.n;
+        let fx = (x + self.half) / self.step - 0.5;
+        let fy = (y + self.half) / self.step - 0.5;
+        if fx < 0.0 || fy < 0.0 || fx > (n - 1) as f32 || fy > (n - 1) as f32 {
+            return f32::MAX;
+        }
+        let (ix, iy) = ((fx as usize).min(n - 2), (fy as usize).min(n - 2));
+        let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+        let a = |i: usize, j: usize| self.d[j * n + i];
+        let top = a(ix, iy) + (a(ix + 1, iy) - a(ix, iy)) * tx;
+        let bottom = a(ix, iy + 1) + (a(ix + 1, iy + 1) - a(ix, iy + 1)) * tx;
+        top + (bottom - top) * ty
+    }
+}
+
+/// The exact distance of each spot of an `n` × `n` field `f` (spots `step` px apart) from where
+/// `f` crosses 0 (placed between spots straight-line), below 0 where `f` is: a signed distance
+/// field of the shape `f` < 0. With no edge at all, far off (outside) or far in.
+fn signed_distance(f: &[f32], n: usize, step: f32) -> Vec<f32> {
+    let mut edge: Vec<(f32, f32)> = Vec::new();
+    for j in 0..n {
+        for i in 0..n {
+            let a = f[j * n + i];
+            for (di, dj) in [(1usize, 0usize), (0, 1)] {
+                let (i2, j2) = (i + di, j + dj);
+                if i2 >= n || j2 >= n {
+                    continue;
+                }
+                let b = f[j2 * n + i2];
+                if (a < 0.0) != (b < 0.0) {
+                    let t = a / (a - b);
+                    edge.push((
+                        (i as f32 + t * di as f32) * step,
+                        (j as f32 + t * dj as f32) * step,
+                    ));
+                }
+            }
+        }
+    }
+    let far = 2.0 * n as f32 * step;
+    (0..n * n)
+        .map(|k| {
+            let (x, y) = ((k % n) as f32 * step, (k / n) as f32 * step);
+            let d = edge
+                .iter()
+                .map(|&(ex, ey)| (x - ex) * (x - ex) + (y - ey) * (y - ey))
+                .fold(f32::MAX, f32::min);
+            let d = if edge.is_empty() { far } else { d.sqrt() };
+            if f[k] < 0.0 {
+                -d
+            } else {
+                d
+            }
+        })
+        .collect()
+}
 
 /// An icon lying on the liquid: its middle and radius (px), and its outline's id (0: round).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1206,6 +1363,65 @@ mod tests {
     }
 
     #[test]
+    fn an_icons_zone_grown_then_shrunk_closes_its_holes_and_keeps_its_shape() {
+        // Olex 2026-12-16: "each icon, use sdf math and grow, holes will naturally close and
+        // we will get clean depth mask with shape of an icon ... instead of margin we want to
+        // grow it, it will merge, and then we want to shrink it, and it will shrink without
+        // holes because its already closed them". A ring 32 spots across (its hole 10 spots
+        // round, the icon 32 px round: a spot 2 px): its own zone has the hole; grown 12 px
+        // and shrunk 12 px the hole is closed and the ring's outer edge stays where it was;
+        // shrunk less, a margin is left round it.
+        let n = 32;
+        let ring: Vec<f32> = (0..n * n)
+            .map(|k| {
+                let (x, y) = ((k % n) as f32 - 15.5, (k / n) as f32 - 15.5);
+                let d = x.hypot(y);
+                if (5.0..14.0).contains(&d) {
+                    1.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let m = Mask {
+            size: n,
+            alpha: ring,
+        };
+        let own = Zone::of(Some(&m), 32.0, 0.0, 0.0, 0.0);
+        assert!(
+            own.distance(0.0, 0.0) > 5.0,
+            "the ring's own hole: {}",
+            own.distance(0.0, 0.0)
+        );
+        let closed = Zone::of(Some(&m), 32.0, 12.0, 12.0, 0.0);
+        assert!(
+            closed.distance(0.0, 0.0) < -10.0,
+            "grown and shrunk, the hole is closed: {}",
+            closed.distance(0.0, 0.0)
+        );
+        // The outer edge: 14 spots of 2 px from the middle.
+        for a in [0.0f32, 0.7, 2.1, 3.9] {
+            let (x, y) = (28.0 * a.cos(), 28.0 * a.sin());
+            assert!(
+                (closed.distance(x, y) - own.distance(x, y)).abs() < 1.5,
+                "the outer edge stays: {} against {} at {a}",
+                closed.distance(x, y),
+                own.distance(x, y)
+            );
+        }
+        let margin = Zone::of(Some(&m), 32.0, 12.0, 4.0, 0.0);
+        assert!(
+            (margin.distance(28.0, 0.0) + 8.0).abs() < 1.5,
+            "grown 8 px more than shrunk: the edge 8 px further out: {}",
+            margin.distance(28.0, 0.0)
+        );
+        // Two zones melt where they meet, round: a smooth minimum is never more than the
+        // plain one, and rounds the join by up to a quarter of its reach.
+        assert_eq!(smooth_min(3.0, 30.0, 4.0), 3.0);
+        assert!((smooth_min(2.0, 2.0, 4.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn an_icon_holds_the_water_shallow_in_its_own_shape() {
         // Olex 2026-12-16: "shallow area should be shape of icon". An icon whose picture fills
         // only its left half: the water stands shallow there, and full deep on its right.
@@ -1213,10 +1429,22 @@ mod tests {
         let left: Vec<u8> = (0..n * n)
             .map(|k| if k % n < n / 2 { 255 } else { 0 })
             .collect();
-        // The icon 40 px across on a dot 30 px round, 24 cells: a cell 2.5 px.
-        let cells = [(9, 13), (16, 13)];
+        // The icon 40 px across on a dot 30 px round, 24 cells: a cell 6.5 px (the grid reaches
+        // 2.6 radii each way), cell 11 10 px left of the icon's middle, 14 10 px right.
+        let cells = [(11, 13), (14, 13)];
         let bare = height_under(None, &cells);
-        let shaped = height_under(Some(([100.0, 100.0, 20.0], Some(left))), &cells);
+        // Its own shape: not grown, a sharp edge.
+        let shaped = height_with(
+            Some(([100.0, 100.0, 20.0], Some(left))),
+            &cells,
+            &[
+                ("shallow_grow", 0.0),
+                ("shallow_shrink", 0.0),
+                ("shallow_soft", 0.0),
+            ],
+            30.0,
+            24,
+        );
         eprintln!("bare {bare:08x?}, shaped {shaped:08x?}");
         assert!(
             (shaped[0] & 0xFF) + 20 < (bare[0] & 0xFF),
@@ -1233,12 +1461,12 @@ mod tests {
     }
 
     #[test]
-    fn an_icons_shallows_ease_off_across_all_their_margin() {
-        // Olex 2026-12-16: "there's still very rough edges around icon depth". Each grid cell
-        // the blurred cover touched counted as the icon's edge, so its zone rose to full within
-        // a cell or two of the margin's end, and the blur left behind boxes round it. Now the
-        // zone rises along the whole margin from the icon's outline out: at Margin 4 cells,
-        // the zone's cover (the height map's alpha down) steps no more than half its way a cell.
+    fn an_icons_shallows_ease_off_gradually_across_their_soft_edge() {
+        // Olex 2026-12-16: "there's still very rough edges around icon depth", then "why depth
+        // transition is not gradual?". The icon's zone eases back to full depth over Edge
+        // softness (half the dot's radius at 1: several of the liquid's cells), from the
+        // distance to its shape: the zone's cover (the height map's alpha down) steps no more
+        // than half its way a cell, and eases over at least four.
         let n = 32;
         let round: Vec<u8> = (0..n * n)
             .map(|k| {
@@ -1256,7 +1484,7 @@ mod tests {
         let a = height_with(
             Some(([100.0, 100.0, 70.0], Some(round))),
             &row,
-            &[("shallow_margin", 42.0), ("shallow_soft", 1.0)],
+            &[("shallow_soft", 1.0)],
             110.0,
             56,
         )

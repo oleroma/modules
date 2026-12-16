@@ -46,7 +46,9 @@ pub struct Floor {
 /// A part of what lies on the liquid with its own zone: whatever the cover holds in the box
 /// `x0..x1`, `y0..y1` (radii from the shape's middle, as the floor's spots), round that out to
 /// `margin` radii; a circle round the box (`circle`: an icon's round backplate), the cover's own
-/// outline (`outline`: an icon's own shape), or a box round what the cover holds there (a label).
+/// outline (`outline`: an icon's own shape), or a box round what the cover holds there (a label);
+/// or, `given`, the cover there as it is: a zone the app made whole itself, its soft edge and all
+/// (an icon's shape grown and shrunk, Swipely's), with no margin of its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextPart {
     pub x0: f32,
@@ -55,6 +57,7 @@ pub struct TextPart {
     pub y1: f32,
     pub circle: bool,
     pub outline: bool,
+    pub given: bool,
     pub margin: f32,
 }
 

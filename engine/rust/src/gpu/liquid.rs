@@ -1203,7 +1203,9 @@ fn text_zone(
             let at = |x: f32, r: f32| (x + r + cell) / cell - 0.5;
             let (x0, x1) = (at(p.x0, rx), at(p.x1, rx));
             let (y0, y1) = (at(p.y0, ry), at(p.y1, ry));
-            let shape = if p.outline {
+            let shape = if p.given {
+                PartShape::Given
+            } else if p.outline {
                 PartShape::Outline
             } else if p.circle {
                 PartShape::Circle
@@ -1213,7 +1215,7 @@ fn text_zone(
             // The floor's cover is blurred (Edge softness) past what lies on the liquid: the
             // part takes that too, or it was left behind as stray boxes round the part
             // (Swipely 2026-12-16, rough edges round an icon).
-            let spill = if p.outline || p.circle {
+            let spill = if p.outline || p.circle || p.given {
                 (i.shallow_soft.clamp(0.0, 1.0) * SOFT_R + 0.5 * cell) / cell + 1.0
             } else {
                 0.0
@@ -1253,6 +1255,8 @@ enum PartZone {
     },
     Outline(Outline),
     Box(LineBox),
+    /// The cover as it lies on the grid, cell by cell (an app's whole zone).
+    Given(Vec<(usize, f32)>),
 }
 
 /// Which zone a part keeps ([`PartZone`]).
@@ -1261,6 +1265,7 @@ enum PartShape {
     Circle,
     Outline,
     Box,
+    Given,
 }
 
 /// A part's cover as it lies on the grid (an icon's own shape): where its outline crosses the
@@ -1316,7 +1321,7 @@ impl PartZone {
                 let c = &mut grid[y * cols + x];
                 let own = (c0..=c1).contains(&x) && (r0..=r1).contains(&y);
                 held |= own && *c > 1e-3;
-                if *c > 1e-3 && (own || shape == PartShape::Outline) {
+                if *c > 1e-3 && (own || matches!(shape, PartShape::Outline | PartShape::Given)) {
                     lo = (lo.0.min(x), lo.1.min(y));
                     hi = (hi.0.max(x), hi.1.max(y));
                     most = most.max(*c);
@@ -1327,6 +1332,11 @@ impl PartZone {
         }
         if !held {
             return None;
+        }
+        if shape == PartShape::Given {
+            return Some(PartZone::Given(
+                taken.iter().map(|&(x, y, c)| (y * cols + x, c)).collect(),
+            ));
         }
         if shape == PartShape::Outline {
             // Its cover as a share of its most, so a part that is all thin still has an edge.
@@ -1391,6 +1401,11 @@ impl PartZone {
     ) {
         match self {
             PartZone::Box(b) => b.lay(grid, cols, rows, (reach, round, ease)),
+            PartZone::Given(cells) => {
+                for &(k, c) in cells {
+                    grid[k] = grid[k].max(c);
+                }
+            }
             PartZone::Outline(o) => {
                 for &k in &o.full {
                     grid[k] = grid[k].max(o.most);
