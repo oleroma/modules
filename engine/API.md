@@ -103,10 +103,11 @@ Light, Shape, Moving, Surface, Text.
 | `Shape { cx, cy, hx, hy, rc }` | The rounded box the liquid is in: middle, half width and height, corner radius. Passed to each step. |
 | `host.set_outline(Some(&points))` | The shape is the app's own outline (Oryx's tab and input as one), clockwise from the middle; `None` the box again. |
 | `host.shifted(dx, dy)` | The shape's frame moved round the liquid without the liquid feeling it (a window resized). |
-| `host.set_text(w, h, &cover)` | **Live zone.** The text as the app drew it, device px of cover (0..255), centred on the shape. The water over it is held shallow; its zone is made again when the text changes. Oryx calls this as the user types. |
+| `host.set_text(w, h, &cover)` | **Live zone.** The text as the app drew it, device px of cover (0..255), centred on the shape. The liquid over it dips there (drawn by the look, to the pixel; it gives the liquid no floor); its zone is made again when the text changes. Oryx calls this as the user types. |
 | `host.set_text_parts(&parts)` | **Fixed zones.** Parts of that picture that keep a zone of their own: an icon (`circle: true`, the circle round its box) or a label (its letters), each with its own margin. Swipely's icons: set once, kept. |
 | `host.zone()`, `host.zones_made` | Makes the zone now (steps do it when needed); the count goes up each time, so an app knows the text map is new. |
 | `host.maps[4]` | The text map: cover in RGB, the zone in alpha (the look's `shoalAt`). |
+| `sdf::shoal(depth)`, `sdf::eased(d, ease, spot)` | How deep the dip is (Text › Depth) and its soft edge: the same maths for Oryx's text and Swipely's icons. |
 
 How the zone is shaped is all settings (Text › Margin, Edge softness, Grow, Shrink, Depth, Corner
 radius), so it's the same in every app.
