@@ -3111,9 +3111,9 @@ mod liquid {
         );
     }
 
-    /// How thick the water is at a height map's texel `t`, rest depths: its blue is the surface
-    /// (the water and the floor under it), its alpha what of the cell the text's zone leaves,
-    /// the floor risen `rise` of a rest depth under the zone (1 less Text depth, at its thinnest).
+    /// How thick the water is drawn at a height map's texel `t`, rest depths: its blue is the
+    /// water's, its alpha what of the cell the text's zone leaves, the dip the look draws there
+    /// `rise` of a rest depth under the zone (1 less Text depth, at its thinnest).
     fn water(t: [u8; 4], rise: f32) -> f32 {
         let thick = (f32::from(t[2]) - 64.0) / 191.0;
         let surface = (thick - 0.5) / 0.8 + 1.0;
@@ -3146,12 +3146,14 @@ mod liquid {
     }
 
     #[test]
-    fn the_water_runs_off_the_text_and_stays_thin_over_it() {
+    fn the_water_is_drawn_thin_over_the_text_and_never_piles_round_it() {
         // Olex 2026-12-13: "fix liquid shallows on text… currently liquid does not interact with
-        // it like before". The chip's liquid had no shallows: the water stood as deep over the
-        // text as anywhere. The floor rises under the text so the water over it is Shallows
-        // deep (0.4 of its depth); the water it lifts runs off and piles round it, none made or
-        // lost.
+        // it like before": the water over the text is drawn Shallows deep (0.4 of its depth).
+        // Olex 2026-12-17, after the floor pushed the water off the text: "same double depth
+        // problem swipely had", "banding": the water it lifted piled round the text a cell
+        // coarse, a second edge beside the letters' own. Like Swipely's icons, the text is a dip
+        // the look draws at each pixel: the water keeps its depth (none pushed off, none piled),
+        // and only the drawn depth over the text is thin.
         let (device, queue, _turn) = device();
         let mut run = Run::new(&device, &[("gravity", 0.1)]);
         text_bar(&mut run, 100, 30);
@@ -3174,14 +3176,15 @@ mod liquid {
             "the look sees no shallows over the text: {over:?}"
         );
         assert_eq!(beside[3], 255, "shallows beside the text: {beside:?}");
+        // No cell along the middle row, over the text or round it, holds more or less water than
+        // at rest: nothing ran off, nothing piled.
+        let most = (cols / 8 + 1..cols - cols / 8 - 1)
+            .map(|i| m(mid, i).abs())
+            .fold(0.0f32, f32::max);
+        assert!(most < 0.05, "the water ran off or piled: {most:.3}");
         assert!(
-            (m(mid, centre) + 0.6).abs() < 0.15,
-            "the water over the text isn't Shallows deep: {:.3}",
-            m(mid, centre)
-        );
-        assert!(
-            water(over, 0.6) + 0.2 < water(beside, 0.6),
-            "no thinner over the text: {over:?} {beside:?}"
+            water(over, 0.6) + 0.4 < water(beside, 0.6),
+            "not drawn thinner over the text: {over:?} {beside:?}"
         );
         let spare = spare_mass(&run, &device, &queue);
         assert!(spare.abs() < MASS_KEPT, "water made or lost: {spare:.4}");
@@ -3377,8 +3380,8 @@ mod liquid {
         // Olex 2026-12-17: Oryx's text shallows had rough edges "of depth map", as Swipely's
         // icons had: the depth was read off the liquid's cells (1.8 px each) and the land drawn
         // where cells were dry, so the edge stepped with the grid. The height map's blue is the
-        // surface (water and floor), smooth across the edge; the look takes the floor away at
-        // each pixel from the text's zone. Read as the look reads it, at Text depth 0 the water
+        // water's, smooth across the edge; the look draws the text's dip at each pixel from its
+        // zone. Read as the look reads it, at Text depth 0 the water
         // ends where the zone does to within a pixel, however the text sits on the cells.
         let (device, queue, _turn) = device();
         for shift in [0.0f32, 0.3, 0.55, 0.8] {
@@ -3433,7 +3436,7 @@ mod liquid {
                 f32::from(zone.rgba[(j * zone.w as usize + i) * 4 + 3]) / 255.0
             };
             // Along the bar's middle row, a pixel at a time from the open water in.
-            // As the look: the surface less the floor at this pixel; at Text depth 0, none where
+            // As the look: the water less the dip at this pixel; at Text depth 0, none where
             // the zone is whole (dry land, as the liquid's own cells; goo.look's `shoal`).
             let water_at = |x: f32| {
                 let t = between(x, 0.0);

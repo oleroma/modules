@@ -107,13 +107,15 @@ equations with different materials; the plan is the doc "Physically based fluid 
   viscosity skips the solve and its drag acts with the forces.
 - **A raised floor (shallows under text).** The app may feed each cell how much of it its text
   covers (the fed grid's fourth float); the floor rises there by `Effects::shallow` of the rest
-  depth (1 − Shallows). The pressure then seeks the water's top, not its depth: it solves for
-  ρ − 1 + floor in place of ρ − 1, so the water runs off the floor, piles round it and settles
-  that much thinner over it, none made or lost (sealed, it can't). The floor's drag goes as one
-  over the depth squared, so the thin water rubs (1 / (1 − floor)²), and a rough floor rubs
-  besides (`Effects::shallow_drag`, Text › Drag: DRAG_RATE over the water's thinness). The
-  surface the look reads is the floor and the water over it; the height map's alpha is what the
-  text doesn't cover. The floor rises under the text's zone, which the host makes from the
+  depth (1 − Shallows). The floor only holds the water back: its drag goes as one over the depth
+  squared, so the thin water rubs (1 / (1 − floor)²), and a rough floor rubs besides
+  (`Effects::shallow_drag`, Text › Drag: DRAG_RATE over the water's thinness). It pushes no water
+  off: the pressure solves for ρ − 1 alone, so none runs off the text and piles round it (that
+  pile, a cell coarse, was a second edge beside the letters' own: Olex 2026-12-17, "same double
+  depth problem swipely had", "banding"; test
+  `the_water_is_drawn_thin_over_the_text_and_never_piles_round_it`). The text is a dip the look
+  draws at each pixel, its one depth there, as Swipely's icons are. The surface the look reads is
+  the water's; the height map's alpha is what the text doesn't cover. The floor rises under the text's zone, which the host makes from the
   text as drawn, at every pixel, afresh on each change (`Host::zone`, `engine::sdf`): the
   letters' signed distance (to where they're half covered, straight across each square of four
   pixels), grown by Text › Grow so their strokes thicken and merge and the gaps and holes between
@@ -122,8 +124,8 @@ equations with different materials; the plan is the doc "Physically based fluid 
   2026-12-16: "grow it and then shrink merged, so our mask can follow our letters precisely";
   tests `letters_grown_and_shrunk_merge_into_one_zone_that_follows_them`,
   `the_texts_zone_follows_its_letters_at_every_pixel_and_closes_their_holes_when_grown`). Each
-  cell takes the share of it the zone covers. The height map's blue is the surface (water and
-  floor, smooth across the text's edge), and the look takes the floor away at every pixel from
+  cell takes the share of it the zone covers. The height map's blue is the water's surface
+  (smooth across the text's edge), and the look draws the floor's dip at every pixel from
   the zone (the text map's alpha, its `shoalAt`), the cells being far coarser than a letter: the
   water's edge lies on the zone's to the pixel wherever the cells fall (test
   `the_waters_edge_over_the_text_lies_on_the_zone_to_the_pixel_wherever_the_cells_fall`). A whole
