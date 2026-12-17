@@ -1,6 +1,6 @@
 # engine changelog
 
-## 0.42.0
+## 0.43.0
 
 - Swipely's whole sound lives in the engine (Olex 2026-12-17: "get swipelys sound system and put
   it into our engine, and then after that, swipely should use it from engine"). `engine::play`:
@@ -14,6 +14,7 @@
   opens at the first sound and closes after 2 s of silence itself, keeps the last seconds as
   click-capture.wav (Record sound), and counts the liquid calm with no frame for 300 ms.
   Swipely must move to `GelSound` (its Kotlin synth is gone); `GelMixer`/`GelOut` stay for now.
+  (0.42.0 was tagged by mistake on this branch before it merged; 0.43.0 is the release.)
 
 ## 0.41.0
 
