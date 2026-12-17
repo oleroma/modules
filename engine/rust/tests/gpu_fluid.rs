@@ -3386,7 +3386,10 @@ mod liquid {
         run.go(&device, &queue, 0.3, |_| None);
         let height = run.map(&device, &queue, 2);
         let least = height.iter().flatten().map(|t| t[3]).min().unwrap();
-        assert_eq!(least, 255, "the height map's alpha is whole, under the text too");
+        assert_eq!(
+            least, 255,
+            "the height map's alpha is whole, under the text too"
+        );
     }
 
     #[test]
