@@ -192,10 +192,12 @@ impl Fastest {
 
 /// The ink's, surface's and maps' passes.
 struct Passes {
+    surface_layout: wgpu::BindGroupLayout,
     step_layout: wgpu::BindGroupLayout,
     ink_layout: wgpu::BindGroupLayout,
     maps_layout: wgpu::BindGroupLayout,
     fastest_layout: wgpu::BindGroupLayout,
+    surface: wgpu::ComputePipeline,
     step: wgpu::ComputePipeline,
     ink: wgpu::ComputePipeline,
     maps: wgpu::ComputePipeline,
@@ -371,14 +373,8 @@ impl Passes {
             binding: SOURCE_FIELDS,
             ..every
         };
-        let step_layout = layout(
-            "liquid step",
-            &[
-                source,
-                write_array_entry(5, DYE_FORMAT),
-                write_entry(6, HEIGHT_FORMAT),
-            ],
-        );
+        let surface_layout = layout("liquid surface", &[write_entry(6, HEIGHT_FORMAT)]);
+        let step_layout = layout("liquid step", &[source, write_array_entry(5, DYE_FORMAT)]);
         let ink_layout = layout("liquid ink", &[source, write_array_entry(5, DYE_FORMAT)]);
         let maps_layout = layout(
             "liquid maps",
@@ -423,6 +419,8 @@ impl Passes {
             })
         };
         Passes {
+            surface: pipeline(&surface_layout, "cs_surface"),
+            surface_layout,
             step: pipeline(&step_layout, "cs_step"),
             ink: pipeline(&ink_layout, "cs_ink"),
             ink_layout,
@@ -862,10 +860,10 @@ fn record<'a>(
     let bind = |layout, views: &[(u32, wgpu::TextureView)]| {
         bind_group(device, layout, &passes.uniforms, views)
     };
-    // Every field carried a substep along one way into the spare (which also steps the surface,
-    // the same each substep), then along the other back, spread, faded and poured: from the last
-    // step's fields into this one's, then to and fro between them. Each pass carries every field
-    // (a pass a field made Goo lab lag), and the substeps take turns between two ways round.
+    // Every field carried a substep along one way into the spare, then along the other back,
+    // spread, faded and poured: from the last step's fields into this one's, then to and fro
+    // between them. Each pass carries every field (a pass a field made Goo lab lag), and the
+    // substeps take turns between two ways round.
     let ways: Vec<_> = [(was, now), (now, was)]
         .into_iter()
         .map(|(from, into)| {
@@ -878,7 +876,6 @@ fn record<'a>(
                     (4, view(&g.height[was])),
                     (SOURCE_FIELDS, layers(&g.dye[from])),
                     (5, layers(&g.dye[2])),
-                    (6, view(&g.height[now])),
                 ],
             );
             let ink = bind(
@@ -895,7 +892,18 @@ fn record<'a>(
             (step, ink)
         })
         .collect();
-    let mut steps = Vec::new();
+    // The surface, once, from the last step's into this one's.
+    let surface = bind(
+        &passes.surface_layout,
+        &[
+            (1, view(read)),
+            (2, view(fed)),
+            (3, layer(&g.dye[was], 0)),
+            (4, view(&g.height[was])),
+            (6, view(&g.height[now])),
+        ],
+    );
+    let mut steps = vec![(&passes.surface, surface)];
     for n in 0..substeps {
         let (step, ink) = &ways[n % 2];
         steps.push((&passes.step, step.clone()));
