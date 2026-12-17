@@ -19,6 +19,11 @@
   `shoal` is the floor's height, taken away at each pixel from the zone (`shoalAt`) rather than
   swapped for the cell's share of it; at Text depth 0 (`shoal` 1.56 and up) no liquid where the zone is whole. An app's
   own shoal at its most (Swipely's Icon depth 0) shows no liquid over its icon's whole zone.
+- The text's dry land (Text depth 0) is drawn as the dip's thinnest water, never back at full
+  depth: beside the water thinning to a film it showed as a brighter band inside a dark line, the
+  double edge Olex saw in Oryx builds 282 and 283 ("same double depth problem swipely had"); the
+  liquid's tilt and flakes fade out with its drawn depth (test
+  `the_texts_dip_has_one_edge_its_dry_land_drawn_as_its_thinnest_water`).
 - Removed: the line boxes round the text (`lines`, `LineBox`, `PartZone`), Text › Corner radius
   (`shallow_round`), `FluidInput::shallow_margin` and `shallow_round`, `Floor::parts` and
   `TextPart`. An app hands only its cover and parts (`Host::set_text`, `Host::set_text_parts`).
