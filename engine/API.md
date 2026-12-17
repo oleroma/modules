@@ -165,7 +165,7 @@ The liquid steps on a fixed clock so it looks and moves the same at any frame ra
 |---|---|
 | Detail | A setting: px a cell. Finer costs more, never changes the liquid. |
 | Cost limit | `host.most_cells()`: 250,000 cells on the chip (`CHIP_MOST_CELLS`), 40,000 on the processor; past it, cells get coarser. |
-| Frame rate | `engine::governor` (battery 30, normal 60+, performance 120, never below 24). Used by Swipely through `GelGovernor`; Oryx has its own (`src/frame_gov.rs`). |
+| Frame rate | `engine::governor` (battery 30, normal 60+, performance 120, never below 24). Both apps run this same governor, each through its own wrapper (Swipely `FrameGovernor.kt` over `GelGovernor`, Oryx `src/frame_gov.rs`), which reads the system's power mode and hands in frame times. Its quality base is each app's old settings (Swipely's `AnimQuality`, Oryx's `Physics`), and its brake coarsens the processor grid, not the chip's. |
 | Cost readouts | `GelChip.getSteps/getCellsX/Y/getInputMs/getLiquidMs/getWaitMs/getDrawMs`; in Rust, `liquid.grid()` and the app's own timing. |
 
 There is no engine-level "phone" or "PC" performance level yet: see Divergences.
@@ -209,7 +209,7 @@ honest answer to whether it has to stay that way.
 | 2 | Old processor liquid, `GelFluid` | Swipely | The dot before the chip liquid | No: the chip liquid replaced it (Olex 2026-12-13: remove the processor liquid). |
 | 3 | The gas: `engine::gpu::Fluid` driven directly, with its own settings | Wall | The gas came into the engine before `Host`; `Host` has no gas | No. Gas as a `Host` preset, same settings and groups. |
 | 4 | Oryx runs `gpu::liquid::Liquid` itself after `take_fed` | Oryx (`rune/src/chip.rs`) | It moved onto the chip before `Host::run_chip` (0.45.0) | No. Moves to `run_chip` with its next Engine PR; Goo lab and Swipely already did. The app keeps only the window and device. |
-| 5 | Phone and PC cost limits are two constants, and frame-rate control is per app (engine governor in Swipely, `frame_gov.rs` in Oryx) | Swipely, Oryx | Grew separately | No. One engine performance level (phone battery / phone / PC) that sets the cost limit, frame rate and quality, in the engine. |
+| 5 | The governor sits beside `Host`, not in it: each app wraps it, feeds it its own old quality settings, and its brake doesn't reach the chip liquid | Swipely, Oryx | The governor came before the chip liquid and `Host` | Partly. Reading the system's power mode and screen rate is the operating system's, so it stays in the app; the governor, its quality base (the Grid settings) and the brake (a coarser chip grid) move into `Host`. |
 | 6 | Zones: Swipely's icons fixed (`set_text_parts`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |
 | 7 | App-only settings: Oryx's "Tab" body knobs (`goo::oryx_own`) | Oryx | The window's own spring, not the liquid | To check: if they are the same as the Body group, they should be it. |
 | 8 | Old app setting names (`profile::ORYX`, `profile::SWIPELY` key tables, `appValues`) | Oryx, Swipely | To carry settings users saved before the one list | Only until saved settings have moved over; then they go. |
