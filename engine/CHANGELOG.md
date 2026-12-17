@@ -41,9 +41,17 @@
   The one way the apps differ: Swipely's icons are fixed, so their zones are worked out once;
   Oryx's text changes as it is typed, so its zone is worked out on each change (Olex: "our
   engine should allow both").
-- One "Shallows" settings group for every app, text or icons: Depth, Margin, Depth slope (was
-  Edge softness: Olex "lets call it depth slope"), Grow, Shrink. Swipely's icons now use Margin
-  too (swipely profile 0, as it looked before).
+- One "Shallows" settings group for every app, text or icons: Depth, Merge, Margin, Depth slope
+  (was Edge softness: Olex "lets call it depth slope"). Merge replaces Grow and Shrink (Olex
+  2026-12-17 card "Merge + Margin"): the shape grown and shrunk back by as much, so gaps and holes
+  close and the outline stays; Margin alone takes it outward (Grow above Shrink did the same
+  twice). Swipely's icons now use Margin too (swipely profile Merge 4, Margin 2 dp: its old Grow
+  6, Shrink 4).
+- A part (the tab's icon or label) and the text round it make one zone: each has its own
+  distance, margin and soft edge, melted into one (the most of them), where a part's margin was
+  taken inside a box round it and the zone stepped at the box's straight edges (Olex 2026-12-17,
+  Oryx build 287: lines between the tab and the input, "they must be one shape"; test
+  `a_part_and_the_text_round_it_make_one_zone_with_no_box_edges`).
 - Swipely's icons' zones are measured by the engine's own `sdf::closed`, as Oryx's text: once
   for a fixed icon and kept; the text's on each change. The bridge's own exact distance pass is
   gone (the edges move under half a pixel).

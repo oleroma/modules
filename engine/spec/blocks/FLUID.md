@@ -132,9 +132,9 @@ equations with different materials; the plan is the doc "Physically based fluid 
 
   The zone the host makes from the text as drawn, at every pixel, afresh on each change
   (`Host::zone`, `engine::sdf`): the letters' signed distance (to where they're half covered,
-  straight across each square of four pixels), grown by Shallows › Grow so their strokes thicken
-  and merge and the gaps and holes between them close, measured again and shrunk by Shrink (as
-  much as Grow hugs the letters, less leaves a margin), out to Margin round that and sloping off
+  straight across each square of four pixels), grown by Shallows › Merge so their strokes thicken
+  and merge and the gaps and holes between them close, measured again and shrunk back by as much
+  (hugging the letters, gaps closed), out to Margin round that and sloping off
   past it over Depth slope of the letters' radius, half their height, as Swipely's icons over
   theirs (`sdf::eased`; Olex 2026-12-16: "grow it and then shrink merged, so our mask can follow
   our letters precisely"; tests `letters_grown_and_shrunk_merge_into_one_zone_that_follows_them`,

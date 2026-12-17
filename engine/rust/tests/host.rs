@@ -494,8 +494,7 @@ fn the_texts_zone_follows_its_letters_at_every_pixel_and_closes_their_holes_when
     let tight = [
         ("shallow_margin", 0.0),
         ("shallow_soft", 0.0),
-        ("shallow_grow", 0.0),
-        ("shallow_shrink", 0.0),
+        ("shallow_merge", 0.0),
     ];
     assert_eq!(zone_at(&tight, 40, 20), 0, "the hole is open");
     assert_eq!(zone_at(&tight, 50, 20), 255, "on the stroke");
@@ -503,8 +502,7 @@ fn the_texts_zone_follows_its_letters_at_every_pixel_and_closes_their_holes_when
     let closed = [
         ("shallow_margin", 0.0),
         ("shallow_soft", 0.0),
-        ("shallow_grow", 10.0),
-        ("shallow_shrink", 10.0),
+        ("shallow_merge", 10.0),
     ];
     assert_eq!(zone_at(&closed, 40, 20), 255, "the hole closed");
     assert_eq!(
@@ -515,8 +513,7 @@ fn the_texts_zone_follows_its_letters_at_every_pixel_and_closes_their_holes_when
     let margin = [
         ("shallow_margin", 4.0),
         ("shallow_soft", 0.0),
-        ("shallow_grow", 10.0),
-        ("shallow_shrink", 10.0),
+        ("shallow_merge", 10.0),
     ];
     assert_eq!(zone_at(&margin, 54, 20), 255, "the margin reaches past it");
     assert_eq!(zone_at(&margin, 58, 20), 0, "and no further");
@@ -529,13 +526,11 @@ fn a_change_to_grow_remakes_the_zone_without_new_text() {
     host.dpr = 1.0;
     host.set("shallow_margin", 0.0);
     host.set("shallow_soft", 0.0);
-    host.set("shallow_grow", 0.0);
-    host.set("shallow_shrink", 0.0);
+    host.set("shallow_merge", 0.0);
     host.set_text(w, h, &ring_letter(w, h, (40.0, 20.0)));
     let hole = |host: &Host| host.maps[4].rgba[(20 * w as usize + 40) * 4 + 3];
     assert_eq!(hole(&host), 0);
-    host.set("shallow_grow", 10.0);
-    host.set("shallow_shrink", 10.0);
+    host.set("shallow_merge", 10.0);
     host.zone();
     assert_eq!(hole(&host), 255, "made again for the new Grow");
 }
@@ -555,8 +550,7 @@ fn edge_softness_eases_the_texts_dip_off_over_the_letters_radius_as_swipelys_ico
         for (k, v) in [
             ("shallow_margin", 1.0),
             ("shallow_soft", soft),
-            ("shallow_grow", 0.0),
-            ("shallow_shrink", 0.0),
+            ("shallow_merge", 0.0),
         ] {
             assert!(host.set(k, v), "{k}");
         }
@@ -577,4 +571,55 @@ fn edge_softness_eases_the_texts_dip_off_over_the_letters_radius_as_swipelys_ico
         soft.windows(2).all(|p| p[1] <= p[0]),
         "only easing off outward: {soft:?}"
     );
+}
+
+#[test]
+fn a_part_and_the_text_round_it_make_one_zone_with_no_box_edges() {
+    // Olex 2026-12-17 (Oryx build 287): "subtle lines" between the tab and the input, "they must
+    // be one shape". A part's own margin and soft edge were taken inside a box round it, so the
+    // zone stepped at that box's straight edges. Now each has its own distance and they melt
+    // into one: nowhere along a row does the zone jump more than its soft edge's steepest slope.
+    let (w, h) = (200u32, 60u32);
+    // A line of text (a bar 120 × 12 px) and, right of it, a label part (a bar 40 × 10 px).
+    let cover: Vec<u8> = (0..w * h)
+        .map(|k| {
+            let (x, y) = ((k % w) as f32 + 0.5, (k / w) as f32 + 0.5);
+            let text = (10.0..130.0).contains(&x) && (24.0..36.0).contains(&y);
+            let label = (145.0..185.0).contains(&x) && (25.0..35.0).contains(&y);
+            if text || label {
+                255
+            } else {
+                0
+            }
+        })
+        .collect();
+    let mut host = Host::default();
+    host.dpr = 1.0;
+    host.set("shallow_margin", 6.0);
+    host.set("shallow_soft", 0.5);
+    host.set("shallow_merge", 0.0);
+    host.set_text(w, h, &cover);
+    host.set_text_parts(&[engine::host::Part {
+        x0: 139.0,
+        y0: 15.0,
+        x1: 191.0,
+        y1: 45.0,
+        circle: false,
+        margin: 3.0,
+    }]);
+    let z = |x: u32, y: u32| f32::from(host.maps[4].rgba[((y * w + x) * 4 + 3) as usize]);
+    // The steepest the soft edges slope: the label's (half its 10 px height, 0.5 of it).
+    let steepest = 255.0 / (0.5 * engine::sdf::SOFT_R * 5.0) * 1.6 + 2.0;
+    for y in 0..h {
+        for x in 1..w {
+            let jump = (z(x, y) - z(x - 1, y)).abs();
+            assert!(jump <= steepest, "a step of {jump} at ({x}, {y})");
+        }
+    }
+    for x in 0..w {
+        for y in 1..h {
+            let jump = (z(x, y) - z(x, y - 1)).abs();
+            assert!(jump <= steepest, "a step of {jump} at ({x}, {y})");
+        }
+    }
 }

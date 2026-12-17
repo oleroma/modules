@@ -86,7 +86,7 @@ type FloorKey = (i32, [i32; 3]);
 /// The dip the icons lying on the liquid make in it, as the app draws it (Olex 2026-12-16: "icon
 /// is basically a dip in liquid, and dip could be created using sdf mask"): the water over an icon
 /// stands Shallows › Depth of its usual depth out to Margin round the icon's own zone (its
-/// picture grown and shrunk: Grow, Shrink, dp), easing back to full depth over Depth slope. The look draws it at
+/// picture merged: Merge, dp), easing back to full depth over Depth slope. The look draws it at
 /// every pixel from [`Dip`] (its `shoal`), and the same picture is the floor under the liquid
 /// (each cell the share of it it covers): the water over an icon is as thin as the dip says, so
 /// it passes there only as much as that depth lets it, none at Depth 0 (as Oryx's text).
@@ -94,8 +94,7 @@ struct Shallows {
     depth: f32,
     margin: f32,
     soft: f32,
-    grow: f32,
-    shrink: f32,
+    merge: f32,
     /// Each icon's zone as last worked out ([`Zone::of`]), by what makes it: worked out once,
     /// not each step (Olex 2026-12-16: "must be done once right, so that its not heavy").
     zones: HashMap<ZoneKey, Arc<Zone>>,
@@ -106,7 +105,7 @@ struct Shallows {
     floor: Option<(FloorKey, Arc<engine::fluid::Floor>)>,
 }
 
-/// What an icon's zone is made of: its outline's id (0: round), its radius, Grow, Shrink and
+/// What an icon's zone is made of: its outline's id (0: round), its radius, grown, shrunk and
 /// the soft edge's width (px, to a hundredth).
 type ZoneKey = (i32, [i32; 4]);
 
@@ -148,8 +147,7 @@ impl Shallows {
             depth: if vals.is_some() { v("shallow") } else { 1.0 },
             margin: v("shallow_margin"),
             soft: v("shallow_soft"),
-            grow: v("shallow_grow"),
-            shrink: v("shallow_shrink"),
+            merge: v("shallow_merge"),
             zones: HashMap::new(),
             dip: Dip::default(),
             floor: None,
@@ -158,10 +156,10 @@ impl Shallows {
 
     /// The dip of the `icons` lying on the liquid ([`Dip`]): each in its own zone ([`Zone`]: its
     /// picture's transparency where the app gave it, `masks` ([`fluid_icon_mask`]), else round,
-    /// grown by Grow and shrunk by Shrink), the zones melted into one where they meet (a smooth
+    /// grown and shrunk back by Merge), the zones melted into one where they meet (a smooth
     /// minimum), easing back to full depth over Depth slope ([`engine::sdf::SOFT_R`] of the icon's
-    /// radius at 1). Worked out again only when the icons or the settings change. Grow and
-    /// Shrink are dp: `px_per_dp` device px each. The dip is the liquid's floor too
+    /// radius at 1). Worked out again only when the icons or the settings change. Merge and Margin
+    /// are dp: `px_per_dp` device px each. The dip is the liquid's floor too
     /// ([`Shallows::floor`]).
     fn lay(
         &mut self,
@@ -209,8 +207,9 @@ impl Shallows {
     fn draw(&mut self, icons: &[Icon], masks: &HashMap<i32, Mask>, px_per_dp: f32) {
         let depth = self.depth.clamp(0.0, 1.0);
         let dp = px_per_dp.max(1e-3);
-        let grow = self.grow.max(0.0) * dp;
-        let shrink = self.shrink.max(0.0) * dp;
+        // Merge: grown and shrunk back by as much.
+        let grow = self.merge.max(0.0) * dp;
+        let shrink = grow;
         let margin = self.margin.max(0.0) * dp;
         let soft = self.soft.clamp(0.0, 1.0);
         let q = |v: f32| (v * 100.0).round() as i32;
@@ -290,7 +289,7 @@ impl Shallows {
             for (i, spot) in row.iter_mut().enumerate() {
                 let x = x0 + (i as f32 + 0.5) * step;
                 // The zones melted where they meet: a smooth minimum of their distances, as
-                // round as Grow.
+                // round as Merge.
                 let d = placed
                     .iter()
                     .map(|(zx, zy, z)| z.distance(x - zx, y - zy))
@@ -327,7 +326,7 @@ fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
 
 /// An icon's zone: how far each spot round its middle lies from the edge of its shape (px,
 /// below 0 inside), the shape being its picture's transparency (where it is at least half
-/// covered) grown by Grow, so its strokes merge and its holes close, then shrunk by Shrink
+/// covered) grown, so its strokes merge and its holes close, then shrunk (both Merge)
 /// (Olex 2026-12-16: "use sdf math and grow, holes will naturally close ... then we want to
 /// shrink it, and it will shrink without holes because its already closed them").
 struct Zone {
@@ -1427,11 +1426,7 @@ mod tests {
         let (t, _w) = dot_with(
             &[[100.0, 100.0, 24.0, 7.0]],
             &[(7, 32, round_picture(32, 14.0))],
-            &[
-                ("shallow_grow", 0.0),
-                ("shallow_shrink", 0.0),
-                ("shallow_soft", 1.0),
-            ],
+            &[("shallow_merge", 0.0), ("shallow_soft", 1.0)],
             2,
         );
         let step = t.f(DIP + 3);
@@ -1507,9 +1502,9 @@ mod tests {
             &[[100.0, 100.0, 24.0, 0.0]],
             &[],
             &[
-                ("shallow_grow", 0.0),
-                ("shallow_shrink", 0.0),
+                ("shallow_merge", 0.0),
                 ("shallow_soft", 0.0),
+                ("shallow_margin", 0.0),
             ],
             2,
         );
@@ -1555,9 +1550,9 @@ mod tests {
             &[[100.0, 100.0, 32.0, 7.0]],
             &[(7, n, ring)],
             &[
-                ("shallow_grow", 4.0),
-                ("shallow_shrink", 4.0),
+                ("shallow_merge", 4.0),
                 ("shallow_soft", 0.0),
+                ("shallow_margin", 0.0),
             ],
             2,
         );

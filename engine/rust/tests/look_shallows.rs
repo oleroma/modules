@@ -154,9 +154,8 @@ fn oryx(shoal: f32) -> Box {
     host.vals = engine::link::profile("oryx-win").expect("Oryx's profile");
     for (k, x) in [
         ("shallow", 0.0),
-        ("shallow_grow", 3.5),
-        ("shallow_shrink", 0.0),
-        ("shallow_margin", 1.0),
+        ("shallow_merge", 0.0),
+        ("shallow_margin", 4.5),
         ("shallow_soft", 0.31),
         ("liquid_hue", 300.0),
         ("liquid_saturation", 1.0),

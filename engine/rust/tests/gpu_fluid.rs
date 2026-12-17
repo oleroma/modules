@@ -3245,8 +3245,7 @@ mod liquid {
                     ("shallow", 0.0),
                     ("shallow_margin", 0.0),
                     ("shallow_soft", 0.0),
-                    ("shallow_grow", grow),
-                    ("shallow_shrink", grow),
+                    ("shallow_merge", grow),
                 ],
             );
             let (tw, th) = ((2.0 * SHAPE.hx) as u32, (2.0 * SHAPE.hy) as u32);
@@ -3302,8 +3301,7 @@ mod liquid {
                     ("shallow", 0.0),
                     ("shallow_margin", 0.0),
                     ("shallow_soft", 0.0),
-                    ("shallow_grow", 0.0),
-                    ("shallow_shrink", 0.0),
+                    ("shallow_merge", 0.0),
                 ],
             );
             let (tw, th) = ((2.0 * SHAPE.hx) as u32, (2.0 * SHAPE.hy) as u32);
