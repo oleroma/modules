@@ -273,13 +273,7 @@ impl S {
 }
 
 /// Goo lab's own controls, not the goo's: no app profile holds them.
-pub const LAB_ONLY: [&str; 5] = [
-    "shape",
-    "zoom",
-    "pool",
-    "stream",
-    "text_size",
-];
+pub const LAB_ONLY: [&str; 5] = ["shape", "zoom", "pool", "stream", "text_size"];
 
 /// Whether setting `name` is one of Goo lab's own controls ([`LAB_ONLY`]).
 pub fn lab_only(name: &str) -> bool {

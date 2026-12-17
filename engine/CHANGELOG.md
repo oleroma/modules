@@ -40,6 +40,10 @@
 - Old bridge classes no app uses are gone (step 5): `GelMixer`, `GelOut`, `GelBank` and `GelSwing`
   (Swipely's sound is `GelSound` since 0.43; the mixer and bank cases stay checked in Rust).
   Android API 20.
+- Gas through the same facade (step 6): `host::gas::Gases` runs each of an app's gases by key, its
+  settings by name (`GAS_SETTINGS`: Liquid › Viscosity, Pouring › Spread and Fade as the liquid's,
+  a Gas group for Rise, Swirl, Squeeze, Drag, Grip, Cling, Spin). Wall should step its gas
+  through it rather than `gpu::Fluid`.
 
 ## 0.44.0
 

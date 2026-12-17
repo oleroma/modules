@@ -194,6 +194,20 @@ own Viscosity, Gravity and Skin › Tightness.
 | `host.gel_settings(&over)` | The same as plain settings. |
 | `GelPhysics.ofEngine(vals, …)` | Android: the same from the app's engine settings and an item's own. |
 
+### Gas
+
+The engine's fluid as a gas (Wall's smoke), through `host::gas::Gases`, one per graphics device,
+each gas by its key. Its settings (`GAS_SETTINGS`) are named and grouped as the liquid's where they
+mean the same (Liquid › Viscosity, Pouring › Spread, Fade) and in a Gas group where only a gas has
+them (Rise, Swirl, Squeeze, Drag, Grip, Cling, Spin).
+
+| Call | What it does |
+|---|---|
+| `gases.set(key, name, v)`, `gases.get(key, name)` | A gas's setting by name, each frame as the app's scene says. |
+| `gases.picture(device, queue, key, picture)` | The picture its source reads. |
+| `gases.step(device, queue, key, wgsl, &GasPlace { uniforms, rect, ring, cells, body }, t)` | Steps it up to `t`, poured by the app's WGSL source, where it lies. |
+| `gases.read(key)`, `gases.colour(key)`, `gases.status()` | What shaders read: its grid and the colour it carries. |
+
 ### Sound
 
 One sound for every app (`engine::play`): the app says what happened, the engine says what the
@@ -245,7 +259,7 @@ honest answer to whether it has to stay that way.
 |---|---|---|---|---|
 | 1 | The goo's motion parts as their own bridge classes: `GelBody`, `GelTrail`, `GelTaps`, `GelFeedback`, `GelDrive`, `GelSlosh`, `GelFrame` | Swipely | Swipely's Rust/Kotlin debug switch swaps each part with its Kotlin twin, the reference they match bit for bit (Olex's decision to keep it) | Yes, while the switch stays. Their settings come from `Host` (`physics`, the Gel body group) and the sound goes through `GelSound`; `GelGovernor` goes once Swipely paces through `GelChip.power`/`pace`. |
 | 2 | Old processor liquid, `GelFluid` | Swipely | The dot before the chip liquid | No: the chip liquid replaced it (Olex 2026-12-13: remove the processor liquid). |
-| 3 | The gas: `engine::gpu::Fluid` driven directly, with its own settings | Wall | The gas came into the engine before `Host`; `Host` has no gas | No. Gas as a `Host` preset, same settings and groups. |
+| 3 | Wall's scene files name the gas's settings their own way (`rise`, `swirl`, `swirl_energy`…) | Wall | They are its wallpaper packages' format, written before the engine's names | Partly: Wall maps each to the engine's name (`Gases::set`); the packages keep their words until Wall's format changes. Wall no longer drives `gpu::Fluid` itself. |
 | 4 | Oryx runs `gpu::liquid::Liquid` itself after `take_fed` | Oryx (`rune/src/chip.rs`) | It moved onto the chip before `Host::run_chip` (0.45.0) | No. Moves to `run_chip` with its next Engine PR; Goo lab and Swipely already did. The app keeps only the window and device. |
 | 5 | Reading the system's power mode and screen rate | Swipely, Oryx | Operating-system calls (Android's power saver and the phone maker's modes; Windows' power mode) | Yes: only that. The governor, its ladder and the brake are the host's (`set_power`, `frame_time`). |
 | 6 | Zones: Swipely's icons fixed (`set_icons`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |
