@@ -3978,3 +3978,83 @@ mod liquid {
         );
     }
 }
+
+/// The host runs the liquid on the chip it is handed (`Host::attach_chip`, `Host::run_chip`),
+/// as every app now has it run: each step taken goes to the chip, and the look's uniforms read
+/// the chip's own grid once it has drawn its maps.
+mod host_chip {
+    use super::device;
+    use engine::host::{Chip, Host, Shape, Shown};
+
+    #[test]
+    fn the_host_runs_its_liquid_on_the_chip_it_is_handed_and_the_look_reads_its_grid() {
+        let (device, queue, _turn) = device();
+        let mut host = Host::default();
+        let mut chip = Chip::new(&device);
+        chip.warm(&queue).expect("the liquid compiles");
+        host.attach_chip(chip);
+        assert!(host.gpu, "a host with a chip steps for it");
+        let shape = Shape {
+            cx: 0.0,
+            cy: 0.0,
+            hx: 120.0,
+            hy: 60.0,
+            rc: 30.0,
+        };
+        let mut ran = 0;
+        for _ in 0..10 {
+            for _ in 0..host.due(1.0 / 60.0) {
+                host.step(host.step_len(), &shape, None);
+            }
+            ran += host.run_chip(&queue);
+        }
+        assert_eq!(ran as u64, host.steps, "every step ran on the chip");
+        let chip = host.chip().expect("the chip");
+        assert!(chip.error().is_none(), "{:?}", chip.error());
+        assert!(chip.liquid().maps().is_some(), "the chip drew its maps");
+        let names = engine::look::wgsl_uniforms();
+        let mut u = Vec::new();
+        host.uniforms(
+            &names,
+            &shape,
+            &Shown {
+                x: 0.0,
+                y: 0.0,
+                pointer: None,
+            },
+            &mut u,
+        );
+        let d = names.len() * 4;
+        assert_eq!(
+            u[d + 4..d + 8],
+            chip.liquid().grid(),
+            "the look's grid is the chip's"
+        );
+        assert_eq!(
+            [u[d + 8], u[d + 9], u[d + 11]],
+            [1.0, 1.0, 1.0],
+            "one glint cell a cell, on"
+        );
+        assert!(host.detach_chip().is_some() && host.chip().is_none());
+    }
+
+    #[test]
+    fn a_host_moves_to_another_device_only_when_handed_one() {
+        let (device, _queue, _turn) = device();
+        let mut host = Host::default();
+        host.use_device(&device);
+        let made = host.chip().map(|c| c.liquid() as *const _);
+        host.use_device(&device);
+        assert_eq!(
+            made,
+            host.chip().map(|c| c.liquid() as *const _),
+            "the same device keeps its liquid"
+        );
+    }
+
+    #[test]
+    fn a_host_with_its_chip_can_be_handed_between_threads() {
+        fn sendable<T: Send>() {}
+        sendable::<Host>();
+    }
+}

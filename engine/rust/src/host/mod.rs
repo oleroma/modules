@@ -7,8 +7,13 @@
 //!
 //! Units: CSS px (DIPs), `dpr` device px each. A point is given from the shape's middle.
 
+#[cfg(feature = "gpu")]
+mod chip;
 pub mod profile;
 pub mod settings;
+
+#[cfg(feature = "gpu")]
+pub use chip::Chip;
 
 use crate::fluid::FluidCore;
 use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput};
@@ -259,6 +264,9 @@ pub struct Host {
     shift: (f32, f32),
     /// How much the app keeps the liquid stirred now (0..1, as Kept stirred), till the next step.
     stir: f32,
+    /// The graphics chip the liquid runs on, once the app hands one ([`Host::attach_chip`]).
+    #[cfg(feature = "gpu")]
+    chip: Option<Chip>,
 }
 
 impl Default for Host {
@@ -293,6 +301,8 @@ impl Default for Host {
             outline_domain: None,
             stir: 0.0,
             shift: (0.0, 0.0),
+            #[cfg(feature = "gpu")]
+            chip: None,
         };
         h.maps[4].fill(1, 1, None, 0, false);
         h.make_maps();
@@ -1322,20 +1332,29 @@ impl Host {
             (o.reach.max(1.0), o.reach.max(1.0))
         };
         let on = if self.steps > 0 { 1.0 } else { 0.0 };
+        let grid = [
+            reach.0,
+            reach.1,
+            o.cells_x.max(1) as f32,
+            o.cells_y.max(1) as f32,
+        ];
+        let glints = [
+            o.glint_cols.max(1) as f32,
+            o.glint_rows.max(1) as f32,
+            o.glint_cell,
+            on,
+        ];
+        // On the graphics chip, the look reads the chip's own grid and maps (one glint cell a
+        // cell), once it has drawn them.
+        #[cfg(feature = "gpu")]
+        let (grid, glints) = match self.chip_grid() {
+            Some(g) => (g, [1.0, 1.0, glints[2], 1.0]),
+            None => (grid, glints),
+        };
         [
             [cx * s, cy * s, b.rc * s, 0.0],
-            [
-                reach.0,
-                reach.1,
-                o.cells_x.max(1) as f32,
-                o.cells_y.max(1) as f32,
-            ],
-            [
-                o.glint_cols.max(1) as f32,
-                o.glint_rows.max(1) as f32,
-                o.glint_cell,
-                on,
-            ],
+            grid,
+            glints,
             [body[0], body[1], body[2], self.dye()],
             [sa, ia, 1.0, 10.0 * s],
             [EMISSION, EMISSION, EMISSION, 1.0],

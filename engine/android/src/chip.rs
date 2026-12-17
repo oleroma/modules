@@ -13,7 +13,7 @@
 use crate::io::{free, new, obj, Io};
 use engine::gpu::liquid::Liquid;
 use engine::host::settings;
-use engine::host::{Host, Shape, Shown};
+use engine::host::{Chip, Host, Shape, Shown};
 use engine::pushes::Finger;
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JObject, JObjectArray, JString};
 use jni::sys::{jboolean, jbooleanArray, jfloat, jfloatArray, jint, jlong, jstring};
@@ -49,7 +49,6 @@ struct Card {
     linear: wgpu::Sampler,
     /// The text's cover (none yet: one empty texel).
     text: wgpu::Texture,
-    liquid: Liquid,
     /// The look's group, and the liquid's maps it was made for.
     group: Option<(u64, wgpu::BindGroup)>,
 }
@@ -89,7 +88,7 @@ pub struct GelChip {
     uniforms: Vec<f32>,
     instance: wgpu::Instance,
     /// The device being made on another thread ([`GelChip::prepare`]), taken on first need.
-    coming: Option<std::sync::mpsc::Receiver<Result<Card, String>>>,
+    coming: Option<std::sync::mpsc::Receiver<Result<(Card, Chip), String>>>,
     /// A surface waiting for that device.
     waiting: Option<Waiting>,
     card: Option<Card>,
@@ -169,7 +168,7 @@ impl GelChip {
             Ok(made) => {
                 self.coming = None;
                 match made {
-                    Ok(card) => self.card = Some(card),
+                    Ok((card, chip)) => self.take(card, chip),
                     Err(e) => self.error = e,
                 }
                 false
@@ -208,7 +207,7 @@ impl GelChip {
     fn card(&mut self, surface: &wgpu::Surface<'_>) -> Result<&mut Card, String> {
         if let Some(rx) = self.coming.take() {
             match rx.recv() {
-                Ok(Ok(card)) => self.card = Some(card),
+                Ok(Ok((card, chip))) => self.take(card, chip),
                 Ok(Err(e)) => self.error = e,
                 Err(_) => {}
             }
@@ -224,9 +223,16 @@ impl GelChip {
                 .map_err(|e| format!("adapter: {e}"))?;
             let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
                 .map_err(|e| format!("device: {e}"))?;
+            self.host.use_device(&device);
             self.card = Some(Card::new(device, queue, adapter, self.names.len() * 4));
         }
         Ok(self.card.as_mut().unwrap())
+    }
+
+    /// The device and the look made ready, and the liquid on it, which the host runs from now on.
+    fn take(&mut self, card: Card, chip: Chip) {
+        self.host.attach_chip(chip);
+        self.card = Some(card);
     }
 
     fn attach(
@@ -294,7 +300,14 @@ impl GelChip {
         let view = frame.texture.create_view(&Default::default());
         let size = [a.config.width, a.config.height];
         let d = self.names.len() * 4;
-        card.render(&view, size, dot.then(|| self.uniforms.split_at(d)), cut);
+        let liquid = self.host.chip().map(|c| c.liquid());
+        card.render(
+            &view,
+            size,
+            dot.then(|| self.uniforms.split_at(d)),
+            liquid,
+            cut,
+        );
         card.queue.present(frame);
         self.frames += 1;
         true
@@ -362,14 +375,11 @@ impl GelChip {
             self.host.step(step, &shape, finger);
         }
         let t1 = Instant::now();
-        let fed = self.host.take_fed();
-        let layer = self.host.layer();
-        if let Some(card) = &mut self.card {
-            for i in &fed {
-                if let Err(e) = card.liquid.step(&card.device, &card.queue, i, &layer) {
-                    self.error = e;
-                }
-            }
+        if let Some(card) = &self.card {
+            self.host.run_chip(&card.queue);
+        }
+        if let Some(e) = self.host.chip().and_then(|c| c.error()) {
+            e.clone_into(&mut self.error);
         }
         let t2 = Instant::now();
         self.times = (t1, t2);
@@ -380,14 +390,6 @@ impl GelChip {
         };
         self.host
             .uniforms(&self.names, &shape, &at, &mut self.uniforms);
-        // The look reads the chip's own grid and maps.
-        let d = self.names.len() * 4;
-        if let Some(card) = &self.card {
-            self.uniforms[d + 4..d + 8].copy_from_slice(&card.liquid.grid());
-            self.uniforms[d + 8] = 1.0;
-            self.uniforms[d + 9] = 1.0;
-            self.uniforms[d + 11] = 1.0;
-        }
         n
     }
 
@@ -426,7 +428,7 @@ impl GelChip {
         let drew = self.draw(true, cut);
         self.shown = drew || self.shown;
         let t3 = Instant::now();
-        let grid = self.card.as_ref().map_or([0.0; 4], |c| c.liquid.grid());
+        let grid = self.host.chip().map_or([0.0; 4], |c| c.liquid().grid());
         let waited = self.waited;
         let ms = |a: Instant, b: Instant| (b - a).as_secs_f32() * 1000.0;
         if let Some(o) = self.io.out() {
@@ -485,7 +487,7 @@ fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 impl Card {
     /// A device on the first Vulkan adapter, with the look's pipeline for the plain 8-bit
     /// format and the liquid's passes compiled (by one small step), ready to draw.
-    fn ready(instance: &wgpu::Instance, look_floats: usize) -> Result<Card, String> {
+    fn ready(instance: &wgpu::Instance, look_floats: usize) -> Result<(Card, Chip), String> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: None,
@@ -497,23 +499,9 @@ impl Card {
             .map_err(|e| format!("device: {e}"))?;
         let mut card = Card::new(device, queue, adapter, look_floats);
         card.pipeline_for(wgpu::TextureFormat::Rgba8Unorm);
-        let mut host = Host::default();
-        host.gpu = true;
-        let r = 24.0;
-        let shape = Shape {
-            cx: 0.0,
-            cy: 0.0,
-            hx: r,
-            hy: r,
-            rc: r,
-        };
-        host.step(host.step_len(), &shape, None);
-        let layer = host.layer();
-        for i in host.take_fed() {
-            card.liquid.step(&card.device, &card.queue, &i, &layer)?;
-        }
-        let _ = card.device.poll(wgpu::PollType::wait_indefinitely());
-        Ok(card)
+        let mut chip = Chip::new(&card.device);
+        chip.warm(&card.queue)?;
+        Ok((card, chip))
     }
 
     fn new(
@@ -571,7 +559,6 @@ impl Card {
             ..Default::default()
         });
         Card {
-            liquid: Liquid::new(&device),
             look_buf: buffer(look_floats),
             // host.wgsl's `Dot`: eight vec4s.
             dot_buf: buffer(32),
@@ -632,9 +619,10 @@ impl Card {
         view: &wgpu::TextureView,
         size: [u32; 2],
         uniforms: Option<(&[f32], &[f32])>,
+        liquid: Option<&Liquid>,
         cut: [f32; 4],
     ) {
-        let group = uniforms.and_then(|_| self.group());
+        let group = uniforms.and(liquid).and_then(|l| self.group(l));
         if let (Some((look, dot)), Some(_)) = (uniforms, &group) {
             self.queue
                 .write_buffer(&self.look_buf, 0, bytemuck_f32(look));
@@ -674,10 +662,10 @@ impl Card {
 
     /// The look's group on the liquid's maps (made again when the liquid made new ones); None
     /// before its first step.
-    fn group(&mut self) -> Option<wgpu::BindGroup> {
-        let made = self.liquid.made();
+    fn group(&mut self, liquid: &Liquid) -> Option<wgpu::BindGroup> {
+        let made = liquid.made();
         if self.group.as_ref().is_none_or(|(m, _)| *m != made) {
-            let maps = self.liquid.maps()?;
+            let maps = liquid.maps()?;
             let views: Vec<wgpu::TextureView> = maps
                 .iter()
                 .map(|t| t.create_view(&Default::default()))
@@ -996,13 +984,11 @@ pub extern "system" fn chip_status(env: JNIEnv, _c: JClass, h: jlong) -> jstring
         let fmt = t.attached.as_ref().map_or("not attached".to_owned(), |a| {
             format!("{:?} {:?}", a.config.format, a.config.alpha_mode)
         });
-        format!(
-            "{} on {:?}, {} · {}",
-            i.name,
-            i.backend,
-            fmt,
-            c.liquid.status()
-        )
+        let liquid = t
+            .host
+            .chip()
+            .map_or("no liquid yet".to_owned(), |c| c.liquid().status());
+        format!("{} on {:?}, {} · {}", i.name, i.backend, fmt, liquid)
     });
     let s = if t.error.is_empty() {
         card
@@ -1093,6 +1079,7 @@ mod tests {
         };
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).expect("a device");
+        t.host.use_device(&device);
         let mut card = Card::new(device, queue, adapter, t.names.len() * 4);
         card.pipeline_for(wgpu::TextureFormat::Rgba8Unorm);
         t.card = Some(card);
@@ -1108,9 +1095,9 @@ mod tests {
         }
         t.prepare();
         let card = t.coming.take().expect("being made").recv().expect("made");
-        let card = card.expect("a device");
+        let (card, chip) = card.expect("a device");
         assert_eq!(
-            card.liquid.compiled(),
+            chip.liquid().compiled(),
             1,
             "the liquid's passes compiled before any swipe"
         );
@@ -1195,7 +1182,8 @@ mod tests {
         let cut = t.cut(x, y, r, density);
         let (look, dot) = t.uniforms.split_at(d);
         let card = t.card.as_mut().unwrap();
-        card.render(&view, [w, h], Some((look, dot)), cut);
+        let liquid = t.host.chip().map(|c| c.liquid());
+        card.render(&view, [w, h], Some((look, dot)), liquid, cut);
         let px = read(card, &target);
         if let Ok(dir) = std::env::var("CHIP_DOT_PPM") {
             let mut ppm = format!("P6 {w} {h} 255\n").into_bytes();

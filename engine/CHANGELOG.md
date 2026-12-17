@@ -1,5 +1,16 @@
 # engine changelog
 
+## 0.45.0
+
+- The host runs the liquid on the graphics chip itself (#25 Single entry point, step 1; Olex
+  2026-12-17: one engine API for every app). `engine::host::Chip` is the liquid on one graphics
+  device (`Chip::new`, `Chip::warm` to compile its passes ahead on a thread of its own);
+  `Host::attach_chip`, `use_device`, `detach_chip`, `chip` and `run_chip(queue)`, once a frame
+  after the steps, which feeds the chip every step taken. `Host::uniforms` fills the look's grid
+  block from the chip's own grid, so no app copies it in. Goo lab and the Android bridge
+  (`GelChip`) use it; their own copies of this are gone. Apps on `take_fed` + `Liquid::step` keep
+  working; Oryx should move to `Host::run_chip` (its `rune/src/chip.rs` loop and grid copy go).
+
 ## 0.43.0
 
 - Swipely's whole sound lives in the engine (Olex 2026-12-17: "get swipelys sound system and put
