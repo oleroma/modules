@@ -303,8 +303,8 @@ impl Zone {
         let n = ((2.0 * reach / step).ceil() as usize).max(2);
         let half = 0.5 * n as f32 * step;
         let at = |k: usize| -half + (k as f32 + 0.5) * step;
-        // The picture's own edge: where it is half covered (inside below 0).
-        let mut f = vec![0f32; n * n];
+        // The picture's cover, a spot a pixel: its edge where it is half covered.
+        let mut cover = vec![0u8; n * n];
         for j in 0..n {
             for i in 0..n {
                 let (x, y) = (at(i), at(j));
@@ -312,15 +312,16 @@ impl Zone {
                     Some(m) => m.at((x + r) / (2.0 * r), (y + r) / (2.0 * r)),
                     None => (r - x.hypot(y) + 0.5 * step).clamp(0.0, step) / step,
                 };
-                f[j * n + i] = 0.5 - a;
+                cover[j * n + i] = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
             }
         }
-        // Grown, then shrunk: each a distance from the last shape's edge, offset.
-        let d = signed_distance(&f, n, step);
-        let grown: Vec<f32> = d.iter().map(|v| v - grow).collect();
-        let d = signed_distance(&grown, n, step);
-        let shrunk: Vec<f32> = d.iter().map(|v| v + shrink).collect();
-        let d = signed_distance(&shrunk, n, step);
+        // Grown, then shrunk, by the engine's own measure (`sdf::closed`), as Oryx's text: once
+        // for a fixed icon, kept (Olex 2026-12-17: "our engine should allow both").
+        let d: Vec<f32> =
+            engine::sdf::closed(&cover, n, n, grow / step, shrink / step, reach / step)
+                .into_iter()
+                .map(|v| v * step)
+                .collect();
         Zone { n, step, half, d }
     }
 
@@ -340,77 +341,6 @@ impl Zone {
         let bottom = a(ix, iy + 1) + (a(ix + 1, iy + 1) - a(ix, iy + 1)) * tx;
         top + (bottom - top) * ty
     }
-}
-
-/// The exact distance of each spot of an `n` × `n` field `f` (spots `step` px apart) from the
-/// line where `f` crosses 0, below 0 where `f` is: a signed distance field of the shape `f` < 0.
-/// The line runs straight across each square of four spots between where `f` crosses its sides
-/// (marching squares), so the distance grows smoothly along it; measured to the crossings alone,
-/// it rippled once a spot, a grid showing in the icon's dip (Olex 2026-12-16 on build 616: "This
-/// SDF is drawn like grid?"). With no line at all, far off (outside) or far in.
-fn signed_distance(f: &[f32], n: usize, step: f32) -> Vec<f32> {
-    let mut lines: Vec<[(f32, f32); 2]> = Vec::new();
-    let at = |i: usize, j: usize| f[j * n + i];
-    for j in 0..n.saturating_sub(1) {
-        for i in 0..n - 1 {
-            // The square's corners in turn round it, and where its sides cross 0.
-            let c = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
-            let v = c.map(|(x, y)| at(x, y));
-            let mut cross: Vec<(f32, f32)> = Vec::with_capacity(4);
-            for k in 0..4 {
-                let (a, b) = (v[k], v[(k + 1) % 4]);
-                if (a < 0.0) != (b < 0.0) {
-                    let t = a / (a - b);
-                    let (p, q) = (c[k], c[(k + 1) % 4]);
-                    cross.push((
-                        (p.0 as f32 + t * (q.0 as f32 - p.0 as f32)) * step,
-                        (p.1 as f32 + t * (q.1 as f32 - p.1 as f32)) * step,
-                    ));
-                }
-            }
-            match cross.len() {
-                2 => lines.push([cross[0], cross[1]]),
-                4 => {
-                    // A saddle: the middle's side keeps its two corners joined.
-                    let mid = v.iter().sum::<f32>() / 4.0;
-                    if (mid < 0.0) == (v[0] < 0.0) {
-                        lines.push([cross[0], cross[3]]);
-                        lines.push([cross[1], cross[2]]);
-                    } else {
-                        lines.push([cross[0], cross[1]]);
-                        lines.push([cross[2], cross[3]]);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    let far = 2.0 * n as f32 * step;
-    (0..n * n)
-        .map(|k| {
-            let (x, y) = ((k % n) as f32 * step, (k / n) as f32 * step);
-            let d = lines
-                .iter()
-                .map(|&[(ax, ay), (bx, by)]| {
-                    let (dx, dy) = (bx - ax, by - ay);
-                    let len = dx * dx + dy * dy;
-                    let t = if len > 0.0 {
-                        (((x - ax) * dx + (y - ay) * dy) / len).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    let (ex, ey) = (ax + t * dx - x, ay + t * dy - y);
-                    ex * ex + ey * ey
-                })
-                .fold(f32::MAX, f32::min);
-            let d = if lines.is_empty() { far } else { d.sqrt() };
-            if f[k] < 0.0 {
-                -d
-            } else {
-                d
-            }
-        })
-        .collect()
 }
 
 /// An icon lying on the liquid: its middle and radius (px), and its outline's id (0: round).

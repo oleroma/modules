@@ -35,6 +35,9 @@
   (they only worked the floor). The one way the apps differ: Swipely's icons are fixed, so their
   zones are worked out once; Oryx's text changes as it is typed, so its zone is worked out on
   each change (Olex: "our engine should allow both").
+- Swipely's icons' zones are measured by the engine's own `sdf::closed`, as Oryx's text: once
+  for a fixed icon and kept; the text's on each change. The bridge's own exact distance pass is
+  gone (the edges move under half a pixel).
 - Removed: the line boxes round the text (`lines`, `LineBox`, `PartZone`), Text › Corner radius
   (`shallow_round`), `FluidInput::shallow_margin` and `shallow_round`, `Floor::parts` and
   `TextPart`. An app hands only its cover and parts (`Host::set_text`, `Host::set_text_parts`).
