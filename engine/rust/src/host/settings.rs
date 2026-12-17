@@ -231,7 +231,7 @@ settings! {
     SHALLOW = "Text" "shallow" "Text depth" 0.4, 0.0, 1.0, 0.01,
         "How deep the water is round the text, of its full depth: 1 unchanged, 0 none (the water keeps out of the text's zone, its edges soft). Thin water rubs hard on the floor, so the less there is the more the flow goes round (Oryx's default 40 %).";
     SHALLOW_MARGIN = "Text" "shallow_margin" "Margin" 6.0, 0.0, 40.0, 1.0,
-        "How far round the text's shape (its letters grown and shrunk) the shallows reach, px, easing back to full depth across it.";
+        "How far round the text's shape (its letters grown and shrunk) the shallows reach whole, px (screen-independent, as Swipely's dp); Edge softness eases them off past it.";
     SHALLOW_DRAG = "Text" "shallow_drag" "Drag" 0.5, 0.0, 1.0, 0.01,
         "How hard the thin water over the letters rubs on them, so the flow slows there and curls round them.";
     SHALLOW_SOFT = "Text" "shallow_soft" "Edge softness" 0.3, 0.0, 1.0, 0.01,
