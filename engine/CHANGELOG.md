@@ -10,6 +10,11 @@
   block from the chip's own grid, so no app copies it in. Goo lab and the Android bridge
   (`GelChip`) use it; their own copies of this are gone. Apps on `take_fed` + `Liquid::step` keep
   working; Oryx should move to `Host::run_chip` (its `rune/src/chip.rs` loop and grid copy go).
+- The host keeps the frame rate up itself (step 2): `Host::set_power(Mode, screen_hz)`,
+  `frame_time(work_ms, interval_ms)`, `fps()`, `braked()`, `pace()`, `hold_pace()`; the engine's
+  governor runs inside it, and its brake (only when even 24 fps can't be held) makes the chip's
+  grid one level coarser. Android: `GelChip.power`, `pace`, `getFps`, `isBraked` (API 18). Apps
+  hand in only the system's power mode and their frames' times; their own governor wrappers go.
 
 ## 0.43.0
 

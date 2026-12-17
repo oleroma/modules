@@ -23,7 +23,7 @@ use std::time::Instant;
 /// Out: steps this frame, the grid's cells across and down, then milliseconds: the liquid's
 /// input worked out, its steps handed to the graphics chip, the wait for the surface's next
 /// picture, the dot drawn and handed over; then frames drawn since attached.
-pub const OUT: usize = 8;
+pub const OUT: usize = 10;
 
 /// The dot's look past its edge (its skin glow, its soft rim), as a share of its radius, and a
 /// few px more: what the drawing is cut to.
@@ -441,6 +441,8 @@ impl GelChip {
                 waited,
                 ms(wait, t3) - waited,
                 self.frames as f32,
+                self.host.fps() as f32,
+                if self.host.braked() { 1.0 } else { 0.0 },
             ]);
         }
         true
@@ -1028,6 +1030,23 @@ pub fn chip_pour(h: jlong, x: jfloat, y: jfloat, r: jfloat, argb: jint) {
         };
         t.host.pour(&shape, (x, y), argb);
     }
+}
+
+/// The system's power mode (`mode`: 0 battery saver, 1 normal, 2 performance, 3 the app's own
+/// frame cap `cap`) and the screen's rate, Hz: what the frame rate aims at ([`Host::set_power`]).
+pub fn chip_power(h: jlong, mode: jint, cap: jint, hz: jint) {
+    if let Some(t) = obj::<GelChip>(h) {
+        t.host.set_power(engine::governor::Mode::of(mode, cap), hz);
+    }
+}
+
+/// A frame ended: the app's work took `work` ms and came `interval` ms after the last
+/// ([`Host::frame_time`]). The frame rate to draw at now.
+pub fn chip_pace(h: jlong, work: jfloat, interval: jfloat) -> jint {
+    obj::<GelChip>(h).map_or(60, |t| {
+        t.host.frame_time(work, interval);
+        t.host.fps()
+    })
 }
 
 #[cfg(test)]

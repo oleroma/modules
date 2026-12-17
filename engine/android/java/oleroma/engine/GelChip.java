@@ -16,7 +16,7 @@ import java.nio.FloatBuffer;
  */
 public final class GelChip implements AutoCloseable {
     private static final boolean FAST = Engine.fastCalls();
-    private static final int OUT = 8;
+    private static final int OUT = 10;
 
     private final FloatBuffer s;
     private final Handle handle;
@@ -92,6 +92,31 @@ public final class GelChip implements AutoCloseable {
         if (FAST) C.nPour(handle.h, x, y, r, argb); else J.nPour(handle.h, x, y, r, argb);
     }
 
+    /** Battery saver, as the system's power mode says ({@link #power}). */
+    public static final int BATTERY = 0;
+    public static final int NORMAL = 1;
+    public static final int PERFORMANCE = 2;
+    /** The app's own frame cap. */
+    public static final int CUSTOM = 3;
+
+    /**
+     * The system's power mode ({@link #BATTERY}, {@link #NORMAL}, {@link #PERFORMANCE}, or
+     * {@link #CUSTOM} with frame cap {@code cap}) and the screen's refresh rate, Hz: what the
+     * engine's frame rate aims at (30, 60 up to the screen's, 120; never below 24).
+     */
+    public void power(int mode, int cap, int screenHz) {
+        if (FAST) C.nPower(handle.h, mode, cap, screenHz); else J.nPower(handle.h, mode, cap, screenHz);
+    }
+
+    /**
+     * A frame ended: the app's work took {@code workMs} and it came {@code intervalMs} after the
+     * last one. The frame rate to draw at now (the engine drops it when frames run late, and only
+     * at 24 makes the liquid's grid coarser, see {@link #isBraked}).
+     */
+    public int pace(float workMs, float intervalMs) {
+        return FAST ? C.nPace(handle.h, workMs, intervalMs) : J.nPace(handle.h, workMs, intervalMs);
+    }
+
     /** The last frame's steps of the liquid. */
     public int getSteps() { return (int) s.get(0); }
     /** The liquid's grid: cells across and down. */
@@ -104,6 +129,10 @@ public final class GelChip implements AutoCloseable {
     public float getDrawMs() { return s.get(6); }
     /** Frames drawn so far. */
     public int getFrames() { return (int) s.get(7); }
+    /** The frame rate the engine aims at now. */
+    public int getFps() { return (int) s.get(8); }
+    /** Whether the engine's brake is on: the liquid's grid one level coarser, for the session. */
+    public boolean isBraked() { return s.get(9) != 0f; }
 
     @Override
     public void close() { handle.run(); }
@@ -112,6 +141,8 @@ public final class GelChip implements AutoCloseable {
         private C() {}
         @CriticalNative static native int nFrame(long h, long now, float x, float y, float r, float fx, float fy, boolean pressed, float density);
         @CriticalNative static native void nPour(long h, float x, float y, float r, int argb);
+        @CriticalNative static native void nPower(long h, int mode, int cap, int hz);
+        @CriticalNative static native int nPace(long h, float work, float interval);
     }
 
     static final class J {
@@ -131,5 +162,7 @@ public final class GelChip implements AutoCloseable {
         static native float[] nAppValues(String app, String[] keys, float[] vals);
         static native int nFrame(long h, long now, float x, float y, float r, float fx, float fy, boolean pressed, float density);
         static native void nPour(long h, float x, float y, float r, int argb);
+        static native void nPower(long h, int mode, int cap, int hz);
+        static native int nPace(long h, float work, float interval);
     }
 }

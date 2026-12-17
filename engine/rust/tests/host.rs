@@ -623,3 +623,66 @@ fn a_part_and_the_text_round_it_make_one_zone_with_no_box_edges() {
         }
     }
 }
+
+/// The host keeps the frame rate up itself (`Host::set_power`, `Host::frame_time`): slow frames
+/// step it down to the floor, and only there does the brake make the grid coarser, the liquid's
+/// ripple kept. Both apps hand in only the system's power mode and their frames' times.
+#[test]
+fn the_host_paces_its_frames_and_brakes_its_grid_only_at_the_floor() {
+    use engine::host::{Host, Mode, Shape};
+    let shape = Shape {
+        cx: 0.0,
+        cy: 0.0,
+        hx: 340.0,
+        hy: 28.0,
+        rc: 28.0,
+    };
+    let mut host = Host::default();
+    host.set_power(Mode::Performance, 120);
+    assert_eq!(
+        host.fps(),
+        120,
+        "performance aims at 120 on a 120 Hz screen"
+    );
+    let cells = host.dot_cells(&shape);
+    let ripple = host.ripple(&shape);
+    let mut seen = vec![host.fps()];
+    for _ in 0..4000 {
+        // Every frame takes 60 ms: too slow for any rate.
+        host.frame_time(60.0, 60.0);
+        if *seen.last().unwrap() != host.fps() {
+            seen.push(host.fps());
+        }
+        if host.braked() {
+            break;
+        }
+    }
+    assert!(seen.windows(2).all(|w| w[1] < w[0]), "only down: {seen:?}");
+    assert_eq!(
+        *seen.last().unwrap(),
+        engine::governor::FLOOR_FPS,
+        "down to the floor first: {seen:?}"
+    );
+    assert!(host.braked(), "then the brake");
+    assert!(
+        host.dot_cells(&shape) < cells,
+        "a coarser grid: {} -> {}",
+        cells,
+        host.dot_cells(&shape)
+    );
+    assert_eq!(host.ripple(&shape), ripple, "the liquid itself unchanged");
+}
+
+#[test]
+fn battery_saver_aims_at_30_and_a_held_pace_never_moves() {
+    use engine::host::{Host, Mode};
+    let mut host = Host::default();
+    host.set_power(Mode::Battery, 120);
+    assert_eq!(host.fps(), 30);
+    host.hold_pace(true);
+    for _ in 0..500 {
+        host.frame_time(200.0, 200.0);
+    }
+    assert_eq!(host.fps(), 30, "held");
+    assert!(!host.braked());
+}

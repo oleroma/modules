@@ -307,6 +307,8 @@ fast_calls! {
             chip::chip_frame(h, now, x, y, r, fx, fy, pressed, density)
         }
         fn nPour(h: jlong, x: jfloat, y: jfloat, r: jfloat, argb: jint), "(JFFFI)V" => { chip::chip_pour(h, x, y, r, argb) }
+        fn nPower(h: jlong, mode: jint, cap: jint, hz: jint), "(JIII)V" => { chip::chip_power(h, mode, cap, hz) }
+        fn nPace(h: jlong, work: jfloat, interval: jfloat) -> jint, "(JFF)I" => { chip::chip_pace(h, work, interval) }
     }
     "oleroma/engine/GelSwing" as gel_swing {
         fn nZeroIn(x: jfloat, v: jfloat, wd: jfloat, sigma: jfloat) -> jfloat, "(FFFF)F" => { SwingAhead::zero_in(x, v, wd, sigma) }

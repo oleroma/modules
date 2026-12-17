@@ -9,9 +9,11 @@
 
 #[cfg(feature = "gpu")]
 mod chip;
+mod pace;
 pub mod profile;
 pub mod settings;
 
+pub use crate::governor::{Mode, Step};
 #[cfg(feature = "gpu")]
 pub use chip::Chip;
 
@@ -267,6 +269,8 @@ pub struct Host {
     /// The graphics chip the liquid runs on, once the app hands one ([`Host::attach_chip`]).
     #[cfg(feature = "gpu")]
     chip: Option<Chip>,
+    /// The frame-rate governor ([`Host::set_power`], [`Host::frame_time`]).
+    pace: crate::governor::Governor,
 }
 
 impl Default for Host {
@@ -303,6 +307,7 @@ impl Default for Host {
             shift: (0.0, 0.0),
             #[cfg(feature = "gpu")]
             chip: None,
+            pace: pace::new_governor(),
         };
         h.maps[4].fill(1, 1, None, 0, false);
         h.make_maps();
@@ -615,7 +620,8 @@ impl Host {
     /// The engine's cells across its dot (5.2 ripples) in shape `b`: as many cells a ripple as
     /// Feature size holds cells of Detail (3.1 to 40).
     pub fn dot_cells(&self, b: &Shape) -> i32 {
-        let cells = self.ripple(b) / self.get(S::DETAIL).max(0.05);
+        // The governor's brake, when even 24 frames a second can't be held: coarser cells.
+        let cells = self.ripple(b) / self.get(S::DETAIL).max(0.05) / self.brake_ratio();
         Self::dot_cells_of(cells.clamp(CELLS_A_RIPPLE.0, CELLS_A_RIPPLE.1))
     }
 
