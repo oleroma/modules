@@ -93,19 +93,68 @@ impl Host {
     }
 
     /// Runs on the chip every step taken since the last call, oldest first: how many. A step's
-    /// error is kept ([`Chip::error`]) and the rest still run.
+    /// error is kept ([`Chip::error`]) and the rest still run. With [`Host::read_back`] on, what
+    /// the last of them gave comes back into [`Host::out`] (a step late: nothing waits for the
+    /// chip but the first), and the surface liquid follows it ([`Host::measured`]).
     pub fn run_chip(&mut self, queue: &wgpu::Queue) -> usize {
         let fed = self.take_fed();
+        let n = fed.len();
+        for (k, i) in fed.iter().enumerate() {
+            self.chip_step(queue, i, self.reads_back && k + 1 == n, 1.0);
+        }
+        n
+    }
+
+    /// From now on [`Host::run_chip`] reads what the liquid did back into [`Host::out`] (its
+    /// flow, push, swirl and the rest: what an app's sound, haptics or push-back follow, as the
+    /// processor's liquid gives them). Off by default: an app that only draws needs none.
+    pub fn read_back(&mut self, on: bool) {
+        self.reads_back = on;
+    }
+
+    /// One step of the app's own input `i` on the chip (an app that works out its input itself,
+    /// as Swipely's dot, in device px, `px_per_dp` of them a dp; the host's own input is in dp),
+    /// what it gave read back into [`Host::out`]. False without a chip.
+    pub fn run_chip_input(
+        &mut self,
+        queue: &wgpu::Queue,
+        i: &crate::fluid::FluidInput,
+        px_per_dp: f32,
+    ) -> bool {
+        self.chip_step(queue, i, true, px_per_dp)
+    }
+
+    fn chip_step(
+        &mut self,
+        queue: &wgpu::Queue,
+        i: &crate::fluid::FluidInput,
+        back: bool,
+        px: f32,
+    ) -> bool {
         let layer = self.layer();
         let Some(chip) = self.chip.as_mut() else {
-            return 0;
+            return false;
         };
-        for i in &fed {
-            if let Err(e) = chip.liquid.step(&chip.device, queue, i, &layer) {
-                chip.error.get_or_insert(e);
-            }
+        chip.liquid.set_px_per_dp(px);
+        let stepped = if back {
+            let mut out = std::mem::take(&mut self.out);
+            let r = chip
+                .liquid
+                .step_out(&chip.device, queue, i, &layer, &mut out);
+            self.out = out;
+            r
+        } else {
+            chip.liquid.step(&chip.device, queue, i, &layer)
+        };
+        if let Err(e) = stepped {
+            chip.error.get_or_insert(e);
         }
-        fed.len()
+        if back {
+            let out = std::mem::take(&mut self.out);
+            self.measured(&out);
+            self.out = out;
+        }
+        true
     }
 
     /// The look's grid block from the chip's own grid, once it has maps: its reach and cells,

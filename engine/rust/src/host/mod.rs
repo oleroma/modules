@@ -269,6 +269,9 @@ pub struct Host {
     /// The graphics chip the liquid runs on, once the app hands one ([`Host::attach_chip`]).
     #[cfg(feature = "gpu")]
     chip: Option<Chip>,
+    /// Whether [`Host::run_chip`] reads what the chip's liquid did back into `out`.
+    #[cfg(feature = "gpu")]
+    reads_back: bool,
     /// The frame-rate governor ([`Host::set_power`], [`Host::frame_time`]).
     pace: crate::governor::Governor,
 }
@@ -307,6 +310,8 @@ impl Default for Host {
             shift: (0.0, 0.0),
             #[cfg(feature = "gpu")]
             chip: None,
+            #[cfg(feature = "gpu")]
+            reads_back: false,
             pace: pace::new_governor(),
         };
         h.maps[4].fill(1, 1, None, 0, false);

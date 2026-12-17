@@ -145,6 +145,8 @@ The liquid steps on a fixed clock so it looks and moves the same at any frame ra
 | `host.attach_chip(chip)`, `host.use_device(&device)` | Hands the host its chip (`use_device` makes one when the host has none on that device). |
 | `host.run_chip(&queue)` | Once a frame, after the steps: runs every step taken since the last call on the chip, oldest first. How many. |
 | `host.chip()` | The chip: `liquid().maps()` (flow, ink, height, glints, for the look), `.grid()`, `.cell()`, `.status()`, and `error()`, the first error a step gave. |
+| `host.read_back(true)` | From now on `run_chip` reads the last step back into `host.out()`: what the liquid did (flow, push, swirl, kinetic, curl, its maps), for an app's sound, haptics or push-back. A step late, so nothing waits. Off by default. |
+| `host.run_chip_input(&queue, &input, px_per_dp)` | One step of an app's own input on the chip, read back the same way (Swipely's dot builds its input itself, in device px). |
 | `host.detach_chip()` | The device is going away; the next chip starts its liquid anew. |
 | `host.layer()` | The liquid in real units (Viscosity, Flow index, Layer depth, Gravity), as the chip steps it. |
 | `host.take_fed()`, `Liquid::step` | What `run_chip` does inside; an app needn't call them. |

@@ -4039,6 +4039,43 @@ mod host_chip {
     }
 
     #[test]
+    fn with_read_back_on_the_host_gives_what_its_chip_liquid_did_as_the_processor_does() {
+        use engine::pushes::Finger;
+        let (device, queue, _turn) = device();
+        let mut host = Host::default();
+        host.use_device(&device);
+        host.read_back(true);
+        let shape = Shape {
+            cx: 0.0,
+            cy: 0.0,
+            hx: 120.0,
+            hy: 60.0,
+            rc: 30.0,
+        };
+        let mut stirred = 0.0f32;
+        for k in 0..40 {
+            let a = k as f32 * 0.3;
+            let finger = Finger {
+                x: 40.0 * a.cos(),
+                y: 20.0 * a.sin(),
+                vx: -1200.0 * a.sin(),
+                vy: 600.0 * a.cos(),
+            };
+            for _ in 0..host.due(1.0 / 60.0) {
+                host.step(host.step_len(), &shape, Some((finger, (0.0, 0.0))));
+            }
+            host.run_chip(&queue);
+            stirred = stirred.max(host.out().kinetic);
+        }
+        assert!(host.chip().unwrap().error().is_none());
+        assert!(host.out().cells_x > 0, "the grid read back");
+        assert!(
+            stirred > 0.0,
+            "a stirred liquid reads back moving: {stirred}"
+        );
+    }
+
+    #[test]
     fn a_host_moves_to_another_device_only_when_handed_one() {
         let (device, _queue, _turn) = device();
         let mut host = Host::default();

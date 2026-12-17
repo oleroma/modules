@@ -15,6 +15,11 @@
   governor runs inside it, and its brake (only when even 24 fps can't be held) makes the chip's
   grid one level coarser. Android: `GelChip.power`, `pace`, `getFps`, `isBraked` (API 18). Apps
   hand in only the system's power mode and their frames' times; their own governor wrappers go.
+- What the chip's liquid did comes back through the host (step 3): `Host::read_back(true)` makes
+  `run_chip` read the last step back into `Host::out()` (flow, push, swirl, kinetic, curl, the
+  maps; a step late, so nothing waits) and the surface follows it; `Host::run_chip_input` steps an
+  app's own input (Swipely's dot) the same way. Fixed: `FluidCore::read_chip` gave nothing back for
+  any shape bigger than a dot's grid (Oryx's pill): the output maps now grow to the grid.
 
 ## 0.43.0
 
