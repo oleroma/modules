@@ -22,13 +22,9 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 The goo's look is one source, `shader/goo.look`, made by `shader/gen` into AGSL (swipely), HLSL
 (oryx-win), WGSL (WebGPU: the playground) and Rust (drawing on the processor, the tests).
 
-The host part, `rust/src/host/` (`engine::host`), is what an app does around the engine to show
-its liquid, so the app only draws: the one settings list (`host::settings`, Goo lab's sliders, by
-name), the liquid in a rounded shape on a fixed clock (`Host::advance`, or `due` and `step` with a
-finger), text held shallow (`set_text`), the pushes (`moved`, `kick`, `switched`, `typed`,
-`burst`, in the engine file when one is loaded), and what the look's shader takes: its five maps
-(`maps`) and its uniforms (`uniforms`, in any shader's order). Goo lab and the playground run on
-it; Oryx moves onto it with Rune. Windows, wgpu and input stay in the app.
+The host part, `rust/src/host/` (`engine::host`), is the engine's API: the one door every app uses
+to run the liquid and draw it (settings by name, shape and zones, inputs, the clock, the look's maps
+and uniforms). [API.md](API.md) is its reference and guide, with where each app still departs from it.
 
 [`playground/`](playground/README.md) runs the engine in a web page (WebAssembly and WebGPU): the
 liquid in a shape dragged as Oryx's window is, a stream of ink, every setting and knob on a slider.
