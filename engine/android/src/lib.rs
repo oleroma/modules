@@ -28,6 +28,7 @@ mod frame;
 mod governor;
 mod io;
 mod out;
+mod play;
 mod slosh;
 mod sound;
 mod trail;
@@ -78,6 +79,17 @@ fast_calls! {
     "oleroma/engine/Calls" as calls {
         // Returns its argument when called as a critical native (see the top of this file).
         fn nProbe(x: jlong) -> jlong, "(J)J" => { x }
+    }
+    "oleroma/engine/GelSound" as gel_sound {
+        fn nClick(h: jlong, kind: jint, look: jint), "(JII)V" => { play::sound_click(h, kind, look) }
+        fn nFollow(h: jlong, age_s: jfloat), "(JF)V" => { play::sound_follow(h, age_s) }
+        fn nEvent(h: jlong, kind: jint, delay_ms: jfloat, size: jfloat, way: jfloat), "(JIFFF)V" => {
+            play::sound_event(h, kind, delay_ms, size, way)
+        }
+        fn nReleaseHeld(h: jlong), "(J)V" => { play::sound_release_held(h) }
+        fn nWake(h: jlong), "(J)V" => { play::sound_wake(h) }
+        fn nOutput(h: jlong, output: jint), "(JI)V" => { play::sound_output(h, output) }
+        fn nStatus(h: jlong), "(J)V" => { play::sound_status(h) }
     }
     "oleroma/engine/GelBody" as gel_body {
         fn nConfigure(h: jlong, hz: jfloat, settle_ms: jfloat), "(JFF)V" => {
@@ -317,6 +329,7 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
         fluid_calls(),
         chip_calls(),
         sound_calls(),
+        play_calls(),
         frame_calls(),
     ]
     .concat()
@@ -599,6 +612,47 @@ fn sound_calls() -> Vec<(&'static str, Vec<Native>)> {
             ],
         ),
     ]
+}
+
+/// The app's whole sound ([`play`]): its settings, the vibration's shape, the settings' graph.
+fn play_calls() -> Vec<(&'static str, Vec<Native>)> {
+    let f = |p: *const ()| p as *mut c_void;
+    vec![(
+        "oleroma/engine/GelSound",
+        vec![
+            ("nNew", "()J", f(play::sound_new as *const ())),
+            ("nFree", "(J)V", f(play::sound_free as *const ())),
+            (
+                "nBind",
+                "(JLjava/nio/ByteBuffer;)Z",
+                f(play::sound_bind as *const ()),
+            ),
+            (
+                "nSetup",
+                "(JLjava/lang/String;)Z",
+                f(play::sound_setup as *const ()),
+            ),
+            (
+                "nLook",
+                "(JILjava/lang/String;)V",
+                f(play::sound_look as *const ()),
+            ),
+            (
+                "nCaptureDir",
+                "(JLjava/lang/String;)V",
+                f(play::sound_capture_dir as *const ()),
+            ),
+            ("nPulses", "(JII)[F", f(play::sound_pulses as *const ())),
+            ("nWave", "(JII)[S", f(play::sound_wave as *const ())),
+            ("nPitch", "(JII)F", f(play::sound_pitch as *const ())),
+            ("nPreview", "(JII)V", f(play::sound_preview as *const ())),
+            (
+                "nAudition",
+                "(JLjava/lang/String;IFFZ)Z",
+                f(play::sound_audition as *const ()),
+            ),
+        ],
+    )]
 }
 
 /// Each frame: the governor, and the gel's look and lamp.
