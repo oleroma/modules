@@ -122,8 +122,11 @@ equations with different materials; the plan is the doc "Physically based fluid 
   2026-12-16: "grow it and then shrink merged, so our mask can follow our letters precisely";
   tests `letters_grown_and_shrunk_merge_into_one_zone_that_follows_them`,
   `the_texts_zone_follows_its_letters_at_every_pixel_and_closes_their_holes_when_grown`). Each
-  cell takes the share of it the zone covers, and the look thins the water to the zone at every
-  pixel (the text map's alpha, its `shoalAt`), the cells being far coarser than a letter. A whole
+  cell takes the share of it the zone covers. The height map's blue is the surface (water and
+  floor, smooth across the text's edge), and the look takes the floor away at every pixel from
+  the zone (the text map's alpha, its `shoalAt`), the cells being far coarser than a letter: the
+  water's edge lies on the zone's to the pixel wherever the cells fall (test
+  `the_waters_edge_over_the_text_lies_on_the_zone_to_the_pixel_wherever_the_cells_fall`). A whole
   line is worked out in a couple of milliseconds at most, off the typing's way (test
   `a_whole_line_of_text_is_measured_well_within_a_frame`). No hard edge: at Shallows 0 the
   water there is a twentieth deep and rubs so hard on its floor that stirring and swirls die

@@ -11,6 +11,12 @@
   round that, Edge softness over the margin; a part's own margin; an icon's part the circle round
   its box. The zone is the text map's alpha (red, green and blue stay the cover) and the floor's
   cover; the look thins the water to it at every pixel on the graphics chip too (`shoal`).
+- The water's edge over the text is as sharp as its zone (Olex 2026-12-17: Oryx's rough edges
+  "of depth map"). The height map's blue is the surface (the water and the floor under it, so
+  smooth across the text's edge; dry land the floor's top), and the look's `shoal` is the floor's
+  height, taken away at each pixel from the zone (`shoalAt`) rather than swapped for the cell's
+  share of it; at Text depth 0 (`shoal` 1.56 and up) no liquid where the zone is whole. An app's
+  own shoal at its most (Swipely's Icon depth 0) shows no liquid over its icon's whole zone.
 - Removed: the line boxes round the text (`lines`, `LineBox`, `PartZone`), Text › Corner radius
   (`shallow_round`), `FluidInput::shallow_margin` and `shallow_round`, `Floor::parts` and
   `TextPart`. An app hands only its cover and parts (`Host::set_text`, `Host::set_text_parts`).
