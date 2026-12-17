@@ -1,5 +1,14 @@
 # engine changelog
 
+## 0.44.1
+
+- The ink's carry reads its cells straight from the textures again, not through a tile in the
+  workgroup's shared memory (0.44.0). The tile was faster on the PC's graphics card but two to four
+  times slower on the phone's (Adreno 840: Swipely's ink pass 9.8 ms a frame against 4.8 ms,
+  Goo lab's 26 ms against 6.1 ms), enough for Swipely to drop to 40 fps whenever anything else
+  used the phone, such as Wall's Vinyl playing (Olex 2026-12-17). One path for every device; the
+  output is the same to the bit. Nothing for the apps to change.
+
 ## 0.44.0
 
 - The chip's height map is whole (alpha 1 everywhere). Since 0.41.0 its alpha held what of each
