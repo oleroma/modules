@@ -254,7 +254,11 @@ fn ink_in_the_cells_under_a_zone_at_depth_0_never_shows() {
         .flat_map(|x| [H / 2.0 + 0.5, H / 2.0 + 3.5].map(|y| V2::new(60.25 + 0.5 * x as f32, y)))
         .filter(|&p| zone(p) >= 0.999)
         .collect();
-    assert!(under.len() > 100, "the zone's full depth: {} px", under.len());
+    assert!(
+        under.len() > 100,
+        "the zone's full depth: {} px",
+        under.len()
+    );
     inked(&mut look, false);
     let clear: Vec<f32> = under.iter().map(|&p| look.light(p)).collect();
     inked(&mut look, true);
