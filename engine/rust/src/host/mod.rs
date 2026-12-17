@@ -9,6 +9,7 @@
 
 #[cfg(feature = "gpu")]
 mod chip;
+mod icons;
 mod pace;
 pub mod profile;
 pub mod settings;
@@ -16,6 +17,7 @@ pub mod settings;
 pub use crate::governor::{Mode, Step};
 #[cfg(feature = "gpu")]
 pub use chip::Chip;
+pub use icons::{Dip, Icon, Mask, DIP_MOST, ICONS_MOST};
 
 use crate::fluid::FluidCore;
 use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput};
@@ -274,6 +276,8 @@ pub struct Host {
     reads_back: bool,
     /// The frame-rate governor ([`Host::set_power`], [`Host::frame_time`]).
     pace: crate::governor::Governor,
+    /// The icons lying on the liquid and the dip they make ([`Host::set_icons`]).
+    icons: icons::Icons,
 }
 
 impl Default for Host {
@@ -313,6 +317,7 @@ impl Default for Host {
             #[cfg(feature = "gpu")]
             reads_back: false,
             pace: pace::new_governor(),
+            icons: icons::Icons::default(),
         };
         h.maps[4].fill(1, 1, None, 0, false);
         h.make_maps();

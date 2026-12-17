@@ -20,6 +20,12 @@
   maps; a step late, so nothing waits) and the surface follows it; `Host::run_chip_input` steps an
   app's own input (Swipely's dot) the same way. Fixed: `FluidCore::read_chip` gave nothing back for
   any shape bigger than a dot's grid (Oryx's pill): the output maps now grow to the grid.
+- Swipely's dot runs through its host (step 3): the Android bridge's `GelFluid` hands its chip
+  liquid to the host (`Chip::warm` on its own thread, then `run_chip_input` with the read back)
+  and its own device loop and layer are gone. Icons lying on the liquid are a host feature:
+  `Host::set_icon_mask`, `set_icons`, `lay_icons` and `dip` (each icon's zone worked out once
+  from its outline, the zones melted into one dip, the floor under the liquid), moved unchanged
+  from the bridge, so the dip is the same to the pixel.
 
 ## 0.43.0
 
