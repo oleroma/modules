@@ -243,7 +243,7 @@ honest answer to whether it has to stay that way.
 
 | # | What | Which app | Why it's like that | Needed? |
 |---|---|---|---|---|
-| 1 | Gel body, trail, slosh, feedback, sound out, frame and sleep, taps, governor: about 15 `oleroma.engine.Gel*` classes beside `GelChip` | Swipely | Ported one by one from Swipely's Kotlin before `Host` existed; `Host` never took them over | No. They belong behind `Host` (or a sibling of it for sound). Only the speaker and vibrator stay in the app. |
+| 1 | The goo's motion parts as their own bridge classes: `GelBody`, `GelTrail`, `GelTaps`, `GelFeedback`, `GelDrive`, `GelSlosh`, `GelFrame` | Swipely | Swipely's Rust/Kotlin debug switch swaps each part with its Kotlin twin, the reference they match bit for bit (Olex's decision to keep it) | Yes, while the switch stays. Their settings come from `Host` (`physics`, the Gel body group) and the sound goes through `GelSound`; `GelGovernor` goes once Swipely paces through `GelChip.power`/`pace`. |
 | 2 | Old processor liquid, `GelFluid` | Swipely | The dot before the chip liquid | No: the chip liquid replaced it (Olex 2026-12-13: remove the processor liquid). |
 | 3 | The gas: `engine::gpu::Fluid` driven directly, with its own settings | Wall | The gas came into the engine before `Host`; `Host` has no gas | No. Gas as a `Host` preset, same settings and groups. |
 | 4 | Oryx runs `gpu::liquid::Liquid` itself after `take_fed` | Oryx (`rune/src/chip.rs`) | It moved onto the chip before `Host::run_chip` (0.45.0) | No. Moves to `run_chip` with its next Engine PR; Goo lab and Swipely already did. The app keeps only the window and device. |

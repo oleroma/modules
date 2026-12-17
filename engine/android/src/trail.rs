@@ -1,5 +1,5 @@
-//! `oleroma.engine.GelTrail`, `GelPhysics`, `GelTaps` and `GelSwing`: the goo accent's motion along
-//! a row, its physics settings, its haptic taps, and the spring forecast they share.
+//! `oleroma.engine.GelTrail`, `GelPhysics` and `GelTaps`: the goo accent's motion along
+//! a row, its physics settings and its haptic taps.
 
 use crate::body::Body;
 use crate::io::{free, new, obj, Io};

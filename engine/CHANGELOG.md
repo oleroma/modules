@@ -37,6 +37,9 @@
   Goo lab's box springs back as that gel body: Moving › Snap-back speed and Snap-back bounce are
   gone. Android: `GelPhysics.ofEngine` (API 19). Swipely's Body and skin sliders and Oryx's Tab
   knobs should become this group.
+- Old bridge classes no app uses are gone (step 5): `GelMixer`, `GelOut`, `GelBank` and `GelSwing`
+  (Swipely's sound is `GelSound` since 0.43; the mixer and bank cases stay checked in Rust).
+  Android API 20.
 
 ## 0.43.0
 

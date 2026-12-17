@@ -7,7 +7,6 @@ import oleroma.engine.Engine;
 import oleroma.engine.GelBody;
 import oleroma.engine.GelChip;
 import oleroma.engine.GelPhysics;
-import oleroma.engine.GelSwing;
 import oleroma.engine.GelTaps;
 import oleroma.engine.GelTrail;
 
@@ -189,13 +188,6 @@ public final class TrailReference {
     }
 
     static void taps(Path dir) throws Exception {
-        for (String[] r : csv(dir.resolve("swing.csv"))) {
-            float x = f(r[0]), v = f(r[1]), wd = f(r[2]), sigma = f(r[3]), t = f(r[4]);
-            check("zeroIn", GelSwing.zeroIn(x, v, wd, sigma), f(r[5]));
-            check("peakIn", GelSwing.peakIn(x, v, wd, sigma), f(r[6]));
-            check("swingAt", GelSwing.swingAt(x, v, wd, sigma, t), f(r[7]));
-            check("placeAt", GelSwing.placeAt(x, v, wd, sigma, t), f(r[8]));
-        }
         float[] ms = new float[GelTaps.MAX], level = new float[GelTaps.MAX];
         for (String[] r : csv(dir.resolve("plan.csv"))) {
             float x = f(r[0]), v = f(r[1]), hz = f(r[2]), settle = f(r[3]), follow = f(r[4]);
