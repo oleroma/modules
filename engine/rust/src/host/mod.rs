@@ -1092,6 +1092,13 @@ impl Host {
         i.look.motion = motion;
     }
 
+    /// What the liquid did, read back from a chip the app runs itself (`Chip::run`): it
+    /// becomes [`Host::out`], and the surface liquid follows it ([`Host::measured`]).
+    pub fn take_out(&mut self, out: FluidOutput) {
+        self.measured(&out);
+        self.out = out;
+    }
+
     /// What the liquid measured in a step the app took itself ([`Host::push`]): the surface
     /// liquid follows it from the next step on.
     pub fn measured(&mut self, out: &FluidOutput) {

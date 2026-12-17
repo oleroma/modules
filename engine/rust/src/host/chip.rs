@@ -182,13 +182,6 @@ impl Host {
         true
     }
 
-    /// What the liquid did, read back from a chip the app runs itself ([`Chip::run`]): it
-    /// becomes [`Host::out`], and the surface liquid follows it ([`Host::measured`]).
-    pub fn take_out(&mut self, out: crate::fluid::FluidOutput) {
-        self.measured(&out);
-        self.out = out;
-    }
-
     /// The look's grid block from the chip's own grid, once it has maps: its reach and cells,
     /// and one glint cell a cell.
     pub(super) fn chip_grid(&self) -> Option<[f32; 4]> {
