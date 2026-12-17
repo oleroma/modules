@@ -14,6 +14,8 @@
 # gh needs push and PR rights in the app: in CI the sync token (GH_TOKEN), on the PC Olex's login.
 # Never force-pushes: an old engine-sync with no open PR is kept as history under the new one.
 set -euo pipefail
+# A step that fails says which, rather than the script stopping without a word.
+trap 'echo "send.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 
@@ -42,7 +44,7 @@ sha="$(git -C "$repo" rev-parse HEAD)"
 [ -z "$(git -C "$repo" status --porcelain -- engine)" ] || { echo "engine/ has uncommitted changes: commit them first." >&2; exit 1; }
 
 if [ "$tag_it" = 1 ]; then
-  git -C "$repo" fetch -q origin --tags
+  git -C "$repo" fetch -q --force origin --tags
   if git -C "$repo" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
     [ "$(git -C "$repo" rev-parse "$tag^{commit}")" = "$sha" ] ||
       { echo "$tag already exists on another commit: bump engine/VERSION." >&2; exit 1; }
