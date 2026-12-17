@@ -17,67 +17,10 @@ use std::sync::{Mutex, MutexGuard};
 /// The slots before the block: a patch's 38 fields, or the engine's 20 signals.
 pub const IN: usize = 38;
 
-/// What a call asks of the mixer. While a stream plays it ([`crate::out`]) calls wait in a queue
-/// that the stream's callback takes before each block, so the callback never waits for the app.
-pub(crate) enum Cmd {
-    /// A note, and when it was struck (ns, monotonic clock), from which the stream measures how
-    /// late it reaches the speaker.
-    Start(Patch, i64),
-    Follow([f32; signal::N], f32),
-    Settings {
-        max_voices: i32,
-        room: f32,
-        stereo: f32,
-        volume: f32,
-        viscosity: f32,
-        settle_ms: f32,
-    },
-    Event(i32, f32, f32, f32),
-    Pulse(i32, f32, f32),
-    Liquid(f32, f32, f32),
-    Churn(f32, f32),
-    ReleaseHeld,
-    Reset,
-    Output(Output),
-    Bank(Box<SoundBank>),
-}
-
-impl Cmd {
-    /// Does it to `m`; the strike time of a note.
-    pub(crate) fn apply(self, m: &mut SynthMixer) -> Option<i64> {
-        match self {
-            Cmd::Start(mut p, at) => {
-                m.start(&mut p);
-                return Some(at);
-            }
-            Cmd::Follow(s, age_s) => m.follow(&s, age_s),
-            Cmd::Settings {
-                max_voices,
-                room,
-                stereo,
-                volume,
-                viscosity,
-                settle_ms,
-            } => {
-                m.max_voices = max_voices;
-                m.room = room;
-                m.stereo = stereo;
-                m.volume = volume;
-                m.viscosity = viscosity;
-                m.settle_ms = settle_ms;
-            }
-            Cmd::Event(kind, delay_ms, size, way) => m.event(kind, delay_ms, size, way),
-            Cmd::Pulse(k, delay_ms, size) => m.pulse(k, delay_ms, size),
-            Cmd::Liquid(energy, flow, side) => m.liquid(energy, flow, side),
-            Cmd::Churn(eddies, shear) => m.churn(eddies, shear),
-            Cmd::ReleaseHeld => m.release_held(),
-            Cmd::Reset => m.reset(),
-            Cmd::Output(o) => m.output = o,
-            Cmd::Bank(b) => m.set_bank(*b),
-        }
-        None
-    }
-}
+/// What a call asks of the mixer (the engine's, every app's). While a stream plays it
+/// ([`crate::out`]) calls wait in a queue that the stream's callback takes before each block, so
+/// the callback never waits for the app.
+pub(crate) use engine::play::Cmd;
 
 /// Calls queued while a stream plays, before the callback takes them: room for this many.
 pub(crate) const QUEUE: usize = 256;

@@ -887,6 +887,19 @@ impl Host {
         &self.pushes
     }
 
+    /// How the liquid sounds now, for the app's mixer ([`crate::play::Cmd::liquid`]): its
+    /// surface's energy and flow, and the curl and shear of what the liquid last gave back
+    /// ([`Host::out`]).
+    pub fn sound_liquid(&self) -> [crate::play::Cmd; 2] {
+        let st = &self.pushes;
+        crate::play::Cmd::liquid(
+            st.energy,
+            (st.flow_x, st.flow_y),
+            self.out.curl,
+            self.out.shear,
+        )
+    }
+
     /// Whether the liquid runs in a loaded engine file.
     pub fn in_file(&self) -> bool {
         self.core.in_file()

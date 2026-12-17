@@ -203,25 +203,14 @@ impl GelSound {
     fn apply(&self, todo: &mut Vec<Do>) {
         let at = now_ns();
         for d in todo.drain(..) {
-            self.mixer.send(match d {
-                Do::Pulse(k) => Cmd::Pulse(k, 0.0, 1.0),
-                Do::ReleaseHeld => Cmd::ReleaseHeld,
-                Do::Start(p) => Cmd::Start(p, at),
-            });
+            self.mixer.send(Cmd::of(d, at));
         }
     }
 
     fn settings(&self, p: &Player) {
-        let (max_voices, room, stereo, volume, viscosity, settle_ms) = p.setup().click.mixer();
-        self.mixer.send(Cmd::Settings {
-            max_voices,
-            room,
-            stereo,
-            volume,
-            viscosity,
-            settle_ms,
-        });
-        self.mixer.send(Cmd::Bank(Box::new(p.setup().bank.clone())));
+        for c in p.settings() {
+            self.mixer.send(c);
+        }
     }
 }
 

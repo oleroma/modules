@@ -26,6 +26,10 @@
   `Host::set_icon_mask`, `set_icons`, `lay_icons` and `dip` (each icon's zone worked out once
   from its outline, the zones melted into one dip, the floor under the liquid), moved unchanged
   from the bridge, so the dip is the same to the pixel.
+- One sound API (step 4): the mixer's commands are the engine's (`play::Cmd`: `of`, `apply`,
+  `liquid`), with `Player::settings` and `play::churn`; `Host::sound_liquid` gives how the liquid
+  sounds from the host. The Android bridge's own copy is gone; Oryx's own (`src/sound.rs` Cmd,
+  churn) should move onto these with its Engine PR.
 
 ## 0.43.0
 

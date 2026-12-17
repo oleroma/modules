@@ -181,6 +181,19 @@ The engine keeps the frame rate up itself. The app hands in what only the operat
 Android: `GelChip.power(mode, cap, screenHz)` (`BATTERY`, `NORMAL`, `PERFORMANCE`, `CUSTOM`),
 `GelChip.pace(workMs, intervalMs)` (gives the frame rate), `getFps()`, `isBraked()`.
 
+### Sound
+
+One sound for every app (`engine::play`): the app says what happened, the engine says what the
+mixer does, and the app's audio thread only hands the mixer's blocks to the speaker.
+
+| Call | What it does |
+|---|---|
+| `Player::new()`, `player.set(setup)`, `json::setup(text)` | The app's sound settings (the click, the goo's sounds), from JSON (`spec/sound/SETUP.md`). Swipely's from its Settings › Sound; Oryx's its own. |
+| `player.play(kind, look, at, moment, &mut out)` | A moment (an item picked, a level opened, an action run) at a place: what the mixer does (`Do`). |
+| `player.settings()` | The mixer's settings and goo sounds, as commands, each time the settings change. |
+| `Cmd::of(do, at_ns)`, `cmd.apply(&mut mixer)` | What every app sends its mixer (`SynthMixer`) and how the audio thread does it: notes, pulses, the liquid's motion, settings. |
+| `host.sound_liquid()` | How the liquid sounds now (its surface's energy and flow, its curl and shear): two commands for the mixer, once a frame. |
+
 ### For an app that steps the liquid itself
 
 `push`, `measured`, `settled` and `input_mut` let an app build the input around its own stepping
@@ -226,3 +239,4 @@ honest answer to whether it has to stay that way.
 | 7 | App-only settings: Oryx's "Tab" body knobs (`goo::oryx_own`) | Oryx | The window's own spring, not the liquid | To check: if they are the same as the Body group, they should be it. |
 | 8 | Old app setting names (`profile::ORYX`, `profile::SWIPELY` key tables, `appValues`) | Oryx, Swipely | To carry settings users saved before the one list | Only until saved settings have moved over; then they go. |
 | 9 | Processor liquid still in `Host` (`gpu = false`) | tests, reference scenes | The reference scenes are on the processor | For tests only, until the chip has its own reference. |
+| 10 | The audio stream: AAudio (`GelSound`) on Android, WASAPI on Windows | Swipely, Oryx | Operating-system calls | Yes: only that. What plays, the mixer and its commands are the engine's (`play`). |
