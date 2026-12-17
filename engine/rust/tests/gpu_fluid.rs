@@ -3146,15 +3146,12 @@ mod liquid {
     }
 
     #[test]
-    fn the_text_leaves_the_liquid_as_it_is_its_dip_only_drawn() {
-        // Olex 2026-12-17: "ORYX DOESNT SWIPELY DOES", "swipely has it correctly": Oryx's text
-        // raised a floor on the liquid's cells (thin water, its drag, dry land at Text depth 0),
-        // so the depth stepped hard at a cell's size whatever the look drew. As Swipely's icons,
-        // the text is a dip the look draws at every pixel (`shoal`, `shoalAt`): the liquid,
-        // stirred the same, is the same with text on it as without.
+    fn at_depth_1_the_text_leaves_the_liquid_as_it_is() {
+        // Olex 2026-12-17: "if depth is 1 that means depth for or text and icons is disbled
+        // completely". The liquid, stirred the same, is the same with text on it as without.
         let (device, queue, _turn) = device();
         let stirred = |text: bool| {
-            let mut run = Run::new(&device, &[("gravity", 0.1), ("shallow", 0.0)]);
+            let mut run = Run::new(&device, &[("gravity", 0.1), ("shallow", 1.0)]);
             if text {
                 text_bar(&mut run, 100, 30);
             }
@@ -3163,6 +3160,75 @@ mod liquid {
         };
         let (plain, over) = (stirred(false), stirred(true));
         assert!(plain == over, "the text changed the liquid");
+    }
+
+    /// A finger swept to and fro beside a text bar (100 × 30 px, just off the finger's path) at
+    /// Shallows › Depth `depth`: how far the water over the bar's middle (|x| < 40 px, |y| <
+    /// 6 px) stands off its rest (as much as has flowed in or out), summed over its cells and
+    /// the last half second; and the highest the water stands anywhere.
+    fn flow_over_the_text(device: &wgpu::Device, queue: &wgpu::Queue, depth: f32) -> (f32, f32) {
+        let mut run = Run::new(device, &[("gravity", 0.1), ("shallow", depth)]);
+        text_bar(&mut run, 100, 30);
+        let beside = |t: f32| sweep(t).map(|f| Finger { y: 38.0, ..f });
+        run.go(device, queue, 1.0, beside);
+        let (mut sum, mut top) = (0.0, 0f32);
+        for k in 0..5 {
+            run.go(device, queue, 0.1, |t| beside(1.0 + 0.1 * k as f32 + t));
+            let flow = run.map(device, queue, 0);
+            let height = run.map(device, queue, 2);
+            let [rx, ry, nx, ny] = run.liquid.grid();
+            let r = run.host.ripple(&SHAPE);
+            for (j, row) in flow.iter().enumerate() {
+                for (i, t) in row.iter().enumerate() {
+                    let x = ((i as f32 - 0.5) / nx * 2.0 - 1.0) * r * rx;
+                    let y = ((j as f32 - 0.5) / ny * 2.0 - 1.0) * r * ry;
+                    if x.abs() < 40.0 && y.abs() < 6.0 {
+                        let _ = t;
+                        sum += (f32::from(height[j][i][2]) - 159.0).abs();
+                    }
+                    top = top.max(f32::from(height[j][i][2]));
+                }
+            }
+        }
+        (sum, top)
+    }
+
+    #[test]
+    fn the_liquid_goes_round_text_at_depth_0_and_gets_over_it_the_more_the_deeper() {
+        // Olex 2026-12-17: "where depth is 0, water cant pass there, so it naturally avoids that
+        // zone, and if theres some depth it can pass, but if its very shallow, its harder for
+        // liquid to squeeze in". The text's zone is a floor under the liquid as deep as Depth:
+        // a side passes only as much as the water's depth across it, and thin water rubs hard.
+        let (device, queue, _turn) = device();
+        let runs: Vec<(f32, (f32, f32))> = [0.0f32, 0.2, 0.5, 1.0]
+            .iter()
+            .map(|&d| (d, flow_over_the_text(&device, &queue, d)))
+            .collect();
+        for (d, (flow, top)) in &runs {
+            eprintln!("depth {d}: water moved over the text {flow:.1}, highest water {top}");
+        }
+        let flow = |k: usize| runs[k].1 .0;
+        assert!(
+            flow(3) > 50.0,
+            "with no depth taken water moves over the text: {}",
+            flow(3)
+        );
+        assert!(
+            flow(0) < 0.02 * flow(3),
+            "at depth 0 none gets in or out: {} of {}",
+            flow(0),
+            flow(3)
+        );
+        assert!(
+            flow(0) <= flow(1) && flow(1) <= flow(2) && flow(2) <= flow(3),
+            "the deeper the more gets in: {runs:?}"
+        );
+        // And it pushes no water off the text to pile round it (the old double depth).
+        let (plain_top, zero_top) = (runs[3].1 .1, runs[0].1 .1);
+        assert!(
+            zero_top <= plain_top + 8.0,
+            "no water piled round the text: {zero_top} against {plain_top}"
+        );
     }
 
     #[test]

@@ -65,7 +65,7 @@ const SHAPES: [&str; 4] = ["Circle", "Square", "Pill", "Oryx"];
 /// Swipely's surface patterns, in the order its shader numbers them.
 const SURFACES: [&str; 8] = ["None", "Ripples", "Frosted", "Hammered", "Cells", "Caustics", "Flow", "Bubbles"];
 /// Groups open when the lab starts.
-const OPEN: [&str; 7] = ["Shape", "Text", "Jets", "Gas", "Glow", "Base liquid", "Bucket 1"];
+const OPEN: [&str; 8] = ["Shape", "Text", "Shallows", "Jets", "Gas", "Glow", "Base liquid", "Bucket 1"];
 
 pub struct State {
     lab: Arc<Lab>,

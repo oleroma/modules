@@ -27,14 +27,23 @@
   eases whatever the Margin (at Margin 1 it had a third of a pixel; test
   `edge_softness_eases_the_texts_dip_off_over_the_letters_radius_as_swipelys_icons`). Swipely
   draws as before.
-- The text gives the liquid no floor, as Swipely's icons give none (Olex 2026-12-17: "swipely has
-  it correctly", "ALIGN IT TO ENGINE"): its floor on the liquid's cells (thin water, its drag, dry
-  land at Text depth 0) stepped the depth hard at a cell's size whatever the look drew. The text
-  is a dip the look draws at every pixel, and the liquid flows on as if it weren't there (test
-  `the_text_leaves_the_liquid_as_it_is_its_dip_only_drawn`). Text › Drag and Rise time are gone
-  (they only worked the floor). The one way the apps differ: Swipely's icons are fixed, so their
-  zones are worked out once; Oryx's text changes as it is typed, so its zone is worked out on
-  each change (Olex: "our engine should allow both").
+- Text and icons are a floor under the liquid as deep as Shallows › Depth, for every app
+  (Olex 2026-12-17: "where depth is 0, water cant pass there, so it naturally avoids that zone",
+  "if depth is 1 ... disabled completely"). Each side between cells passes as much as the water's
+  depth across it (the pressure's push, the flow's carry and the inks' alike): at Depth 0 the
+  liquid goes round, and thin water rubs hard on its floor, so it squeezes in only where pushed
+  hard. It pushes no water off, so no ring piles round it; the floor is the same per-pixel zone
+  the dip is drawn from, so the flow's edge and the drawn edge lie together and slope alike.
+  Swipely's icons lay their dip under the liquid the same way. No cells are made walls any more
+  (the old dry land stepped with the grid), and Drag and Rise time are gone: no knobs but the
+  depth (tests `the_liquid_goes_round_text_at_depth_0_and_gets_over_it_the_more_the_deeper`,
+  `at_depth_1_the_text_leaves_the_liquid_as_it_is`, `an_icon_makes_a_dip_for_the_look_and_the_same_floor_for_the_liquid`).
+  The one way the apps differ: Swipely's icons are fixed, so their zones are worked out once;
+  Oryx's text changes as it is typed, so its zone is worked out on each change (Olex: "our
+  engine should allow both").
+- One "Shallows" settings group for every app, text or icons: Depth, Margin, Depth slope (was
+  Edge softness: Olex "lets call it depth slope"), Grow, Shrink. Swipely's icons now use Margin
+  too (swipely profile 0, as it looked before).
 - Swipely's icons' zones are measured by the engine's own `sdf::closed`, as Oryx's text: once
   for a fixed icon and kept; the text's on each change. The bridge's own exact distance pass is
   gone (the edges move under half a pixel).

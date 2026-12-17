@@ -71,7 +71,7 @@ impl Box {
 }
 
 /// Letters as bars 6 × 12 px, 10 px apart, grown 3.5 px, full out to a margin 1 px past that and
-/// easing off over Edge softness 0.31 of their radius (6 px).
+/// easing off over Depth slope 0.31 of their radius (6 px).
 fn zone(p: V2) -> f32 {
     let d = (0..12)
         .map(|k| {

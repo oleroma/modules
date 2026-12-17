@@ -79,15 +79,20 @@ pub struct Fluid {
     host: Option<Box<engine::host::Host>>,
 }
 
+/// What a floor under the liquid was laid for: the dip's version, and the dot's middle and
+/// radius (hundredths of a px).
+type FloorKey = (i32, [i32; 3]);
+
 /// The dip the icons lying on the liquid make in it, as the app draws it (Olex 2026-12-16: "icon
 /// is basically a dip in liquid, and dip could be created using sdf mask"): the water over an icon
-/// stands Text › Text depth of its usual depth, easing back to full depth over Edge softness, in
-/// the icon's own zone (its picture grown and shrunk: Grow, Shrink, dp). The look draws it at
-/// every pixel from [`Dip`] (its `shoal`): the liquid's grid is far coarser than an icon's edge,
-/// so a floor under the liquid came out stepped and rough, and the liquid moves as it would
-/// with no icon on it.
+/// stands Shallows › Depth of its usual depth out to Margin round the icon's own zone (its
+/// picture grown and shrunk: Grow, Shrink, dp), easing back to full depth over Depth slope. The look draws it at
+/// every pixel from [`Dip`] (its `shoal`), and the same picture is the floor under the liquid
+/// (each cell the share of it it covers): the water over an icon is as thin as the dip says, so
+/// it passes there only as much as that depth lets it, none at Depth 0 (as Oryx's text).
 struct Shallows {
     depth: f32,
+    margin: f32,
     soft: f32,
     grow: f32,
     shrink: f32,
@@ -96,6 +101,9 @@ struct Shallows {
     zones: HashMap<ZoneKey, Arc<Zone>>,
     /// The dip as last drawn.
     dip: Dip,
+    /// The floor under the liquid made of it, with the dip's version and the dot (middle, radius)
+    /// it was laid for.
+    floor: Option<(FloorKey, Arc<engine::fluid::Floor>)>,
 }
 
 /// What an icon's zone is made of: its outline's id (0: round), its radius, Grow, Shrink and
@@ -138,21 +146,23 @@ impl Shallows {
         };
         Shallows {
             depth: if vals.is_some() { v("shallow") } else { 1.0 },
+            margin: v("shallow_margin"),
             soft: v("shallow_soft"),
             grow: v("shallow_grow"),
             shrink: v("shallow_shrink"),
             zones: HashMap::new(),
             dip: Dip::default(),
+            floor: None,
         }
     }
 
     /// The dip of the `icons` lying on the liquid ([`Dip`]): each in its own zone ([`Zone`]: its
     /// picture's transparency where the app gave it, `masks` ([`fluid_icon_mask`]), else round,
     /// grown by Grow and shrunk by Shrink), the zones melted into one where they meet (a smooth
-    /// minimum), easing back to full depth over Edge softness ([`engine::sdf::SOFT_R`] of the icon's
+    /// minimum), easing back to full depth over Depth slope ([`engine::sdf::SOFT_R`] of the icon's
     /// radius at 1). Worked out again only when the icons or the settings change. Grow and
-    /// Shrink are dp: `px_per_dp` device px each. The liquid gets no floor from them: `p` is
-    /// left with none.
+    /// Shrink are dp: `px_per_dp` device px each. The dip is the liquid's floor too
+    /// ([`Shallows::floor`]).
     fn lay(
         &mut self,
         p: &mut FluidInput,
@@ -160,20 +170,55 @@ impl Shallows {
         masks: &HashMap<i32, Mask>,
         px_per_dp: f32,
     ) {
-        p.floor = None;
+        self.draw(icons, masks, px_per_dp);
+        self.floor(p);
+    }
+
+    /// The floor under the liquid: the dip as it is, in radii from the dot's middle, as deep as
+    /// Depth (none at 1, or with no icon), there at once and with no drag of its own: thin water
+    /// holds itself back.
+    fn floor(&mut self, p: &mut FluidInput) {
         p.marks = None;
-        p.shallow = 1.0;
+        p.shallow_drag = 0.0;
+        p.shallow_rise = 0.0;
+        let d = &self.dip;
+        if d.cover.is_empty() || self.depth >= 1.0 {
+            p.floor = None;
+            p.shallow = 1.0;
+            return;
+        }
+        p.shallow = self.depth.clamp(0.0, 1.0);
+        let r = p.r.max(1e-3);
+        let q = |v: f32| (v * 100.0).round() as i32;
+        let key = (d.version, [q(p.cx), q(p.cy), q(r)]);
+        if self.floor.as_ref().map(|f| f.0) != Some(key) {
+            let f = engine::fluid::Floor {
+                x0: (d.x0 - p.cx) / r,
+                y0: (d.y0 - p.cy) / r,
+                step: d.step / r,
+                cols: d.cols,
+                rows: d.rows,
+                cover: d.cover.clone(),
+            };
+            self.floor = Some((key, Arc::new(f)));
+        }
+        p.floor = self.floor.as_ref().map(|f| f.1.clone());
+    }
+
+    /// The icons' dip ([`Dip`]), worked out again only when the icons or the settings change.
+    fn draw(&mut self, icons: &[Icon], masks: &HashMap<i32, Mask>, px_per_dp: f32) {
         let depth = self.depth.clamp(0.0, 1.0);
         let dp = px_per_dp.max(1e-3);
         let grow = self.grow.max(0.0) * dp;
         let shrink = self.shrink.max(0.0) * dp;
+        let margin = self.margin.max(0.0) * dp;
         let soft = self.soft.clamp(0.0, 1.0);
         let q = |v: f32| (v * 100.0).round() as i32;
         let none = icons.is_empty() || depth >= 1.0;
         let made: Vec<i32> = if none {
             Vec::new()
         } else {
-            [q(depth), q(grow), q(shrink), q(soft)]
+            [q(depth), q(grow), q(shrink), q(soft), q(margin)]
                 .into_iter()
                 .chain(icons.iter().flat_map(|c| [q(c.x), q(c.y), q(c.r), c.mask]))
                 .collect()
@@ -198,7 +243,8 @@ impl Shallows {
             .map(|c| {
                 let mask = masks.get(&c.mask).filter(|m| m.size > 1);
                 let id = if mask.is_some() { c.mask } else { 0 };
-                let ease = soft * engine::sdf::SOFT_R * c.r;
+                // How far past its zone the icon's dip reaches: its margin and soft edge.
+                let ease = margin + soft * engine::sdf::SOFT_R * c.r;
                 let key = (id, [q(c.r), q(grow), q(shrink), q(ease)]);
                 let z = self
                     .zones
@@ -249,7 +295,7 @@ impl Shallows {
                     .iter()
                     .map(|(zx, zy, z)| z.distance(x - zx, y - zy))
                     .fold(f32::MAX, |a, b| smooth_min(a, b, grow));
-                *spot = engine::sdf::eased(d, ease, step);
+                *spot = engine::sdf::eased(d - margin, ease, step);
             }
         }
         self.dip = Dip {
@@ -1309,17 +1355,50 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_makes_a_dip_for_the_look_and_leaves_the_liquid_as_it_was() {
-        // Olex 2026-12-16 on build 615: "Icon - shallow, transition smooth, everything smooth";
-        // "icon is basically a dip in liquid, and dip could be created using sdf mask". The
-        // liquid's grid is far coarser than an icon's edge: a floor under the liquid came out
-        // stepped and rough however smooth its cover. The dip goes to the look instead, to draw
-        // at every pixel, and the liquid moves as it would with no icon on it.
-        let (bare, _wb) = dot_with(&[], &[], &[], 40);
-        let (t, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &[], 40);
+    fn at_depth_1_an_icon_leaves_the_liquid_as_it_was() {
+        // Olex 2026-12-17: "if depth is 1 that means depth for or text and icons is disbled
+        // completely".
+        let (bare, _wb) = dot_with(&[], &[], &[("shallow", 1.0)], 40);
+        let (t, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &[("shallow", 1.0)], 40);
         assert_eq!(
             bare.out.height, t.out.height,
             "the liquid is the same with the icon on it"
+        );
+        assert_eq!(t.i(DIP + 4), 0, "and no dip");
+    }
+
+    #[test]
+    fn an_icon_makes_a_dip_for_the_look_and_the_same_floor_for_the_liquid() {
+        // Olex 2026-12-16 on build 615: "Icon - shallow, transition smooth, everything smooth";
+        // "icon is basically a dip in liquid, and dip could be created using sdf mask". The dip
+        // goes to the look, to draw at every pixel; and (2026-12-17: "where depth is 0, water
+        // cant pass there", for text and icons alike) the same picture is the floor under the
+        // liquid, in radii from the dot's middle, as deep as Depth.
+        let (bare, _wb) = dot_with(&[], &[], &[], 40);
+        let (t, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &[], 40);
+        let mut p = t.input.clone();
+        let mut sh = Shallows::of(None);
+        sh.depth = 0.5;
+        sh.soft = 1.0;
+        sh.margin = 0.0;
+        sh.lay(
+            &mut p,
+            &[Icon {
+                x: 100.0,
+                y: 100.0,
+                r: 24.0,
+                mask: 0,
+            }],
+            &HashMap::new(),
+            2.975,
+        );
+        let f = p.floor.clone().expect("the icon lays a floor");
+        assert_eq!(p.shallow, 0.5, "as deep as Depth");
+        assert_eq!(f.cover, sh.dip.cover, "the floor is the dip");
+        assert!(
+            (f.x0 - (sh.dip.x0 - p.cx) / p.r).abs() < 1e-6
+                && (f.step - sh.dip.step / p.r).abs() < 1e-6,
+            "laid where the dip is"
         );
         assert_eq!(bare.i(DIP + 4), 0, "no icon, no dip");
         assert!(t.i(DIP) > 0, "the dip is handed over");
@@ -1343,7 +1422,7 @@ mod tests {
     #[test]
     fn an_icons_dip_eases_back_to_full_depth_smoothly_over_its_soft_edge() {
         // Olex 2026-12-16: "why depth transition is not gradual?" ... "transition smooth,
-        // everything smooth". From the icon's edge the dip eases off over Edge softness (the
+        // everything smooth". From the icon's edge the dip eases off over Depth slope (the
         // icon's radius at 1), spot by spot, with no step anywhere.
         let (t, _w) = dot_with(
             &[[100.0, 100.0, 24.0, 7.0]],

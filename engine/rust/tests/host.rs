@@ -544,8 +544,8 @@ fn a_change_to_grow_remakes_the_zone_without_new_text() {
 fn edge_softness_eases_the_texts_dip_off_over_the_letters_radius_as_swipelys_icons() {
     // Olex 2026-12-17: "theres hard transition between shalow and deep, edge softness does not
     // work", "it must work like swipely". At Margin 1 px the soft edge had a third of a pixel to
-    // ease over. As an icon's dip in Swipely (`sdf::eased`, Edge softness of its radius), the
-    // text's eases off over Edge softness of the letters' radius (half their line's height),
+    // ease over. As an icon's dip in Swipely (`sdf::eased`, Depth slope of its radius), the
+    // text's eases off over Depth slope of the letters' radius (half their line's height),
     // whatever the margin.
     let (w, h) = (80u32, 40u32);
     let cover = ring_letter(w, h, (40.0, 20.0));
@@ -571,7 +571,7 @@ fn edge_softness_eases_the_texts_dip_off_over_the_letters_radius_as_swipelys_ico
     assert!(eased(&hard) <= 1, "with no softness a clean edge: {hard:?}");
     assert!(
         eased(&soft) >= 8,
-        "Edge softness 1 eases over the letters' radius: {soft:?}"
+        "Depth slope 1 eases over the letters' radius: {soft:?}"
     );
     assert!(
         soft.windows(2).all(|p| p[1] <= p[0]),
