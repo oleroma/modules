@@ -149,7 +149,7 @@ impl Shallows {
     /// The dip of the `icons` lying on the liquid ([`Dip`]): each in its own zone ([`Zone`]: its
     /// picture's transparency where the app gave it, `masks` ([`fluid_icon_mask`]), else round,
     /// grown by Grow and shrunk by Shrink), the zones melted into one where they meet (a smooth
-    /// minimum), easing back to full depth over Edge softness ([`ICON_SOFT_R`] of the icon's
+    /// minimum), easing back to full depth over Edge softness ([`engine::sdf::SOFT_R`] of the icon's
     /// radius at 1). Worked out again only when the icons or the settings change. Grow and
     /// Shrink are dp: `px_per_dp` device px each. The liquid gets no floor from them: `p` is
     /// left with none.
@@ -198,7 +198,7 @@ impl Shallows {
             .map(|c| {
                 let mask = masks.get(&c.mask).filter(|m| m.size > 1);
                 let id = if mask.is_some() { c.mask } else { 0 };
-                let ease = soft * ICON_SOFT_R * c.r;
+                let ease = soft * engine::sdf::SOFT_R * c.r;
                 let key = (id, [q(c.r), q(grow), q(shrink), q(ease)]);
                 let z = self
                     .zones
@@ -236,7 +236,7 @@ impl Shallows {
         // The widest icon's soft edge (the zones' distances are melted into one).
         let ease = icons
             .iter()
-            .map(|c| soft * ICON_SOFT_R * c.r)
+            .map(|c| soft * engine::sdf::SOFT_R * c.r)
             .fold(0.0, f32::max);
         let mut cover = vec![0f32; cols * rows];
         for (j, row) in cover.chunks_mut(cols).enumerate() {
@@ -249,7 +249,7 @@ impl Shallows {
                     .iter()
                     .map(|(zx, zy, z)| z.distance(x - zx, y - zy))
                     .fold(f32::MAX, |a, b| smooth_min(a, b, grow));
-                *spot = eased(d, ease, step);
+                *spot = engine::sdf::eased(d, ease, step);
             }
         }
         self.dip = Dip {
@@ -261,14 +261,10 @@ impl Shallows {
             cols,
             rows,
             cover,
-            shoal: 1.0 - depth,
+            shoal: engine::sdf::shoal(depth),
         };
     }
 }
-
-/// How far an icon's dip eases back to full depth at Edge softness 1, of the icon's radius: as far
-/// out again as the icon reaches, so the water deepens gradually all round it.
-const ICON_SOFT_R: f32 = 1.0;
 
 /// How many spots across an icon its zone is worked out at.
 const MASK_SPOTS: f32 = 32.0;
@@ -281,18 +277,6 @@ fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
     }
     let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
     b + (a - b) * h - k * h * (1.0 - h)
-}
-
-/// How much of the shallows stand `d` px from a zone's edge (inside below 0): all of them
-/// inside, easing back to none over `ease` px outside (a smoothstep); with no ease, a clean
-/// edge a spot (`spot` px) wide.
-fn eased(d: f32, ease: f32, spot: f32) -> f32 {
-    if ease > 0.0 {
-        let t = (1.0 - d / ease).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    } else {
-        (0.5 - d / spot.max(1e-3)).clamp(0.0, 1.0)
-    }
 }
 
 /// An icon's zone: how far each spot round its middle lies from the edge of its shape (px,

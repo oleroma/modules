@@ -3436,17 +3436,11 @@ mod liquid {
                 f32::from(zone.rgba[(j * zone.w as usize + i) * 4 + 3]) / 255.0
             };
             // Along the bar's middle row, a pixel at a time from the open water in.
-            // As the look: the water less the dip at this pixel; at Text depth 0, none where
-            // the zone is whole (dry land, as the liquid's own cells; goo.look's `shoal`).
+            // As the look: the water less the dip at this pixel (goo.look's `shoal`).
             let water_at = |x: f32| {
                 let t = between(x, 0.0);
                 let surface = ((t[2] - 64.0) / 191.0 - 0.5) / 0.8 + 1.0;
-                let z = zone_at(x, 0.0);
-                if z >= 0.98 {
-                    0.0
-                } else {
-                    surface - z * 0.98
-                }
+                surface - zone_at(x, 0.0) * engine::sdf::shoal(0.0)
             };
             let first_dry = (0..60)
                 .map(|k| -45.0 + k as f32 + 0.5)

@@ -70,8 +70,8 @@ impl Box {
     }
 }
 
-/// Letters as bars 6 × 12 px, 10 px apart, grown 3.5 px, full out to 0.69 px past that and easing
-/// off over 1 px.
+/// Letters as bars 6 × 12 px, 10 px apart, grown 3.5 px, full out to a margin 1 px past that and
+/// easing off over Edge softness 0.31 of their radius (6 px).
 fn zone(p: V2) -> f32 {
     let d = (0..12)
         .map(|k| {
@@ -82,7 +82,7 @@ fn zone(p: V2) -> f32 {
             q.x.max(0.0).hypot(q.y.max(0.0)) + q.x.max(q.y).min(0.0)
         })
         .fold(f32::MAX, f32::min);
-    (0.5 - (d - 3.5 - 0.69)).clamp(0.0, 1.0)
+    engine::sdf::eased(d - 3.5 - 1.0, 0.31 * 6.0, 1.0)
 }
 
 macro_rules! uniforms {
@@ -214,9 +214,9 @@ fn the_texts_dip_has_one_edge_its_dry_land_drawn_as_its_thinnest_water() {
     // Olex 2026-12-17, Oryx build 282 and 283: "same double depth problem swipely had", "banding",
     // "SAME": round the letters a dark line, then a brighter band inside it. The look drew the
     // water thinning to a film toward the zone, then the dry land past it at full depth again.
-    // At Text depth 0 (shoal 1.6 × 0.98), down from the open water across the zone's edge and into
-    // it, the light only falls: once at its least it never rises again.
-    let look = oryx(1.6 * 0.98);
+    // At Text depth 0, the dip as Swipely's icons' (`sdf::shoal`), down from the open water across
+    // the zone's edge and into it, the light only falls: once at its least it never rises again.
+    let look = oryx(engine::sdf::shoal(0.0));
     for x in [72.5f32, 95.5, 140.5] {
         let col: Vec<f32> = (20..48)
             .map(|y| look.light(V2::new(x, y as f32 + 0.5)))

@@ -120,7 +120,7 @@ equations with different materials; the plan is the doc "Physically based fluid 
   letters' signed distance (to where they're half covered, straight across each square of four
   pixels), grown by Text › Grow so their strokes thicken and merge and the gaps and holes between
   them close, measured again and shrunk by Shrink (as much as Grow hugs the letters, less leaves
-  a margin), out to Text › Margin round that and easing off over Edge softness of it (Olex
+  a margin), out to Text › Margin round that and easing off past it over Edge softness of the letters' radius, half their height, as Swipely's icons over theirs (`sdf::eased`; Olex
   2026-12-16: "grow it and then shrink merged, so our mask can follow our letters precisely";
   tests `letters_grown_and_shrunk_merge_into_one_zone_that_follows_them`,
   `the_texts_zone_follows_its_letters_at_every_pixel_and_closes_their_holes_when_grown`). Each

@@ -539,3 +539,42 @@ fn a_change_to_grow_remakes_the_zone_without_new_text() {
     host.zone();
     assert_eq!(hole(&host), 255, "made again for the new Grow");
 }
+
+#[test]
+fn edge_softness_eases_the_texts_dip_off_over_the_letters_radius_as_swipelys_icons() {
+    // Olex 2026-12-17: "theres hard transition between shalow and deep, edge softness does not
+    // work", "it must work like swipely". At Margin 1 px the soft edge had a third of a pixel to
+    // ease over. As an icon's dip in Swipely (`sdf::eased`, Edge softness of its radius), the
+    // text's eases off over Edge softness of the letters' radius (half their line's height),
+    // whatever the margin.
+    let (w, h) = (80u32, 40u32);
+    let cover = ring_letter(w, h, (40.0, 20.0));
+    let row = |soft: f32| -> Vec<u8> {
+        let mut host = Host::default();
+        host.dpr = 1.0;
+        for (k, v) in [
+            ("shallow_margin", 1.0),
+            ("shallow_soft", soft),
+            ("shallow_grow", 0.0),
+            ("shallow_shrink", 0.0),
+        ] {
+            assert!(host.set(k, v), "{k}");
+        }
+        host.set_text(w, h, &cover);
+        (52..72)
+            .map(|x| host.maps[4].rgba[(20 * w as usize + x) * 4 + 3])
+            .collect()
+    };
+    let (hard, soft) = (row(0.0), row(1.0));
+    eprintln!("hard {hard:?}\nsoft {soft:?}");
+    let eased = |r: &[u8]| r.iter().filter(|&&z| z > 10 && z < 245).count();
+    assert!(eased(&hard) <= 1, "with no softness a clean edge: {hard:?}");
+    assert!(
+        eased(&soft) >= 8,
+        "Edge softness 1 eases over the letters' radius: {soft:?}"
+    );
+    assert!(
+        soft.windows(2).all(|p| p[1] <= p[0]),
+        "only easing off outward: {soft:?}"
+    );
+}
