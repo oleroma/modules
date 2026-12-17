@@ -4076,6 +4076,52 @@ mod host_chip {
     }
 
     #[test]
+    fn a_chip_run_on_another_thread_reads_back_into_its_host_as_the_hosts_own_does() {
+        // Oryx: the host on the goo's thread, the chip on the frame's (#25 Single entry point).
+        use engine::host::Chip;
+        use engine::pushes::Finger;
+        let (device, queue, _turn) = device();
+        let (mut own, mut apart) = (Host::default(), Host::default());
+        own.use_device(&device);
+        own.read_back(true);
+        apart.gpu = true;
+        let mut chip = Chip::new(&device);
+        let shape = Shape {
+            cx: 0.0,
+            cy: 0.0,
+            hx: 120.0,
+            hy: 60.0,
+            rc: 30.0,
+        };
+        for k in 0..30 {
+            let a = k as f32 * 0.3;
+            let finger = Finger {
+                x: 40.0 * a.cos(),
+                y: 20.0 * a.sin(),
+                vx: -1200.0 * a.sin(),
+                vy: 600.0 * a.cos(),
+            };
+            for h in [&mut own, &mut apart] {
+                for _ in 0..h.due(1.0 / 60.0) {
+                    h.step(h.step_len(), &shape, Some((finger, (0.0, 0.0))));
+                }
+            }
+            own.run_chip(&queue);
+            let fed = apart.take_fed();
+            let layer = apart.layer();
+            let mut out = apart.out().clone();
+            if chip.run(&queue, &fed, &layer, Some(&mut out)) > 0 {
+                apart.take_out(out);
+            }
+        }
+        assert!(chip.error().is_none());
+        assert!(apart.out().cells_x > 0, "the grid read back");
+        assert_eq!(apart.out().kinetic, own.out().kinetic);
+        assert_eq!(apart.out().curl, own.out().curl);
+        assert_eq!(apart.out().liquid, own.out().liquid);
+    }
+
+    #[test]
     fn a_host_moves_to_another_device_only_when_handed_one() {
         let (device, _queue, _turn) = device();
         let mut host = Host::default();

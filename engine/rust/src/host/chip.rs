@@ -65,6 +65,43 @@ impl Chip {
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
+
+    /// Runs the steps `fed` (oldest first, [`Host::take_fed`]) of `layer` ([`Host::layer`]), for
+    /// an app whose host works on another thread than its graphics device (Oryx's goo thread):
+    /// with `out`, what the last step gave is read back into it (a step late, as
+    /// [`Host::run_chip`]'s), for that host's [`Host::take_out`]. How many it ran.
+    pub fn run(
+        &mut self,
+        queue: &wgpu::Queue,
+        fed: &[crate::fluid::FluidInput],
+        layer: &crate::material::Layer,
+        mut out: Option<&mut crate::fluid::FluidOutput>,
+    ) -> usize {
+        for (k, i) in fed.iter().enumerate() {
+            let back = if k + 1 == fed.len() { out.as_deref_mut() } else { None };
+            self.step(queue, i, layer, back, 1.0);
+        }
+        fed.len()
+    }
+
+    /// One step of `i`, read back into `out` when given; its error kept.
+    fn step(
+        &mut self,
+        queue: &wgpu::Queue,
+        i: &crate::fluid::FluidInput,
+        layer: &crate::material::Layer,
+        out: Option<&mut crate::fluid::FluidOutput>,
+        px_per_dp: f32,
+    ) {
+        self.liquid.set_px_per_dp(px_per_dp);
+        let stepped = match out {
+            Some(o) => self.liquid.step_out(&self.device, queue, i, layer, o),
+            None => self.liquid.step(&self.device, queue, i, layer),
+        };
+        if let Err(e) = stepped {
+            self.error.get_or_insert(e);
+        }
+    }
 }
 
 impl Host {
@@ -135,26 +172,21 @@ impl Host {
         let Some(chip) = self.chip.as_mut() else {
             return false;
         };
-        chip.liquid.set_px_per_dp(px);
-        let stepped = if back {
-            let mut out = std::mem::take(&mut self.out);
-            let r = chip
-                .liquid
-                .step_out(&chip.device, queue, i, &layer, &mut out);
-            self.out = out;
-            r
-        } else {
-            chip.liquid.step(&chip.device, queue, i, &layer)
-        };
-        if let Err(e) = stepped {
-            chip.error.get_or_insert(e);
-        }
         if back {
-            let out = std::mem::take(&mut self.out);
-            self.measured(&out);
-            self.out = out;
+            let mut out = std::mem::take(&mut self.out);
+            chip.step(queue, i, &layer, Some(&mut out), px);
+            self.take_out(out);
+        } else {
+            chip.step(queue, i, &layer, None, px);
         }
         true
+    }
+
+    /// What the liquid did, read back from a chip the app runs itself ([`Chip::run`]): it
+    /// becomes [`Host::out`], and the surface liquid follows it ([`Host::measured`]).
+    pub fn take_out(&mut self, out: crate::fluid::FluidOutput) {
+        self.measured(&out);
+        self.out = out;
     }
 
     /// The look's grid block from the chip's own grid, once it has maps: its reach and cells,

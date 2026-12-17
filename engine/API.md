@@ -149,6 +149,7 @@ The liquid steps on a fixed clock so it looks and moves the same at any frame ra
 | `host.chip()` | The chip: `liquid().maps()` (flow, ink, height, glints, for the look), `.grid()`, `.cell()`, `.status()`, and `error()`, the first error a step gave. |
 | `host.read_back(true)` | From now on `run_chip` reads the last step back into `host.out()`: what the liquid did (flow, push, swirl, kinetic, curl, its maps), for an app's sound, haptics or push-back. A step late, so nothing waits. Off by default. |
 | `host.run_chip_input(&queue, &input, px_per_dp)` | One step of an app's own input on the chip, read back the same way (Swipely's dot builds its input itself, in device px). |
+| `chip.run(&queue, &fed, &layer, Some(&mut out))` + `host.take_out(out)` | For an app whose host works on another thread than its graphics device (Oryx: the goo's thread and the frame's): the frame runs the host's `take_fed()` steps of its `layer()` on its own `Chip` and reads the last back into `out`; the host's thread takes it, as `run_chip` with read-back would. |
 | `host.detach_chip()` | The device is going away; the next chip starts its liquid anew. |
 | `host.layer()` | The liquid in real units (Viscosity, Flow index, Layer depth, Gravity), as the chip steps it. |
 | `host.take_fed()`, `Liquid::step` | What `run_chip` does inside; an app needn't call them. |
