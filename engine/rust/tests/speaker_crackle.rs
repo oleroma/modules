@@ -67,6 +67,7 @@ fn swipe(output: Output) -> Vec<f32> {
                 count: ITEMS,
                 key: None,
                 ys: None,
+                ..Default::default()
             };
             let moment = ClickMoment {
                 kick: 1.0,
