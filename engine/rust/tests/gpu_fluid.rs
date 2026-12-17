@@ -3111,18 +3111,18 @@ mod liquid {
         );
     }
 
-    /// How thick the water is drawn at a height map's texel `t`, rest depths: its blue is the
-    /// water's, its alpha what of the cell the text's zone leaves, the dip the look draws there
+    /// How thick the water is drawn at a height map's texel `t` whose cell the text's zone
+    /// covers `cover` of, rest depths: its blue is the water's, the dip the look draws there
     /// `rise` of a rest depth under the zone (1 less Text depth, at its thinnest).
-    fn water(t: [u8; 4], rise: f32) -> f32 {
+    fn water(t: [u8; 4], cover: f32, rise: f32) -> f32 {
         let thick = (f32::from(t[2]) - 64.0) / 191.0;
         let surface = (thick - 0.5) / 0.8 + 1.0;
-        surface - (1.0 - f32::from(t[3]) / 255.0) * rise
+        surface - cover * rise
     }
 
-    /// No water at texel `t` at Text depth 0: dry land.
-    fn dry(t: [u8; 4]) -> bool {
-        water(t, 0.98) < 0.05
+    /// No water at texel `t` at Text depth 0, its cell `cover` in the zone: dry land.
+    fn dry(t: [u8; 4], cover: f32) -> bool {
+        water(t, cover, 0.98) < 0.05
     }
 
     /// Text over the middle of the shape, as an app draws it (one spot a px, the shape's size):
@@ -3374,6 +3374,25 @@ mod liquid {
     }
 
     #[test]
+    fn the_height_map_is_whole_under_the_shallows() {
+        // Olex 2026-12-17, Swipely build 619: "Swipely again has banding like before". The height
+        // map's alpha held what of each cell the shallows' floor leaves open, and Android's
+        // bitmaps scale every colour by its alpha: Swipely read the depth and slope round its
+        // icons as next to none, a ring of depth (as build 611's). The look draws the dip from
+        // the app's own zone; the map's alpha is whole everywhere.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[("shallow", 0.0), ("shallow_margin", 0.0)]);
+        text_bar(&mut run, 60, 30);
+        run.go(&device, &queue, 0.3, |_| None);
+        let height = run.map(&device, &queue, 2);
+        let least = height.iter().flatten().map(|t| t[3]).min().unwrap();
+        assert_eq!(
+            least, 255,
+            "the height map's alpha is whole, under the text too"
+        );
+    }
+
+    #[test]
     fn a_small_label_at_margin_0_is_land_to_its_edge() {
         // Olex 2026-12-15: "with margin 0 it seem our shallow area suddenly disappears". Land
         // took the water of the nearest open cell within three cells, as the shape's walls do,
@@ -3392,10 +3411,14 @@ mod liquid {
         let height = run.map(&device, &queue, 2);
         let [rx, ry, nx, ny] = run.liquid.grid();
         let r = run.host.ripple(&SHAPE);
+        let zone = run.host.maps[4].clone();
+        let (mx, my) = (zone.w as f32 / 2.0, zone.h as f32 / 2.0);
         let dry = |x: f32, y: f32| {
             let i = ((x / r / rx + 1.0) / 2.0 * nx + 0.5).round() as usize;
             let j = ((y / r / ry + 1.0) / 2.0 * ny + 0.5).round() as usize;
-            dry(height[j][i])
+            let (zi, zj) = ((x + mx) as usize, (y + my) as usize);
+            let cover = f32::from(zone.rgba[(zj * zone.w as usize + zi) * 4 + 3]) / 255.0;
+            dry(height[j][i], cover)
         };
         assert!(
             dry(0.0, 0.0) && dry(17.0, 0.0) && dry(0.0, 3.0),

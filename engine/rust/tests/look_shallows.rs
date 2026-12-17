@@ -232,3 +232,43 @@ fn the_texts_dip_has_one_edge_its_dry_land_drawn_as_its_thinnest_water() {
         );
     }
 }
+
+#[test]
+fn ink_in_the_cells_under_a_zone_at_depth_0_never_shows() {
+    // Olex 2026-12-17, Goo lab: "its still broken, it looks glitched out": ink held in the cells
+    // under the text at Depth 0, where the floor leaves no water, drew as the grid's squares. Under
+    // the zone's full depth, a cell with ink and one without draw the same.
+    let mut look = oryx(engine::sdf::shoal(0.0));
+    let n = look.maps[1].w;
+    let inked = |look: &mut Box, checker: bool| {
+        for (k, px) in look.maps[1].px.iter_mut().enumerate() {
+            let (x, y) = (k % n, k / n);
+            *px = if checker && (x + y) % 2 == 0 {
+                [150, 30, 120, 180]
+            } else {
+                [0; 4]
+            };
+        }
+    };
+    let under: Vec<V2> = (0..280)
+        .flat_map(|x| [H / 2.0 + 0.5, H / 2.0 + 3.5].map(|y| V2::new(60.25 + 0.5 * x as f32, y)))
+        .filter(|&p| zone(p) >= 0.999)
+        .collect();
+    assert!(
+        under.len() > 100,
+        "the zone's full depth: {} px",
+        under.len()
+    );
+    inked(&mut look, false);
+    let clear: Vec<f32> = under.iter().map(|&p| look.light(p)).collect();
+    inked(&mut look, true);
+    for (p, was) in under.iter().zip(clear) {
+        let now = look.light(*p);
+        assert!(
+            (now - was).abs() < 1.0,
+            "({}, {}): {now:.1} with ink in the cells, {was:.1} without",
+            p.x,
+            p.y
+        );
+    }
+}
