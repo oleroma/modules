@@ -3,8 +3,10 @@
 # the module's sync PR in it is open. Run after each merge and when Olex asks how the modules stand.
 # Usage: tools/module-status.sh   (cloud session or PC; reads GitHub only)
 set -euo pipefail
+# A step that fails says which, rather than the script stopping without a word.
+trap 'echo "module-status.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 cd "$(dirname "$0")/.."
-git fetch -q --tags
+git fetch -q --force --tags
 for f in */VERSION; do
   [ -f "$f" ] || continue
   m="${f%/VERSION}"
