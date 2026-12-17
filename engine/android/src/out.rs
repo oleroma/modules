@@ -245,9 +245,15 @@ pub extern "system" fn out_open(
     mixer: jlong,
     capture: jboolean,
 ) -> jlong {
-    let Some(m) = shared::<GelMixer>(mixer) else {
-        return 0;
-    };
+    match shared::<GelMixer>(mixer) {
+        Some(m) => open_for(m, capture != 0),
+        None => 0,
+    }
+}
+
+/// A stream playing `m` (which must outlive it), keeping what it plays when `capture`; 0 when the
+/// phone gives none.
+pub(crate) fn open_for(m: &GelMixer, capture: bool) -> jlong {
     let block = m.mixer().out.len();
     let live = Box::new(Live {
         mixer: m as *const GelMixer,
@@ -256,7 +262,7 @@ pub extern "system" fn out_open(
             at: 0,
             handed: 0,
             cmds: Vec::with_capacity(crate::sound::QUEUE),
-            capture: if capture != 0 {
+            capture: if capture {
                 vec![0.0; SR as usize * 2 * CAPTURE_S]
             } else {
                 Vec::new()
@@ -340,6 +346,11 @@ fn open(_live: Box<Live>) -> jlong {
 /// Stops and closes the stream (waiting for a callback that is mixing), hands the mixer back to
 /// the app's calls, then frees it.
 pub extern "system" fn out_free(_env: JNIEnv, _c: JClass, h: jlong) {
+    close(h)
+}
+
+/// Stops and closes stream `h`; what was queued for it is done on the mixer.
+pub(crate) fn close(h: jlong) {
     if let Some(o) = shared::<GelOut>(h) {
         #[cfg(target_os = "android")]
         // SAFETY: the stream this object opened, closed once here.
@@ -355,6 +366,11 @@ pub extern "system" fn out_free(_env: JNIEnv, _c: JClass, h: jlong) {
 
 /// Whether anything sounded in the last block, and whether the stream died: bit 0 busy, bit 1 dead.
 pub extern "system" fn out_state(_env: JNIEnv, _c: JClass, h: jlong) -> jint {
+    state(h)
+}
+
+/// 1 while anything sounds, plus 2 once the stream died.
+pub(crate) fn state(h: jlong) -> jint {
     let Some(o) = shared::<GelOut>(h) else {
         return 2;
     };
@@ -365,6 +381,11 @@ pub extern "system" fn out_state(_env: JNIEnv, _c: JClass, h: jlong) -> jint {
 /// the stream presents the frame it starts at. Negative when nothing was struck yet or the stream
 /// can't tell the time.
 pub extern "system" fn out_latency(_env: JNIEnv, _c: JClass, h: jlong) -> jfloat {
+    latency(h)
+}
+
+/// From the last struck note to the speaker playing it, ms; -1 not known.
+pub(crate) fn latency(h: jlong) -> jfloat {
     let Some(o) = shared::<GelOut>(h) else {
         return -1.0;
     };
@@ -382,6 +403,11 @@ pub extern "system" fn out_latency(_env: JNIEnv, _c: JClass, h: jlong) -> jfloat
 /// The stream as it was opened, for the debug box: performance mode, sharing mode, burst, buffer
 /// and its capacity (frames), times it ran dry, and the last block's mixing cost (µs).
 pub extern "system" fn out_info(_env: JNIEnv, _c: JClass, h: jlong, kind: jint) -> jint {
+    info(h, kind)
+}
+
+/// The stream's `kind` of fact (`GelOut.PERFORMANCE_MODE` ..); -1 none.
+pub(crate) fn info(h: jlong, kind: jint) -> jint {
     let Some(o) = shared::<GelOut>(h) else {
         return -1;
     };
@@ -394,16 +420,9 @@ pub extern "system" fn out_info(_env: JNIEnv, _c: JClass, h: jlong, kind: jint) 
 /// The last seconds the stream played, stereo interleaved, oldest first; empty when it wasn't
 /// asked to keep them.
 pub extern "system" fn out_capture<'a>(env: JNIEnv<'a>, _c: JClass, h: jlong) -> jfloatArray {
-    let Some(o) = shared::<GelOut>(h) else {
+    let Some(v) = captured(h) else {
         return std::ptr::null_mut();
     };
-    let p = o.live.pending.lock().unwrap_or_else(|e| e.into_inner());
-    let v = if p.cap_full {
-        [&p.capture[p.cap_at..], &p.capture[..p.cap_at]].concat()
-    } else {
-        p.capture[..p.cap_at].to_vec()
-    };
-    drop(p);
     let Ok(a) = env.new_float_array(v.len() as i32) else {
         return std::ptr::null_mut();
     };
@@ -411,6 +430,17 @@ pub extern "system" fn out_capture<'a>(env: JNIEnv<'a>, _c: JClass, h: jlong) ->
         return std::ptr::null_mut();
     }
     a.into_raw()
+}
+
+/// What stream `h` kept of what it played, oldest first, stereo interleaved.
+pub(crate) fn captured(h: jlong) -> Option<Vec<f32>> {
+    let o = shared::<GelOut>(h)?;
+    let p = o.live.pending.lock().unwrap_or_else(|e| e.into_inner());
+    Some(if p.cap_full {
+        [&p.capture[p.cap_at..], &p.capture[..p.cap_at]].concat()
+    } else {
+        p.capture[..p.cap_at].to_vec()
+    })
 }
 
 impl GelOut {

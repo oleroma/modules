@@ -1,5 +1,20 @@
 # engine changelog
 
+## 0.42.0
+
+- Swipely's whole sound lives in the engine (Olex 2026-12-17: "get swipelys sound system and put
+  it into our engine, and then after that, swipely should use it from engine"). `engine::play`:
+  `Player` takes an app's settings as JSON (`spec/sound/SETUP.md`: the click, its effects, the goo's
+  sounds, an item's own over them), decides each menu moment's click as swipely's `ClickSound` did
+  (scales, tunes, an item's own note, character, speed, glide, chord, repeats, Hold) and the goo
+  sounds on it (chance, gap), and gives the vibration's shape (`pulses`), the settings' graph
+  (`wave`, `pitch`), the sliders' preview and the editor's audition. `click`: an item's own note and
+  gel body (`ClickAt::note`, `GooAt`), the bank's Menu card switch (`ClickSetup::menu_on`), a built
+  tone in `ClickTuning`. Android: `GelSound` (API 17) plays it all on the real-time stream, which it
+  opens at the first sound and closes after 2 s of silence itself, keeps the last seconds as
+  click-capture.wav (Record sound), and counts the liquid calm with no frame for 300 ms.
+  Swipely must move to `GelSound` (its Kotlin synth is gone); `GelMixer`/`GelOut` stay for now.
+
 ## 0.41.0
 
 - The text's shallows follow its letters (Olex 2026-12-16: "grow it and then shrink merged, so

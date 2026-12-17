@@ -422,9 +422,16 @@ fn patch_from(env: &JNIEnv, a: &JFloatArray) -> Option<Patch> {
 
 /// Where the mix plays (`GelMixer.FULL_RANGE`, `PHONE_SPEAKER`); another number plays full range.
 pub fn mixer_output(h: jlong, output: jint) {
+    send_to(shared::<GelMixer>(h), output);
+}
+
+/// Sets where `m` plays (`FULL_RANGE`, `PHONE_SPEAKER`); another number plays full range.
+pub(crate) fn send_to(m: Option<&GelMixer>, output: jint) {
     let o = match output {
         1 => Output::PhoneSpeaker,
         _ => Output::FullRange,
     };
-    send(h, Cmd::Output(o));
+    if let Some(m) = m {
+        m.send(Cmd::Output(o));
+    }
 }
