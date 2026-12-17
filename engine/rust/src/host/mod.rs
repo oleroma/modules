@@ -11,7 +11,7 @@ pub mod profile;
 pub mod settings;
 
 use crate::fluid::FluidCore;
-use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput, TextPart};
+use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput};
 use crate::frame::{glow, lamp::Lamp};
 use crate::link::{Fluid, LinkedPushes};
 use crate::material::LiquidPhysics;
@@ -227,15 +227,22 @@ pub struct Host {
     /// Steps taken, and the time since the last one (s).
     pub steps: u64,
     left: f32,
-    /// The maps: flow, dye, surface, sparkles, and the text (its cover, 0..255 in every channel,
-    /// device px, centred on the shape; 1 by 1 and empty with no text).
+    /// The maps: flow, dye, surface, sparkles, and the text (device px, centred on the shape; 1 by
+    /// 1 and empty with no text): its cover in red, green and blue, 0..255, and its shallows'
+    /// zone in alpha ([`Host::set_text`]).
     pub maps: [Map; 5],
-    /// Whether there's any text, and the floor the engine raises under it, with the ripple and
+    /// Whether there's any text, and the floor it lays under the liquid, with the ripple and
     /// device px it was made for.
     text: bool,
     floor: Option<((f32, f32), Arc<Floor>)>,
     /// Parts of the text with zones of their own ([`Host::set_text_parts`]).
     parts: Vec<Part>,
+    /// The text's cover as the app drew it (`w`, `h`, 0..255), and what its zone was last made
+    /// for (Margin, Depth slope, Merge, device px a px), none once anything changed.
+    cover: (u32, u32, Vec<u8>),
+    zone_for: Option<[u32; 4]>,
+    /// Zones made so far: the text map's alpha is new when this changes ([`Host::zone`]).
+    pub zones_made: u64,
     /// The liquid runs on the graphics chip (`engine::gpu::liquid`): a step only works out its
     /// input, kept for [`Host::take_fed`], and the processor's liquid stands still.
     pub gpu: bool,
@@ -275,6 +282,9 @@ impl Default for Host {
             text: false,
             floor: None,
             parts: Vec::new(),
+            cover: (0, 0, Vec::new()),
+            zone_for: None,
+            zones_made: 0,
             gpu: false,
             fed: Vec::new(),
             chip_step: 1.0 / 60.0,
@@ -312,6 +322,12 @@ impl Host {
         let (dpr, back, text, gpu) = (self.dpr, self.back, self.text, self.gpu);
         let mask = std::mem::take(&mut self.maps[4]);
         let outline = self.outline.take();
+        let (cover, zone_for, parts, zones_made) = (
+            std::mem::take(&mut self.cover),
+            self.zone_for,
+            std::mem::take(&mut self.parts),
+            self.zones_made,
+        );
         *self = Host {
             vals,
             dpr,
@@ -319,6 +335,10 @@ impl Host {
             text,
             gpu,
             outline,
+            cover,
+            zone_for,
+            parts,
+            zones_made,
             ..Host::default()
         };
         self.maps[4] = mask;
@@ -403,21 +423,24 @@ impl Host {
     }
 
     /// The text in the shape, as the app draws it: `w` × `h` device px of cover (0..255), centred
-    /// on the shape. The water over it is held shallow (Shallows), and the look thins it there to
-    /// the pixel.
+    /// on the shape. The water over it is held shallow (Shallows) in its zone ([`Host::zone`]),
+    /// made at once, and the look thins it there to the pixel.
     pub fn set_text(&mut self, w: u32, h: u32, cover: &[u8]) {
         let n = (w * h) as usize;
         self.text = cover.len() >= n && cover[..n].iter().any(|&c| c > 0);
-        let m = &mut self.maps[4];
+        self.cover.2.clear();
         if self.text {
-            m.w = w;
-            m.h = h;
-            m.rgba.clear();
-            m.rgba.extend(cover[..n].iter().flat_map(|&c| [c, c, c, c]));
+            self.cover.0 = w;
+            self.cover.1 = h;
+            self.cover.2.extend_from_slice(&cover[..n]);
         } else {
-            m.fill(1, 1, None, 0, false);
+            self.cover.0 = 0;
+            self.cover.1 = 0;
+            self.maps[4].fill(1, 1, None, 0, false);
+            self.zones_made += 1;
         }
-        self.floor = None;
+        self.zone_for = None;
+        self.zone();
     }
 
     /// Parts of the text that keep a zone of their own rather than joining the lines round them
@@ -425,12 +448,130 @@ impl Host {
     pub fn set_text_parts(&mut self, parts: &[Part]) {
         if parts != self.parts.as_slice() {
             self.parts = parts.to_vec();
-            self.floor = None;
+            self.zone_for = None;
+            self.zone();
         }
     }
 
-    /// The floor under the text, in ripples from the shape's middle: one spot a device px.
+    /// The text's shallows' zone, made again when the text, its parts or the settings that shape
+    /// it changed: the letters as drawn, grown by Shallows › Merge so they merge and their holes
+    /// close, shrunk back by as much (`sdf::closed`), out to Margin round that, easing off past
+    /// it over Depth slope of the letters' radius (`sdf::eased`, as Swipely's icons), to the
+    /// pixel. An icon's part is the circle round its box; a
+    /// part keeps its own margin. Into the text map's alpha (the look's `shoalAt`).
+    pub fn zone(&mut self) {
+        if !self.text {
+            return;
+        }
+        let v = |s: S| self.vals[s as usize].max(0.0);
+        let key = [
+            v(S::SHALLOW_MARGIN).to_bits(),
+            v(S::SHALLOW_SOFT).min(1.0).to_bits(),
+            v(S::SHALLOW_MERGE).to_bits(),
+            self.dpr.to_bits(),
+        ];
+        if self.zone_for == Some(key) {
+            return;
+        }
+        let dpr = self.dpr.max(0.1);
+        let (margin, soft) = (v(S::SHALLOW_MARGIN) * dpr, v(S::SHALLOW_SOFT).min(1.0));
+        // Merge: grown and shrunk back by as much (a closing).
+        let (grow, shrink) = (v(S::SHALLOW_MERGE) * dpr, v(S::SHALLOW_MERGE) * dpr);
+        let (w, h) = (self.cover.0 as usize, self.cover.1 as usize);
+        let mut cover = self.cover.2.clone();
+        // An icon's part: the circle round its box, in place of whatever lies in the box.
+        for p in self.parts.iter().filter(|p| p.circle) {
+            let (cx, cy) = (0.5 * (p.x0 + p.x1) - 0.5, 0.5 * (p.y0 + p.y1) - 0.5);
+            let r = 0.5 * (p.x1 - p.x0).max(p.y1 - p.y0);
+            let (x0, y0) = (
+                (p.x0.floor().max(0.0) as usize).min(w),
+                (p.y0.floor().max(0.0) as usize).min(h),
+            );
+            let (x1, y1) = (
+                (p.x1.ceil().max(0.0) as usize).min(w),
+                (p.y1.ceil().max(0.0) as usize).min(h),
+            );
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let d = (x as f32 - cx).hypot(y as f32 - cy) - r;
+                    cover[y * w + x] = ((0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
+            }
+        }
+        // Which part, if any, each pixel of what's drawn belongs to (in its box).
+        let part_of = |x: usize, y: usize| {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            self.parts
+                .iter()
+                .position(|p| fx >= p.x0 && fx < p.x1 && fy >= p.y0 && fy < p.y1)
+        };
+        // The text less its parts: its own zone, with the text's margin and soft edge.
+        let mut text = cover.clone();
+        if !self.parts.is_empty() {
+            for (k, c) in text.iter_mut().enumerate() {
+                if part_of(k % w, k / w).is_some() {
+                    *c = 0;
+                }
+            }
+        }
+        // The soft edge, as an icon's in Swipely (`sdf::eased`): Depth slope of the shape's
+        // radius, the letters' being half their line's height (Olex 2026-12-17: "edge softness
+        // does not work", "it must work like swipely").
+        let rows = text
+            .chunks(w.max(1))
+            .enumerate()
+            .filter(|(_, r)| r.iter().any(|&c| c >= 128))
+            .map(|(j, _)| j);
+        let (top, bottom) = rows.fold((usize::MAX, 0), |(a, b), j| (a.min(j), b.max(j + 1)));
+        let letters = 0.5 * bottom.saturating_sub(top) as f32;
+        let ease = soft * crate::sdf::SOFT_R * letters;
+        let d = crate::sdf::closed(&text, w, h, grow, shrink, margin + ease + 2.0);
+        let mut zone: Vec<f32> = d
+            .iter()
+            .map(|&d| crate::sdf::eased(d - margin, ease, 1.0))
+            .collect();
+        // Each part its own zone, with its own margin and soft edge, from its own distance; the
+        // zones melt into one where they meet (the most of them), so there is no edge but the
+        // zones' own (Olex 2026-12-17: lines between the tab and the input, "they must be one
+        // shape": a part's margin was taken inside a box round it, its edges straight steps).
+        for (i, p) in self.parts.iter().enumerate() {
+            let m = p.margin * dpr;
+            let r = if p.circle {
+                0.5 * (p.x1 - p.x0).max(p.y1 - p.y0)
+            } else {
+                0.5 * (p.y1 - p.y0)
+            };
+            let e = soft * crate::sdf::SOFT_R * r;
+            let mut own = vec![0u8; w * h];
+            for (k, c) in own.iter_mut().enumerate() {
+                if part_of(k % w, k / w) == Some(i) {
+                    *c = cover[k];
+                }
+            }
+            let d = crate::sdf::closed(&own, w, h, grow, shrink, m + e + 2.0);
+            for (z, &d) in zone.iter_mut().zip(&d) {
+                *z = z.max(crate::sdf::eased(d - m, e, 1.0));
+            }
+        }
+        let m = &mut self.maps[4];
+        m.w = w as u32;
+        m.h = h as u32;
+        m.rgba.clear();
+        m.rgba.reserve(4 * w * h);
+        for (&c, &z) in self.cover.2.iter().zip(&zone) {
+            m.rgba.extend([c, c, c, (z * 255.0).round() as u8]);
+        }
+        self.zone_for = Some(key);
+        self.zones_made += 1;
+        self.floor = None;
+    }
+
+    /// The floor the text lays under the liquid, in ripples from the shape's middle: its zone
+    /// as is, one spot a device px (the same per-pixel distance the look's dip is drawn from,
+    /// so the flow's edge and the drawn edge lie together); each liquid cell takes the share of
+    /// it it covers.
     fn floor(&mut self, r: f32) -> Option<Arc<Floor>> {
+        self.zone();
         if !self.text {
             return None;
         }
@@ -449,20 +590,6 @@ impl Host {
             cols: m.w as usize,
             rows: m.h as usize,
             cover: m.rgba.chunks(4).map(|p| p[3] as f32 / 255.0).collect(),
-            parts: self
-                .parts
-                .iter()
-                .map(|p| TextPart {
-                    x0: -(m.w as f32) / 2.0 * step + p.x0 * step,
-                    y0: -(m.h as f32) / 2.0 * step + p.y0 * step,
-                    x1: -(m.w as f32) / 2.0 * step + p.x1 * step,
-                    y1: -(m.h as f32) / 2.0 * step + p.y1 * step,
-                    circle: p.circle,
-                    outline: false,
-                    given: false,
-                    margin: p.margin / key.0,
-                })
-                .collect(),
         });
         self.floor = Some((key, f.clone()));
         Some(f)
@@ -869,14 +996,15 @@ impl Host {
         // One grid: cells of Detail, coarsened (the ripple kept) only past the cost limit.
         i.cells = dot_cells;
         i.most_cells = most_cells;
-        // The text: the floor rises under it so the water there is Shallows deep.
+        // The text's floor (Shallows › Depth): the water over its zone is that deep, so it
+        // passes there only as much as that depth lets it (none at 0: it goes round) and rubs
+        // on the floor as thin water does; its dip is drawn at every pixel from the same zone
+        // (`shoal`). No other knobs: no extra drag, and it is there at once (Olex 2026-12-17:
+        // "where depth is 0, water cant pass there"; "if depth is 1 ... disabled completely").
         i.floor = floor;
         i.shallow = self.vals[S::SHALLOW as usize].clamp(0.0, 1.0);
-        i.shallow_drag = self.vals[S::SHALLOW_DRAG as usize].clamp(0.0, 1.0);
-        i.shallow_soft = self.vals[S::SHALLOW_SOFT as usize].clamp(0.0, 1.0);
-        i.shallow_rise = self.vals[S::SHALLOW_RISE as usize].max(0.0);
-        i.shallow_margin = self.vals[S::SHALLOW_MARGIN as usize].max(0.0) / r.max(1e-3);
-        i.shallow_round = self.vals[S::SHALLOW_ROUND as usize].max(0.0) / r.max(1e-3);
+        i.shallow_drag = 0.0;
+        i.shallow_rise = 0.0;
         i.sparkles = 1.0;
         // Sparkles' count over swipely's 260 a dot, for a shape as big as so many dots.
         let dots = b.area() / (std::f32::consts::PI * r * r);
@@ -1074,11 +1202,12 @@ impl Host {
             } else {
                 0.0
             },
-            // On the graphics chip the look reads the text's soft zone from the height map alone
-            // (Olex 2026-12-14: "we dont need exact outlines of text"); the processor's liquid
-            // thins it to the letters' exact outlines.
-            shoal: if self.text && shallow < 1.0 && !self.gpu {
-                1.6 * (1.0 - shallow.clamp(0.15, 1.0))
+            // The look thins the water to the text's zone at every pixel (the text map's alpha),
+            // the liquid's cells being far coarser than a letter (Olex 2026-12-16: "our mask can
+            // follow our letters precisely").
+            shoal: if self.text && shallow < 1.0 {
+                // The dip, as Swipely's icons' (`sdf::shoal`).
+                crate::sdf::shoal(shallow)
             } else {
                 0.0
             },
@@ -1217,8 +1346,9 @@ impl Host {
 }
 
 /// A part of the text with a zone of its own ([`Host::set_text_parts`]): the box `x0..x1`,
-/// `y0..y1` (the text's device px) holding it, a circle round that box (an icon's round
-/// backplate) or a box round what the cover holds in it (a label), out to `margin` CSS px.
+/// `y0..y1` (the text's device px) holding it, the circle round that box in place of what lies
+/// in it (`circle`: an icon's round backplate) or the letters in it as they are (a label), out to
+/// `margin` CSS px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Part {
     pub x0: f32,

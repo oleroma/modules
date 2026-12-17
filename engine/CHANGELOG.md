@@ -1,5 +1,64 @@
 # engine changelog
 
+## 0.41.0
+
+- The text's shallows follow its letters (Olex 2026-12-16: "grow it and then shrink merged, so
+  our mask can follow our letters precisely if we want", "really fast and smooth, so that it
+  doesn't interrupt our typing"). `engine::sdf`: a picture's signed distance (marching squares'
+  edge, nearest piece carried in two sweeps, strips on several cores), `sdf::closed` (grown,
+  measured again, shrunk) and `sdf::zone`. `Host::set_text` makes the zone at once from the
+  whole text: Text › Grow and Shrink (now the text's too, default 6 and 6; Oryx 6 and 6), Margin
+  round that, Edge softness over the margin; a part's own margin; an icon's part the circle round
+  its box. The zone is the text map's alpha (red, green and blue stay the cover) and the floor's
+  cover; the look thins the water to it at every pixel on the graphics chip too (`shoal`).
+- The water's edge over the text is as sharp as its zone (Olex 2026-12-17: Oryx's rough edges
+  "of depth map", then "same double depth problem swipely had", "banding"). The text is a dip
+  drawn at each pixel, as Swipely's icons are: the floor under it only holds the water back
+  (drag) and pushes none off, so no water piles round the text a cell coarse; the height map's
+  blue is the water's surface (smooth across the text's edge; dry land at rest), and the look's
+  dip is taken away at each pixel from the zone (`shoalAt`) rather than the cell's share of it.
+- One dip for every app (Olex 2026-12-17: "it must work like swipely", one engine): Oryx's text
+  is drawn as Swipely's icons are. `sdf::eased` (full inside, easing off over Edge softness of
+  the shape's radius, `sdf::SOFT_R`: an icon's, or half the letters' height) and `sdf::shoal`
+  (the look's dip: 1 − Text depth) serve both; the look's dip is `bd − shoal · shoalAt` alone,
+  with no dry land of its own (that drew the text at full depth inside a thin dark line, the
+  double edge of Oryx builds 282 and 283; test
+  `the_texts_dip_has_one_edge_its_dry_land_drawn_as_its_thinnest_water`). Edge softness now
+  eases whatever the Margin (at Margin 1 it had a third of a pixel; test
+  `edge_softness_eases_the_texts_dip_off_over_the_letters_radius_as_swipelys_icons`). Swipely
+  draws as before.
+- Text and icons are a floor under the liquid as deep as Shallows › Depth, for every app
+  (Olex 2026-12-17: "where depth is 0, water cant pass there, so it naturally avoids that zone",
+  "if depth is 1 ... disabled completely"). Each side between cells passes as much as the water's
+  depth across it (the pressure's push, the flow's carry and the inks' alike): at Depth 0 the
+  liquid goes round, and thin water rubs hard on its floor, so it squeezes in only where pushed
+  hard. It pushes no water off, so no ring piles round it; the floor is the same per-pixel zone
+  the dip is drawn from, so the flow's edge and the drawn edge lie together and slope alike.
+  Swipely's icons lay their dip under the liquid the same way. No cells are made walls any more
+  (the old dry land stepped with the grid), and Drag and Rise time are gone: no knobs but the
+  depth (tests `the_liquid_goes_round_text_at_depth_0_and_gets_over_it_the_more_the_deeper`,
+  `at_depth_1_the_text_leaves_the_liquid_as_it_is`, `an_icon_makes_a_dip_for_the_look_and_the_same_floor_for_the_liquid`).
+  The one way the apps differ: Swipely's icons are fixed, so their zones are worked out once;
+  Oryx's text changes as it is typed, so its zone is worked out on each change (Olex: "our
+  engine should allow both").
+- One "Shallows" settings group for every app, text or icons: Depth, Merge, Margin, Depth slope
+  (was Edge softness: Olex "lets call it depth slope"). Merge replaces Grow and Shrink (Olex
+  2026-12-17 card "Merge + Margin"): the shape grown and shrunk back by as much, so gaps and holes
+  close and the outline stays; Margin alone takes it outward (Grow above Shrink did the same
+  twice). Swipely's icons now use Margin too (swipely profile Merge 4, Margin 2 dp: its old Grow
+  6, Shrink 4).
+- A part (the tab's icon or label) and the text round it make one zone: each has its own
+  distance, margin and soft edge, melted into one (the most of them), where a part's margin was
+  taken inside a box round it and the zone stepped at the box's straight edges (Olex 2026-12-17,
+  Oryx build 287: lines between the tab and the input, "they must be one shape"; test
+  `a_part_and_the_text_round_it_make_one_zone_with_no_box_edges`).
+- Swipely's icons' zones are measured by the engine's own `sdf::closed`, as Oryx's text: once
+  for a fixed icon and kept; the text's on each change. The bridge's own exact distance pass is
+  gone (the edges move under half a pixel).
+- Removed: the line boxes round the text (`lines`, `LineBox`, `PartZone`), Text › Corner radius
+  (`shallow_round`), `FluidInput::shallow_margin` and `shallow_round`, `Floor::parts` and
+  `TextPart`. An app hands only its cover and parts (`Host::set_text`, `Host::set_text_parts`).
+
 ## 0.40.0
 
 - An app's own liquid runs on the graphics chip (Swipely, Olex 2026-12-15: "same look like

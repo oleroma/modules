@@ -38,27 +38,6 @@ pub struct Floor {
     pub cols: usize,
     pub rows: usize,
     pub cover: Vec<f32>,
-    /// Parts of what lies on the liquid that keep a zone of their own (an app's icon and its
-    /// label), rather than joining the lines round them.
-    pub parts: Vec<TextPart>,
-}
-
-/// A part of what lies on the liquid with its own zone: whatever the cover holds in the box
-/// `x0..x1`, `y0..y1` (radii from the shape's middle, as the floor's spots), round that out to
-/// `margin` radii; a circle round the box (`circle`: an icon's round backplate), the cover's own
-/// outline (`outline`: an icon's own shape), or a box round what the cover holds there (a label);
-/// or, `given`, the cover there as it is: a zone the app made whole itself, its soft edge and all
-/// (an icon's shape grown and shrunk, Swipely's), with no margin of its own.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TextPart {
-    pub x0: f32,
-    pub y0: f32,
-    pub x1: f32,
-    pub y1: f32,
-    pub circle: bool,
-    pub outline: bool,
-    pub given: bool,
-    pub margin: f32,
 }
 
 impl Floor {
@@ -71,7 +50,6 @@ impl Floor {
             cols: 0,
             rows: 0,
             cover: Vec::new(),
-            parts: Vec::new(),
         }
     }
 
@@ -290,7 +268,8 @@ impl Shallows {
             self.target.resize(len, 0.0);
             if let Some(fl) = floor {
                 let sat = fl.running();
-                let half = 0.5 * g.h + coerce(soft, 0.0, 1.0) * SOFT_R;
+                // Its zone comes with its own soft edge: each cell the share of it it covers.
+                let half = 0.5 * g.h;
                 for j in 1..=g.ny {
                     for i in 1..=g.nx {
                         let q = j * g.w + i;
@@ -578,7 +557,6 @@ mod tests {
             cols: n,
             rows: n,
             cover,
-            parts: Vec::new(),
         })
     }
 
@@ -596,7 +574,6 @@ mod tests {
             cols: n,
             rows: n,
             cover: vec![0.5; n * n],
-            parts: Vec::new(),
         };
         let sat = half_covered.running();
         for k in 0..40 {

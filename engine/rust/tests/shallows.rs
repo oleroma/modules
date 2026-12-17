@@ -37,7 +37,6 @@ fn letter(cx: f32, hw: f32, hh: f32) -> Arc<Floor> {
         cols,
         rows,
         cover,
-        parts: Vec::new(),
     })
 }
 

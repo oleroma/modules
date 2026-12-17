@@ -5,7 +5,9 @@
 
 use crate::io::{free, new, obj, shared};
 use engine::feedback::signal;
-use engine::sound::{Effect, Instrument, Output, Patch, Sound, SoundBank, SynthMixer, Tone, Trigger};
+use engine::sound::{
+    Effect, Instrument, Output, Patch, Sound, SoundBank, SynthMixer, Tone, Trigger,
+};
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray};
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
 use jni::JNIEnv;

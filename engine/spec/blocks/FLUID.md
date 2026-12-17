@@ -105,34 +105,51 @@ equations with different materials; the plan is the doc "Physically based fluid 
   says at any cell size and step. (Engine 0.26 mixed each cell toward its neighbours once a
   step by min(ν dt / h², 0.24): nothing above about 1 mm²/s was any thicker.) A fluid with no
   viscosity skips the solve and its drag acts with the forces.
-- **A raised floor (shallows under text).** The app may feed each cell how much of it its text
-  covers (the fed grid's fourth float); the floor rises there by `Effects::shallow` of the rest
-  depth (1 − Shallows). The pressure then seeks the water's top, not its depth: it solves for
-  ρ − 1 + floor in place of ρ − 1, so the water runs off the floor, piles round it and settles
-  that much thinner over it, none made or lost (sealed, it can't). The floor's drag goes as one
-  over the depth squared, so the thin water rubs (1 / (1 − floor)²), and a rough floor rubs
-  besides (`Effects::shallow_drag`, Text › Drag: DRAG_RATE over the water's thinness). The
-  surface the look reads is the floor and the water over it; the height map's alpha is what the
-  text doesn't cover. The liquid on the chip raises the floor under the text's zone: what it
-  covers, a box round each line widened by Text › Margin (px), its corners rounded by Text ›
-  Corner radius (px) and softened at the edge, so the water keeps clear round
-  the text too, easing back to full depth across the margin. No hard edge: at Shallows 0 the
-  water there is a twentieth deep and rubs so hard on its floor that stirring and swirls die
-  down there, so the flow passes round it and it stays clear (Olex 2026-12-14: a text field must
-  stay readable; "water is harder to pass through there so it avoids those zones naturally";
-  test `at_shallows_0_the_water_round_the_text_is_thin_and_calm`). At Text depth 0 itself the
-  floor reaches the top: where the zone covers a cell fully the cell is dry land (a wall), so no
-  liquid gets over the text however it is stirred or poured, and the margin's soft rim is a
-  beach the water thins up onto (Olex 2026-12-15: "if that spot is 0 depth, how liquid pass
-  there?", "it still must falloff smoothly"; test
-  `at_text_depth_0_no_liquid_gets_onto_the_text_however_it_is_stirred_or_poured`); land shows
-  as land right to its edge (`a_small_label_at_margin_0_is_land_to_its_edge`). Parts the app
-  names (`Host::set_text_parts`: an icon, its label) keep zones of their own with their own
-  margin, out of the lines: a circle round an icon's backplate, a box round a label (test
-  `an_icon_and_its_label_keep_zones_of_their_own`). Tests
-  `the_water_runs_off_the_text_and_stays_thin_over_it`,
-  `thin_water_over_the_text_rubs_on_it_and_flows_slower`. (Engine 0.37 and before: the chip's
-  liquid had no shallows.)
+- **A raised floor (shallows under text and icons).** The text's or an icon's zone is a floor
+  under the liquid as deep as Shallows › Depth leaves the water there (Olex 2026-12-17: "where
+  depth is 0, water cant pass there, so it naturally avoids that zone, and if theres some depth
+  it can pass, but if its very shallow, its harder for liquid to squeeze in"; "if depth is 1 ...
+  disabled completely"). The app feeds each cell how much of it the zone covers (the fed grid's
+  fourth float, from the same per-pixel zone the look's dip is drawn from: the host's text map
+  alpha for Oryx, the bridge's dip picture for Swipely's icons); the floor rises there by
+  `Effects::shallow` of the rest depth (1 − Depth). Everything follows from the water's depth
+  over it, nothing else: a side between two cells passes as much as the water's depth across it
+  (`sim_face`, the pressure's push; `sim_swept`, the flow's carry; the inks' `through`): flux =
+  speed × depth, so at Depth 0 a whole zone passes nothing and the liquid goes round it, as round
+  a wall; and thin water rubs on its floor as one over its depth squared (`sim_dragged`), so it
+  squeezes in only where it's pushed hard. There is no other knob (Drag and Rise time are gone;
+  the floor is there at once). The floor pushes no water off: a cell's mass is of the water over
+  its own floor, at rest the same as everywhere, so no water runs off the text and piles round
+  it (that pile, a cell coarse, was a second edge beside the letters' own: Olex 2026-12-17, "same
+  double depth problem swipely had", "banding"); what a cell holds past its rest raises the
+  surface (the height map's blue) only its floor's share as high. Its edge is a slope, not a
+  step: Depth slope eases the zone from the shallows' depth back to full depth past the Margin,
+  and the floor with it (Olex: "wall but its still has smooth transition"). Tests
+  `the_liquid_goes_round_text_at_depth_0_and_gets_over_it_the_more_the_deeper`,
+  `at_depth_1_the_text_leaves_the_liquid_as_it_is`, and in the Android bridge
+  `an_icon_makes_a_dip_for_the_look_and_the_same_floor_for_the_liquid`,
+  `at_depth_1_an_icon_leaves_the_liquid_as_it_was`.
+
+  The zone the host makes from the text as drawn, at every pixel, afresh on each change
+  (`Host::zone`, `engine::sdf`): the letters' signed distance (to where they're half covered,
+  straight across each square of four pixels), grown by Shallows › Merge so their strokes thicken
+  and merge and the gaps and holes between them close, measured again and shrunk back by as much
+  (hugging the letters, gaps closed), out to Margin round that and sloping off
+  past it over Depth slope of the letters' radius, half their height, as Swipely's icons over
+  theirs (`sdf::eased`; Olex 2026-12-16: "grow it and then shrink merged, so our mask can follow
+  our letters precisely"; tests `letters_grown_and_shrunk_merge_into_one_zone_that_follows_them`,
+  `the_texts_zone_follows_its_letters_at_every_pixel_and_closes_their_holes_when_grown`). Each
+  cell takes the share of it the zone covers (exact area). The look draws the dip at every pixel
+  from the zone (the text map's alpha, its `shoalAt`), the cells being far coarser than a
+  letter: the water's edge lies on the zone's to the pixel wherever the cells fall (test
+  `the_waters_edge_over_the_text_lies_on_the_zone_to_the_pixel_wherever_the_cells_fall`). A
+  whole line is worked out in a couple of milliseconds at most, off the typing's way (test
+  `a_whole_line_of_text_is_measured_well_within_a_frame`). Swipely's icons are fixed, so their
+  zones are worked out once and kept; Oryx's text on each change. Parts the app names
+  (`Host::set_text_parts`: an icon, its label) keep their own margin; an icon's part is the
+  circle round its backplate in place of what lies there (test
+  `an_icon_and_its_label_keep_zones_of_their_own`). (Engine 0.37 and before: the chip's liquid
+  had no shallows.)
 - **The floor's shear counts.** A thin layer shears most through its depth, not across the
   screen: 3 |v| / d between the glass and the surface (`Effects::depth`, the layer's depth in
   cells; 0, as for a gas, leaves it out). The liquid's viscosity follows the whole shear,

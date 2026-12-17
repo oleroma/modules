@@ -79,26 +79,33 @@ pub struct Fluid {
     host: Option<Box<engine::host::Host>>,
 }
 
+/// What a floor under the liquid was laid for: the dip's version, and the dot's middle and
+/// radius (hundredths of a px).
+type FloorKey = (i32, [i32; 3]);
+
 /// The dip the icons lying on the liquid make in it, as the app draws it (Olex 2026-12-16: "icon
 /// is basically a dip in liquid, and dip could be created using sdf mask"): the water over an icon
-/// stands Text › Text depth of its usual depth, easing back to full depth over Edge softness, in
-/// the icon's own zone (its picture grown and shrunk: Grow, Shrink, dp). The look draws it at
-/// every pixel from [`Dip`] (its `shoal`): the liquid's grid is far coarser than an icon's edge,
-/// so a floor under the liquid came out stepped and rough, and the liquid moves as it would
-/// with no icon on it.
+/// stands Shallows › Depth of its usual depth out to Margin round the icon's own zone (its
+/// picture merged: Merge, dp), easing back to full depth over Depth slope. The look draws it at
+/// every pixel from [`Dip`] (its `shoal`), and the same picture is the floor under the liquid
+/// (each cell the share of it it covers): the water over an icon is as thin as the dip says, so
+/// it passes there only as much as that depth lets it, none at Depth 0 (as Oryx's text).
 struct Shallows {
     depth: f32,
+    margin: f32,
     soft: f32,
-    grow: f32,
-    shrink: f32,
+    merge: f32,
     /// Each icon's zone as last worked out ([`Zone::of`]), by what makes it: worked out once,
     /// not each step (Olex 2026-12-16: "must be done once right, so that its not heavy").
     zones: HashMap<ZoneKey, Arc<Zone>>,
     /// The dip as last drawn.
     dip: Dip,
+    /// The floor under the liquid made of it, with the dip's version and the dot (middle, radius)
+    /// it was laid for.
+    floor: Option<(FloorKey, Arc<engine::fluid::Floor>)>,
 }
 
-/// What an icon's zone is made of: its outline's id (0: round), its radius, Grow, Shrink and
+/// What an icon's zone is made of: its outline's id (0: round), its radius, grown, shrunk and
 /// the soft edge's width (px, to a hundredth).
 type ZoneKey = (i32, [i32; 4]);
 
@@ -138,21 +145,22 @@ impl Shallows {
         };
         Shallows {
             depth: if vals.is_some() { v("shallow") } else { 1.0 },
+            margin: v("shallow_margin"),
             soft: v("shallow_soft"),
-            grow: v("shallow_grow"),
-            shrink: v("shallow_shrink"),
+            merge: v("shallow_merge"),
             zones: HashMap::new(),
             dip: Dip::default(),
+            floor: None,
         }
     }
 
     /// The dip of the `icons` lying on the liquid ([`Dip`]): each in its own zone ([`Zone`]: its
     /// picture's transparency where the app gave it, `masks` ([`fluid_icon_mask`]), else round,
-    /// grown by Grow and shrunk by Shrink), the zones melted into one where they meet (a smooth
-    /// minimum), easing back to full depth over Edge softness ([`ICON_SOFT_R`] of the icon's
-    /// radius at 1). Worked out again only when the icons or the settings change. Grow and
-    /// Shrink are dp: `px_per_dp` device px each. The liquid gets no floor from them: `p` is
-    /// left with none.
+    /// grown and shrunk back by Merge), the zones melted into one where they meet (a smooth
+    /// minimum), easing back to full depth over Depth slope ([`engine::sdf::SOFT_R`] of the icon's
+    /// radius at 1). Worked out again only when the icons or the settings change. Merge and Margin
+    /// are dp: `px_per_dp` device px each. The dip is the liquid's floor too
+    /// ([`Shallows::floor`]).
     fn lay(
         &mut self,
         p: &mut FluidInput,
@@ -160,20 +168,56 @@ impl Shallows {
         masks: &HashMap<i32, Mask>,
         px_per_dp: f32,
     ) {
-        p.floor = None;
+        self.draw(icons, masks, px_per_dp);
+        self.floor(p);
+    }
+
+    /// The floor under the liquid: the dip as it is, in radii from the dot's middle, as deep as
+    /// Depth (none at 1, or with no icon), there at once and with no drag of its own: thin water
+    /// holds itself back.
+    fn floor(&mut self, p: &mut FluidInput) {
         p.marks = None;
-        p.shallow = 1.0;
+        p.shallow_drag = 0.0;
+        p.shallow_rise = 0.0;
+        let d = &self.dip;
+        if d.cover.is_empty() || self.depth >= 1.0 {
+            p.floor = None;
+            p.shallow = 1.0;
+            return;
+        }
+        p.shallow = self.depth.clamp(0.0, 1.0);
+        let r = p.r.max(1e-3);
+        let q = |v: f32| (v * 100.0).round() as i32;
+        let key = (d.version, [q(p.cx), q(p.cy), q(r)]);
+        if self.floor.as_ref().map(|f| f.0) != Some(key) {
+            let f = engine::fluid::Floor {
+                x0: (d.x0 - p.cx) / r,
+                y0: (d.y0 - p.cy) / r,
+                step: d.step / r,
+                cols: d.cols,
+                rows: d.rows,
+                cover: d.cover.clone(),
+            };
+            self.floor = Some((key, Arc::new(f)));
+        }
+        p.floor = self.floor.as_ref().map(|f| f.1.clone());
+    }
+
+    /// The icons' dip ([`Dip`]), worked out again only when the icons or the settings change.
+    fn draw(&mut self, icons: &[Icon], masks: &HashMap<i32, Mask>, px_per_dp: f32) {
         let depth = self.depth.clamp(0.0, 1.0);
         let dp = px_per_dp.max(1e-3);
-        let grow = self.grow.max(0.0) * dp;
-        let shrink = self.shrink.max(0.0) * dp;
+        // Merge: grown and shrunk back by as much.
+        let grow = self.merge.max(0.0) * dp;
+        let shrink = grow;
+        let margin = self.margin.max(0.0) * dp;
         let soft = self.soft.clamp(0.0, 1.0);
         let q = |v: f32| (v * 100.0).round() as i32;
         let none = icons.is_empty() || depth >= 1.0;
         let made: Vec<i32> = if none {
             Vec::new()
         } else {
-            [q(depth), q(grow), q(shrink), q(soft)]
+            [q(depth), q(grow), q(shrink), q(soft), q(margin)]
                 .into_iter()
                 .chain(icons.iter().flat_map(|c| [q(c.x), q(c.y), q(c.r), c.mask]))
                 .collect()
@@ -198,7 +242,8 @@ impl Shallows {
             .map(|c| {
                 let mask = masks.get(&c.mask).filter(|m| m.size > 1);
                 let id = if mask.is_some() { c.mask } else { 0 };
-                let ease = soft * ICON_SOFT_R * c.r;
+                // How far past its zone the icon's dip reaches: its margin and soft edge.
+                let ease = margin + soft * engine::sdf::SOFT_R * c.r;
                 let key = (id, [q(c.r), q(grow), q(shrink), q(ease)]);
                 let z = self
                     .zones
@@ -236,7 +281,7 @@ impl Shallows {
         // The widest icon's soft edge (the zones' distances are melted into one).
         let ease = icons
             .iter()
-            .map(|c| soft * ICON_SOFT_R * c.r)
+            .map(|c| soft * engine::sdf::SOFT_R * c.r)
             .fold(0.0, f32::max);
         let mut cover = vec![0f32; cols * rows];
         for (j, row) in cover.chunks_mut(cols).enumerate() {
@@ -244,12 +289,12 @@ impl Shallows {
             for (i, spot) in row.iter_mut().enumerate() {
                 let x = x0 + (i as f32 + 0.5) * step;
                 // The zones melted where they meet: a smooth minimum of their distances, as
-                // round as Grow.
+                // round as Merge.
                 let d = placed
                     .iter()
                     .map(|(zx, zy, z)| z.distance(x - zx, y - zy))
                     .fold(f32::MAX, |a, b| smooth_min(a, b, grow));
-                *spot = eased(d, ease, step);
+                *spot = engine::sdf::eased(d - margin, ease, step);
             }
         }
         self.dip = Dip {
@@ -261,14 +306,10 @@ impl Shallows {
             cols,
             rows,
             cover,
-            shoal: 1.0 - depth,
+            shoal: engine::sdf::shoal(depth),
         };
     }
 }
-
-/// How far an icon's dip eases back to full depth at Edge softness 1, of the icon's radius: as far
-/// out again as the icon reaches, so the water deepens gradually all round it.
-const ICON_SOFT_R: f32 = 1.0;
 
 /// How many spots across an icon its zone is worked out at.
 const MASK_SPOTS: f32 = 32.0;
@@ -283,21 +324,9 @@ fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
     b + (a - b) * h - k * h * (1.0 - h)
 }
 
-/// How much of the shallows stand `d` px from a zone's edge (inside below 0): all of them
-/// inside, easing back to none over `ease` px outside (a smoothstep); with no ease, a clean
-/// edge a spot (`spot` px) wide.
-fn eased(d: f32, ease: f32, spot: f32) -> f32 {
-    if ease > 0.0 {
-        let t = (1.0 - d / ease).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    } else {
-        (0.5 - d / spot.max(1e-3)).clamp(0.0, 1.0)
-    }
-}
-
 /// An icon's zone: how far each spot round its middle lies from the edge of its shape (px,
 /// below 0 inside), the shape being its picture's transparency (where it is at least half
-/// covered) grown by Grow, so its strokes merge and its holes close, then shrunk by Shrink
+/// covered) grown, so its strokes merge and its holes close, then shrunk (both Merge)
 /// (Olex 2026-12-16: "use sdf math and grow, holes will naturally close ... then we want to
 /// shrink it, and it will shrink without holes because its already closed them").
 struct Zone {
@@ -319,8 +348,8 @@ impl Zone {
         let n = ((2.0 * reach / step).ceil() as usize).max(2);
         let half = 0.5 * n as f32 * step;
         let at = |k: usize| -half + (k as f32 + 0.5) * step;
-        // The picture's own edge: where it is half covered (inside below 0).
-        let mut f = vec![0f32; n * n];
+        // The picture's cover, a spot a pixel: its edge where it is half covered.
+        let mut cover = vec![0u8; n * n];
         for j in 0..n {
             for i in 0..n {
                 let (x, y) = (at(i), at(j));
@@ -328,15 +357,16 @@ impl Zone {
                     Some(m) => m.at((x + r) / (2.0 * r), (y + r) / (2.0 * r)),
                     None => (r - x.hypot(y) + 0.5 * step).clamp(0.0, step) / step,
                 };
-                f[j * n + i] = 0.5 - a;
+                cover[j * n + i] = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
             }
         }
-        // Grown, then shrunk: each a distance from the last shape's edge, offset.
-        let d = signed_distance(&f, n, step);
-        let grown: Vec<f32> = d.iter().map(|v| v - grow).collect();
-        let d = signed_distance(&grown, n, step);
-        let shrunk: Vec<f32> = d.iter().map(|v| v + shrink).collect();
-        let d = signed_distance(&shrunk, n, step);
+        // Grown, then shrunk, by the engine's own measure (`sdf::closed`), as Oryx's text: once
+        // for a fixed icon, kept (Olex 2026-12-17: "our engine should allow both").
+        let d: Vec<f32> =
+            engine::sdf::closed(&cover, n, n, grow / step, shrink / step, reach / step)
+                .into_iter()
+                .map(|v| v * step)
+                .collect();
         Zone { n, step, half, d }
     }
 
@@ -356,77 +386,6 @@ impl Zone {
         let bottom = a(ix, iy + 1) + (a(ix + 1, iy + 1) - a(ix, iy + 1)) * tx;
         top + (bottom - top) * ty
     }
-}
-
-/// The exact distance of each spot of an `n` × `n` field `f` (spots `step` px apart) from the
-/// line where `f` crosses 0, below 0 where `f` is: a signed distance field of the shape `f` < 0.
-/// The line runs straight across each square of four spots between where `f` crosses its sides
-/// (marching squares), so the distance grows smoothly along it; measured to the crossings alone,
-/// it rippled once a spot, a grid showing in the icon's dip (Olex 2026-12-16 on build 616: "This
-/// SDF is drawn like grid?"). With no line at all, far off (outside) or far in.
-fn signed_distance(f: &[f32], n: usize, step: f32) -> Vec<f32> {
-    let mut lines: Vec<[(f32, f32); 2]> = Vec::new();
-    let at = |i: usize, j: usize| f[j * n + i];
-    for j in 0..n.saturating_sub(1) {
-        for i in 0..n - 1 {
-            // The square's corners in turn round it, and where its sides cross 0.
-            let c = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
-            let v = c.map(|(x, y)| at(x, y));
-            let mut cross: Vec<(f32, f32)> = Vec::with_capacity(4);
-            for k in 0..4 {
-                let (a, b) = (v[k], v[(k + 1) % 4]);
-                if (a < 0.0) != (b < 0.0) {
-                    let t = a / (a - b);
-                    let (p, q) = (c[k], c[(k + 1) % 4]);
-                    cross.push((
-                        (p.0 as f32 + t * (q.0 as f32 - p.0 as f32)) * step,
-                        (p.1 as f32 + t * (q.1 as f32 - p.1 as f32)) * step,
-                    ));
-                }
-            }
-            match cross.len() {
-                2 => lines.push([cross[0], cross[1]]),
-                4 => {
-                    // A saddle: the middle's side keeps its two corners joined.
-                    let mid = v.iter().sum::<f32>() / 4.0;
-                    if (mid < 0.0) == (v[0] < 0.0) {
-                        lines.push([cross[0], cross[3]]);
-                        lines.push([cross[1], cross[2]]);
-                    } else {
-                        lines.push([cross[0], cross[1]]);
-                        lines.push([cross[2], cross[3]]);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    let far = 2.0 * n as f32 * step;
-    (0..n * n)
-        .map(|k| {
-            let (x, y) = ((k % n) as f32 * step, (k / n) as f32 * step);
-            let d = lines
-                .iter()
-                .map(|&[(ax, ay), (bx, by)]| {
-                    let (dx, dy) = (bx - ax, by - ay);
-                    let len = dx * dx + dy * dy;
-                    let t = if len > 0.0 {
-                        (((x - ax) * dx + (y - ay) * dy) / len).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    let (ex, ey) = (ax + t * dx - x, ay + t * dy - y);
-                    ex * ex + ey * ey
-                })
-                .fold(f32::MAX, f32::min);
-            let d = if lines.is_empty() { far } else { d.sqrt() };
-            if f[k] < 0.0 {
-                -d
-            } else {
-                d
-            }
-        })
-        .collect()
 }
 
 /// An icon lying on the liquid: its middle and radius (px), and its outline's id (0: round).
@@ -1395,17 +1354,50 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_makes_a_dip_for_the_look_and_leaves_the_liquid_as_it_was() {
-        // Olex 2026-12-16 on build 615: "Icon - shallow, transition smooth, everything smooth";
-        // "icon is basically a dip in liquid, and dip could be created using sdf mask". The
-        // liquid's grid is far coarser than an icon's edge: a floor under the liquid came out
-        // stepped and rough however smooth its cover. The dip goes to the look instead, to draw
-        // at every pixel, and the liquid moves as it would with no icon on it.
-        let (bare, _wb) = dot_with(&[], &[], &[], 40);
-        let (t, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &[], 40);
+    fn at_depth_1_an_icon_leaves_the_liquid_as_it_was() {
+        // Olex 2026-12-17: "if depth is 1 that means depth for or text and icons is disbled
+        // completely".
+        let (bare, _wb) = dot_with(&[], &[], &[("shallow", 1.0)], 40);
+        let (t, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &[("shallow", 1.0)], 40);
         assert_eq!(
             bare.out.height, t.out.height,
             "the liquid is the same with the icon on it"
+        );
+        assert_eq!(t.i(DIP + 4), 0, "and no dip");
+    }
+
+    #[test]
+    fn an_icon_makes_a_dip_for_the_look_and_the_same_floor_for_the_liquid() {
+        // Olex 2026-12-16 on build 615: "Icon - shallow, transition smooth, everything smooth";
+        // "icon is basically a dip in liquid, and dip could be created using sdf mask". The dip
+        // goes to the look, to draw at every pixel; and (2026-12-17: "where depth is 0, water
+        // cant pass there", for text and icons alike) the same picture is the floor under the
+        // liquid, in radii from the dot's middle, as deep as Depth.
+        let (bare, _wb) = dot_with(&[], &[], &[], 40);
+        let (t, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &[], 40);
+        let mut p = t.input.clone();
+        let mut sh = Shallows::of(None);
+        sh.depth = 0.5;
+        sh.soft = 1.0;
+        sh.margin = 0.0;
+        sh.lay(
+            &mut p,
+            &[Icon {
+                x: 100.0,
+                y: 100.0,
+                r: 24.0,
+                mask: 0,
+            }],
+            &HashMap::new(),
+            2.975,
+        );
+        let f = p.floor.clone().expect("the icon lays a floor");
+        assert_eq!(p.shallow, 0.5, "as deep as Depth");
+        assert_eq!(f.cover, sh.dip.cover, "the floor is the dip");
+        assert!(
+            (f.x0 - (sh.dip.x0 - p.cx) / p.r).abs() < 1e-6
+                && (f.step - sh.dip.step / p.r).abs() < 1e-6,
+            "laid where the dip is"
         );
         assert_eq!(bare.i(DIP + 4), 0, "no icon, no dip");
         assert!(t.i(DIP) > 0, "the dip is handed over");
@@ -1429,16 +1421,12 @@ mod tests {
     #[test]
     fn an_icons_dip_eases_back_to_full_depth_smoothly_over_its_soft_edge() {
         // Olex 2026-12-16: "why depth transition is not gradual?" ... "transition smooth,
-        // everything smooth". From the icon's edge the dip eases off over Edge softness (the
+        // everything smooth". From the icon's edge the dip eases off over Depth slope (the
         // icon's radius at 1), spot by spot, with no step anywhere.
         let (t, _w) = dot_with(
             &[[100.0, 100.0, 24.0, 7.0]],
             &[(7, 32, round_picture(32, 14.0))],
-            &[
-                ("shallow_grow", 0.0),
-                ("shallow_shrink", 0.0),
-                ("shallow_soft", 1.0),
-            ],
+            &[("shallow_merge", 0.0), ("shallow_soft", 1.0)],
             2,
         );
         let step = t.f(DIP + 3);
@@ -1514,9 +1502,9 @@ mod tests {
             &[[100.0, 100.0, 24.0, 0.0]],
             &[],
             &[
-                ("shallow_grow", 0.0),
-                ("shallow_shrink", 0.0),
+                ("shallow_merge", 0.0),
                 ("shallow_soft", 0.0),
+                ("shallow_margin", 0.0),
             ],
             2,
         );
@@ -1562,9 +1550,9 @@ mod tests {
             &[[100.0, 100.0, 32.0, 7.0]],
             &[(7, n, ring)],
             &[
-                ("shallow_grow", 4.0),
-                ("shallow_shrink", 4.0),
+                ("shallow_merge", 4.0),
                 ("shallow_soft", 0.0),
+                ("shallow_margin", 0.0),
             ],
             2,
         );

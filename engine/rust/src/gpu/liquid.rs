@@ -6,12 +6,11 @@
 //! What the step's input says (the shape, its walls, what pushes the liquid) is worked out on the
 //! processor ([`FluidCore::feed`]: cheap, and the same as the processor's liquid) and handed to the
 //! card cell by cell ([`Fluid::feed`]), with the shallows under the text: the floor rises there
-//! ([`Effects::shallow`]), the water runs off it and piles round it, and what's left over it is
+//! ([`Effects::shallow`]), the water over it thinner, passing only as much as its depth, and what's over it is
 //! thin and rubs on the floor. The flow, its depth, the ink and the surface move on the card.
 //! Not here yet: sparkles (the glints map is empty), and readings for sound.
 
 use super::{Effects, Fluid, Step};
-use crate::blocks::push::shallows::{DRAG_RATE, SOFT_R};
 use crate::fluid::{Bucket, ChipBack, FluidCore, FluidInput, FluidOutput};
 use crate::material::{Layer, MM_PER_DIP};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -60,15 +59,6 @@ const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const MOST_CELLS_A_STEP: f32 = 4.0;
 /// The most parts a frame is stepped in (the cost: each is a whole step).
 const MOST_PARTS: usize = 8;
-/// The thinnest the water over the text's zone gets, of the rest depth (Text depth 0: next to
-/// none, so the water keeps out). (Olex
-/// 2026-12-14: the zone is no hard island, "just zone where water never gets too deep, its
-/// shallow and it does not allow too much stirring there": thin water rubs hard on its floor,
-/// as one over its depth squared and Drag as one over it, so swirls die down over the text.)
-const THINNEST: f32 = 0.02;
-/// At Text depth 0, how much of a cell the text's zone covers for it to be dry land.
-const LAND: f32 = 0.999;
-
 /// The liquid, its card's parts and what it was last stepped with.
 pub struct Liquid {
     fluid: Fluid,
@@ -577,36 +567,21 @@ impl Liquid {
         let feed = self.feeder.feed(i);
         let (cols, rows, h) = (feed.cols, feed.rows, feed.h);
         let (rx, ry, dt, fresh) = (feed.rx, feed.ry, feed.dt, feed.fresh);
-        // How far the floor rises under the text (of the rest depth), and the text's zone: a box
-        // round each line of it and its margin round them (lines near each other merge into one
-        // zone), softened at the edge.
+        // How far the floor rises under the text (of the rest depth), and the text's zone as the
+        // host made it (its letters grown and shrunk, its margin, its soft edge: Host::zone).
         let shallow = if feed.cover.is_some() {
-            1.0 - i.shallow.clamp(THINNEST, 1.0)
+            1.0 - i.shallow.clamp(0.0, 1.0)
         } else {
             0.0
         };
-        text_zone(
-            &mut self.zone,
-            feed.cover,
-            feed.solid,
-            i,
-            (cols, rows),
-            (rx, ry, h),
-        );
+        text_zone(&mut self.zone, feed.cover, feed.solid);
         let zone = &self.zone;
         // Each cell: whether it's a wall, what pushes it, and how much of it the text's zone
-        // covers. At Text depth 0 the zone's floor stands at the water's surface: no layer, so
-        // nothing flows across it, dry land the liquid goes round (Olex 2026-12-15: "if that spot
-        // is 0 depth, how liquid pass there?"); its soft rim is a beach.
+        // covers: the floor there (`sim_floor`), which narrows the water and holds it back
+        // smoothly across the zone's edge, a wall to the flow only where Depth is 0 and the zone
+        // is whole (no cells made walls: their edge stepped with the grid).
         let cover = |k: usize| zone.get(k).copied().unwrap_or(0.0);
-        let dry = feed.cover.is_some() && i.shallow <= 0.0;
-        let wall = |k: usize| {
-            if feed.solid[k] || (dry && cover(k) >= LAND) {
-                1.0
-            } else {
-                0.0
-            }
-        };
+        let wall = |k: usize| if feed.solid[k] { 1.0 } else { 0.0 };
         // A wall cell's two pushes are the way it gives its liquid back instead (the flow in a
         // wall is the wall's own): a part of the shape that closes hands its liquid back to
         // the liquid that stays.
@@ -656,7 +631,6 @@ impl Liquid {
                 &step,
                 &Effects {
                     shallow,
-                    shallow_drag: DRAG_RATE * i.shallow_drag.clamp(0.0, 1.0),
                     ..effects(layer, mm, h)
                 },
                 self.t,
@@ -1116,383 +1090,12 @@ fn alpha(argb: i32) -> f32 {
     (argb as u32 >> 24) as f32 / 255.0
 }
 
-/// A line of text's box on the grid: its first and last covered columns and rows, and how fully
-/// its most covered cell is covered.
-struct LineBox {
-    cols: (usize, usize),
-    rows: (usize, usize),
-    most: f32,
-}
-
-impl LineBox {
-    /// Lays the line's zone on `grid` (`cols` × `rows`, keeping the most where zones meet): its
-    /// box out to `reach` cells round it, the corners rounded `round` cells (at most the zone's
-    /// half), full within `ease` cells of the edge and easing off to none at it.
-    fn lay(
-        &self,
-        grid: &mut [f32],
-        cols: usize,
-        rows: usize,
-        (reach, round, ease): (f32, f32, f32),
-    ) {
-        let middle = (
-            (self.cols.0 + self.cols.1) as f32 / 2.0,
-            (self.rows.0 + self.rows.1) as f32 / 2.0,
-        );
-        let half = (
-            (self.cols.1 - self.cols.0) as f32 / 2.0 + 0.5 + reach,
-            (self.rows.1 - self.rows.0) as f32 / 2.0 + 0.5 + reach,
-        );
-        let round = round.min(half.0).min(half.1);
-        let span = reach.ceil() as usize + 1;
-        let (x0, x1) = (
-            self.cols.0.saturating_sub(span),
-            (self.cols.1 + span).min(cols - 1),
-        );
-        let (y0, y1) = (
-            self.rows.0.saturating_sub(span),
-            (self.rows.1 + span).min(rows - 1),
-        );
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                // How far inside the rounded box's edge the cell is (negative outside).
-                let q = (
-                    (x as f32 - middle.0).abs() - half.0 + round,
-                    (y as f32 - middle.1).abs() - half.1 + round,
-                );
-                let out = q.0.max(0.0).hypot(q.1.max(0.0)) + q.0.max(q.1).min(0.0) - round;
-                let inside = -out;
-                let v = if ease > 0.0 {
-                    let t = (inside / ease).clamp(0.0, 1.0);
-                    t * t * (3.0 - 2.0 * t)
-                } else if inside >= 0.0 {
-                    1.0
-                } else {
-                    0.0
-                };
-                let k = y * cols + x;
-                grid[k] = grid[k].max(v * self.most);
-            }
-        }
-    }
-}
-
-/// The text's zone on the grid (`cols` × `rows`, cells `h` radii, reaching `rx`, `ry` radii from
-/// the middle) from its `cover` there: a box round each line of it and its margin round them
-/// (lines near each other merge into one zone), its parts' zones apart
-/// ([`crate::fluid::TextPart`]), softened at the edge; none on the shape's walls (`solid`).
-fn text_zone(
-    zone: &mut Vec<f32>,
-    cover: Option<&[f32]>,
-    solid: &[bool],
-    i: &FluidInput,
-    (cols, rows): (usize, usize),
-    (rx, ry, h): (f32, f32, f32),
-) {
+/// The text's zone on the grid from its `cover` there (the zone as the host made it, each
+/// cell's share of it); none on the shape's walls (`solid`).
+fn text_zone(zone: &mut Vec<f32>, cover: Option<&[f32]>, solid: &[bool]) {
     zone.clear();
     let Some(c) = cover else { return };
-    zone.extend_from_slice(c);
-    let cell = h.max(1e-6);
-    // The parts with zones of their own (an app's icon and its label) are taken out of
-    // the cover before the lines are found, each to be laid apart.
-    let parts: Vec<(PartZone, f32)> = i
-        .floor
-        .iter()
-        .flat_map(|f| f.parts.iter())
-        .filter_map(|p| {
-            // Radii from the middle to the grid's cells (a cell's middle at a whole
-            // number), as `rect` lays them.
-            let at = |x: f32, r: f32| (x + r + cell) / cell - 0.5;
-            let (x0, x1) = (at(p.x0, rx), at(p.x1, rx));
-            let (y0, y1) = (at(p.y0, ry), at(p.y1, ry));
-            let shape = if p.given {
-                PartShape::Given
-            } else if p.outline {
-                PartShape::Outline
-            } else if p.circle {
-                PartShape::Circle
-            } else {
-                PartShape::Box
-            };
-            // The floor's cover is blurred (Edge softness) past what lies on the liquid: the
-            // part takes that too, or it was left behind as stray boxes round the part
-            // (Swipely 2026-12-16, rough edges round an icon).
-            let spill = if p.outline || p.circle || p.given {
-                (i.shallow_soft.clamp(0.0, 1.0) * SOFT_R + 0.5 * cell) / cell + 1.0
-            } else {
-                0.0
-            };
-            let part = PartZone::take(zone, cols, rows, (x0, y0, x1, y1), spill, shape)?;
-            Some((part, p.margin / cell))
-        })
-        .collect();
-    let boxes = lines(zone, cols, rows);
-    // Out to the margin, round its corners (Text › Corner radius), eased across Softness
-    // of the margin (0 a hard edge at the margin; 1 easing off all the way from the text to
-    // the margin's end).
-    let soft = i.shallow_soft.clamp(0.0, 1.0);
-    let reach = i.shallow_margin / cell;
-    let round = i.shallow_round.max(0.0) / cell;
-    zone.fill(0.0);
-    for b in &boxes {
-        b.lay(zone, cols, rows, (reach, round, soft * reach));
-    }
-    for (part, reach) in &parts {
-        part.lay(zone, cols, rows, (*reach, round, soft * reach));
-    }
-    for (k, z) in zone.iter_mut().enumerate() {
-        if solid[k] {
-            *z = 0.0;
-        }
-    }
-}
-
-/// A part of the text with a zone of its own on the grid ([`crate::fluid::TextPart`]): a circle
-/// round its box, its cover's own outline, or a box round what the cover holds in it.
-enum PartZone {
-    Circle {
-        middle: (f32, f32),
-        radius: f32,
-        most: f32,
-    },
-    Outline(Outline),
-    Box(LineBox),
-    /// The cover as it lies on the grid, cell by cell (an app's whole zone).
-    Given(Vec<(usize, f32)>),
-}
-
-/// Which zone a part keeps ([`PartZone`]).
-#[derive(Clone, Copy, PartialEq)]
-enum PartShape {
-    Circle,
-    Outline,
-    Box,
-    Given,
-}
-
-/// A part's cover as it lies on the grid (an icon's own shape): where its outline crosses the
-/// grid (where the cover, as a share of its most, passes a half between two cells, placed
-/// between them straight-line), and the cells inside it.
-struct Outline {
-    edge: Vec<(f32, f32)>,
-    full: Vec<usize>,
-    lo: (usize, usize),
-    hi: (usize, usize),
-    most: f32,
-}
-
-impl Outline {
-    /// How far the cover's outline lies from cell (`x`, `y`), cells.
-    fn edge_from(&self, x: f32, y: f32) -> f32 {
-        self.edge
-            .iter()
-            .map(|&(ex, ey)| (x - ex).hypot(y - ey))
-            .fold(f32::MAX, f32::min)
-    }
-}
-
-impl PartZone {
-    /// The part in the box `x0..x1`, `y0..y1` (cells, a cell's middle at a whole number) of
-    /// `grid`'s cover, taken out of it with `spill` cells round the box (the cover's blur: an
-    /// outline keeps it, a circle only clears it); `None` when the cover holds nothing in the
-    /// box.
-    fn take(
-        grid: &mut [f32],
-        cols: usize,
-        rows: usize,
-        (x0, y0, x1, y1): (f32, f32, f32, f32),
-        spill: f32,
-        shape: PartShape,
-    ) -> Option<PartZone> {
-        let last = |v: f32, n: usize| (v.max(0.0) as usize).min(n - 1);
-        let (c0, c1) = (last(x0.round(), cols), last(x1.round(), cols));
-        let (r0, r1) = (last(y0.round(), rows), last(y1.round(), rows));
-        let (s0, s1) = (
-            last((x0 - spill).round(), cols),
-            last((x1 + spill).round(), cols),
-        );
-        let (t0, t1) = (
-            last((y0 - spill).round(), rows),
-            last((y1 + spill).round(), rows),
-        );
-        let (mut lo, mut hi, mut most) = ((cols, rows), (0, 0), 0f32);
-        let mut taken = Vec::new();
-        let mut held = false;
-        for y in t0..=t1 {
-            for x in s0..=s1 {
-                let c = &mut grid[y * cols + x];
-                let own = (c0..=c1).contains(&x) && (r0..=r1).contains(&y);
-                held |= own && *c > 1e-3;
-                if *c > 1e-3 && (own || matches!(shape, PartShape::Outline | PartShape::Given)) {
-                    lo = (lo.0.min(x), lo.1.min(y));
-                    hi = (hi.0.max(x), hi.1.max(y));
-                    most = most.max(*c);
-                    taken.push((x, y, *c));
-                }
-                *c = 0.0;
-            }
-        }
-        if !held {
-            return None;
-        }
-        if shape == PartShape::Given {
-            return Some(PartZone::Given(
-                taken.iter().map(|&(x, y, c)| (y * cols + x, c)).collect(),
-            ));
-        }
-        if shape == PartShape::Outline {
-            // Its cover as a share of its most, so a part that is all thin still has an edge.
-            // (Until 2026-12-16 each cell the cover touched counted as an edge of its own: the
-            // blur's faint fringe two cells out read nearly as the icon's edge, and its zone
-            // rose to full in a cell or two, a step on Swipely's grid.)
-            let share = |x: i64, y: i64| {
-                taken
-                    .iter()
-                    .find(|t| t.0 as i64 == x && t.1 as i64 == y)
-                    .map_or(0.0, |t| t.2 / most)
-            };
-            let mut outline = Outline {
-                edge: Vec::new(),
-                full: Vec::new(),
-                lo,
-                hi,
-                most,
-            };
-            for y in t0 as i64 - 1..=t1 as i64 + 1 {
-                for x in s0 as i64 - 1..=s1 as i64 + 1 {
-                    let a = share(x, y);
-                    if a >= 0.5 && x >= 0 && y >= 0 {
-                        outline.full.push(y as usize * cols + x as usize);
-                    }
-                    for (dx, dy) in [(1i64, 0i64), (0, 1)] {
-                        let b = share(x + dx, y + dy);
-                        if (a >= 0.5) != (b >= 0.5) {
-                            let t = (0.5 - a) / (b - a);
-                            outline
-                                .edge
-                                .push((x as f32 + t * dx as f32, y as f32 + t * dy as f32));
-                        }
-                    }
-                }
-            }
-            return Some(PartZone::Outline(outline));
-        }
-        Some(if shape == PartShape::Circle {
-            PartZone::Circle {
-                middle: ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
-                radius: (x1 - x0).max(y1 - y0) / 2.0,
-                most,
-            }
-        } else {
-            PartZone::Box(LineBox {
-                cols: (lo.0, hi.0),
-                rows: (lo.1, hi.1),
-                most,
-            })
-        })
-    }
-
-    /// Lays the part's zone on `grid` as [`LineBox::lay`] does: out to `reach` cells, a box's
-    /// corners rounded `round` cells, eased over `ease` cells.
-    fn lay(
-        &self,
-        grid: &mut [f32],
-        cols: usize,
-        rows: usize,
-        (reach, round, ease): (f32, f32, f32),
-    ) {
-        match self {
-            PartZone::Box(b) => b.lay(grid, cols, rows, (reach, round, ease)),
-            PartZone::Given(cells) => {
-                for &(k, c) in cells {
-                    grid[k] = grid[k].max(c);
-                }
-            }
-            PartZone::Outline(o) => {
-                for &k in &o.full {
-                    grid[k] = grid[k].max(o.most);
-                }
-                let span = reach.ceil() as usize + 2;
-                let (x0, x1) = (o.lo.0.saturating_sub(span), (o.hi.0 + span).min(cols - 1));
-                let (y0, y1) = (o.lo.1.saturating_sub(span), (o.hi.1 + span).min(rows - 1));
-                for y in y0..=y1 {
-                    for x in x0..=x1 {
-                        let k = y * cols + x;
-                        if grid[k] >= o.most {
-                            continue;
-                        }
-                        // Out to the margin round its outline, eased as the others are.
-                        let inside = reach - o.edge_from(x as f32, y as f32);
-                        let v = if ease > 0.0 {
-                            let t = (inside / ease).clamp(0.0, 1.0);
-                            t * t * (3.0 - 2.0 * t)
-                        } else if inside >= 0.0 {
-                            1.0
-                        } else {
-                            0.0
-                        };
-                        grid[k] = grid[k].max(v * o.most);
-                    }
-                }
-            }
-            PartZone::Circle {
-                middle,
-                radius,
-                most,
-            } => {
-                let r = radius + reach;
-                let span = r.ceil() as i64 + 1;
-                let (cx, cy) = (middle.0.round() as i64, middle.1.round() as i64);
-                for y in (cy - span).max(0)..=(cy + span).min(rows as i64 - 1) {
-                    for x in (cx - span).max(0)..=(cx + span).min(cols as i64 - 1) {
-                        let inside = r - (x as f32 - middle.0).hypot(y as f32 - middle.1);
-                        let v = if ease > 0.0 {
-                            let t = (inside / ease).clamp(0.0, 1.0);
-                            t * t * (3.0 - 2.0 * t)
-                        } else if inside >= 0.0 {
-                            1.0
-                        } else {
-                            0.0
-                        };
-                        let k = y as usize * cols + x as usize;
-                        grid[k] = grid[k].max(v * most);
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// `grid`'s cover (`cols` × `rows`) made whole lines: each run of rows with any cover is a line,
-/// its box from the first covered cell across to the last, covered as fully as the most any of
-/// its cells is. (Olex 2026-12-14: "area around each text line, and then next row merges with
-/// previous", "we dont need exact outlines of text".)
-fn lines(grid: &[f32], cols: usize, rows: usize) -> Vec<LineBox> {
-    let mut boxes = Vec::new();
-    let mut j = 0;
-    while j < rows {
-        let row = |j: usize| &grid[j * cols..(j + 1) * cols];
-        if row(j).iter().all(|&c| c <= 1e-3) {
-            j += 1;
-            continue;
-        }
-        let top = j;
-        let (mut lo, mut hi, mut most) = (cols, 0, 0f32);
-        while j < rows && row(j).iter().any(|&c| c > 1e-3) {
-            for (i, &c) in row(j).iter().enumerate() {
-                if c > 1e-3 {
-                    (lo, hi, most) = (lo.min(i), hi.max(i), most.max(c));
-                }
-            }
-            j += 1;
-        }
-        boxes.push(LineBox {
-            cols: (lo, hi),
-            rows: (top, j - 1),
-            most,
-        });
-    }
-    boxes
+    zone.extend(c.iter().zip(solid).map(|(&c, &s)| if s { 0.0 } else { c }));
 }
 
 /// Textures (each the same size) on their way back to the processor: a buffer each, their

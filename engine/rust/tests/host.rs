@@ -289,16 +289,16 @@ fn oryx_reads_its_own_settings_from_its_profile() {
         assert_eq!(vals[i], SETTINGS[i].default, "{name}");
     }
     assert_eq!(
-        profile::app_value("oryx-win", "gooShallowRise", &vals),
-        Some(150.0)
+        profile::app_value("oryx-win", "gooShallowSoftness", &vals),
+        Some(30.0)
     );
     assert_eq!(
         profile::app_value("oryx-win", "gooLiquidCells", &vals),
         None
     );
     assert_eq!(profile::app_value("oryx-win", "gooOvershoot", &vals), None);
-    let (i, v) = profile::from_app("oryx-win", "gooShallowRise", 150.0).unwrap();
-    assert_eq!((SETTINGS[i].name, v), ("shallow_rise", 0.15));
+    let (i, v) = profile::from_app("oryx-win", "gooShallowSoftness", 30.0).unwrap();
+    assert_eq!((SETTINGS[i].name, v), ("shallow_soft", 0.3));
     assert_eq!(profile::from_app("oryx-win", "gooDensity", 137.0), None);
 }
 
@@ -461,4 +461,165 @@ fn the_settings_list_says_each_ones_default_and_whether_its_goo_labs_own() {
     assert!(json.contains("\"name\":\"nu\",\"label\":\"Viscosity\",\"default\":7.5,"));
     assert!(json.contains("\"name\":\"zoom\"") && json.contains("\"lab\":true"));
     assert_eq!(settings::json().matches("\"lab\":").count(), SETTINGS.len());
+}
+
+/// An "o" 24 px round with a stroke 4 px wide, at (`cx`, `cy`) in a `w` × `h` cover.
+fn ring_letter(w: u32, h: u32, (cx, cy): (f32, f32)) -> Vec<u8> {
+    (0..w * h)
+        .map(|k| {
+            let (x, y) = ((k % w) as f32 + 0.5 - cx, (k / w) as f32 + 0.5 - cy);
+            let d = (x.hypot(y) - 10.0).abs() - 2.0;
+            ((0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8
+        })
+        .collect()
+}
+
+#[test]
+fn the_texts_zone_follows_its_letters_at_every_pixel_and_closes_their_holes_when_grown() {
+    // Olex 2026-12-16: "our mask can follow our letters precisely if we want", "grow it and then
+    // shrink merged". The text map's alpha is the zone: with no margin and no Grow it is the
+    // letter itself (the "o"'s hole open); grown and shrunk 10 px the hole (8 px round) is closed, the outside
+    // where the letter ends; a margin reaches that far past it.
+    let (w, h) = (80u32, 40u32);
+    let cover = ring_letter(w, h, (40.0, 20.0));
+    let zone_at = |set: &[(&str, f32)], x: usize, y: usize| {
+        let mut host = Host::default();
+        host.dpr = 1.0;
+        for (k, v) in set {
+            assert!(host.set(k, *v), "{k}");
+        }
+        host.set_text(w, h, &cover);
+        host.maps[4].rgba[(y * w as usize + x) * 4 + 3]
+    };
+    let tight = [
+        ("shallow_margin", 0.0),
+        ("shallow_soft", 0.0),
+        ("shallow_merge", 0.0),
+    ];
+    assert_eq!(zone_at(&tight, 40, 20), 0, "the hole is open");
+    assert_eq!(zone_at(&tight, 50, 20), 255, "on the stroke");
+    assert_eq!(zone_at(&tight, 54, 20), 0, "past the letter");
+    let closed = [
+        ("shallow_margin", 0.0),
+        ("shallow_soft", 0.0),
+        ("shallow_merge", 10.0),
+    ];
+    assert_eq!(zone_at(&closed, 40, 20), 255, "the hole closed");
+    assert_eq!(
+        zone_at(&closed, 54, 20),
+        0,
+        "still ends where the letter does"
+    );
+    let margin = [
+        ("shallow_margin", 4.0),
+        ("shallow_soft", 0.0),
+        ("shallow_merge", 10.0),
+    ];
+    assert_eq!(zone_at(&margin, 54, 20), 255, "the margin reaches past it");
+    assert_eq!(zone_at(&margin, 58, 20), 0, "and no further");
+}
+
+#[test]
+fn a_change_to_grow_remakes_the_zone_without_new_text() {
+    let (w, h) = (80u32, 40u32);
+    let mut host = Host::default();
+    host.dpr = 1.0;
+    host.set("shallow_margin", 0.0);
+    host.set("shallow_soft", 0.0);
+    host.set("shallow_merge", 0.0);
+    host.set_text(w, h, &ring_letter(w, h, (40.0, 20.0)));
+    let hole = |host: &Host| host.maps[4].rgba[(20 * w as usize + 40) * 4 + 3];
+    assert_eq!(hole(&host), 0);
+    host.set("shallow_merge", 10.0);
+    host.zone();
+    assert_eq!(hole(&host), 255, "made again for the new Grow");
+}
+
+#[test]
+fn edge_softness_eases_the_texts_dip_off_over_the_letters_radius_as_swipelys_icons() {
+    // Olex 2026-12-17: "theres hard transition between shalow and deep, edge softness does not
+    // work", "it must work like swipely". At Margin 1 px the soft edge had a third of a pixel to
+    // ease over. As an icon's dip in Swipely (`sdf::eased`, Depth slope of its radius), the
+    // text's eases off over Depth slope of the letters' radius (half their line's height),
+    // whatever the margin.
+    let (w, h) = (80u32, 40u32);
+    let cover = ring_letter(w, h, (40.0, 20.0));
+    let row = |soft: f32| -> Vec<u8> {
+        let mut host = Host::default();
+        host.dpr = 1.0;
+        for (k, v) in [
+            ("shallow_margin", 1.0),
+            ("shallow_soft", soft),
+            ("shallow_merge", 0.0),
+        ] {
+            assert!(host.set(k, v), "{k}");
+        }
+        host.set_text(w, h, &cover);
+        (52..72)
+            .map(|x| host.maps[4].rgba[(20 * w as usize + x) * 4 + 3])
+            .collect()
+    };
+    let (hard, soft) = (row(0.0), row(1.0));
+    eprintln!("hard {hard:?}\nsoft {soft:?}");
+    let eased = |r: &[u8]| r.iter().filter(|&&z| z > 10 && z < 245).count();
+    assert!(eased(&hard) <= 1, "with no softness a clean edge: {hard:?}");
+    assert!(
+        eased(&soft) >= 8,
+        "Depth slope 1 eases over the letters' radius: {soft:?}"
+    );
+    assert!(
+        soft.windows(2).all(|p| p[1] <= p[0]),
+        "only easing off outward: {soft:?}"
+    );
+}
+
+#[test]
+fn a_part_and_the_text_round_it_make_one_zone_with_no_box_edges() {
+    // Olex 2026-12-17 (Oryx build 287): "subtle lines" between the tab and the input, "they must
+    // be one shape". A part's own margin and soft edge were taken inside a box round it, so the
+    // zone stepped at that box's straight edges. Now each has its own distance and they melt
+    // into one: nowhere along a row does the zone jump more than its soft edge's steepest slope.
+    let (w, h) = (200u32, 60u32);
+    // A line of text (a bar 120 × 12 px) and, right of it, a label part (a bar 40 × 10 px).
+    let cover: Vec<u8> = (0..w * h)
+        .map(|k| {
+            let (x, y) = ((k % w) as f32 + 0.5, (k / w) as f32 + 0.5);
+            let text = (10.0..130.0).contains(&x) && (24.0..36.0).contains(&y);
+            let label = (145.0..185.0).contains(&x) && (25.0..35.0).contains(&y);
+            if text || label {
+                255
+            } else {
+                0
+            }
+        })
+        .collect();
+    let mut host = Host::default();
+    host.dpr = 1.0;
+    host.set("shallow_margin", 6.0);
+    host.set("shallow_soft", 0.5);
+    host.set("shallow_merge", 0.0);
+    host.set_text(w, h, &cover);
+    host.set_text_parts(&[engine::host::Part {
+        x0: 139.0,
+        y0: 15.0,
+        x1: 191.0,
+        y1: 45.0,
+        circle: false,
+        margin: 3.0,
+    }]);
+    let z = |x: u32, y: u32| f32::from(host.maps[4].rgba[((y * w + x) * 4 + 3) as usize]);
+    // The steepest the soft edges slope: the label's (half its 10 px height, 0.5 of it).
+    let steepest = 255.0 / (0.5 * engine::sdf::SOFT_R * 5.0) * 1.6 + 2.0;
+    for y in 0..h {
+        for x in 1..w {
+            let jump = (z(x, y) - z(x - 1, y)).abs();
+            assert!(jump <= steepest, "a step of {jump} at ({x}, {y})");
+        }
+    }
+    for x in 0..w {
+        for y in 1..h {
+            let jump = (z(x, y) - z(x, y - 1)).abs();
+            assert!(jump <= steepest, "a step of {jump} at ({x}, {y})");
+        }
+    }
 }
