@@ -105,7 +105,9 @@ equations with different materials; the plan is the doc "Physically based fluid 
   says at any cell size and step. (Engine 0.26 mixed each cell toward its neighbours once a
   step by min(ν dt / h², 0.24): nothing above about 1 mm²/s was any thicker.) A fluid with no
   viscosity skips the solve and its drag acts with the forces.
-- **A raised floor (shallows under text).** The app may feed each cell how much of it its text
+- **A raised floor (shallows under text).** Since 0.41.0 the host feeds none: an app's text, as
+  Swipely's icons, is a dip the look draws at every pixel, the liquid flowing on as if it weren't
+  there (Olex 2026-12-17: "swipely has it correctly"). The solver still takes one: the app may feed each cell how much of it its text
   covers (the fed grid's fourth float); the floor rises there by `Effects::shallow` of the rest
   depth (1 − Shallows). The floor only holds the water back: its drag goes as one over the depth
   squared, so the thin water rubs (1 / (1 − floor)²), and a rough floor rubs besides

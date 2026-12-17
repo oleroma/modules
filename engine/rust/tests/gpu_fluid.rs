@@ -3146,178 +3146,23 @@ mod liquid {
     }
 
     #[test]
-    fn the_water_is_drawn_thin_over_the_text_and_never_piles_round_it() {
-        // Olex 2026-12-13: "fix liquid shallows on text… currently liquid does not interact with
-        // it like before": the water over the text is drawn Shallows deep (0.4 of its depth).
-        // Olex 2026-12-17, after the floor pushed the water off the text: "same double depth
-        // problem swipely had", "banding": the water it lifted piled round the text a cell
-        // coarse, a second edge beside the letters' own. Like Swipely's icons, the text is a dip
-        // the look draws at each pixel: the water keeps its depth (none pushed off, none piled),
-        // and only the drawn depth over the text is thin.
-        let (device, queue, _turn) = device();
-        let mut run = Run::new(&device, &[("gravity", 0.1)]);
-        text_bar(&mut run, 100, 30);
-        run.go(&device, &queue, 4.0, |_| None);
-        let height = run.map(&device, &queue, 2);
-        let mass = texels(&device, &queue, run.liquid.mass().unwrap());
-        let (rows, cols) = (height.len(), height[0].len());
-        let (mid, centre) = (rows / 2, cols / 2);
-        let over = height[mid][centre];
-        let beside = height[mid][cols / 8 + 1];
-        let m = |j: usize, i: usize| f32::from_le_bytes(mass[j][i]);
-        eprintln!(
-            "over the text {over:?} (mass {:.3}), beside {beside:?} (mass {:.3}), spare {:.4}",
-            m(mid, centre),
-            m(mid, cols / 8 + 1),
-            spare_mass(&run, &device, &queue)
-        );
-        assert!(
-            over[3] < 40,
-            "the look sees no shallows over the text: {over:?}"
-        );
-        assert_eq!(beside[3], 255, "shallows beside the text: {beside:?}");
-        // No cell along the middle row, over the text or round it, holds more or less water than
-        // at rest: nothing ran off, nothing piled.
-        let most = (cols / 8 + 1..cols - cols / 8 - 1)
-            .map(|i| m(mid, i).abs())
-            .fold(0.0f32, f32::max);
-        assert!(most < 0.05, "the water ran off or piled: {most:.3}");
-        assert!(
-            water(over, 0.6) + 0.4 < water(beside, 0.6),
-            "not drawn thinner over the text: {over:?} {beside:?}"
-        );
-        let spare = spare_mass(&run, &device, &queue);
-        assert!(spare.abs() < MASS_KEPT, "water made or lost: {spare:.4}");
-    }
-
-    #[test]
-    fn thin_water_over_the_text_rubs_on_it_and_flows_slower() {
-        // The thin water over the text rubs on its floor (a layer's floor holds it as one over
-        // its depth squared, and Drag rubs besides): a finger swept across the text moves the
-        // water over it less than it moves the same water with no text there.
+    fn the_text_leaves_the_liquid_as_it_is_its_dip_only_drawn() {
+        // Olex 2026-12-17: "ORYX DOESNT SWIPELY DOES", "swipely has it correctly": Oryx's text
+        // raised a floor on the liquid's cells (thin water, its drag, dry land at Text depth 0),
+        // so the depth stepped hard at a cell's size whatever the look drew. As Swipely's icons,
+        // the text is a dip the look draws at every pixel (`shoal`, `shoalAt`): the liquid,
+        // stirred the same, is the same with text on it as without.
         let (device, queue, _turn) = device();
         let stirred = |text: bool| {
-            let mut run = Run::new(&device, &[("gravity", 0.1)]);
+            let mut run = Run::new(&device, &[("gravity", 0.1), ("shallow", 0.0)]);
             if text {
-                text_bar(&mut run, 140, 40);
+                text_bar(&mut run, 100, 30);
             }
-            run.go(&device, &queue, 1.5, sweep);
-            let flow = run.map(&device, &queue, 0);
-            let (rows, cols) = (flow.len(), flow[0].len());
-            // The cells well inside the text's bar (a third of it each way of the middle).
-            let r = run.host.ripple(&SHAPE);
-            let [rx, ry, nx, ny] = run.liquid.grid();
-            let (di, dj) = (
-                (70.0 / 3.0 / r / (2.0 * rx) * nx) as usize,
-                (20.0 / 3.0 / r / (2.0 * ry) * ny) as usize,
-            );
-            let mut sum = 0.0;
-            let mut n = 0;
-            for row in &flow[rows / 2 - dj..=rows / 2 + dj] {
-                for t in &row[cols / 2 - di..=cols / 2 + di] {
-                    sum += (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0);
-                    n += 1;
-                }
-            }
-            sum / f64::from(n)
+            run.go(&device, &queue, 1.0, sweep);
+            (run.map(&device, &queue, 0), run.map(&device, &queue, 2))
         };
         let (plain, over) = (stirred(false), stirred(true));
-        eprintln!("flow over the middle: no text {plain:.1}, over the text {over:.1}");
-        assert!(
-            over < 0.7 * plain,
-            "the text doesn't hold the water over it: {over:.1} of {plain:.1}"
-        );
-    }
-
-    #[test]
-    fn at_shallows_0_the_water_round_the_text_is_thin_and_calm() {
-        // Olex 2026-12-14: in a text field the liquid must never stop the text being read; the
-        // text's zone (the text and a margin his to set) is "just zone where water never gets
-        // too deep, its shallow and it does not allow too much stirring there", no hard edge.
-        // At Shallows 0 the water over it is a twentieth deep and rubs hard on its floor: a
-        // finger swept across moves it a small share of what it moves with no text, and the
-        // water there is thin, so its ink shows faint.
-        let (device, queue, _turn) = device();
-        let stirred = |text: bool| {
-            let mut run = Run::new(
-                &device,
-                &[("gravity", 0.1), ("shallow", 0.0), ("shallow_margin", 10.0)],
-            );
-            if text {
-                text_bar(&mut run, 80, 20);
-            }
-            run.go(&device, &queue, 1.5, sweep);
-            let (flow, height) = (run.map(&device, &queue, 0), run.map(&device, &queue, 2));
-            let (mid, centre) = (flow.len() / 2, flow[0].len() / 2);
-            let row = &flow[mid][centre - 3..=centre + 3];
-            let speed = row
-                .iter()
-                .map(|t| (f64::from(t[0]) - 128.0).hypot(f64::from(t[1]) - 128.0))
-                .sum::<f64>()
-                / row.len() as f64;
-            (speed, height[mid][centre])
-        };
-        let ((plain, _), (calm, height)) = (stirred(false), stirred(true));
-        eprintln!(
-            "flow over the middle: no text {plain:.1}, over the text {calm:.1}; height {height:?}"
-        );
-        assert!(
-            calm < 0.2 * plain,
-            "stirred over the text: {calm:.1} of {plain:.1}"
-        );
-        assert!(
-            water(height, 0.98) < 0.3,
-            "the water over the text isn't thin: {height:?}"
-        );
-        // (Its middle dry land since 2026-12-15: no liquid there at all.)
-        assert!(
-            dry(height) || height[3] < 40,
-            "the look sees no shallows over the text: {height:?}"
-        );
-    }
-
-    #[test]
-    fn at_text_depth_0_no_liquid_gets_onto_the_text_however_it_is_stirred_or_poured() {
-        // Olex 2026-12-15: "if text depth is at 0, it should not allow any liquid behind it",
-        // "if that spot is 0 depth, how liquid pass there?", "it still must falloff smoothly".
-        // At Text depth 0 the zone's middle is dry land: the liquid, stirred hard across it and
-        // poured onto it, goes round it; over the soft rim the water thins smoothly toward it.
-        let (device, queue, _turn) = device();
-        let mut run = Run::new(
-            &device,
-            &[
-                ("gravity", 0.1),
-                ("shallow", 0.0),
-                ("shallow_margin", 10.0),
-                ("shallow_soft", 0.6),
-            ],
-        );
-        text_bar(&mut run, 80, 20);
-        run.go(&device, &queue, 0.5, |_| None);
-        run.host.pour(&SHAPE, (0.0, 0.0), 0xFFE0_1818_u32 as i32);
-        run.go(&device, &queue, 2.0, sweep);
-        let (height, ink) = (run.map(&device, &queue, 2), run.map(&device, &queue, 1));
-        let (mid, centre) = (height.len() / 2, height[0].len() / 2);
-        let over = height[mid][centre];
-        eprintln!("over the text {over:?} ink {:?}", ink[mid][centre]);
-        assert!(dry(over), "liquid over the text at depth 0: {over:?}");
-        assert!(
-            ink[mid][centre][3] == 0,
-            "ink on the text at depth 0: {:?}",
-            ink[mid][centre]
-        );
-        // From the open water in to the land the water only thins, never steps up again.
-        let row = &height[mid];
-        let edge = (0..centre)
-            .rev()
-            .find(|&i| !dry(row[i]))
-            .expect("water beside the text");
-        let beside = water(row[edge.saturating_sub(12)], 0.98);
-        assert!(
-            water(row[edge], 0.98) < beside,
-            "no thinner by the land: {} vs {beside}",
-            water(row[edge], 0.98)
-        );
+        assert!(plain == over, "the text changed the liquid");
     }
 
     #[test]
@@ -3326,7 +3171,7 @@ mod liquid {
         // precisely if we want". Two letters (bars 10 px apart) at Text depth 0 with a hard edge
         // and no margin: at Grow 0 each is its own land with water between; grown 8 and shrunk 8
         // the gap between them closes, while their outer sides stay where the letters end.
-        let (device, queue, _turn) = device();
+        let (device, _queue, _turn) = device();
         let land = |grow: f32| {
             let mut run = Run::new(
                 &device,
@@ -3352,19 +3197,19 @@ mod liquid {
                 })
                 .collect();
             run.host.set_text(tw, th, &cover);
-            run.go(&device, &queue, 0.3, |_| None);
-            let height = run.map(&device, &queue, 2);
-            let [rx, ry, nx, ny] = run.liquid.grid();
-            let r = run.host.ripple(&SHAPE);
+            let zone = run.host.maps[4].clone();
+            // In the zone (half of it at least) at (x, y) px from the middle.
             move |x: f32, y: f32| {
-                let i = ((x / r / rx + 1.0) / 2.0 * nx + 0.5).round() as usize;
-                let j = ((y / r / ry + 1.0) / 2.0 * ny + 0.5).round() as usize;
-                dry(height[j][i])
+                let (i, j) = ((x + mx) as usize, (y + my) as usize);
+                zone.rgba[(j * zone.w as usize + i) * 4 + 3] >= 128
             }
         };
         let (apart, merged) = (land(0.0), land(8.0));
-        assert!(apart(-15.0, 0.0) && apart(15.0, 0.0), "each letter is land");
-        assert!(!apart(0.0, 0.0), "water between the letters at Grow 0");
+        assert!(
+            apart(-15.0, 0.0) && apart(15.0, 0.0),
+            "each letter is in it"
+        );
+        assert!(!apart(0.0, 0.0), "none between the letters at Grow 0");
         assert!(
             merged(0.0, 0.0),
             "grown and shrunk, the gap between them closed"
@@ -3502,7 +3347,7 @@ mod liquid {
         // margin (the text's Margin, wide for the input's text, filled the whole tab). At Text
         // depth 0 with a hard edge: a circle of land round the icon's backplate, a box round the
         // label, each out to its part's margin, water between them and round them.
-        let (device, queue, _turn) = device();
+        let (device, _queue, _turn) = device();
         let mut run = Run::new(
             &device,
             &[
@@ -3540,18 +3385,12 @@ mod liquid {
             part(-52.0, -12.0, -28.0, 12.0, true),
             part(-18.0, -12.0, 40.0, 12.0, false),
         ]);
-        run.go(&device, &queue, 0.3, |_| None);
-        let height = run.map(&device, &queue, 2);
-        let [rx, ry, nx, ny] = run.liquid.grid();
-        let r = run.host.ripple(&SHAPE);
-        let cell = 2.0 * rx * r / nx;
-        // Dry at (x, y) px from the middle: the map's texel there (a cell more round the grid).
+        let zone = run.host.maps[4].clone();
+        // In the zone (half of it at least) at (x, y) px from the middle.
         let dry = |x: f32, y: f32| {
-            let i = ((x / r / rx + 1.0) / 2.0 * nx + 0.5).round() as usize;
-            let j = ((y / r / ry + 1.0) / 2.0 * ny + 0.5).round() as usize;
-            dry(height[j][i])
+            let (i, j) = ((x + mx) as usize, (y + my) as usize);
+            zone.rgba[(j * zone.w as usize + i) * 4 + 3] >= 128
         };
-        assert!(cell < 2.5, "a fine enough grid: {cell} px a cell");
         // The icon's land: a circle of 12 + 3 px round its middle (the cells its edge crosses
         // only part covered, so dry to within a cell of it).
         assert!(
@@ -3574,74 +3413,6 @@ mod liquid {
         assert!(!dry(10.0, 11.0), "water past the label's margin");
         // Between them: the icon's land ends 15 px from its middle (x -25), the label's at -13.
         assert!(!dry(-19.0, 0.0), "water between the icon and its label");
-    }
-
-    #[test]
-    fn the_text_zone_lies_where_its_cover_is_in_a_shape_of_any_outline() {
-        // Olex 2026-12-15 (Oryx build 278): the tab's shallow area "does not look centered
-        // correctly around icon and label". Oryx's shape is its input with a tab on top, off
-        // the middle: the zone a box in the cover makes, dry at Text depth 0, lies on that box.
-        let (device, queue, _turn) = device();
-        let mut run = Run::new(
-            &device,
-            &[
-                ("shallow", 0.0),
-                ("shallow_margin", 0.0),
-                ("shallow_soft", 0.0),
-            ],
-        );
-        // The well 240 × 80 below, a tab 80 × 40 on top from x -100 to -20 (px from the box's middle).
-        let outline = [
-            (-120.0, -20.0),
-            (-100.0, -20.0),
-            (-100.0, -60.0),
-            (-20.0, -60.0),
-            (-20.0, -20.0),
-            (120.0, -20.0),
-            (120.0, 60.0),
-            (-120.0, 60.0),
-        ];
-        run.host.set_outline(Some(&outline));
-        // A box 30 × 12 px in the tab, its middle at (-60, -44).
-        let (tw, th) = ((2.0 * SHAPE.hx) as u32, (2.0 * SHAPE.hy) as u32);
-        let at = |x: u32, y: u32| (x as f32 - SHAPE.hx + 0.5, y as f32 - SHAPE.hy + 0.5);
-        let cover: Vec<u8> = (0..tw * th)
-            .map(|k| {
-                let (x, y) = at(k % tw, k / tw);
-                if (x + 60.0).abs() < 15.0 && (y + 44.0).abs() < 6.0 {
-                    255
-                } else {
-                    0
-                }
-            })
-            .collect();
-        run.host.set_text(tw, th, &cover);
-        run.go(&device, &queue, 0.2, |_| None);
-        let height = run.map(&device, &queue, 2);
-        let [rx, ry, nx, ny] = run.liquid.grid();
-        let r = run.host.ripple(&SHAPE);
-        let (mut sum, mut n) = ((0.0, 0.0), 0.0);
-        for (j, row) in height.iter().enumerate() {
-            for (i, t) in row.iter().enumerate() {
-                // The maps hold a cell more round the grid each way.
-                let x = ((i as f32 - 0.5) / nx * 2.0 - 1.0) * rx * r;
-                let y = ((j as f32 - 0.5) / ny * 2.0 - 1.0) * ry * r;
-                let inside = (x.abs() < 118.0 && y > -18.0 && y < 58.0)
-                    || (x > -98.0 && x < -22.0 && y > -58.0 && y < -18.0);
-                if inside && dry(*t) {
-                    sum = (sum.0 + x, sum.1 + y);
-                    n += 1.0;
-                }
-            }
-        }
-        assert!(n > 0.0, "no dry land");
-        let middle = (sum.0 / n, sum.1 / n);
-        let cell = 2.0 * rx * r / nx;
-        eprintln!("dry land's middle {middle:?}, a cell {cell} px");
-        assert!(
-            (middle.0 + 60.0).abs() < 1.5 * cell && (middle.1 + 44.0).abs() < 1.5 * cell,
-            "the zone's middle is at {middle:?}, its box's at (-60, -44)"
-        );
     }
 
     /// Bucket `k` (Pouring › From bucket's) poured where the finger is, from the next step on.

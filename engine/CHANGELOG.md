@@ -27,6 +27,14 @@
   eases whatever the Margin (at Margin 1 it had a third of a pixel; test
   `edge_softness_eases_the_texts_dip_off_over_the_letters_radius_as_swipelys_icons`). Swipely
   draws as before.
+- The text gives the liquid no floor, as Swipely's icons give none (Olex 2026-12-17: "swipely has
+  it correctly", "ALIGN IT TO ENGINE"): its floor on the liquid's cells (thin water, its drag, dry
+  land at Text depth 0) stepped the depth hard at a cell's size whatever the look drew. The text
+  is a dip the look draws at every pixel, and the liquid flows on as if it weren't there (test
+  `the_text_leaves_the_liquid_as_it_is_its_dip_only_drawn`). Text › Drag and Rise time are gone
+  (they only worked the floor). The one way the apps differ: Swipely's icons are fixed, so their
+  zones are worked out once; Oryx's text changes as it is typed, so its zone is worked out on
+  each change (Olex: "our engine should allow both").
 - Removed: the line boxes round the text (`lines`, `LineBox`, `PartZone`), Text › Corner radius
   (`shallow_round`), `FluidInput::shallow_margin` and `shallow_round`, `Floor::parts` and
   `TextPart`. An app hands only its cover and parts (`Host::set_text`, `Host::set_text_parts`).

@@ -289,16 +289,16 @@ fn oryx_reads_its_own_settings_from_its_profile() {
         assert_eq!(vals[i], SETTINGS[i].default, "{name}");
     }
     assert_eq!(
-        profile::app_value("oryx-win", "gooShallowRise", &vals),
-        Some(150.0)
+        profile::app_value("oryx-win", "gooShallowSoftness", &vals),
+        Some(30.0)
     );
     assert_eq!(
         profile::app_value("oryx-win", "gooLiquidCells", &vals),
         None
     );
     assert_eq!(profile::app_value("oryx-win", "gooOvershoot", &vals), None);
-    let (i, v) = profile::from_app("oryx-win", "gooShallowRise", 150.0).unwrap();
-    assert_eq!((SETTINGS[i].name, v), ("shallow_rise", 0.15));
+    let (i, v) = profile::from_app("oryx-win", "gooShallowSoftness", 30.0).unwrap();
+    assert_eq!((SETTINGS[i].name, v), ("shallow_soft", 0.3));
     assert_eq!(profile::from_app("oryx-win", "gooDensity", 137.0), None);
 }
 
