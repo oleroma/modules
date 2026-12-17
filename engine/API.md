@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.41.0 (`text-sdf`). Each part names the code it describes; the code's own comments
+As of engine 0.41.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
@@ -83,7 +83,7 @@ key every call uses), `label`, `default`, `min`, `max`, `step` and `about` (the 
 shows the groups in this order with these labels; only the values differ (each app's profile).
 
 Groups, in order: Grid, Liquid, Sparkles, Base liquid, Bucket 1…8, Pouring, Glow, Body, Skin,
-Light, Shape, Moving, Surface, Text.
+Light, Shape, Moving, Surface, Text, Shallows.
 
 | Call | What it does |
 |---|---|
@@ -103,14 +103,14 @@ Light, Shape, Moving, Surface, Text.
 | `Shape { cx, cy, hx, hy, rc }` | The rounded box the liquid is in: middle, half width and height, corner radius. Passed to each step. |
 | `host.set_outline(Some(&points))` | The shape is the app's own outline (Oryx's tab and input as one), clockwise from the middle; `None` the box again. |
 | `host.shifted(dx, dy)` | The shape's frame moved round the liquid without the liquid feeling it (a window resized). |
-| `host.set_text(w, h, &cover)` | **Live zone.** The text as the app drew it, device px of cover (0..255), centred on the shape. The liquid over it dips there (drawn by the look, to the pixel; it gives the liquid no floor); its zone is made again when the text changes. Oryx calls this as the user types. |
+| `host.set_text(w, h, &cover)` | **Live zone.** The text as the app drew it, device px of cover (0..255), centred on the shape. The water over it is held shallow in its zone: Host lays a floor under it for the liquid and the look draws the dip to the pixel. The zone is made again when the text changes. Oryx calls this as the user types. |
 | `host.set_text_parts(&parts)` | **Fixed zones.** Parts of that picture that keep a zone of their own: an icon (`circle: true`, the circle round its box) or a label (its letters), each with its own margin. Swipely's icons: set once, kept. |
 | `host.zone()`, `host.zones_made` | Makes the zone now (steps do it when needed); the count goes up each time, so an app knows the text map is new. |
 | `host.maps[4]` | The text map: cover in RGB, the zone in alpha (the look's `shoalAt`). |
-| `sdf::shoal(depth)`, `sdf::eased(d, ease, spot)` | How deep the dip is (Text › Depth) and its soft edge: the same maths for Oryx's text and Swipely's icons. |
+| `sdf::shoal(depth)`, `sdf::eased(d, ease, spot)` | How deep the dip is (Shallows › Depth) and its soft edge: the same maths for Oryx's text and Swipely's icons. |
 
-How the zone is shaped is all settings (Text › Margin, Edge softness, Grow, Shrink, Depth, Corner
-radius), so it's the same in every app.
+How the zone is shaped is all settings (Shallows › Depth, Merge, Margin, Depth slope), so it's the
+same in every app.
 
 ### Inputs: what moves the liquid
 
@@ -208,7 +208,7 @@ honest answer to whether it has to stay that way.
 | 3 | The gas: `engine::gpu::Fluid` driven directly, with its own settings | Wall | The gas came into the engine before `Host`; `Host` has no gas | No. Gas as a `Host` preset, same settings and groups. |
 | 4 | Each app runs `gpu::liquid::Liquid` itself after `take_fed` | Goo lab, Oryx, Swipely (`chip.rs`) | `Host` doesn't own a graphics device | Partly. The app owns the window and device; `Host` could own the liquid and step it given the device, so the glue lives once. |
 | 5 | Phone and PC cost limits are two constants, and frame-rate control is per app (engine governor in Swipely, `frame_gov.rs` in Oryx) | Swipely, Oryx | Grew separately | No. One engine performance level (phone battery / phone / PC) that sets the cost limit, frame rate and quality, in the engine. |
-| 6 | Zones: Swipely's icons fixed (`set_text_parts`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Text settings. Swipely's move onto it is in progress (bucket thread). |
+| 6 | Zones: Swipely's icons fixed (`set_text_parts`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |
 | 7 | App-only settings: Oryx's "Tab" body knobs (`goo::oryx_own`) | Oryx | The window's own spring, not the liquid | To check: if they are the same as the Body group, they should be it. |
 | 8 | Old app setting names (`profile::ORYX`, `profile::SWIPELY` key tables, `appValues`) | Oryx, Swipely | To carry settings users saved before the one list | Only until saved settings have moved over; then they go. |
 | 9 | Processor liquid still in `Host` (`gpu = false`) | tests, reference scenes | The reference scenes are on the processor | For tests only, until the chip has its own reference. |
