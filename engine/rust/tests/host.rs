@@ -719,6 +719,11 @@ fn the_gel_body_is_the_gel_body_group_with_an_apps_own_values_over_it() {
     assert_eq!(s.skin_pct, Some(50), "Skin › Tightness");
     let p = h.physics(&Settings::default()).expect("it swings");
     assert_eq!(p, GooPhysics::of(&s).unwrap());
+    // The same from the values alone, as the Android bridge makes it (no Host per call).
+    assert_eq!(
+        engine::host::gel::physics(&h.vals, &Settings::default()),
+        Some(p)
+    );
     // An item's own Elasticity stands over the group's; still at 0 with Softness 0.
     let over = Settings {
         elasticity: Some(0),

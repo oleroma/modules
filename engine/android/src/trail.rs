@@ -6,7 +6,7 @@ use crate::io::{free, new, obj, Io};
 use engine::physics::{GooPhysics, Settings};
 use engine::taps::BounceTaps;
 use engine::trail::GooTrail;
-use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray};
+use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray, ReleaseMode};
 use jni::sys::{jboolean, jint, jlong};
 use jni::JNIEnv;
 
@@ -269,24 +269,27 @@ fn settings_of(s: &[i32; 14]) -> Settings {
 /// item's own, `Integer.MIN_VALUE`: the engine's) over them ([`engine::host::Host::physics`]),
 /// into `out` (13 floats). Whether it has any physics (false: null, or not the engine's settings).
 pub extern "system" fn physics_of_engine(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _c: JClass,
     vals: JFloatArray,
     settings: JIntArray,
     out: JFloatArray,
 ) -> jboolean {
-    let mut host = engine::host::Host::default();
-    let n = env.get_array_length(&vals).unwrap_or(0) as usize;
     let mut s = [0i32; 14];
-    if n != host.vals.len()
-        || env
-            .get_float_array_region(&vals, 0, &mut host.vals)
-            .is_err()
-        || env.get_int_array_region(&settings, 0, &mut s).is_err()
-    {
+    if env.get_int_array_region(&settings, 0, &mut s).is_err() {
         return 0;
     }
-    let Some(p) = host.physics(&settings_of(&s)) else {
+    // The app's values read in place (no Host, nothing allocated per call).
+    // SAFETY: `vals` is a live float[] for this call; nothing else touches it meanwhile.
+    let Ok(v) = (unsafe { env.get_array_elements(&vals, ReleaseMode::NoCopyBack) }) else {
+        return 0;
+    };
+    if v.len() != engine::host::settings::SETTINGS.len() {
+        return 0;
+    }
+    let p = engine::host::gel::physics(&v, &settings_of(&s));
+    drop(v);
+    let Some(p) = p else {
         return 0;
     };
     (env.set_float_array_region(&out, 0, &physics_floats(&p))

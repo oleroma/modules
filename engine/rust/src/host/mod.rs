@@ -11,7 +11,7 @@
 mod chip;
 #[cfg(feature = "gpu")]
 pub mod gas;
-mod gel;
+pub mod gel;
 mod icons;
 mod pace;
 pub mod profile;

@@ -192,6 +192,7 @@ own Viscosity, Gravity and Skin › Tightness.
 |---|---|
 | `host.physics(&over)` | The gel body (`GooPhysics`) the settings make, an app's own values in `over` (Swipely's item's, `physics::Settings`) standing over the group's; `None` when it neither swings nor squashes. Its motion is `trail::GooTrail` and `body::GelBody`. |
 | `host.gel_settings(&over)` | The same as plain settings. |
+| `host::gel::physics(&vals, &over)` | The same from the values alone (in `SETTINGS` order), for a caller that keeps no Host: the Android bridge (`GelPhysics.ofEngine`). |
 | `GelPhysics.ofEngine(vals, …)` | Android: the same from the app's engine settings and an item's own. |
 
 ### Gas
