@@ -1,5 +1,16 @@
 # engine changelog
 
+## 0.44.0
+
+- The chip's height map is whole (alpha 1 everywhere). Since 0.41.0 its alpha held what of each
+  cell the shallows' floor leaves open; Android's bitmaps premultiply, so Swipely read the depth
+  and slope under its icons as next to none: a ring of depth round each icon (Olex 2026-12-17,
+  Swipely build 619: "banding like before", as build 611's). The look draws the dip from the
+  app's own zone and never read that alpha. Test `the_height_map_is_whole_under_the_shallows`.
+- Ink held in cells under shallows at Depth 0 no longer shows as the grid's squares: the look
+  shows the ink as much as the water over the floor (Goo lab, Olex 2026-12-17).
+- The chip liquid steps about twice as fast on the graphics chip, its output the same to the bit.
+
 ## 0.43.0
 
 - Swipely's whole sound lives in the engine (Olex 2026-12-17: "get swipelys sound system and put
