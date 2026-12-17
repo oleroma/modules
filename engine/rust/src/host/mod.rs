@@ -9,6 +9,7 @@
 
 #[cfg(feature = "gpu")]
 mod chip;
+mod gel;
 mod icons;
 mod pace;
 pub mod profile;

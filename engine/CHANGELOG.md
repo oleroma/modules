@@ -30,6 +30,13 @@
   `liquid`), with `Player::settings` and `play::churn`; `Host::sound_liquid` gives how the liquid
   sounds from the host. The Android bridge's own copy is gone; Oryx's own (`src/sound.rs` Cmd,
   churn) should move onto these with its Engine PR.
+- One gel body (step 3): a Gel body settings group (Stiffness, Softness, Elasticity, Damping,
+  Density, Surface tension, Throw from finger speed, Momentum, Max build-up, Rim wobble, Liquid
+  pushes rim; defaults as Olex has them in Swipely, Oryx's Tab knobs as they were) and
+  `Host::physics(&over)` / `gel_settings` (with the liquid's Viscosity, Gravity, Skin tightness).
+  Goo lab's box springs back as that gel body: Moving › Snap-back speed and Snap-back bounce are
+  gone. Android: `GelPhysics.ofEngine` (API 19). Swipely's Body and skin sliders and Oryx's Tab
+  knobs should become this group.
 
 ## 0.43.0
 

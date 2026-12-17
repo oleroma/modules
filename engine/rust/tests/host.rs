@@ -686,3 +686,49 @@ fn battery_saver_aims_at_30_and_a_held_pace_never_moves() {
     assert_eq!(host.fps(), 30, "held");
     assert!(!host.braked());
 }
+
+#[test]
+fn the_gel_body_is_the_gel_body_group_with_an_apps_own_values_over_it() {
+    // #25 Single entry point: Swipely's dot and Oryx's tab are one gel body, one Body group.
+    use engine::physics::{GooPhysics, Settings};
+    let mut h = Host::default();
+    let s = h.gel_settings(&Settings::default());
+    // As Olex has it in Swipely (Oryx's Tab knobs as they were).
+    assert_eq!(
+        (s.elasticity, s.softness, s.stiffness, s.damping, s.density),
+        (Some(38), Some(32), Some(400), Some(151), Some(137))
+    );
+    assert_eq!(
+        (
+            s.throw_pct,
+            s.carry_pct,
+            s.build_pct,
+            s.rim_pct,
+            s.liquid_rim_pct,
+            s.tension_pct
+        ),
+        (
+            Some(100),
+            Some(100),
+            Some(400),
+            Some(100),
+            Some(40),
+            Some(72)
+        )
+    );
+    assert_eq!(s.skin_pct, Some(50), "Skin › Tightness");
+    let p = h.physics(&Settings::default()).expect("it swings");
+    assert_eq!(p, GooPhysics::of(&s).unwrap());
+    // An item's own Elasticity stands over the group's; still at 0 with Softness 0.
+    let over = Settings {
+        elasticity: Some(0),
+        softness: Some(0),
+        ..Settings::default()
+    };
+    assert!(h.physics(&over).is_none());
+    h.vals[S::GEL_STIFFNESS as usize] = 100.0;
+    assert!(
+        h.physics(&Settings::default()).unwrap().hz < p.hz,
+        "less stiff rings slower"
+    );
+}

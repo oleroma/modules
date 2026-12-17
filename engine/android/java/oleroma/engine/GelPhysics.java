@@ -123,6 +123,23 @@ public final class GelPhysics {
         return new GelPhysics(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12]);
     }
 
+    /**
+     * The gel body as the engine's settings make it ({@code Host::physics}): {@code vals} the engine's
+     * settings in their order (the Gel body group, with the liquid's Viscosity, Gravity and Skin
+     * tightness), and an item's own settings over them, as {@link #of}'s (null: the engine's).
+     * Null when it neither swings nor squashes.
+     */
+    public static GelPhysics ofEngine(float[] vals, Integer elasticity, Integer softness, Integer stiffness, Integer damping,
+            Integer density, Integer throwPct, Integer carryPct, Integer buildPct, Integer tensionPct, Integer viscosityStep,
+            Integer rimPct, Integer compressPct, Integer liquidRimPct, Integer skinPct) {
+        Engine.require();
+        int[] s = {n(elasticity), n(softness), n(stiffness), n(damping), n(density), n(throwPct), n(carryPct), n(buildPct),
+                n(tensionPct), n(viscosityStep), n(rimPct), n(compressPct), n(liquidRimPct), n(skinPct)};
+        float[] v = new float[13];
+        if (!J.nOfEngine(vals, s, v)) return null;
+        return new GelPhysics(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12]);
+    }
+
     public static float skinOf(Integer pct) { return FAST ? C.nSkinOf(n(pct)) : J.nSkinOf(n(pct)); }
     public static float skinTensionOf(Integer skinPct, Integer density) {
         return FAST ? C.nSkinTensionOf(n(skinPct), n(density)) : J.nSkinTensionOf(n(skinPct), n(density));
@@ -188,6 +205,7 @@ public final class GelPhysics {
     static final class J {
         private J() {}
         static native boolean nOf(int[] settings, float[] out);
+        static native boolean nOfEngine(float[] vals, int[] settings, float[] out);
         static native float nSkinYield(float hz, float tension, float skinTension);
         static native int nLobes(float rim, float squash, int most);
         static native float nThrowGain(float throwK, float itemsPerS);

@@ -181,6 +181,19 @@ The engine keeps the frame rate up itself. The app hands in what only the operat
 Android: `GelChip.power(mode, cap, screenHz)` (`BATTERY`, `NORMAL`, `PERFORMANCE`, `CUSTOM`),
 `GelChip.pace(workMs, intervalMs)` (gives the frame rate), `getFps()`, `isBraked()`.
 
+### Gel body
+
+The springy bag of liquid an app's goo is (Swipely's dot, Oryx's tab, Goo lab's box as it springs
+back): the Gel body group (Stiffness, Softness, Elasticity, Damping, Density, Surface tension,
+Throw from finger speed, Momentum, Max build-up, Rim wobble, Liquid pushes rim), with the liquid's
+own Viscosity, Gravity and Skin › Tightness.
+
+| Call | What it does |
+|---|---|
+| `host.physics(&over)` | The gel body (`GooPhysics`) the settings make, an app's own values in `over` (Swipely's item's, `physics::Settings`) standing over the group's; `None` when it neither swings nor squashes. Its motion is `trail::GooTrail` and `body::GelBody`. |
+| `host.gel_settings(&over)` | The same as plain settings. |
+| `GelPhysics.ofEngine(vals, …)` | Android: the same from the app's engine settings and an item's own. |
+
 ### Sound
 
 One sound for every app (`engine::play`): the app says what happened, the engine says what the
@@ -236,7 +249,7 @@ honest answer to whether it has to stay that way.
 | 4 | Oryx runs `gpu::liquid::Liquid` itself after `take_fed` | Oryx (`rune/src/chip.rs`) | It moved onto the chip before `Host::run_chip` (0.45.0) | No. Moves to `run_chip` with its next Engine PR; Goo lab and Swipely already did. The app keeps only the window and device. |
 | 5 | Reading the system's power mode and screen rate | Swipely, Oryx | Operating-system calls (Android's power saver and the phone maker's modes; Windows' power mode) | Yes: only that. The governor, its ladder and the brake are the host's (`set_power`, `frame_time`). |
 | 6 | Zones: Swipely's icons fixed (`set_icons`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |
-| 7 | App-only settings: Oryx's "Tab" body knobs (`goo::oryx_own`) | Oryx | The window's own spring, not the liquid | To check: if they are the same as the Body group, they should be it. |
+| 7 | Swipely's Finger pull and Finger grip | Swipely | Only Swipely's goo is touched by a finger (Oryx's tab and Goo lab's box are not) | Yes, while no other app has a finger on its goo. Oryx's Tab knobs are the Gel body group now. |
 | 8 | Old app setting names (`profile::ORYX`, `profile::SWIPELY` key tables, `appValues`) | Oryx, Swipely | To carry settings users saved before the one list | Only until saved settings have moved over; then they go. |
 | 9 | Processor liquid still in `Host` (`gpu = false`) | tests, reference scenes | The reference scenes are on the processor | For tests only, until the chip has its own reference. |
 | 10 | The audio stream: AAudio (`GelSound`) on Android, WASAPI on Windows | Swipely, Oryx | Operating-system calls | Yes: only that. What plays, the mixer and its commands are the engine's (`play`). |

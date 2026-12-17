@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 import oleroma.engine.Engine;
 import oleroma.engine.GelBody;
+import oleroma.engine.GelChip;
 import oleroma.engine.GelPhysics;
 import oleroma.engine.GelSwing;
 import oleroma.engine.GelTaps;
@@ -26,8 +27,25 @@ public final class TrailReference {
         scenes(spec.resolve("trail"));
         physics(spec.resolve("trail"));
         taps(spec.resolve("taps"));
+        gelBody();
         System.out.printf("trail, physics and taps match swipely through the bridge: %d of %d values bit for bit, worst %.0f%% of tolerance%n",
                 exact, values, worst * 100);
+    }
+
+    /** The gel body from the engine's settings (its Gel body group), an item's own over them. */
+    static void gelBody() {
+        float[] vals = GelChip.appValues("swipely", new String[0], new float[0]);
+        GelPhysics e = GelPhysics.ofEngine(vals, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        GelPhysics own = GelPhysics.of(38, 32, 400, 151, 137, 100, 100, 400, 72, null, 100, null, 40, 50);
+        if (e == null) throw new AssertionError("the engine's gel body swings");
+        check("overshoot", e.getOvershoot(), own.getOvershoot());
+        check("squash", e.getSquash(), own.getSquash());
+        check("hz", e.getHz(), own.getHz());
+        check("settle", e.getSettleMs(), own.getSettleMs());
+        if (GelPhysics.ofEngine(vals, 0, 0, null, null, null, null, null, null, null, null, null, null, null, null) != null)
+            throw new AssertionError("an item's own Elasticity and Softness 0 keep it still");
+        if (GelPhysics.ofEngine(new float[3], null, null, null, null, null, null, null, null, null, null, null, null, null, null) != null)
+            throw new AssertionError("not the engine's settings");
     }
 
     static void check(String what, float got, float want) {

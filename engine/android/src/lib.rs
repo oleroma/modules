@@ -407,7 +407,14 @@ fn gel_calls() -> Vec<(&'static str, Vec<Native>)> {
         ),
         (
             "oleroma/engine/GelPhysics",
-            vec![("nOf", "([I[F)Z", f(trail::physics_of_settings as *const ()))],
+            vec![
+                ("nOf", "([I[F)Z", f(trail::physics_of_settings as *const ())),
+                (
+                    "nOfEngine",
+                    "([F[I[F)Z",
+                    f(trail::physics_of_engine as *const ()),
+                ),
+            ],
         ),
         (
             "oleroma/engine/GelTaps",

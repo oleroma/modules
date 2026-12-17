@@ -238,7 +238,16 @@ pub extern "system" fn physics_of_settings(
     if env.get_int_array_region(&settings, 0, &mut s).is_err() {
         return 0;
     }
-    let settings = Settings {
+    let Some(p) = GooPhysics::of(&settings_of(&s)) else {
+        return 0;
+    };
+    (env.set_float_array_region(&out, 0, &physics_floats(&p))
+        .is_ok()) as jboolean
+}
+
+/// The 14 settings as Java passes them (`Integer.MIN_VALUE`: null).
+fn settings_of(s: &[i32; 14]) -> Settings {
+    Settings {
         elasticity: opt(s[0]),
         softness: opt(s[1]),
         stiffness: opt(s[2]),
@@ -253,8 +262,31 @@ pub extern "system" fn physics_of_settings(
         compress_pct: opt(s[11]),
         liquid_rim_pct: opt(s[12]),
         skin_pct: opt(s[13]),
-    };
-    let Some(p) = GooPhysics::of(&settings) else {
+    }
+}
+
+/// The gel body as the engine's settings `vals` (in their order) make it, the 14 settings (an
+/// item's own, `Integer.MIN_VALUE`: the engine's) over them ([`engine::host::Host::physics`]),
+/// into `out` (13 floats). Whether it has any physics (false: null, or not the engine's settings).
+pub extern "system" fn physics_of_engine(
+    env: JNIEnv,
+    _c: JClass,
+    vals: JFloatArray,
+    settings: JIntArray,
+    out: JFloatArray,
+) -> jboolean {
+    let mut host = engine::host::Host::default();
+    let n = env.get_array_length(&vals).unwrap_or(0) as usize;
+    let mut s = [0i32; 14];
+    if n != host.vals.len()
+        || env
+            .get_float_array_region(&vals, 0, &mut host.vals)
+            .is_err()
+        || env.get_int_array_region(&settings, 0, &mut s).is_err()
+    {
+        return 0;
+    }
+    let Some(p) = host.physics(&settings_of(&s)) else {
         return 0;
     };
     (env.set_float_array_region(&out, 0, &physics_floats(&p))

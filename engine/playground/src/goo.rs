@@ -199,20 +199,24 @@ impl Goo {
         self.stream = s;
     }
 
-    /// The shape springing back to its place when the mouse let go of it: an underdamped spring
-    /// Snap-back speed swings a second, overshooting by Snap-back bounce. What it moves, the liquid
+    /// The shape springing back to its place when the mouse let go of it, as a gel body does
+    /// (the Gel body group: it rings as Stiffness and Density say and settles as Damping says;
+    /// still, with no Elasticity or Softness, it comes straight back). What it moves, the liquid
     /// feels, as the mouse's moves.
     fn spring(&mut self, dt: f32) {
         if self.held {
             return;
         }
-        let w = std::f32::consts::TAU * self.get(S::SNAP_HZ).max(0.1);
-        let b = self.get(S::SNAP_BOUNCE).clamp(0.0, 0.95);
-        let zeta = if b <= 0.0 {
-            1.0
-        } else {
-            let l = -b.ln();
-            l / (std::f32::consts::PI * std::f32::consts::PI + l * l).sqrt()
+        let (w, zeta) = match self.host.physics(&Default::default()) {
+            Some(p) => {
+                let w = std::f32::consts::TAU * p.hz.max(0.1);
+                (w, (1000.0 / p.settle_ms.max(1.0) / w).min(1.0))
+            }
+            None => {
+                let s = self.host.gel_settings(&Default::default());
+                let hz = engine::physics::GooPhysics::hz_of(s.stiffness, s.density);
+                (std::f32::consts::TAU * hz, 1.0)
+            }
         };
         let n = 4;
         let h = dt / n as f32;
