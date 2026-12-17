@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.45.0. Each part names the code it describes; the code's own comments
+As of engine 0.46.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
@@ -262,7 +262,7 @@ honest answer to whether it has to stay that way.
 | 1 | The goo's motion parts as their own bridge classes: `GelBody`, `GelTrail`, `GelTaps`, `GelFeedback`, `GelDrive`, `GelSlosh`, `GelFrame` | Swipely | Swipely's Rust/Kotlin debug switch swaps each part with its Kotlin twin, the reference they match bit for bit (Olex's decision to keep it) | Yes, while the switch stays. Their settings come from `Host` (`physics`, the Gel body group) and the sound goes through `GelSound`; `GelGovernor` goes once Swipely paces through `GelChip.power`/`pace`. |
 | 2 | Old processor liquid, `GelFluid` | Swipely | The dot before the chip liquid | No: the chip liquid replaced it (Olex 2026-12-13: remove the processor liquid). |
 | 3 | Wall's scene files name the gas's settings their own way (`rise`, `swirl`, `swirl_energy`…) | Wall | They are its wallpaper packages' format, written before the engine's names | Partly: Wall maps each to the engine's name (`Gases::set`); the packages keep their words until Wall's format changes. Wall no longer drives `gpu::Fluid` itself. |
-| 4 | Oryx runs `gpu::liquid::Liquid` itself after `take_fed` | Oryx (`rune/src/chip.rs`) | It moved onto the chip before `Host::run_chip` (0.45.0) | No. Moves to `run_chip` with its next Engine PR; Goo lab and Swipely already did. The app keeps only the window and device. |
+| 4 | Oryx runs its chip on the frame's thread, its host on the goo's | Oryx (`rune/src/chip.rs`) | Its host and its graphics device live on different threads | Fixed in 0.46.0: it runs `host::Chip::run` and hands the read-back to `Host::take_out`, the same output as `run_chip`'s; its own liquid loop, read-back and measures are gone. |
 | 5 | Reading the system's power mode and screen rate | Swipely, Oryx | Operating-system calls (Android's power saver and the phone maker's modes; Windows' power mode) | Yes: only that. The governor, its ladder and the brake are the host's (`set_power`, `frame_time`). |
 | 6 | Zones: Swipely's icons fixed (`set_icons`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |
 | 7 | Swipely's Finger pull and Finger grip | Swipely | Only Swipely's goo is touched by a finger (Oryx's tab and Goo lab's box are not) | Yes, while no other app has a finger on its goo. Oryx's Tab knobs are the Gel body group now. |

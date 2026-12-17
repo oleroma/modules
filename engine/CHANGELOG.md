@@ -1,7 +1,8 @@
 # engine changelog
 
-## 0.45.0
+## 0.46.0
 
+- (0.45.0 was never released: a tag by that name was made by mistake on unmerged work, so this release skips it.)
 - The host runs the liquid on the graphics chip itself (#25 Single entry point, step 1; Olex
   2026-12-17: one engine API for every app). `engine::host::Chip` is the liquid on one graphics
   device (`Chip::new`, `Chip::warm` to compile its passes ahead on a thread of its own);
