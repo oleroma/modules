@@ -787,8 +787,9 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     let room = 1.0 - cover_at(s) * u.k3.z;
     let thick = 0.5 + soft_limit((r.x - 1.0) * room * 0.8, 0.5, soft);
     let b = clamp(floor(64.0 + 191.0 * thick), 64.0, 255.0) / 255.0;
-    // Alpha: what of the cell the text's shallows don't cover (1 with none), so the look can
-    // swap it for the app's shapes' at each pixel (`shoal`).
-    let a = select(1.0, floor(255.0 * (1.0 - cover_at(s)) + 0.5) / 255.0, u.k3.z > 0.0);
-    textureStore(o_height, c, vec4<f32>(tilt, b, a));
+    // Alpha: always whole. The look draws the shallows' dip from the app's own zone (`shoal`),
+    // and an app's bitmap scales every colour by its alpha (Android's `setPixels` premultiplies):
+    // the floor's cover here made Swipely read the depth and slope as next to none under its
+    // icons, a ring of depth round each (Olex 2026-12-17, build 619: "banding like before").
+    textureStore(o_height, c, vec4<f32>(tilt, b, 1.0));
 }
