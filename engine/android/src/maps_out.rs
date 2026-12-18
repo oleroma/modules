@@ -76,6 +76,10 @@ pub struct MapsOut {
     /// Pictures presented, and why the last one couldn't be (none: it was).
     pub shown: u64,
     pub trouble: Option<String>,
+    /// Time spent getting a picture, drawing into it and presenting it, ns, all told.
+    pub spent: [u64; 3],
+    /// How pictures are presented.
+    pub mode: wgpu::PresentMode,
     #[cfg(target_os = "android")]
     _window: crate::chip::Window,
 }
@@ -282,6 +286,8 @@ impl MapsOut {
             atlas: Atlas::new(device),
             shown: 0,
             trouble: None,
+            spent: [0; 3],
+            mode: present_mode,
             #[cfg(target_os = "android")]
             _window: window,
         })
@@ -298,6 +304,7 @@ impl MapsOut {
         if liquid.maps().is_none() {
             return false;
         }
+        let t0 = std::time::Instant::now();
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -311,9 +318,14 @@ impl MapsOut {
                 return false;
             }
         };
+        let t1 = std::time::Instant::now();
         let view = frame.texture.create_view(&Default::default());
         self.atlas.draw(device, queue, liquid, &view);
+        let t2 = std::time::Instant::now();
         queue.present(frame);
+        self.spent[0] += (t1 - t0).as_nanos() as u64;
+        self.spent[1] += (t2 - t1).as_nanos() as u64;
+        self.spent[2] += t2.elapsed().as_nanos() as u64;
         self.shown += 1;
         self.trouble = None;
         true

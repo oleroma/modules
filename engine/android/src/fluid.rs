@@ -910,7 +910,15 @@ pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstrin
             }
             match &c.maps {
                 Some(m) => {
-                    s += &format!(", maps shown {}", m.shown);
+                    let n = m.shown.max(1) * 1000;
+                    s += &format!(
+                        ", maps shown {} ({:?}: get {} us, draw {} us, present {} us)",
+                        m.shown,
+                        m.mode,
+                        m.spent[0] / n,
+                        m.spent[1] / n,
+                        m.spent[2] / n
+                    );
                     if let Some(e) = &m.trouble {
                         s += &format!(" ({e})");
                     }
