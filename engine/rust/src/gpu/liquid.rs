@@ -618,6 +618,9 @@ impl Liquid {
         // MOST_CELLS_A_STEP cells: the pushes go in with the first.
         let crossed = self.fastest.read() * dt / MOST_CELLS_A_STEP;
         let parts = (crossed.ceil() as usize).clamp(1, MOST_PARTS);
+        // One part's commands go with the maps' in one submission ([`Liquid::submit_held`]);
+        // several parts each write the fluid's uniforms, so each goes on its own.
+        self.fluid.hold(parts == 1);
         for k in 0..parts {
             if k > 0 {
                 let still = (0..cols * rows)
@@ -707,6 +710,13 @@ impl Liquid {
         // down a field; a new one starts from none.
         let pouring = 1 + i.bucket_count.min(FluidInput::BUCKETS);
         let gone = i.removed.filter(|&k| k >= 1 && k < self.pouring && !fresh);
+        if gone.is_some() {
+            // A bucket taken out after this step's flow, as it always went.
+            let fluid: Vec<_> = self.fluid.take_held().collect();
+            if !fluid.is_empty() {
+                queue.submit(fluid);
+            }
+        }
         let (Some(read), Some(fed), Some(g)) = (
             self.fluid.read(KEY),
             self.fluid.fed(KEY),
@@ -818,9 +828,13 @@ impl Liquid {
     /// Submits the last step's commands, if held, and asks for what it reads back.
     pub fn submit_held(&mut self, queue: &wgpu::Queue) {
         let Some((encoder, asking)) = self.held.take() else {
+            let fluid: Vec<_> = self.fluid.take_held().collect();
+            if !fluid.is_empty() {
+                queue.submit(fluid);
+            }
             return;
         };
-        queue.submit([encoder.finish()]);
+        queue.submit(self.fluid.take_held().chain([encoder.finish()]));
         if asking {
             self.fastest.ask();
         }

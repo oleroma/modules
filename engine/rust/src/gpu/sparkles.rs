@@ -19,9 +19,6 @@ const FLAKE_BYTES: u64 = 32;
 const MOST_GLINTS: usize = FluidCore::G * FluidCore::G;
 /// Out: two counts, six flashes and six taps (two floats each), twenty readings.
 const OUT_BYTES: u64 = 8 + 2 * 6 * 8 + 20 * 4;
-/// The squeeze taken out of the flow the flakes ride in this many sweeps (an even count: the
-/// last leaves its pressure in p0), as the processor's.
-const SWEEPS: usize = 60;
 const GROUP: u32 = 8;
 
 /// What a step's sparkles are, from its input as the processor works it out
@@ -46,9 +43,9 @@ pub struct Readings {
 
 pub struct Sparkles {
     layout: wgpu::BindGroupLayout,
-    div: wgpu::ComputePipeline,
-    sweep: [wgpu::ComputePipeline; 2],
-    unsqueeze: wgpu::ComputePipeline,
+    /// The squeeze taken out of the flow the flakes ride (sparkles.wgsl's SWEEPS sweeps, as the
+    /// processor's), in one dispatch.
+    project: wgpu::ComputePipeline,
     sparkle: wgpu::ComputePipeline,
     glints_pass: wgpu::ComputePipeline,
     read: wgpu::ComputePipeline,
@@ -142,9 +139,7 @@ impl Sparkles {
         };
         let rw = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
         Sparkles {
-            div: pipeline("cs_div"),
-            sweep: [pipeline("cs_sweep_a"), pipeline("cs_sweep_b")],
-            unsqueeze: pipeline("cs_unsqueeze"),
+            project: pipeline("cs_project"),
             sparkle: pipeline("cs_sparkle"),
             glints_pass: pipeline("cs_glints"),
             read: pipeline("cs_read"),
@@ -409,7 +404,6 @@ impl Sparkles {
         });
         // The counts start at none; the readings are written whole.
         encoder.clear_buffer(&self.out, 0, Some(8));
-        let grid = [size[0].div_ceil(GROUP), size[1].div_ceil(GROUP)];
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("liquid sparkles"),
@@ -417,14 +411,8 @@ impl Sparkles {
             });
             pass.set_bind_group(0, &group, &[]);
             if want > 0 {
-                pass.set_pipeline(&self.div);
-                pass.dispatch_workgroups(grid[0], grid[1], 1);
-                for k in 0..SWEEPS {
-                    pass.set_pipeline(&self.sweep[k % 2]);
-                    pass.dispatch_workgroups(grid[0], grid[1], 1);
-                }
-                pass.set_pipeline(&self.unsqueeze);
-                pass.dispatch_workgroups(grid[0], grid[1], 1);
+                pass.set_pipeline(&self.project);
+                pass.dispatch_workgroups(1, 1, 1);
                 pass.set_pipeline(&self.sparkle);
                 pass.dispatch_workgroups((want as u32).div_ceil(64), 1, 1);
             }

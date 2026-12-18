@@ -88,12 +88,7 @@ fn flow(c: vec2<i32>) -> vec2<f32> {
 
 // ---- The flow without its squeeze: its divergence taken out (FluidCore::without_squeeze) ----
 
-@compute @workgroup_size(8, 8)
-fn cs_div(@builtin(global_invocation_id) id: vec3<u32>) {
-    let c = vec2<i32>(id.xy);
-    if (!inside(c)) {
-        return;
-    }
+fn div_cell(c: vec2<i32>) {
     let k = idx(c);
     p0[k] = 0.0;
     p1[k] = 0.0;
@@ -133,23 +128,8 @@ fn sweep(c: vec2<i32>, from_first: bool) {
     }
 }
 
-@compute @workgroup_size(8, 8)
-fn cs_sweep_a(@builtin(global_invocation_id) id: vec3<u32>) {
-    sweep(vec2<i32>(id.xy), true);
-}
-
-@compute @workgroup_size(8, 8)
-fn cs_sweep_b(@builtin(global_invocation_id) id: vec3<u32>) {
-    sweep(vec2<i32>(id.xy), false);
-}
-
 // The flow less its pressure's push (p0 holds the last sweep's: an even count of them).
-@compute @workgroup_size(8, 8)
-fn cs_unsqueeze(@builtin(global_invocation_id) id: vec3<u32>) {
-    let c = vec2<i32>(id.xy);
-    if (!inside(c)) {
-        return;
-    }
+fn unsqueeze_cell(c: vec2<i32>) {
     let k = idx(c);
     var f = flow(c);
     if (c.x >= 1 && c.y >= 1 && c.x < cols() - 1 && c.y < rows() - 1 && open(c)) {
@@ -163,6 +143,32 @@ fn cs_unsqueeze(@builtin(global_invocation_id) id: vec3<u32>) {
         f -= vec2<f32>(at.x - at.y, at.z - at.w) / (2.0 * u.grid.z);
     }
     s[k] = f;
+}
+
+// The sweeps of the pressure (an even count: p0 holds the last).
+const SWEEPS: i32 = 60;
+const PROJECT: i32 = 256;
+
+// All of it in one workgroup, the whole grid between barriers: one dispatch for every sweep
+// (sixty dispatches cost the processor more than the graphics chip's work in them).
+@compute @workgroup_size(256)
+fn cs_project(@builtin(local_invocation_index) li: u32) {
+    let n = cols() * rows();
+    for (var k = i32(li); k < n; k += PROJECT) {
+        div_cell(vec2<i32>(k % cols(), k / cols()));
+    }
+    storageBarrier();
+    workgroupBarrier();
+    for (var t = 0; t < SWEEPS; t++) {
+        for (var k = i32(li); k < n; k += PROJECT) {
+            sweep(vec2<i32>(k % cols(), k / cols()), t % 2 == 0);
+        }
+        storageBarrier();
+        workgroupBarrier();
+    }
+    for (var k = i32(li); k < n; k += PROJECT) {
+        unsqueeze_cell(vec2<i32>(k % cols(), k / cols()));
+    }
 }
 
 // ---- The sparkles (FluidCore::particles) ----
