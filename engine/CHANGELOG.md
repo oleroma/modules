@@ -1,5 +1,60 @@
 # engine changelog
 
+## 0.46.0
+
+- (0.45.0 was never released: a tag by that name was made by mistake on unmerged work, so this release skips it.)
+- One Performance group in every app (Olex 2026-12-18: performance settings he can tune to a good-looking
+  low): Power (Follow system, Battery saver, Balanced, Smooth) and, for each level, its frame rate,
+  liquid steps, detail and sparkles. Detail moved here from Grid: it is the Balanced level's detail
+  (same name `detail`, same default, so saved values carry over). `Host::level`, `Host::budget`,
+  `perf::budget`; the governor starts from the level's frame rate, the chip steps at most the level's
+  steps a second, the grid follows its detail, the sparkles its share. Apps hand in the system's power
+  mode as before (`set_power`) and show the group; their own quality pages go. Android:
+  `GelChip.budget(vals, mode, out)` (API 21), what the level spends from the settings alone.
+- The host runs the liquid on the graphics chip itself (#25 Single entry point, step 1; Olex
+  2026-12-17: one engine API for every app). `engine::host::Chip` is the liquid on one graphics
+  device (`Chip::new`, `Chip::warm` to compile its passes ahead on a thread of its own);
+  `Host::attach_chip`, `use_device`, `detach_chip`, `chip` and `run_chip(queue)`, once a frame
+  after the steps, which feeds the chip every step taken. `Host::uniforms` fills the look's grid
+  block from the chip's own grid, so no app copies it in. Goo lab and the Android bridge
+  (`GelChip`) use it; their own copies of this are gone. Apps on `take_fed` + `Liquid::step` keep
+  working; Oryx should move to `Host::run_chip` (its `rune/src/chip.rs` loop and grid copy go).
+- The host keeps the frame rate up itself (step 2): `Host::set_power(Mode, screen_hz)`,
+  `frame_time(work_ms, interval_ms)`, `fps()`, `braked()`, `pace()`, `hold_pace()`; the engine's
+  governor runs inside it, and its brake (only when even 24 fps can't be held) makes the chip's
+  grid one level coarser. Android: `GelChip.power`, `pace`, `getFps`, `isBraked` (API 18). Apps
+  hand in only the system's power mode and their frames' times; their own governor wrappers go.
+- What the chip's liquid did comes back through the host (step 3): `Host::read_back(true)` makes
+  `run_chip` read the last step back into `Host::out()` (flow, push, swirl, kinetic, curl, the
+  maps; a step late, so nothing waits) and the surface follows it; `Host::run_chip_input` steps an
+  app's own input (Swipely's dot) the same way. Fixed: `FluidCore::read_chip` gave nothing back for
+  any shape bigger than a dot's grid (Oryx's pill): the output maps now grow to the grid.
+  An app whose host is on another thread than its device runs `Chip::run(queue, fed, layer,
+  Some(&mut out))` and hands `out` to `Host::take_out` (Oryx), the same output as `run_chip`'s.
+- Swipely's dot runs through its host (step 3): the Android bridge's `GelFluid` hands its chip
+  liquid to the host (`Chip::warm` on its own thread, then `run_chip_input` with the read back)
+  and its own device loop and layer are gone. Icons lying on the liquid are a host feature:
+  `Host::set_icon_mask`, `set_icons`, `lay_icons` and `dip` (each icon's zone worked out once
+  from its outline, the zones melted into one dip, the floor under the liquid), moved unchanged
+  from the bridge, so the dip is the same to the pixel.
+- One sound API (step 4): the mixer's commands are the engine's (`play::Cmd`: `of`, `apply`,
+  `liquid`), with `Player::settings` and `play::churn`; `Host::sound_liquid` gives how the liquid
+  sounds from the host. The Android bridge's own copy is gone; Oryx's own (`src/sound.rs` Cmd,
+  churn) should move onto these with its Engine PR.
+- One gel body (step 3): a Gel body settings group (Stiffness, Softness, Elasticity, Damping,
+  Density, Surface tension, Throw from finger speed, Momentum, Max build-up, Rim wobble, Liquid
+  pushes rim; defaults as Olex has them in Swipely, Oryx's Tab knobs as they were) and
+  `Host::physics(&over)` / `gel_settings` (with the liquid's Viscosity, Gravity, Skin tightness).
+  Goo lab's box springs back as that gel body: Moving › Snap-back speed and Snap-back bounce are
+  gone. Android: `GelPhysics.ofEngine` (API 19). Swipely's Body and skin sliders and Oryx's Tab
+  knobs should become this group.
+- Old bridge classes no app uses are gone (step 5): `GelMixer`, `GelOut`, `GelBank` and `GelSwing`
+  (Swipely's sound is `GelSound` since 0.43; the mixer and bank cases stay checked in Rust).
+  Android API 20.
+- Gas through the same facade (step 6): `host::gas::Gases` runs each of an app's gases by key, its
+  settings by name (`GAS_SETTINGS`: Liquid › Viscosity, Pouring › Spread and Fade as the liquid's,
+  a Gas group for Rise, Swirl, Squeeze, Drag, Grip, Cling, Spin). Wall should step its gas
+  through it rather than `gpu::Fluid`.
 ## 0.44.1
 
 - The ink's carry reads its cells straight from the textures again, not through a tile in the

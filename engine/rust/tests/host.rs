@@ -33,7 +33,9 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
             .map(|s| s.label)
             .collect()
     };
-    assert_eq!(names("Grid"), ["Feature size", "Detail"]);
+    assert_eq!(names("Grid"), ["Feature size"]);
+    // Detail is each performance level's own (the Balanced one keeps its name).
+    assert!(names("Performance").contains(&"Balanced: detail"));
     assert_eq!(
         names("Liquid"),
         [
@@ -622,4 +624,153 @@ fn a_part_and_the_text_round_it_make_one_zone_with_no_box_edges() {
             assert!(jump <= steepest, "a step of {jump} at ({x}, {y})");
         }
     }
+}
+
+/// The host keeps the frame rate up itself (`Host::set_power`, `Host::frame_time`): slow frames
+/// step it down to the floor, and only there does the brake make the grid coarser, the liquid's
+/// ripple kept. Both apps hand in only the system's power mode and their frames' times.
+#[test]
+fn the_host_paces_its_frames_and_brakes_its_grid_only_at_the_floor() {
+    use engine::host::{Host, Mode, Shape};
+    let shape = Shape {
+        cx: 0.0,
+        cy: 0.0,
+        hx: 340.0,
+        hy: 28.0,
+        rc: 28.0,
+    };
+    let mut host = Host::default();
+    host.set_power(Mode::Performance, 120);
+    assert_eq!(
+        host.fps(),
+        120,
+        "performance aims at 120 on a 120 Hz screen"
+    );
+    let cells = host.dot_cells(&shape);
+    let ripple = host.ripple(&shape);
+    let mut seen = vec![host.fps()];
+    for _ in 0..4000 {
+        // Every frame takes 60 ms: too slow for any rate.
+        host.frame_time(60.0, 60.0);
+        if *seen.last().unwrap() != host.fps() {
+            seen.push(host.fps());
+        }
+        if host.braked() {
+            break;
+        }
+    }
+    assert!(seen.windows(2).all(|w| w[1] < w[0]), "only down: {seen:?}");
+    assert_eq!(
+        *seen.last().unwrap(),
+        engine::governor::FLOOR_FPS,
+        "down to the floor first: {seen:?}"
+    );
+    assert!(host.braked(), "then the brake");
+    assert!(
+        host.dot_cells(&shape) < cells,
+        "a coarser grid: {} -> {}",
+        cells,
+        host.dot_cells(&shape)
+    );
+    assert_eq!(host.ripple(&shape), ripple, "the liquid itself unchanged");
+}
+
+#[test]
+fn battery_saver_aims_at_30_and_a_held_pace_never_moves() {
+    use engine::host::{Host, Mode};
+    let mut host = Host::default();
+    host.set_power(Mode::Battery, 120);
+    assert_eq!(host.fps(), 30);
+    host.hold_pace(true);
+    for _ in 0..500 {
+        host.frame_time(200.0, 200.0);
+    }
+    assert_eq!(host.fps(), 30, "held");
+    assert!(!host.braked());
+}
+
+#[test]
+fn the_gel_body_is_the_gel_body_group_with_an_apps_own_values_over_it() {
+    // #25 Single entry point: Swipely's dot and Oryx's tab are one gel body, one Body group.
+    use engine::physics::{GooPhysics, Settings};
+    let mut h = Host::default();
+    let s = h.gel_settings(&Settings::default());
+    // As Olex has it in Swipely (Oryx's Tab knobs as they were).
+    assert_eq!(
+        (s.elasticity, s.softness, s.stiffness, s.damping, s.density),
+        (Some(38), Some(32), Some(400), Some(151), Some(137))
+    );
+    assert_eq!(
+        (
+            s.throw_pct,
+            s.carry_pct,
+            s.build_pct,
+            s.rim_pct,
+            s.liquid_rim_pct,
+            s.tension_pct
+        ),
+        (
+            Some(100),
+            Some(100),
+            Some(400),
+            Some(100),
+            Some(40),
+            Some(72)
+        )
+    );
+    assert_eq!(s.skin_pct, Some(50), "Skin › Tightness");
+    let p = h.physics(&Settings::default()).expect("it swings");
+    assert_eq!(p, GooPhysics::of(&s).unwrap());
+    // The same from the values alone, as the Android bridge makes it (no Host per call).
+    assert_eq!(
+        engine::host::gel::physics(&h.vals, &Settings::default()),
+        Some(p)
+    );
+    // An item's own Elasticity stands over the group's; still at 0 with Softness 0.
+    let over = Settings {
+        elasticity: Some(0),
+        softness: Some(0),
+        ..Settings::default()
+    };
+    assert!(h.physics(&over).is_none());
+    h.vals[S::GEL_STIFFNESS as usize] = 100.0;
+    assert!(
+        h.physics(&Settings::default()).unwrap().hz < p.hz,
+        "less stiff rings slower"
+    );
+}
+
+#[test]
+fn the_performance_level_sets_the_frame_rate_the_detail_and_the_sparkles() {
+    // Olex 2026-12-18: one Performance group in every app, its levels his to tune.
+    use engine::host::perf::Level;
+    use engine::host::{Host, Mode};
+    let shape = Shape {
+        cx: 0.0,
+        cy: 0.0,
+        hx: 120.0,
+        hy: 60.0,
+        rc: 30.0,
+    };
+    let mut host = Host::default();
+    host.set_power(Mode::Normal, 120);
+    assert_eq!(host.level(), Level::Balanced);
+    assert_eq!(host.fps(), 120, "up to the screen's rate");
+    let fine = host.dot_cells(&shape);
+    host.set_power(Mode::Battery, 120);
+    assert_eq!((host.level(), host.fps()), (Level::Saver, 30));
+    assert!(
+        host.dot_cells(&shape) < fine,
+        "coarser at the battery saver's detail"
+    );
+    // Power picks a level whatever the system says, and a level's own settings take at once.
+    assert!(host.set("power", 3.0) && host.set("smooth_fps", 90.0));
+    host.frame_time(1.0, 8.0);
+    assert_eq!((host.level(), host.fps()), (Level::Smooth, 90));
+    assert!(host.dot_cells(&shape) > fine);
+    // Its liquid steps: frames faster than them are stepped together.
+    host.gpu = true;
+    host.set("smooth_steps", 60.0);
+    assert_eq!(host.due(1.0 / 120.0), 0);
+    assert_eq!(host.due(1.0 / 120.0), 1);
 }

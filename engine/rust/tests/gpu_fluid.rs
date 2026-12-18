@@ -3978,3 +3978,166 @@ mod liquid {
         );
     }
 }
+
+/// The host runs the liquid on the chip it is handed (`Host::attach_chip`, `Host::run_chip`),
+/// as every app now has it run: each step taken goes to the chip, and the look's uniforms read
+/// the chip's own grid once it has drawn its maps.
+mod host_chip {
+    use super::device;
+    use engine::host::{Chip, Host, Shape, Shown};
+
+    #[test]
+    fn the_host_runs_its_liquid_on_the_chip_it_is_handed_and_the_look_reads_its_grid() {
+        let (device, queue, _turn) = device();
+        let mut host = Host::default();
+        let mut chip = Chip::new(&device);
+        chip.warm(&queue).expect("the liquid compiles");
+        host.attach_chip(chip);
+        assert!(host.gpu, "a host with a chip steps for it");
+        let shape = Shape {
+            cx: 0.0,
+            cy: 0.0,
+            hx: 120.0,
+            hy: 60.0,
+            rc: 30.0,
+        };
+        let mut ran = 0;
+        for _ in 0..10 {
+            for _ in 0..host.due(1.0 / 60.0) {
+                host.step(host.step_len(), &shape, None);
+            }
+            ran += host.run_chip(&queue);
+        }
+        assert_eq!(ran as u64, host.steps, "every step ran on the chip");
+        let chip = host.chip().expect("the chip");
+        assert!(chip.error().is_none(), "{:?}", chip.error());
+        assert!(chip.liquid().maps().is_some(), "the chip drew its maps");
+        let names = engine::look::wgsl_uniforms();
+        let mut u = Vec::new();
+        host.uniforms(
+            &names,
+            &shape,
+            &Shown {
+                x: 0.0,
+                y: 0.0,
+                pointer: None,
+            },
+            &mut u,
+        );
+        let d = names.len() * 4;
+        assert_eq!(
+            u[d + 4..d + 8],
+            chip.liquid().grid(),
+            "the look's grid is the chip's"
+        );
+        assert_eq!(
+            [u[d + 8], u[d + 9], u[d + 11]],
+            [1.0, 1.0, 1.0],
+            "one glint cell a cell, on"
+        );
+        assert!(host.detach_chip().is_some() && host.chip().is_none());
+    }
+
+    #[test]
+    fn with_read_back_on_the_host_gives_what_its_chip_liquid_did_as_the_processor_does() {
+        use engine::pushes::Finger;
+        let (device, queue, _turn) = device();
+        let mut host = Host::default();
+        host.use_device(&device);
+        host.read_back(true);
+        let shape = Shape {
+            cx: 0.0,
+            cy: 0.0,
+            hx: 120.0,
+            hy: 60.0,
+            rc: 30.0,
+        };
+        let mut stirred = 0.0f32;
+        for k in 0..40 {
+            let a = k as f32 * 0.3;
+            let finger = Finger {
+                x: 40.0 * a.cos(),
+                y: 20.0 * a.sin(),
+                vx: -1200.0 * a.sin(),
+                vy: 600.0 * a.cos(),
+            };
+            for _ in 0..host.due(1.0 / 60.0) {
+                host.step(host.step_len(), &shape, Some((finger, (0.0, 0.0))));
+            }
+            host.run_chip(&queue);
+            stirred = stirred.max(host.out().kinetic);
+        }
+        assert!(host.chip().unwrap().error().is_none());
+        assert!(host.out().cells_x > 0, "the grid read back");
+        assert!(
+            stirred > 0.0,
+            "a stirred liquid reads back moving: {stirred}"
+        );
+    }
+
+    #[test]
+    fn a_chip_run_on_another_thread_reads_back_into_its_host_as_the_hosts_own_does() {
+        // Oryx: the host on the goo's thread, the chip on the frame's (#25 Single entry point).
+        use engine::host::Chip;
+        use engine::pushes::Finger;
+        let (device, queue, _turn) = device();
+        let (mut own, mut apart) = (Host::default(), Host::default());
+        own.use_device(&device);
+        own.read_back(true);
+        apart.gpu = true;
+        let mut chip = Chip::new(&device);
+        let shape = Shape {
+            cx: 0.0,
+            cy: 0.0,
+            hx: 120.0,
+            hy: 60.0,
+            rc: 30.0,
+        };
+        for k in 0..30 {
+            let a = k as f32 * 0.3;
+            let finger = Finger {
+                x: 40.0 * a.cos(),
+                y: 20.0 * a.sin(),
+                vx: -1200.0 * a.sin(),
+                vy: 600.0 * a.cos(),
+            };
+            for h in [&mut own, &mut apart] {
+                for _ in 0..h.due(1.0 / 60.0) {
+                    h.step(h.step_len(), &shape, Some((finger, (0.0, 0.0))));
+                }
+            }
+            own.run_chip(&queue);
+            let fed = apart.take_fed();
+            let layer = apart.layer();
+            let mut out = apart.out().clone();
+            if chip.run(&queue, &fed, &layer, Some(&mut out)) > 0 {
+                apart.take_out(out);
+            }
+        }
+        assert!(chip.error().is_none());
+        assert!(apart.out().cells_x > 0, "the grid read back");
+        assert_eq!(apart.out().kinetic, own.out().kinetic);
+        assert_eq!(apart.out().curl, own.out().curl);
+        assert_eq!(apart.out().liquid, own.out().liquid);
+    }
+
+    #[test]
+    fn a_host_moves_to_another_device_only_when_handed_one() {
+        let (device, _queue, _turn) = device();
+        let mut host = Host::default();
+        host.use_device(&device);
+        let made = host.chip().map(|c| c.liquid() as *const _);
+        host.use_device(&device);
+        assert_eq!(
+            made,
+            host.chip().map(|c| c.liquid() as *const _),
+            "the same device keeps its liquid"
+        );
+    }
+
+    #[test]
+    fn a_host_with_its_chip_can_be_handed_between_threads() {
+        fn sendable<T: Send>() {}
+        sendable::<Host>();
+    }
+}

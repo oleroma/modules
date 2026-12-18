@@ -234,17 +234,21 @@ pub struct GooPaint {
     uniforms: Vec<f32>,
     card: Option<Card>,
     time: f64,
+    /// Time since the liquid's last frame, s: it moves on at the frame rate the engine gives
+    /// (its Performance level, dropped by the governor when frames run late), not every redraw.
+    since: f64,
+    /// The screen's rate as the shortest gap between redraws shows it, s, and the rate handed to
+    /// the engine, Hz.
+    screen: (f64, i32),
     /// What the text's cover picture was made for: text, size, shape and pixel density.
     words: Option<(String, [u32; 4])>,
     /// The Gas scene, drawn in place of the liquid while it is picked.
     gas: crate::gas::GasPaint,
-    /// The liquid on the graphics chip, while the lab runs it there, and the device it's on.
-    liquid: Option<(DeviceKey, engine::gpu::liquid::Liquid)>,
 }
 
 impl GooPaint {
     pub fn new(lab: Arc<crate::Lab>) -> GooPaint {
-        GooPaint { gas: crate::gas::GasPaint::new(lab.clone()), lab, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0, words: None, liquid: None }
+        GooPaint { gas: crate::gas::GasPaint::new(lab.clone()), lab, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0, since: 0.0, screen: (1.0, 0), words: None }
     }
 
     /// The text's cover picture made again when the text, its size, the shape or the density changed.
@@ -290,23 +294,32 @@ impl<St: 'static> Compositor<St> for GooPaint {
         } else if self.time - f.dt < 1.5 {
             goo.stream_at(None);
         }
-        goo.host.gpu = true;
-        if self.liquid.as_ref().is_none_or(|(k, _)| *k != f.device_key()) {
-            self.liquid = Some((f.device_key(), engine::gpu::liquid::Liquid::new(f.device)));
+        goo.host.use_device(f.device);
+        // The screen's rate (gaps under 1/360 s are the display link catching up, not the screen).
+        if f.dt > 1.0 / 360.0 && f.dt < self.screen.0 {
+            self.screen.0 = f.dt;
         }
-        if !lab.paused.load(Ordering::Relaxed) {
+        let hz = (1.0 / self.screen.0).round() as i32;
+        if hz != self.screen.1 {
+            self.screen.1 = hz;
+            // A PC: plugged in, so the system's power mode is the normal one.
+            goo.host.set_power(engine::governor::Mode::Normal, hz);
+        }
+        self.since += f.dt;
+        // A liquid frame once the engine's frame time has come (within half a redraw).
+        let due = self.since + 0.5 * f.dt >= 1.0 / goo.host.fps().max(1) as f64;
+        if lab.paused.load(Ordering::Relaxed) {
+            self.since = 0.0;
+        } else if due {
             let (t0, n) = (Instant::now(), goo.steps);
-            goo.advance(f.dt as f32);
-            let mut note = String::new();
-            if let Some((_, liquid)) = self.liquid.as_mut() {
-                let layer = goo.host.layer();
-                for i in goo.host.take_fed() {
-                    if let Err(e) = liquid.step(f.device, f.queue, &i, &layer) {
-                        note = e;
-                    }
-                }
-            }
+            goo.advance(self.since as f32);
+            goo.host.run_chip(f.queue);
+            let work = t0.elapsed().as_secs_f32() * 1000.0;
+            goo.host.frame_time(work, self.since as f32 * 1000.0);
+            self.since = 0.0;
+            let note = goo.host.chip().and_then(|c| c.error()).unwrap_or_default().to_owned();
             let mut st = lab.stats.lock().unwrap();
+            st.frames += 1;
             st.steps += goo.steps - n;
             st.busy += t0.elapsed().as_secs_f64();
             if !note.is_empty() {
@@ -315,14 +328,13 @@ impl<St: 'static> Compositor<St> for GooPaint {
         }
         {
             let mut st = lab.stats.lock().unwrap();
-            st.frames += 1;
             st.ripple = goo.ripple();
             st.cell_asked = goo.cell();
             st.cell = goo.cell_in_use();
             st.asked = goo.ripple_asked();
             st.grid = (goo.out().cells_x, goo.out().cells_y);
             st.chip = false;
-            if let Some((_, liquid)) = &self.liquid {
+            if let Some(liquid) = goo.host.chip().map(|c| c.liquid()) {
                 let [_, _, nx, ny] = liquid.grid();
                 st.grid = (nx as i32, ny as i32);
                 st.chip = true;
@@ -334,16 +346,9 @@ impl<St: 'static> Compositor<St> for GooPaint {
         self.words(&mut goo);
         goo.uniforms(&self.names, &mut self.uniforms);
         let look_floats = self.names.len() * 4;
-        // On the graphics chip, the look reads the liquid's own grid and maps (host.wgsl's `Dot`:
-        // its grid, then its glints' cells and maps on).
-        let on_chip = self.liquid.as_ref().filter(|(_, l)| l.maps().is_some()).map(|(_, l)| l);
-        if let Some(liquid) = on_chip {
-            let d = look_floats;
-            self.uniforms[d + 4..d + 8].copy_from_slice(&liquid.grid());
-            self.uniforms[d + 8] = 1.0;
-            self.uniforms[d + 9] = 1.0;
-            self.uniforms[d + 11] = 1.0;
-        }
+        // On the graphics chip, the look reads the liquid's own maps (the host put its grid in
+        // the uniforms).
+        let chip_maps = goo.host.chip().and_then(|c| c.liquid().maps()).map(|m| m.map(|t| t.clone()));
         let (device, queue) = (f.device, f.queue);
         if self.card.as_ref().is_none_or(|c| c.key != f.device_key()) {
             self.card = Some(Card::new(device, f.device_key(), look_floats, self.uniforms.len() - look_floats));
@@ -371,8 +376,8 @@ impl<St: 'static> Compositor<St> for GooPaint {
                 ..Default::default()
             });
             pass.set_pipeline(&card.goo);
-            match on_chip.and_then(|l| l.maps()) {
-                Some(maps) => pass.set_bind_group(0, &card.gpu_group(device, maps), &[]),
+            match chip_maps.as_ref() {
+                Some(maps) => pass.set_bind_group(0, &card.gpu_group(device, maps.each_ref()), &[]),
                 None => pass.set_bind_group(0, card.goo_group.as_ref(), &[]),
             }
             pass.draw(0..3, 0..1);

@@ -10,16 +10,16 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.41.0. Each part names the code it describes; the code's own comments
+As of engine 0.46.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
 
 | App | How | Liquid runs on |
 |---|---|---|
-| Goo lab (`engine/lab`) | `Host` in Rust | graphics chip (`gpu::liquid::Liquid`, run by the lab) |
-| Oryx (Rune, `oleroma/oryx-win` `rune/`) | `Host` in Rust, wrapped by `EngineGoo` (`src/liquid.rs`) | graphics chip (`rune/src/chip.rs`) |
-| Swipely (Android) | `oleroma.engine.GelChip` (`engine/android/src/chip.rs`, which holds a `Host`) | graphics chip, drawn by the engine onto the app's `Surface` |
+| Goo lab (`engine/lab`) | `Host` in Rust | graphics chip, run by `Host::run_chip` |
+| Oryx (Rune, `oleroma/oryx-win` `rune/`) | `Host` in Rust, wrapped by `EngineGoo` (`src/liquid.rs`) | graphics chip (`rune/src/chip.rs`, to move to `Host::run_chip`) |
+| Swipely (Android) | `oleroma.engine.GelChip` (`engine/android/src/chip.rs`, which holds a `Host`) | graphics chip, run by `Host::run_chip`, drawn by the engine onto the app's `Surface` |
 | Wall (Android, Rune) | not yet: drives `engine::gpu::Fluid` (the gas) itself | graphics chip |
 | Playground (`engine/playground`) | `Host` in WebAssembly | WebGPU |
 
@@ -30,7 +30,7 @@ use engine::host::{Host, Shape, Shown, profile, settings};
 
 // Once.
 let mut host = Host::default();
-host.gpu = true;                                   // the liquid runs on the graphics chip
+host.use_device(&device);                          // the liquid runs on this graphics chip
 if let Some(v) = profile::values("oryx-win") {     // the app's defaults, set in Goo lab
     host.set_vals(&v);
 }
@@ -50,11 +50,10 @@ host.set_text(w, h, &cover);         // the text under the liquid changed (its z
 for _ in 0..host.due(frame_seconds) {
     host.step(host.step_len(), &shape, finger);
 }
-for input in host.take_fed() {       // the chip liquid takes each step's input
-    liquid.step(device, queue, &input, &host.layer())?;
-}
+host.run_chip(&queue);               // the chip runs every step taken
 host.uniforms(&names, &shape, &Shown { x, y, pointer }, &mut uniforms);
-// Draw: bind the liquid's maps and the text map (`host.maps[4]`), set `uniforms`, run the look's shader.
+// Draw: bind the chip's maps (`host.chip().unwrap().liquid().maps()`) and the text map
+// (`host.maps[4]`), set `uniforms`, run the look's shader.
 ```
 
 Swipely does the same through one call a frame: `GelChip.frame(nowNs, x, y, r, fx, fy, pressed,
@@ -71,7 +70,7 @@ Colours are argb `i32` (`host::argb`, `host::hsv`).
 | Call | What it does |
 |---|---|
 | `Host::default()` | A liquid with every setting at its default, no text, no shape yet. |
-| `host.gpu = true` | The liquid runs on the graphics chip: a step only works out its input (for `take_fed`). `false` runs it on the processor (tests, reference scenes). |
+| `host.use_device(&device)` | The liquid runs on that graphics chip (made there now, unless it already is). Sets `host.gpu`: a step then only works out its input. Without a chip it runs on the processor (tests, reference scenes). |
 | `host.dpr`, `host.back` | Device px a CSS px; what's behind the shape (sRGB), which the look blends the thin edge into. |
 | `host.reset()` | The liquid anew; settings and text kept. |
 | `profile::values(app)` | The app's defaults (`host/profiles/<app>.json`, written by Goo lab's app tabs). An untouched setting follows these, so a new engine brings new defaults. |
@@ -104,7 +103,9 @@ Light, Shape, Moving, Surface, Text, Shallows.
 | `host.set_outline(Some(&points))` | The shape is the app's own outline (Oryx's tab and input as one), clockwise from the middle; `None` the box again. |
 | `host.shifted(dx, dy)` | The shape's frame moved round the liquid without the liquid feeling it (a window resized). |
 | `host.set_text(w, h, &cover)` | **Live zone.** The text as the app drew it, device px of cover (0..255), centred on the shape. The water over it is held shallow in its zone: Host lays a floor under it for the liquid and the look draws the dip to the pixel. The zone is made again when the text changes. Oryx calls this as the user types. |
-| `host.set_text_parts(&parts)` | **Fixed zones.** Parts of that picture that keep a zone of their own: an icon (`circle: true`, the circle round its box) or a label (its letters), each with its own margin. Swipely's icons: set once, kept. |
+| `host.set_text_parts(&parts)` | Parts of that picture that keep a zone of their own: an icon (`circle: true`, the circle round its box) or a label (its letters), each with its own margin. |
+| `host.set_icon_mask(id, size, alpha)`, `host.set_icons(&icons)` | **Fixed zones.** Icons lying on the liquid (`Icon { x, y, r, mask }`, device px), each zoned in its own picture's outline (`alpha`, 0..1, `size`² spots), worked out once and kept. Swipely's icons. |
+| `host.lay_icons(&mut input, px_per_dp)`, `host.dip()` | Lays the icons' dip under the input as its floor (worked out again only when the icons or the settings change) and gives it as a picture (`Dip`: spots, spacing, `shoal`, `version`) for the look to draw at every pixel. |
 | `host.zone()`, `host.zones_made` | Makes the zone now (steps do it when needed); the count goes up each time, so an app knows the text map is new. |
 | `host.maps[4]` | The text map: cover in RGB, the zone in alpha (the look's `shoalAt`). |
 | `sdf::shoal(depth)`, `sdf::eased(d, ease, spot)` | How deep the dip is (Shallows › Depth) and its soft edge: the same maths for Oryx's text and Swipely's icons. |
@@ -142,16 +143,22 @@ The liquid steps on a fixed clock so it looks and moves the same at any frame ra
 
 | Call | What it does |
 |---|---|
-| `host.take_fed()` | Each step's input since the last call, oldest first. |
-| `gpu::liquid::Liquid::new(device)`, `.step(device, queue, &input, &host.layer())` | Runs one step on the chip and draws its maps. |
-| `liquid.maps()`, `.grid()`, `.cell()`, `.status()` | The maps the look reads (flow, ink, height, glints), the grid, its cell in px, a status line. |
+| `Chip::new(&device)`, `chip.warm(&queue)` | The liquid on a graphics device; `warm` compiles its passes by one still step, so it can be made ahead on a thread of its own (Swipely does, so no swipe waits). |
+| `host.attach_chip(chip)`, `host.use_device(&device)` | Hands the host its chip (`use_device` makes one when the host has none on that device). |
+| `host.run_chip(&queue)` | Once a frame, after the steps: runs every step taken since the last call on the chip, oldest first. How many. |
+| `host.chip()` | The chip: `liquid().maps()` (flow, ink, height, glints, for the look), `.grid()`, `.cell()`, `.status()`, and `error()`, the first error a step gave. |
+| `host.read_back(true)` | From now on `run_chip` reads the last step back into `host.out()`: what the liquid did (flow, push, swirl, kinetic, curl, its maps), for an app's sound, haptics or push-back. A step late, so nothing waits. Off by default. |
+| `host.run_chip_input(&queue, &input, px_per_dp)` | One step of an app's own input on the chip, read back the same way (Swipely's dot builds its input itself, in device px). |
+| `chip.run(&queue, &fed, &layer, Some(&mut out))` + `host.take_out(out)` | For an app whose host works on another thread than its graphics device (Oryx: the goo's thread and the frame's): the frame runs the host's `take_fed()` steps of its `layer()` on its own `Chip` and reads the last back into `out`; the host's thread takes it, as `run_chip` with read-back would. |
+| `host.detach_chip()` | The device is going away; the next chip starts its liquid anew. |
 | `host.layer()` | The liquid in real units (Viscosity, Flow index, Layer depth, Gravity), as the chip steps it. |
+| `host.take_fed()`, `Liquid::step` | What `run_chip` does inside; an app needn't call them. |
 
 ### Outputs: what the app draws
 
 | Call | What it does |
 |---|---|
-| `host.uniforms(&names, &shape, &shown, &mut out)` | The look's uniforms, four floats each, in the order of `names` (any shader's: `look::wgsl_uniforms` for WGSL), then the dot's block. `Shown` is where the shape is drawn and the pointer, if any. |
+| `host.uniforms(&names, &shape, &shown, &mut out)` | The look's uniforms, four floats each, in the order of `names` (any shader's: `look::wgsl_uniforms` for WGSL), then the dot's block, its grid the chip's own once it has drawn. `Shown` is where the shape is drawn and the pointer, if any. |
 | `host.maps` | On the processor: flow, dye, surface, sparkles (`make_maps` makes them); on both: the text map, `maps[4]`. |
 | `host.out()`, `host.slosh()` | What the liquid measured last step (for sound and the app's own reactions); the surface motion. |
 | `host.skin_glow()`, `host.body()`, `host.dye()` | The skin's glow, the water's colour and dye, as the settings make them. |
@@ -159,14 +166,64 @@ The liquid steps on a fixed clock so it looks and moves the same at any frame ra
 
 ### Performance
 
-| What | Today |
-|---|---|
-| Detail | A setting: px a cell. Finer costs more, never changes the liquid. |
-| Cost limit | `host.most_cells()`: 250,000 cells on the chip (`CHIP_MOST_CELLS`), 40,000 on the processor; past it, cells get coarser. |
-| Frame rate | `engine::governor` (battery 30, normal 60+, performance 120, never below 24). Used by Swipely through `GelGovernor`; Oryx has its own (`src/frame_gov.rs`). |
-| Cost readouts | `GelChip.getSteps/getCellsX/Y/getInputMs/getLiquidMs/getWaitMs/getDrawMs`; in Rust, `liquid.grid()` and the app's own timing. |
+The engine keeps the frame rate up itself. The app hands in what only the operating system knows
+(the power mode and the screen's rate) and each frame's time; it draws at the rate the host gives.
 
-There is no engine-level "phone" or "PC" performance level yet: see Divergences.
+| Call | What it does |
+|---|---|
+| `host.set_power(mode, screen_hz)` | `Mode::Battery` (battery saver: 30 fps), `Normal` (60 up to the screen's rate), `Performance` (120), `Custom(cap)`; never below 24. |
+| `host.frame_time(work_ms, interval_ms)` | A frame ended: its work and the time since the last one. The governor drops the frame rate when frames run late and raises it again when there's room. |
+| `host.fps()` | The frame rate to draw at now. |
+| `host.braked()` | Only when even 24 fps can't be held: the liquid's grid is one level coarser for the session (Feature size and the liquid's settings unchanged). |
+| `host.pace()`, `host.hold_pace(true)` | The governor's state for a readout; holding it at its first rung (reference runs, a debug switch). |
+| The Performance group | Power (Follow system, Battery saver, Balanced, Smooth), then each level's frame rate, liquid steps, detail (px a cell; finer costs more, never changes the liquid) and sparkles. Every app shows this one group; the values differ per app (its profile), the names and order never. |
+| `host.level()`, `host.budget()` | The level the engine runs at (Power's, or with Follow system the mode `set_power` gave) and what it may spend: `fps`, `steps`, `detail`, `sparkles`. The governor starts from the level's frame rate; the chip steps at most `steps` a second; the grid follows `detail`. |
+| `engine::host::perf::{Level::of, budget}` | The same, from settings values alone, with no host (the Android bridge; Swipely's own frame governor). `Budget::quality(cells)` gives it as Swipely's `AnimQuality`. |
+| `host.most_cells()` | The cost limit: 250,000 cells on the chip, 40,000 on the processor; past it, cells get coarser. |
+
+Android: `GelChip.power(mode, cap, screenHz)` (`BATTERY`, `NORMAL`, `PERFORMANCE`, `CUSTOM`),
+`GelChip.pace(workMs, intervalMs)` (gives the frame rate), `getFps()`, `isBraked()`, `GelChip.budget(vals, mode, out)` (the level and what it spends, from the settings alone).
+
+### Gel body
+
+The springy bag of liquid an app's goo is (Swipely's dot, Oryx's tab, Goo lab's box as it springs
+back): the Gel body group (Stiffness, Softness, Elasticity, Damping, Density, Surface tension,
+Throw from finger speed, Momentum, Max build-up, Rim wobble, Liquid pushes rim), with the liquid's
+own Viscosity, Gravity and Skin › Tightness.
+
+| Call | What it does |
+|---|---|
+| `host.physics(&over)` | The gel body (`GooPhysics`) the settings make, an app's own values in `over` (Swipely's item's, `physics::Settings`) standing over the group's; `None` when it neither swings nor squashes. Its motion is `trail::GooTrail` and `body::GelBody`. |
+| `host.gel_settings(&over)` | The same as plain settings. |
+| `host::gel::physics(&vals, &over)` | The same from the values alone (in `SETTINGS` order), for a caller that keeps no Host: the Android bridge (`GelPhysics.ofEngine`). |
+| `GelPhysics.ofEngine(vals, …)` | Android: the same from the app's engine settings and an item's own. |
+
+### Gas
+
+The engine's fluid as a gas (Wall's smoke), through `host::gas::Gases`, one per graphics device,
+each gas by its key. Its settings (`GAS_SETTINGS`) are named and grouped as the liquid's where they
+mean the same (Liquid › Viscosity, Pouring › Spread, Fade) and in a Gas group where only a gas has
+them (Rise, Swirl, Squeeze, Drag, Grip, Cling, Spin).
+
+| Call | What it does |
+|---|---|
+| `gases.set(key, name, v)`, `gases.get(key, name)` | A gas's setting by name, each frame as the app's scene says. |
+| `gases.picture(device, queue, key, picture)` | The picture its source reads. |
+| `gases.step(device, queue, key, wgsl, &GasPlace { uniforms, rect, ring, cells, body }, t)` | Steps it up to `t`, poured by the app's WGSL source, where it lies. |
+| `gases.read(key)`, `gases.colour(key)`, `gases.status()` | What shaders read: its grid and the colour it carries. |
+
+### Sound
+
+One sound for every app (`engine::play`): the app says what happened, the engine says what the
+mixer does, and the app's audio thread only hands the mixer's blocks to the speaker.
+
+| Call | What it does |
+|---|---|
+| `Player::new()`, `player.set(setup)`, `json::setup(text)` | The app's sound settings (the click, the goo's sounds), from JSON (`spec/sound/SETUP.md`). Swipely's from its Settings › Sound; Oryx's its own. |
+| `player.play(kind, look, at, moment, &mut out)` | A moment (an item picked, a level opened, an action run) at a place: what the mixer does (`Do`). |
+| `player.settings()` | The mixer's settings and goo sounds, as commands, each time the settings change. |
+| `Cmd::of(do, at_ns)`, `cmd.apply(&mut mixer)` | What every app sends its mixer (`SynthMixer`) and how the audio thread does it: notes, pulses, the liquid's motion, settings. |
+| `host.sound_liquid()` | How the liquid sounds now (its surface's energy and flow, its curl and shear): two commands for the mixer, once a frame. |
 
 ### For an app that steps the liquid itself
 
@@ -182,7 +239,8 @@ processor liquid goes.
 | `attach(surface, w, h)`, `detach()`, `prepare()` | the app's window: the engine draws onto it |
 | `set(name, v)`, `values(vals)` | `set`, `set_vals` |
 | `settings(app)`, `shown(vals)`, `buckets(vals, k)` | `settings::json_with`, `settings::shown`, the bucket list |
-| `frame(nowNs, x, y, r, fx, fy, pressed, density)` | `moved`, `due`/`step` with the finger, `take_fed` → chip, `uniforms`, draw |
+| `frame(nowNs, x, y, r, fx, fy, pressed, density)` | `moved`, `due`/`step` with the finger, `run_chip`, `uniforms`, draw |
+| `power(mode, cap, screenHz)`, `pace(workMs, intervalMs)`, `getFps()`, `isBraked()` | `set_power`, `frame_time` and `fps`, `braked` |
 | `pour(x, y, r, argb)` | `pour` |
 | `status()`, `getSteps()`… | readouts |
 | `appValues(app, keys, vals)` | old Swipely setting names read from engine values (`profile::app_value`), for moving saved settings over |
@@ -203,12 +261,13 @@ honest answer to whether it has to stay that way.
 
 | # | What | Which app | Why it's like that | Needed? |
 |---|---|---|---|---|
-| 1 | Gel body, trail, slosh, feedback, sound out, frame and sleep, taps, governor: about 15 `oleroma.engine.Gel*` classes beside `GelChip` | Swipely | Ported one by one from Swipely's Kotlin before `Host` existed; `Host` never took them over | No. They belong behind `Host` (or a sibling of it for sound). Only the speaker and vibrator stay in the app. |
+| 1 | The goo's motion parts as their own bridge classes: `GelBody`, `GelTrail`, `GelTaps`, `GelFeedback`, `GelDrive`, `GelSlosh`, `GelFrame` | Swipely | Swipely's Rust/Kotlin debug switch swaps each part with its Kotlin twin, the reference they match bit for bit (Olex's decision to keep it) | Yes, while the switch stays. Their settings come from `Host` (`physics`, the Gel body group) and the sound goes through `GelSound`; `GelGovernor` goes once Swipely paces through `GelChip.power`/`pace`. |
 | 2 | Old processor liquid, `GelFluid` | Swipely | The dot before the chip liquid | No: the chip liquid replaced it (Olex 2026-12-13: remove the processor liquid). |
-| 3 | The gas: `engine::gpu::Fluid` driven directly, with its own settings | Wall | The gas came into the engine before `Host`; `Host` has no gas | No. Gas as a `Host` preset, same settings and groups. |
-| 4 | Each app runs `gpu::liquid::Liquid` itself after `take_fed` | Goo lab, Oryx, Swipely (`chip.rs`) | `Host` doesn't own a graphics device | Partly. The app owns the window and device; `Host` could own the liquid and step it given the device, so the glue lives once. |
-| 5 | Phone and PC cost limits are two constants, and frame-rate control is per app (engine governor in Swipely, `frame_gov.rs` in Oryx) | Swipely, Oryx | Grew separately | No. One engine performance level (phone battery / phone / PC) that sets the cost limit, frame rate and quality, in the engine. |
-| 6 | Zones: Swipely's icons fixed (`set_text_parts`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |
-| 7 | App-only settings: Oryx's "Tab" body knobs (`goo::oryx_own`) | Oryx | The window's own spring, not the liquid | To check: if they are the same as the Body group, they should be it. |
+| 3 | Wall's scene files name the gas's settings their own way (`rise`, `swirl`, `swirl_energy`…) | Wall | They are its wallpaper packages' format, written before the engine's names | Partly: Wall maps each to the engine's name (`Gases::set`); the packages keep their words until Wall's format changes. Wall no longer drives `gpu::Fluid` itself. |
+| 4 | Oryx runs its chip on the frame's thread, its host on the goo's | Oryx (`rune/src/chip.rs`) | Its host and its graphics device live on different threads | Fixed in 0.46.0: it runs `host::Chip::run` and hands the read-back to `Host::take_out`, the same output as `run_chip`'s; its own liquid loop, read-back and measures are gone. |
+| 5 | Reading the system's power mode and screen rate | Swipely, Oryx | Operating-system calls (Android's power saver and the phone maker's modes; Windows' power mode) | Yes: only that. The governor, its ladder and the brake are the host's (`set_power`, `frame_time`). |
+| 6 | Zones: Swipely's icons fixed (`set_icons`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |
+| 7 | Swipely's Finger pull and Finger grip | Swipely | Only Swipely's goo is touched by a finger (Oryx's tab and Goo lab's box are not) | Yes, while no other app has a finger on its goo. Oryx's Tab knobs are the Gel body group now. |
 | 8 | Old app setting names (`profile::ORYX`, `profile::SWIPELY` key tables, `appValues`) | Oryx, Swipely | To carry settings users saved before the one list | Only until saved settings have moved over; then they go. |
 | 9 | Processor liquid still in `Host` (`gpu = false`) | tests, reference scenes | The reference scenes are on the processor | For tests only, until the chip has its own reference. |
+| 10 | The audio stream: AAudio (`GelSound`) on Android, WASAPI on Windows | Swipely, Oryx | Operating-system calls | Yes: only that. What plays, the mixer and its commands are the engine's (`play`). |

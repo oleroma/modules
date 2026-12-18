@@ -1,14 +1,14 @@
-//! `oleroma.engine.GelOut`: a live mixer ([`GelMixer`]) played through Android's real-time audio
-//! stream (AAudio). The phone's audio thread asks for sound exactly when the speaker needs it and the
+//! A live mixer ([`GelMixer`]) played through Android's real-time audio stream (AAudio), for
+//! `GelSound`. The phone's audio thread asks for sound exactly when the speaker needs it and the
 //! callback mixes it there and then, so what was struck reaches the speaker after only the stream's
 //! own small buffer: one mixed block and two of the phone's bursts, fixed. The app's thread keeps feeding the mixer (notes,
-//! signals, events) through `GelMixer`'s calls, which queue for the callback while it plays.
+//! signals, events) through `GelSound`'s calls, which queue for the callback while it plays.
 //!
 //! The stream measures itself: how late the last struck note reached the speaker (from the
 //! stream's timestamps), how often it ran dry, and what a block costs to mix. It keeps the last
 //! seconds it played, for the app's "Record sound".
 //!
-//! Off Android (the host tests) there is no stream: [`out_open`] gives 0 and every other call is
+//! Off Android (the host tests) there is no stream: [`open_for`] gives 0 and every other call is
 //! inert.
 
 // Off Android only the mixing ([`Live::fill`]) runs, in the tests below.
@@ -16,9 +16,7 @@
 
 use crate::io::{free, shared};
 use crate::sound::{Cmd, GelMixer};
-use jni::objects::JClass;
-use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
-use jni::JNIEnv;
+use jni::sys::{jfloat, jint, jlong};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -237,20 +235,6 @@ unsafe extern "C" fn on_error(_s: *mut c_void, user: *mut c_void, _err: i32) {
     live.dead.store(true, Ordering::Release);
 }
 
-/// A stream playing the mixer `mixer` ([`GelMixer`]'s handle), started; 0 when none could be opened
-/// (or it isn't the stereo float stream asked for, or off Android).
-pub extern "system" fn out_open(
-    _env: JNIEnv,
-    _c: JClass,
-    mixer: jlong,
-    capture: jboolean,
-) -> jlong {
-    match shared::<GelMixer>(mixer) {
-        Some(m) => open_for(m, capture != 0),
-        None => 0,
-    }
-}
-
 /// A stream playing `m` (which must outlive it), keeping what it plays when `capture`; 0 when the
 /// phone gives none.
 pub(crate) fn open_for(m: &GelMixer, capture: bool) -> jlong {
@@ -343,12 +327,6 @@ fn open(_live: Box<Live>) -> jlong {
     0
 }
 
-/// Stops and closes the stream (waiting for a callback that is mixing), hands the mixer back to
-/// the app's calls, then frees it.
-pub extern "system" fn out_free(_env: JNIEnv, _c: JClass, h: jlong) {
-    close(h)
-}
-
 /// Stops and closes stream `h`; what was queued for it is done on the mixer.
 pub(crate) fn close(h: jlong) {
     if let Some(o) = shared::<GelOut>(h) {
@@ -364,24 +342,12 @@ pub(crate) fn close(h: jlong) {
     free::<GelOut>(h)
 }
 
-/// Whether anything sounded in the last block, and whether the stream died: bit 0 busy, bit 1 dead.
-pub extern "system" fn out_state(_env: JNIEnv, _c: JClass, h: jlong) -> jint {
-    state(h)
-}
-
 /// 1 while anything sounds, plus 2 once the stream died.
 pub(crate) fn state(h: jlong) -> jint {
     let Some(o) = shared::<GelOut>(h) else {
         return 2;
     };
     o.live.busy.load(Ordering::Relaxed) as jint | (o.live.dead.load(Ordering::Acquire) as jint) << 1
-}
-
-/// How late the last struck note reached (or will reach) the speaker, ms: from its strike to when
-/// the stream presents the frame it starts at. Negative when nothing was struck yet or the stream
-/// can't tell the time.
-pub extern "system" fn out_latency(_env: JNIEnv, _c: JClass, h: jlong) -> jfloat {
-    latency(h)
 }
 
 /// From the last struck note to the speaker playing it, ms; -1 not known.
@@ -400,12 +366,6 @@ pub(crate) fn latency(h: jlong) -> jfloat {
     (shown - o.live.onset_struck_ns.load(Ordering::Relaxed)) as f32 / 1e6
 }
 
-/// The stream as it was opened, for the debug box: performance mode, sharing mode, burst, buffer
-/// and its capacity (frames), times it ran dry, and the last block's mixing cost (µs).
-pub extern "system" fn out_info(_env: JNIEnv, _c: JClass, h: jlong, kind: jint) -> jint {
-    info(h, kind)
-}
-
 /// The stream's `kind` of fact (`GelOut.PERFORMANCE_MODE` ..); -1 none.
 pub(crate) fn info(h: jlong, kind: jint) -> jint {
     let Some(o) = shared::<GelOut>(h) else {
@@ -415,21 +375,6 @@ pub(crate) fn info(h: jlong, kind: jint) -> jint {
         return (o.live.cost_ns.load(Ordering::Relaxed) / 1000) as jint;
     }
     o.info(kind)
-}
-
-/// The last seconds the stream played, stereo interleaved, oldest first; empty when it wasn't
-/// asked to keep them.
-pub extern "system" fn out_capture<'a>(env: JNIEnv<'a>, _c: JClass, h: jlong) -> jfloatArray {
-    let Some(v) = captured(h) else {
-        return std::ptr::null_mut();
-    };
-    let Ok(a) = env.new_float_array(v.len() as i32) else {
-        return std::ptr::null_mut();
-    };
-    if env.set_float_array_region(&a, 0, &v).is_err() {
-        return std::ptr::null_mut();
-    }
-    a.into_raw()
 }
 
 /// What stream `h` kept of what it played, oldest first, stereo interleaved.

@@ -5,8 +5,8 @@ import java.util.Arrays;
 import java.util.List;
 import oleroma.engine.Engine;
 import oleroma.engine.GelBody;
+import oleroma.engine.GelChip;
 import oleroma.engine.GelPhysics;
-import oleroma.engine.GelSwing;
 import oleroma.engine.GelTaps;
 import oleroma.engine.GelTrail;
 
@@ -26,8 +26,39 @@ public final class TrailReference {
         scenes(spec.resolve("trail"));
         physics(spec.resolve("trail"));
         taps(spec.resolve("taps"));
+        gelBody();
+        budget();
         System.out.printf("trail, physics and taps match swipely through the bridge: %d of %d values bit for bit, worst %.0f%% of tolerance%n",
                 exact, values, worst * 100);
+    }
+
+    /** The gel body from the engine's settings (its Gel body group), an item's own over them. */
+    static void gelBody() {
+        float[] vals = GelChip.appValues("swipely", new String[0], new float[0]);
+        GelPhysics e = GelPhysics.ofEngine(vals, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        GelPhysics own = GelPhysics.of(38, 32, 400, 151, 137, 100, 100, 400, 72, null, 100, null, 40, 50);
+        if (e == null) throw new AssertionError("the engine's gel body swings");
+        check("overshoot", e.getOvershoot(), own.getOvershoot());
+        check("squash", e.getSquash(), own.getSquash());
+        check("hz", e.getHz(), own.getHz());
+        check("settle", e.getSettleMs(), own.getSettleMs());
+        if (GelPhysics.ofEngine(vals, 0, 0, null, null, null, null, null, null, null, null, null, null, null, null) != null)
+            throw new AssertionError("an item's own Elasticity and Softness 0 keep it still");
+        if (GelPhysics.ofEngine(new float[3], null, null, null, null, null, null, null, null, null, null, null, null, null, null) != null)
+            throw new AssertionError("not the engine's settings");
+    }
+
+    /** The Performance group's level and what it spends, from the settings alone. */
+    static void budget() {
+        float[] vals = GelChip.appValues("swipely", new String[0], new float[0]);
+        float[] out = new float[8];
+        if (!GelChip.budget(vals, GelChip.BATTERY, out)) throw new AssertionError("budget");
+        if (out[0] != 0f || out[1] != 30f || out[6] != 0f) throw new AssertionError("battery saver: level 0, 30 fps, no liquid rim");
+        if (!GelChip.budget(vals, GelChip.NORMAL, out) || out[0] != 1f || out[6] != 1f) throw new AssertionError("balanced");
+        float balancedCells = out[4];
+        if (!GelChip.budget(vals, GelChip.PERFORMANCE, out) || out[0] != 2f || out[4] < balancedCells)
+            throw new AssertionError("smooth: as fine as balanced or finer");
+        if (GelChip.budget(new float[3], GelChip.NORMAL, out)) throw new AssertionError("not the engine's settings");
     }
 
     static void check(String what, float got, float want) {
@@ -171,13 +202,6 @@ public final class TrailReference {
     }
 
     static void taps(Path dir) throws Exception {
-        for (String[] r : csv(dir.resolve("swing.csv"))) {
-            float x = f(r[0]), v = f(r[1]), wd = f(r[2]), sigma = f(r[3]), t = f(r[4]);
-            check("zeroIn", GelSwing.zeroIn(x, v, wd, sigma), f(r[5]));
-            check("peakIn", GelSwing.peakIn(x, v, wd, sigma), f(r[6]));
-            check("swingAt", GelSwing.swingAt(x, v, wd, sigma, t), f(r[7]));
-            check("placeAt", GelSwing.placeAt(x, v, wd, sigma, t), f(r[8]));
-        }
         float[] ms = new float[GelTaps.MAX], level = new float[GelTaps.MAX];
         for (String[] r : csv(dir.resolve("plan.csv"))) {
             float x = f(r[0]), v = f(r[1]), hz = f(r[2]), settle = f(r[3]), follow = f(r[4]);

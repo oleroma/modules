@@ -1,12 +1,12 @@
-//! `oleroma.engine.GelTrail`, `GelPhysics`, `GelTaps` and `GelSwing`: the goo accent's motion along
-//! a row, its physics settings, its haptic taps, and the spring forecast they share.
+//! `oleroma.engine.GelTrail`, `GelPhysics` and `GelTaps`: the goo accent's motion along
+//! a row, its physics settings and its haptic taps.
 
 use crate::body::Body;
 use crate::io::{free, new, obj, Io};
 use engine::physics::{GooPhysics, Settings};
 use engine::taps::BounceTaps;
 use engine::trail::GooTrail;
-use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray};
+use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray, ReleaseMode};
 use jni::sys::{jboolean, jint, jlong};
 use jni::JNIEnv;
 
@@ -238,7 +238,16 @@ pub extern "system" fn physics_of_settings(
     if env.get_int_array_region(&settings, 0, &mut s).is_err() {
         return 0;
     }
-    let settings = Settings {
+    let Some(p) = GooPhysics::of(&settings_of(&s)) else {
+        return 0;
+    };
+    (env.set_float_array_region(&out, 0, &physics_floats(&p))
+        .is_ok()) as jboolean
+}
+
+/// The 14 settings as Java passes them (`Integer.MIN_VALUE`: null).
+fn settings_of(s: &[i32; 14]) -> Settings {
+    Settings {
         elasticity: opt(s[0]),
         softness: opt(s[1]),
         stiffness: opt(s[2]),
@@ -253,8 +262,34 @@ pub extern "system" fn physics_of_settings(
         compress_pct: opt(s[11]),
         liquid_rim_pct: opt(s[12]),
         skin_pct: opt(s[13]),
+    }
+}
+
+/// The gel body as the engine's settings `vals` (in their order) make it, the 14 settings (an
+/// item's own, `Integer.MIN_VALUE`: the engine's) over them ([`engine::host::Host::physics`]),
+/// into `out` (13 floats). Whether it has any physics (false: null, or not the engine's settings).
+pub extern "system" fn physics_of_engine(
+    mut env: JNIEnv,
+    _c: JClass,
+    vals: JFloatArray,
+    settings: JIntArray,
+    out: JFloatArray,
+) -> jboolean {
+    let mut s = [0i32; 14];
+    if env.get_int_array_region(&settings, 0, &mut s).is_err() {
+        return 0;
+    }
+    // The app's values read in place (no Host, nothing allocated per call).
+    // SAFETY: `vals` is a live float[] for this call; nothing else touches it meanwhile.
+    let Ok(v) = (unsafe { env.get_array_elements(&vals, ReleaseMode::NoCopyBack) }) else {
+        return 0;
     };
-    let Some(p) = GooPhysics::of(&settings) else {
+    if v.len() != engine::host::settings::SETTINGS.len() {
+        return 0;
+    }
+    let p = engine::host::gel::physics(&v, &settings_of(&s));
+    drop(v);
+    let Some(p) = p else {
         return 0;
     };
     (env.set_float_array_region(&out, 0, &physics_floats(&p))
