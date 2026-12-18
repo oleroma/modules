@@ -1167,25 +1167,37 @@ mod tests {
     #[test]
     fn an_icons_dip_comes_in_over_rise_time_once_the_liquid_starts_and_for_each_new_icon() {
         // Olex 2026-12-18: "on initial swipe liquid sloshes all around our dot and then our depth
-        // around icon or text gets applied gradually squeezing out the liquid". The drawn dip
-        // (its `shoal`, every step) and the floor under the liquid come in together over Shallows
-        // › Rise time; the dip's picture itself is worked out once.
+        // around icon or text gets applied gradually squeezing out the liquid", and "shallow
+        // area actually grows and not spawns all together ... It starts from shrinked icon and
+        // then grown to its full size with margin". The drawn dip (its `shoal`, every step) and
+        // the floor under the liquid come in together over Shallows › Rise time, the dip's area
+        // growing out from the icon's middle; once in, it is worked out no more.
         let rise = [("shallow", 0.5), ("shallow_rise", 0.5)];
         let (mut t, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &rise, 1);
         let full = 0.5;
         let first = t.f(DIP + 6);
         assert!(first > 0.0 && first < 0.1 * full, "just started: {first}");
-        let version = t.i(DIP);
+        let edge = |t: &Fluid| dip_at(t, 100.0 + 20.0, 100.0);
+        assert_eq!(
+            edge(&t),
+            0,
+            "just started: the area hasn't reached the icon's edge"
+        );
         for _ in 1..30 {
             t.step();
         }
         let at_rise = t.f(DIP + 6) / full;
         assert!((at_rise - 0.632).abs() < 0.03, "after Rise time: {at_rise}");
-        assert_eq!(t.i(DIP), version, "the same picture, only deeper");
+        let mid = dip_at(&t, 100.0, 100.0);
+        assert!(mid > 0, "grown out from the middle");
         for _ in 0..300 {
             t.step();
         }
         assert_eq!(t.f(DIP + 6), full, "in: as deep as Depth");
+        assert_eq!(edge(&t), 255, "grown to the whole icon");
+        let version = t.i(DIP);
+        t.step();
+        assert_eq!(t.i(DIP), version, "in: worked out no more");
         // Olex 2026-12-18: "it should raise on each item activation in swipely. So each next
         // icon starts from full depth and then reaches its shallow depth with rise time".
         t.put_f(ICONS, 104.0);

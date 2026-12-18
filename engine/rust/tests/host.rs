@@ -824,3 +824,33 @@ fn the_shallows_come_in_over_rise_time_once_the_liquid_starts_then_follow_at_onc
     now.set_text(w, h, &ring_letter(w, h, (40.0, 20.0)));
     assert_eq!(fed(&mut now), 0.2);
 }
+
+#[test]
+fn the_texts_shallows_grow_out_from_its_letters_over_rise_time() {
+    // Olex 2026-12-18: "shallow area actually grows and not spawns all together ... It starts
+    // from shrinked icon and then grown to its full size with margin" (Oryx's text as
+    // Swipely's icons).
+    let (w, h) = (80u32, 40u32);
+    let mut host = Host::default();
+    host.gpu = true;
+    host.dpr = 1.0;
+    host.set("shallow_margin", 4.0);
+    host.set("shallow_soft", 0.0);
+    host.set("shallow_merge", 0.0);
+    host.set("shallow_rise", 0.5);
+    host.set_text(w, h, &ring_letter(w, h, (40.0, 20.0)));
+    let zone_at = |host: &Host, x: usize| host.maps[4].rgba[(20 * w as usize + x) * 4 + 3];
+    host.step(1.0 / 60.0, &pill(), None);
+    host.step(1.0 / 60.0, &pill(), None);
+    // The ring's stroke lies 8..12 px from its middle (x 28..32); Margin reaches to 24.
+    assert_eq!(zone_at(&host, 30), 0, "just started: nothing yet");
+    for _ in 0..30 {
+        host.step(1.0 / 60.0, &pill(), None);
+    }
+    assert_eq!(zone_at(&host, 30), 255, "the stroke first");
+    assert_eq!(zone_at(&host, 24), 0, "not yet out to its margin");
+    for _ in 0..300 {
+        host.step(1.0 / 60.0, &pill(), None);
+    }
+    assert_eq!(zone_at(&host, 25), 255, "grown out to its margin");
+}
