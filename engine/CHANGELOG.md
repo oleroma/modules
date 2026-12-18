@@ -71,6 +71,14 @@
     streamed round the wall forever, faster the thinner), and sealed it moves nothing. A cell run
     dry holds no flow (below 5 % of the rest depth its flow fades out): the empty cells a strong
     pull left fell at full speed forever.
+- Buckets are Goo lab's alone (Olex 2026-12-18: "its just a feature to test liquid mixing in
+  goolab", "leave buckets for goolab only"): Pouring › Buckets, From bucket and every Bucket k
+  setting are `settings::lab_only`, so no app profile holds them and an app's pages leave them
+  out. An app has its one liquid (Base liquid): what an item pours is that liquid in the item's
+  own colour (`Host::item_pour` is gone; Swipely's bridge pours `ink_color` from the base
+  liquid). The Android bridge loses `GelChip.buckets` (API 23).
+  - What each app must change: Oryx pours its tab with `Host::pour` in the tab's colour and drops
+    its Liquids page's buckets; Swipely drops its bucket cards and From bucket.
 - GPU maps (Olex 2026-12-18: "we want our phone to work less hard and to draw faster without CPU
   round trips"): the liquid's maps stay on the graphics chip. Sparkles, the without-squeeze flow,
   the readings and the glint and wall events are made there (`gpu/sparkles.rs`); a step reads back

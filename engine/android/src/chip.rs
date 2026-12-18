@@ -927,33 +927,6 @@ pub extern "system" fn chip_shown(env: JNIEnv, _c: JClass, vals: JFloatArray) ->
         .map_or(std::ptr::null_mut(), |a| a.into_raw())
 }
 
-/// The settings `vals` with a bucket added (`k` 0: `Host::add_bucket`) or bucket `k` taken away
-/// (`Host::remove_bucket`), as Goo lab's buttons do; null when it can't be (eight already, or
-/// the last one).
-pub extern "system" fn chip_buckets(
-    env: JNIEnv,
-    _c: JClass,
-    vals: JFloatArray,
-    k: jint,
-) -> jfloatArray {
-    let Some(v) = values_of(&env, &vals) else {
-        return std::ptr::null_mut();
-    };
-    let mut host = Host::default();
-    host.vals = v;
-    let changed = if k <= 0 {
-        host.add_bucket().is_some()
-    } else {
-        host.remove_bucket(k as usize)
-    };
-    if !changed {
-        return std::ptr::null_mut();
-    }
-    env.new_float_array(host.vals.len() as i32)
-        .and_then(|a| env.set_float_array_region(&a, 0, &host.vals).map(|()| a))
-        .map_or(std::ptr::null_mut(), |a| a.into_raw())
-}
-
 /// Every setting at once, as the app's page saved them (`Host::set_vals`: a bucket taken away
 /// leaves the water as Goo lab's Remove does). False when `vals` isn't one number a setting.
 pub extern "system" fn chip_values(

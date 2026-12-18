@@ -4255,6 +4255,10 @@ mod host_chip {
                     h.step(h.step_len(), &shape, Some((finger, (0.0, 0.0))));
                 }
             }
+            // Each reads back what the chip gave last (its read-back is waited for): both the
+            // same step's. (Not waited for, one could read a step later than the other, as the
+            // card happened to finish: the PC's full checks failed on it 1 run in 7, 2026-12-18.)
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             own.run_chip(&queue);
             let fed = apart.take_fed();
             let layer = apart.layer();
