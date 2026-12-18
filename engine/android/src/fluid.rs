@@ -76,6 +76,8 @@ pub struct Fluid {
     maps_window: Option<crate::chip::Window>,
     /// Why the maps couldn't go to the app's surface (the recorder's status).
     maps_trouble: Option<String>,
+    /// Time spent stepping the chip and showing its maps, ns, and the steps (the status's means).
+    spent: [u64; 3],
     /// Whether the app gave its settings: from then on everything they say of the liquid and its
     /// look (its base liquid, sparkles, pouring, glow, light) is theirs, the app's input giving
     /// only where the dot is, how it moves and what pours.
@@ -163,6 +165,7 @@ impl Fluid {
             #[cfg(target_os = "android")]
             maps_window: None,
             maps_trouble: None,
+            spent: [0; 3],
             given: false,
         }
     }
@@ -704,8 +707,13 @@ impl Fluid {
             if let Some(c) = self.on_chip() {
                 let queue = c.queue.clone();
                 c.steps += 1;
+                let t0 = std::time::Instant::now();
                 self.host.run_chip_input(&queue, &i, px_per_dp);
+                let t1 = std::time::Instant::now();
                 self.show_maps();
+                self.spent[0] += (t1 - t0).as_nanos() as u64;
+                self.spent[1] += t1.elapsed().as_nanos() as u64;
+                self.spent[2] += 1;
             }
         } else {
             self.core.step(&self.input, &mut self.out);
@@ -909,8 +917,16 @@ pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstrin
                 }
                 None => s += ", maps not given",
             }
-            if let Some(e) = obj::<Fluid>(h).and_then(|t| t.maps_trouble.clone()) {
-                s += &format!(", maps: {e}");
+            if let Some(t) = obj::<Fluid>(h) {
+                if let Some(e) = &t.maps_trouble {
+                    s += &format!(", maps: {e}");
+                }
+                let n = t.spent[2].max(1);
+                s += &format!(
+                    ", mean step {} us, maps {} us",
+                    t.spent[0] / n / 1000,
+                    t.spent[1] / n / 1000
+                );
             }
             if let Ok(r) = c.refused.lock() {
                 for e in r.iter() {
