@@ -42,11 +42,21 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
             "Viscosity",
             "Flow index",
             "Layer depth",
-            "Gravity",
+            // Olex 2026-12-18: one model, the gas's and the liquid's waves alike.
+            "Wave speed",
             "Turbulence",
-            "Backscatter"
+            "Backscatter",
+            // Olex 2026-12-18: aligned with the gas's.
+            "Drag",
+            "Swirl",
+            "Swirl size",
+            "Swirl energy"
         ]
     );
+    // Olex 2026-12-18: nothing that controls the simulation is an app's own: the gas's rise and
+    // the solid moving through it are the engine's settings too, each app using those it needs.
+    assert_eq!(names("Rise"), ["Rise", "Rise across", "Rise down"]);
+    assert_eq!(names("Solid"), ["Grip", "Cling", "Spin"]);
     // Olex 2026-12-13: the glow controllable by what lights it, in a group of its own; 2026-12-14:
     // how bright each dye glows is that dye's own (each liquid's Glow).
     assert_eq!(names("Glow"), ["From depth", "From stirring", "From speed"]);
@@ -66,7 +76,14 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     }
     assert_eq!(
         names("Pouring"),
-        ["Buckets", "From bucket", "Pour", "Spread", "Fade"]
+        [
+            "Buckets",
+            "From bucket",
+            "Pour",
+            "Spread",
+            "Fade",
+            "Colour mixing"
+        ]
     );
     // Olex 2026-12-14: "lets take them out and focus on mixing just liquids": no oily liquids,
     // reagents or reaction.
@@ -97,6 +114,49 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     }
 }
 
+#[test]
+fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
+    // Olex 2026-12-18: "nothing that controls simulation should be app specific", every effect
+    // in the engine, each app uses it or not. A liquid takes Rise, Grip, Spin and Wave speed as a
+    // gas does; only what needs a solid inside it (Cling) or a colour apart from the fluid
+    // (Colour mixing) is a gas's alone, and a liquid's page leaves those out.
+    let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
+    for (i, s) in SETTINGS.iter().enumerate() {
+        let gas_only = s.name == "cling" || s.name == "colour_mix";
+        assert_eq!(
+            !engine::host::settings::liquid_uses(s.name),
+            gas_only,
+            "{}",
+            s.name
+        );
+        if gas_only {
+            assert!(!engine::host::settings::shown(i, &vals), "{}", s.name);
+        }
+    }
+    for name in ["wave", "rise", "rise_x", "rise_y", "grip", "spin", "flow"] {
+        assert!(engine::host::settings::liquid_uses(name), "{name}");
+    }
+    // The liquid's layer takes them, as a gas's effects do.
+    let mut h = Host::default();
+    for (n, v) in [
+        ("rise", 40.0),
+        ("rise_x", 1.0),
+        ("grip", 3.0),
+        ("spin", 90.0),
+        ("wave", 50.0),
+    ] {
+        assert!(h.set(n, v), "{n}");
+    }
+    let l = h.layer();
+    assert_eq!(
+        (l.rise, l.rise_way, l.grip, l.spin, l.wave),
+        (40.0, [1.0, 0.0], 3.0, 90.0, 50.0)
+    );
+    // At the slider's end, sealed.
+    h.set("wave", 5000.0);
+    assert_eq!(h.layer().wave(), 0.0);
+}
+
 /// One step's input as the engine takes it, the liquid on the processor or the graphics chip.
 fn fed(chip: bool, set: &[(&str, f32)], b: &Shape) -> engine::fluid::FluidInput {
     let mut h = Host::default();
@@ -119,7 +179,7 @@ fn the_processor_and_the_graphics_chip_read_the_same_settings() {
     let sets: [&[(&str, f32)]; 5] = [
         &[],
         &[("nu", 0.12), ("flow", 1.0)],
-        &[("gravity", 0.03), ("depth", 3.0)],
+        &[("wave", 29.71), ("depth", 3.0)],
         &[("detail", 0.9)],
         &[("feature", 28.0)],
     ];
@@ -159,20 +219,20 @@ fn the_processor_takes_its_numbers_from_the_six_settings() {
     assert!((at.look.viscosity - 0.012 / (mm * mm)).abs() < 1e-6);
     assert!((at.look.shear - 3.0 * mm / 1.5).abs() < 1e-5);
     assert_eq!(at.look.flow_index, 2.0);
-    // Its waves: a share of the layer's own, √(9810 × 0.003 × 1.5) mm a second (the
+    // Its waves: a share of Wave speed's, 6.64 mm a second (a 1.5 mm layer's at 0.003 g; the
     // processor's squeeze holds it up too).
-    let wave = (9810.0f32 * 0.003 * 1.5).sqrt() / mm;
+    let wave = 6.64 / mm;
     assert!(
         (at.look.wave - 0.68 * wave).abs() < 1e-3,
         "{}",
         at.look.wave
     );
     assert_eq!(at.look.compress, 1.0);
-    // Ten times the gravity, or the depth: waves √10 times as fast. Twice the Feature size:
+    // Twice the Wave speed: twice as fast; the depth leaves them be. Twice the Feature size:
     // half as fast in ripples (the same in mm).
     for (set, times) in [
-        (("gravity", 0.03), 10f32.sqrt()),
-        (("depth", 15.0), 10f32.sqrt()),
+        (("wave", 13.28), 2.0),
+        (("depth", 15.0), 1.0),
         (("feature", 28.0), 0.5),
     ] {
         let more = fed(false, &[set], &b);
@@ -286,7 +346,7 @@ fn oryx_reads_its_own_settings_from_its_profile() {
         assert_eq!(profile::app_value("oryx-win", key, &vals), Some(v), "{key}");
     }
     // Its liquid is the list's defaults.
-    for name in ["feature", "detail", "nu", "flow", "depth", "gravity"] {
+    for name in ["feature", "detail", "nu", "flow", "depth", "wave"] {
         let i = SETTINGS.iter().position(|s| s.name == name).unwrap();
         assert_eq!(vals[i], SETTINGS[i].default, "{name}");
     }
@@ -325,11 +385,16 @@ fn an_apps_viscosity_step_and_compressibility_read_to_the_new_settings_and_back(
             let back = profile::app_value(app, step_key, &vals);
             assert_eq!(back, Some(step as f32), "{app}");
         }
-        // Compressibility 1 is the default Gravity; less is more of it.
-        for (pct, gravity) in [(100.0, 0.003), (50.0, 0.006), (0.0, 0.009)] {
+        // Compressibility 1 is the default Wave speed; less is faster waves (as twice and three
+        // times the old Gravity).
+        for (pct, wave) in [
+            (100.0, 6.64),
+            (50.0, 6.64 * 2f32.sqrt()),
+            (0.0, 6.64 * 3f32.sqrt()),
+        ] {
             let (i, g) = profile::from_app(app, compress_key, pct).unwrap();
-            assert_eq!(i, at("gravity"));
-            assert!((g - gravity).abs() < 1e-6, "{app} {pct}: {g}");
+            assert_eq!(i, at("wave"));
+            assert!((g - wave).abs() < 1e-4, "{app} {pct}: {g}");
             vals[i] = g;
             assert_eq!(profile::app_value(app, compress_key, &vals), Some(pct));
         }
@@ -349,7 +414,7 @@ fn a_profile_from_an_older_engine_still_reads() {
     let vals = profile::read(old).unwrap();
     let v = |name: &str| vals[SETTINGS.iter().position(|s| s.name == name).unwrap()];
     assert_eq!((v("flow"), v("sparkles")), (1.5, 0.5));
-    assert_eq!((v("nu"), v("gravity"), v("feature")), (0.012, 0.003, 14.0));
+    assert_eq!((v("nu"), v("wave"), v("feature")), (0.012, 6.64, 14.0));
 }
 
 #[test]
@@ -370,7 +435,7 @@ fn swipelys_profile_is_swipelys_defaults_today() {
             "\"goo_skin_glow_pct\":0,\"skin_glow_thickness_pm\":80,\"skin_clarity_pct\":70,",
             "\"selector_inner_bloom_pct\":0,\"goo_liquid_glow_pct\":0,\"goo_sparkle_pct\":0,",
             "\"goo_sparkle_size_pct\":100,\"goo_sparkle_twinkle_pct\":60,\"goo_ink_pour_pct\":50,",
-            "\"goo_ink_diffusion_pct\":30,\"lamp\":1,",
+            "\"goo_slosh_direction_pct\":80,\"goo_ink_diffusion_pct\":30,\"lamp\":1,",
             "\"lamp_brightness_pct\":100,\"lamp_direction_deg\":323,\"lamp_height_deg\":41,",
             "\"lamp_ambient_pct\":100}"
         )
@@ -607,7 +672,6 @@ fn a_part_and_the_text_round_it_make_one_zone_with_no_box_edges() {
         x1: 191.0,
         y1: 45.0,
         circle: false,
-        margin: 3.0,
     }]);
     let z = |x: u32, y: u32| f32::from(host.maps[4].rgba[((y * w + x) * 4 + 3) as usize]);
     // The steepest the soft edges slope: the label's (half its 10 px height, 0.5 of it).
@@ -853,4 +917,73 @@ fn the_texts_shallows_grow_out_from_its_letters_over_rise_time() {
         host.step(1.0 / 60.0, &pill(), None);
     }
     assert_eq!(zone_at(&host, 25), 255, "grown out to its margin");
+}
+
+#[test]
+fn snap_kick_throws_a_body_that_snaps_by_itself_as_hard_as_it_asks() {
+    // Olex 2026-12-18: "we don't hide any settings or keep some hidden parameters". Swipely's
+    // dot snaps by itself (its kicks come as the body's ticks); Moving › Snap kick scales them
+    // as it scales Oryx's tab switch.
+    let thrown = |shake: f32| {
+        let mut h = Host::default();
+        h.set("shake", shake);
+        let mut i = engine::fluid::FluidInput::default();
+        let ticks = [(120.0f32, -40.0f32)];
+        let body = engine::pushes::Body {
+            vx: 0.0,
+            vy: 0.0,
+            ticks: &ticks,
+        };
+        h.push(1.0 / 60.0, 14.0, Some(body), None, &mut i);
+        (i.tick_n, i.tick_ax[0], i.tick_ay[0])
+    };
+    assert_eq!(thrown(1.0), (1, 120.0, -40.0), "1: as made");
+    assert_eq!(thrown(2.0), (1, 240.0, -80.0));
+    assert_eq!(thrown(0.0).0, 0, "0: none");
+}
+
+#[test]
+fn the_rings_ring_under_the_pours_stream_where_no_finger_presses() {
+    // Olex 2026-12-18: parity, no hidden settings. Oryx has no pointer on its liquid, so
+    // Surface › Rings under the stream did nothing there; its pour's stream stands in for it.
+    let mut host = Host::default();
+    host.set("surface", 1.0);
+    host.set("surface_strength", 0.5);
+    let b = pill();
+    assert_eq!(host.stream(&b), None, "nothing pours yet");
+    host.pour(&b, (40.0, -10.0), 0xFF_FF_00_00u32 as i32);
+    let s = host.stream(&b).expect("a stream");
+    assert!(
+        (s.0 - 40.0).abs() < 1e-3 && (s.1 + 10.0).abs() < 1e-3,
+        "{s:?}"
+    );
+    let mut ring = |on: f32| {
+        host.set("surface_finger", on);
+        let at = Shown {
+            x: b.cx,
+            y: b.cy,
+            pointer: host.stream(&b),
+        };
+        let mut v = Vec::new();
+        host.uniforms(&["surfF"], &b, &at, &mut v);
+        (v[0], v[1])
+    };
+    let (x, y) = ring(1.0);
+    assert!(x > 0.0 && y < 0.0, "rings where it pours: {x} {y}");
+    assert!(ring(0.0).0 < -1e4, "off: no rings");
+}
+
+#[test]
+fn finger_grip_is_how_hard_the_finger_drives_the_liquid() {
+    // #28 Parity: the finger's grip was a rule here and Swipely's own slider did nothing on the
+    // chip; Moving › Finger grip is it now, in every app with a finger on its goo.
+    let b = pill();
+    let drive = |g: f32| fed(true, &[("finger_grip", g)], &b).look.motion.drive;
+    let (none, made, twice) = (drive(0.0), drive(0.8), drive(1.6));
+    assert_eq!(none, 0.0);
+    assert!(made > 0.0);
+    assert!(
+        (twice - 2.0 * made).abs() < 1e-5 * made.max(1.0),
+        "{made} {twice}"
+    );
 }

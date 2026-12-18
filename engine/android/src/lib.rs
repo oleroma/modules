@@ -26,6 +26,7 @@ mod fluid;
 mod frame;
 mod governor;
 mod io;
+mod maps_out;
 mod out;
 mod play;
 mod slosh;
@@ -419,6 +420,11 @@ fn fluid_calls() -> Vec<(&'static str, Vec<Native>)> {
             ),
             ("nRegion", "(J[Z)V", f(fluid::fluid_region as *const ())),
             ("nChip", "(J)V", f(fluid::fluid_chip as *const ())),
+            (
+                "nMaps",
+                "(J[Landroid/hardware/HardwareBuffer;)V",
+                f(fluid::fluid_maps as *const ()),
+            ),
             ("nValues", "(J[F)Z", f(fluid::fluid_values as *const ())),
             (
                 "nIconMask",
@@ -478,7 +484,6 @@ fn chip_calls() -> Vec<(&'static str, Vec<Native>)> {
                 f(chip::chip_settings as *const ()),
             ),
             ("nShown", "([F)[Z", f(chip::chip_shown as *const ())),
-            ("nBuckets", "([FI)[F", f(chip::chip_buckets as *const ())),
             ("nValues", "(J[F)Z", f(chip::chip_values as *const ())),
             ("nPrepare", "(J)V", f(chip::chip_prepare as *const ())),
             ("nBudget", "([FI[F)Z", f(chip::chip_budget as *const ())),

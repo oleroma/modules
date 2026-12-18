@@ -1,5 +1,97 @@
 # engine changelog
 
+## 0.48.0
+
+- Parity (Olex 2026-12-18: "we want parity in how our effects work in all apps, that means we don't
+  hide any settings or keep some hidden parameters"):
+  - Moving › Snap kick scales the snap throws an app gives in its body (`Body::ticks`), so Swipely's
+    dot snapping to an item throws its liquid as hard as Snap kick says, as Oryx's tab switch does.
+  - Swipely's bridge takes the buckets and pours from Pouring › From bucket (`Host::liquids`,
+    `Host::item_pour`): in the item's hue while that bucket has Random colours on, as Oryx's tab
+    pours in its icon's hue. `host::hue_of` is the engine's (Oryx's own copy is gone). A bucket
+    taken away in the app's settings turns its liquid back into base liquid (`set_vals`).
+  - `Host::stream`: where the pour falls, the look's pointer in an app with no finger on its liquid,
+    so Surface › Rings under the stream ring under Oryx's tab pour.
+  - The gas's settings are in the liquid's real units (breaking for Wall): Viscosity, Spread and
+    Colour mixing mm² a second, Fade seconds (how long it takes to thin away, 0 never, as the
+    liquid's), Rise mm a second², Cling mm a second, Swirl size mm (0: a cell, as Swirl size 1 was;
+    `Effects::swirl_size` is design units now, so a finer Detail draws the same whirls sharper
+    instead of finer: Olex 2026-12-18, Wall build 80 "granular"); the gas and the liquid share one set of settings (Olex 2026-12-18: "ALIGN EVERYTHING"):
+    the gas gets Grid › Feature size (what stirs it: its jets' width) and Liquid › Turbulence (its
+    own eddies too small to draw, Prandtl's mixing length 0.075 × Feature size × its speed, mixing
+    its flow and, ÷ 0.7, its gas, so strands thin out smoothly at any Detail as a coarse grid's own
+    blur once made them: Wall build 84 "curdled milk") and Backscatter; Swirl, Swirl size and
+    Swirl energy move to the Liquid group and the liquid has them too (`Layer::swirl`,
+    `swirl_size`, `swirl_energy`; 0, 0 and 1 by default: no change), and Liquid › Drag (the
+    flow slowing by itself besides its floor, `Layer::air_drag`; 0: no change);
+  - One settings list (Olex 2026-12-18: "nothing that controls simulation should be app
+    specific"): `GAS_SETTINGS` is gone; a gas reads `settings::SETTINGS` by name. What only a gas
+    uses is there too: Liquid › Wave speed, the Rise group (Rise, Rise across, Rise down: both 0
+    now means up the grid, no longer not-a-number), the Solid group (Grip, Cling, Spin) and
+    Pouring › Colour mixing (whether a gas carries colour is `GasPlace::colour`, no longer a
+    not-a-number Colour mixing). `settings::shown` hides them from a liquid's page
+    (`settings::NOT_LIQUID`, `liquid_uses`).
+  - Pouring › Spread is mm² a second for the liquid too (it was a share, 0 to 3): 0.44 is the old
+    1 at the default ripple (Feature size 14 px); Swipely's old `goo_ink_diffusion_pct` reads
+    through the same curve. `GasPlace::mm` (millimetres a design unit)
+    turns them into the grid's. Squeeze is gone: Gas › Wave speed (mm a second; 0 never piles up)
+    sets the same, as what drives it in a gas. `gas::cell_of` makes a Performance level's Detail
+    the grid's cell. Goo lab's Gas scene takes the same settings (`gas::effects_of`, `fade_of`).
+  - A text part (`host::Part`) has no margin of its own: it lies out to Shallows › Margin as the
+    text does (breaking for Oryx: its tab's own Shallow margin is gone).
+  - One fluid model (Olex 2026-12-18: "i told you how architecture must look"): every setting works
+    for a liquid and a gas alike. Liquid › Wave speed (`wave`, mm a second, log; 6.64 = the old
+    Gravity 0.003 at 1.5 mm, Swipely 21.01) replaces Gravity (breaking: `Layer::gravity` is
+    `Layer::wave`, `Layer::wave_of(g, depth)` gives it from a gravity; Compressibility reads
+    through it, `profile::heaps`); its slider's end (5000) is sealed (`settings::wave_of` 0). The
+    liquid takes the Rise group (a tilt pushing its mass, `Layer::rise`, `rise_way`) and Solid ›
+    Grip and Spin (its vessel's walls, `Layer::grip`, `spin`); the gas takes Flow index. Only Cling
+    and Colour mixing are left gas-only (`NOT_LIQUID`). `gas::USES` / `gas::uses` list what a gas
+    runs on; Goo lab's Gas panel and Wall's sliders are made from it with the settings' own labels,
+    groups and ranges.
+  - Moving › Finger grip (`finger_grip`, 0–2, 0.8): how much the finger's own movement drags the
+    liquid, in every app with a finger on its goo. It was a constant (`LiquidPhysics::grip`), and
+    Swipely's own Finger grip slider did nothing on the chip; Swipely's saved one carries over
+    (`goo_slosh_direction_pct`).
+  - Oryx's `gooInkSpread` reads through a curve to Pouring › Spread's mm² a second (old 100% =
+    0.44), so its saved spread looks the same.
+  - What each app must change: Swipely and Oryx drop their own Finger grip and tab margin; Wall
+    takes its sliders from the engine's settings (`{"engine": name}` in its manifest); Wall passes `mm` and gives its scenes' props in these units, and
+    its grid from the level's Detail; Swipely shows the bucket cards, From bucket and Snap kick;
+    Oryx passes `Host::stream` as the look's pointer.
+- No setting breaks the liquid (Olex 2026-12-18: "get rid of breaking parameters or uncontrollable
+  behaviors"):
+  - Moving › Drift (`drift`, 0 to 4, 0 by default): the slow wander that keeps a liquid moving
+    while nothing touches it is a setting, a cheat. It was always on at its most (4), hidden in the
+    old rules' Temperature, and a thin liquid (Viscosity 0.012, Oryx's and Swipely's) never
+    settled: left alone it ran faster and faster. 0 now, so a liquid left alone comes to rest; an
+    app that wants the old idle wander sets Drift 4.
+  - Rise (a tilt) in a liquid tilts its level: the pull goes in with the pressure's push across
+    each cell's sides (`Effects::lift_tilts`), so a layer pulled to its slope stands still (it
+    streamed round the wall forever, faster the thinner), and sealed it moves nothing. A cell run
+    dry holds no flow (below 5 % of the rest depth its flow fades out): the empty cells a strong
+    pull left fell at full speed forever.
+- Buckets are Goo lab's alone (Olex 2026-12-18: "its just a feature to test liquid mixing in
+  goolab", "leave buckets for goolab only"): Pouring › Buckets, From bucket and every Bucket k
+  setting are `settings::lab_only`, so no app profile holds them and an app's pages leave them
+  out. An app has its one liquid (Base liquid): what an item pours is that liquid in the item's
+  own colour (`Host::item_pour` is gone; Swipely's bridge pours `ink_color` from the base
+  liquid). The Android bridge loses `GelChip.buckets` (API 23).
+  - What each app must change: Oryx pours its tab with `Host::pour` in the tab's colour and drops
+    its Liquids page's buckets; Swipely drops its bucket cards and From bucket.
+- GPU maps (Olex 2026-12-18: "we want our phone to work less hard and to draw faster without CPU
+  round trips"): the liquid's maps stay on the graphics chip. Sparkles, the without-squeeze flow,
+  the readings and the glint and wall events are made there (`gpu/sparkles.rs`); a step reads back
+  about 184 bytes and is one submission. Swipely's bridge opens the device with Vulkan's Android
+  hardware-buffer extensions, takes in the app's ring of 8 `HardwareBuffer`s (`GelFluid.maps`) and
+  draws each frame's last step's maps side by side into the next of them (`ATLAS_*`, input
+  `MAPS_LATER`, output `PIC`/`PIC_N`; API 22). On the phone Swipely's liquid took 0.85 ms a frame
+  instead of 1.6, its look the same.
+  - What each app must change: Swipely gives its buffers and draws from the newest finished
+    picture (`ChipMaps`); its ink is drawn raw, as Oryx's (no depth-darkened ink of its own). Oryx
+    and Goo lab get real sparkles: their chip's 4th map (`maps()[3]`) is the glints at the glint
+    grid's size, no longer a 1×1 placeholder, and Oryx's Rune binds it.
+
 ## 0.47.0
 
 - Shallows › Rise time (`shallow_rise`, seconds, 0 by default: there at once as before). Olex

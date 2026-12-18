@@ -66,8 +66,6 @@ public final class GelChip implements AutoCloseable {
     /** Whether each setting does anything with the settings {@code vals} (the page hides the rest); null if the count is wrong. */
     public static boolean[] shown(float[] vals) { return J.nShown(vals); }
 
-    /** {@code vals} with a bucket added ({@code k} 0) or bucket {@code k} taken away, as Goo lab's buttons do; null when it can't be. */
-    public static float[] buckets(float[] vals, int k) { return J.nBuckets(vals, k); }
 
     /**
      * Every setting, one number a setting in {@link #settings}' order, as app {@code app}'s own
@@ -165,7 +163,6 @@ public final class GelChip implements AutoCloseable {
         static native String nStatus(long h);
         static native String nSettings(String app);
         static native boolean[] nShown(float[] vals);
-        static native float[] nBuckets(float[] vals, int k);
         static native boolean nValues(long h, float[] vals);
         static native void nPrepare(long h);
         static native float[] nAppValues(String app, String[] keys, float[] vals);

@@ -49,7 +49,12 @@ public final class GelFluid implements AutoCloseable {
      * chip only).
      */
     public static final int ICONS_MAX = 12, ICON_N = DENSITY + 1, ICONS = ICON_N + 1;
-    public static final int IN = ICONS + 4 * ICONS_MAX;
+    /**
+     * Int: 1 when more steps follow this one this frame, so its maps aren't drawn into the
+     * pictures given to {@link #maps} (only the frame's last step's are); 0 draws them.
+     */
+    public static final int MAPS_LATER = ICONS + 4 * ICONS_MAX;
+    public static final int IN = MAPS_LATER + 1;
 
     // What a step gives, from IN.
     public static final int INK_UNREST = IN, REACH = IN + 1, TOP = IN + 2, SWIRL = IN + 3, FLOW_X = IN + 4, FLOW_Y = IN + 5,
@@ -66,6 +71,13 @@ public final class GelFluid implements AutoCloseable {
      * {@code surfW}. Set once {@link #values} is given.
      */
     public static final int SURFACE = IN + 48, SURFACE_N = 14;
+    /**
+     * Ints: the newest finished picture of those given to {@link #maps}, its place in them (-1
+     * none yet), and how many were finished (it changes when a newer one is).
+     */
+    public static final int PIC = IN + 62, PIC_N = IN + 63;
+    /** The most pictures {@link #maps} takes. */
+    public static final int PICTURES_MAX = 8;
     private static final int MAPS = IN + 64;
 
     /** The maps, as {@link #DRAWN}'s bits. */
@@ -83,6 +95,14 @@ public final class GelFluid implements AutoCloseable {
         DIP_STEP = DIP + 3, DIP_COLS = DIP + 4, DIP_ROWS = DIP + 5, DIP_SHOAL = DIP + 6, DIP_MOST = 256;
     private static final int DIP_PX = DIP + 8;
     private static final int SIZE = DIP_PX + DIP_MOST * DIP_MOST;
+
+    /**
+     * The maps on the graphics chip, side by side in one picture ({@link #maps}): {@link #ATLAS_W}
+     * by {@link #ATLAS_H} texels, each map from its top left corner at {@code ATLAS_AT[map]} across
+     * (by {@link #DRAWN}'s order: glints, height, flow, dye), its own size, nothing past it.
+     */
+    public static final int ATLAS_COLUMN = MAX_W + 2, ATLAS_W = 3 * ATLAS_COLUMN + G, ATLAS_H = G;
+    public static final int[] ATLAS_AT = {3 * ATLAS_COLUMN, 2 * ATLAS_COLUMN, 0, ATLAS_COLUMN};
 
     private static final boolean FAST = Engine.fastCalls();
 
@@ -145,6 +165,17 @@ public final class GelFluid implements AutoCloseable {
     public void chip() { J.nChip(handle.h); }
 
     /**
+     * On the graphics chip, each step's maps are drawn from now on into the next of
+     * {@code pictures}, a ring (up to {@link #PICTURES_MAX}), on the chip: hardware buffers
+     * {@link #ATLAS_W} by {@link #ATLAS_H}, {@code RGBA_8888}, made for sampling and drawing into
+     * ({@code USAGE_GPU_SAMPLED_IMAGE | USAGE_GPU_COLOR_OUTPUT}), which the app's renderer samples
+     * as hardware bitmaps; {@link #PIC} says which is the newest finished. The maps never pass
+     * through the processor; null: none any more. Then {@link #map} gives nothing and
+     * {@link #DRAWN} says none.
+     */
+    public void maps(android.hardware.HardwareBuffer[] pictures) { J.nMaps(handle.h, pictures); }
+
+    /**
      * The app's settings ({@link GelChip#settings}' values in order): from now on they make the
      * liquid and its look (its layer, base liquid, sparkles, pouring, glow and light; the icons'
      * shallows) and push it (its surface's drift and swirls, {@link #SURFACE}), the input giving
@@ -195,6 +226,7 @@ public final class GelFluid implements AutoCloseable {
         static native void nStep(long h);
         static native int nSparkles(long h);
         static native void nChip(long h);
+        static native void nMaps(long h, android.hardware.HardwareBuffer[] pictures);
         static native boolean nValues(long h, float[] vals);
         static native void nIconMask(long h, int id, int size, byte[] alpha);
         static native float[] nLook(float[] vals, String names);

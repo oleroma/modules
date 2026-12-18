@@ -8,14 +8,19 @@
 #   engine/dev.sh swipely    builds the phone's engine library (engine/android, arm64) and pushes it
 #                            over adb to Android/data/app.swipely/files/engine/, then has swipely end
 #                            its process and starts it again: back in a second or two, running it.
+#   engine/dev.sh Wall       builds Wall's core (from ../Wall, as checked out) with this engine in a
+#                            copy under build/, pushes libwallcore.so over adb to
+#                            Android/data/app.wall/files/engine/, and has Wall end its process:
+#                            Android starts the wallpaper again, running it (core/NativeLib.kt).
 # Each app takes the file only while it is newer than the app's own build and speaks the same API
-# (engine::pack::API for oryx-win, engine/android/API for swipely); otherwise it keeps its own
+# (engine::pack::API for oryx-win, engine/android/API for swipely, Wall's core/android/API for
+# Wall); otherwise it keeps its own
 # engine and says why in its debug box. A new app install always wins over an older pushed file.
 # Takes the PC's build lock (D:\dev\.build-lock) while it builds, as every PC build does.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
-app="${1:?usage: engine/dev.sh <oryx-win|swipely>}"
+app="${1:?usage: engine/dev.sh <oryx-win|swipely|Wall>}"
 export CARGO_TARGET_DIR="$repo/build/target"
 mkdir -p "$repo/build"
 
@@ -104,5 +109,48 @@ case "$app" in
     MSYS_NO_PATHCONV=1 adb shell am broadcast -n app.swipely/.EngineSwap --ez wake true >/dev/null || true
     finish done "🤖 Engine $commit sent to swipely in $((SECONDS - start)) s: it restarted with it."
     ;;
-  *) echo "Unknown app $app: oryx-win or swipely." >&2; exit 2 ;;
+  Wall)
+    if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${LOCALAPPDATA:-}" ]; then
+      ndk="$(ls -d "$(cygpath -u "$LOCALAPPDATA")"/Android/Sdk/ndk/*/ 2>/dev/null | sort -V | tail -1)"
+      [ -n "$ndk" ] && export ANDROID_NDK_HOME="$(cygpath -w "$ndk")"
+    fi
+    [ -n "${ANDROID_NDK_HOME:-}" ] || finish failed "Set ANDROID_NDK_HOME to an Android NDK."
+    command -v adb >/dev/null || finish failed "adb not found."
+    wall="$(cd "$repo/.." && pwd)/Wall"
+    [ -f "$wall/core/Cargo.toml" ] || finish failed "No Wall checkout at $wall."
+    phones="$(adb devices | awk -F'\t' 'NR > 1 && $2 == "device"' | wc -l | tr -d ' ')"
+    [ "$phones" = 1 ] || finish failed "Not sent: $phones phones connected (needs exactly one)." "ask Olex to connect the phone"
+    status "🔧 Building Wall's core with engine $commit…"
+    # Wall's core as checked out, with this engine in place of its copy: a copy under build/, so
+    # neither checkout changes. Its own toolchain and cargo settings come along.
+    core="$repo/build/engine-dev/wall-core"
+    rm -rf "$core"
+    mkdir -p "$core"
+    cp "$wall/core/Cargo.toml" "$wall/core/Cargo.lock" "$wall/core/rust-toolchain.toml" "$core/"
+    [ -d "$wall/core/.cargo" ] && cp -r "$wall/core/.cargo" "$core/"
+    cp -r "$wall/core/wall" "$wall/core/android" "$core/"
+    bash "$here/sync.sh" "$core/engine" >/dev/null
+    out="$repo/build/engine-dev/wall-jni"
+    (cd "$core" && CARGO_TARGET_DIR="$repo/build/target-wall" cargo ndk -t arm64-v8a --platform 35 -o "$out" build --release --locked -p wall-android)
+    so="$out/arm64-v8a/libwallcore.so"
+    [ -f "$so" ] || finish failed "No $so after the build."
+    api="$(grep -v '^#' "$wall/core/android/API" | awk 'NF {print $1; exit}')"
+    stage="$repo/build/engine-dev/wall-push"
+    mkdir -p "$stage"
+    local_stage="$(cygpath -w "$stage" 2>/dev/null || echo "$stage")"
+    echo "$api" >"$stage/WALL_API"
+    cp -f "$so" "$stage/libwallcore.so"
+    touch "$stage/libwallcore.so"
+    dir=/sdcard/Android/data/app.wall/files/engine
+    MSYS_NO_PATHCONV=1 adb shell mkdir -p "$dir"
+    MSYS_NO_PATHCONV=1 adb push -q "$local_stage/WALL_API" "$dir/WALL_API" >/dev/null
+    MSYS_NO_PATHCONV=1 adb push -q "$local_stage/libwallcore.so" "$dir/libwallcore.so.part" >/dev/null
+    MSYS_NO_PATHCONV=1 adb shell mv -f "$dir/libwallcore.so.part" "$dir/libwallcore.so"
+    MSYS_NO_PATHCONV=1 adb shell touch "$dir/libwallcore.so"
+    # Wall ends its process for the swap (never twice within 12 s); Android starts the wallpaper again.
+    MSYS_NO_PATHCONV=1 adb shell am broadcast -n app.wall/.core.EngineSwap >/dev/null ||
+      finish failed "Pushed, but Wall didn't take the restart call: it runs the new engine at its next start."
+    finish done "🤖 Engine $commit sent to Wall in $((SECONDS - start)) s: the wallpaper restarts with it."
+    ;;
+  *) echo "Unknown app $app: oryx-win, swipely or Wall." >&2; exit 2 ;;
 esac

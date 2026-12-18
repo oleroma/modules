@@ -13,7 +13,7 @@ use engine::fluid::Bucket;
 use engine::fluid::{FluidCore, FluidInput, FluidOutput};
 use engine::host::{Host, Icon, DIP_MOST};
 use jni::objects::JFloatArray;
-use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass, JString};
+use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass, JObjectArray, JString};
 use jni::sys::{jboolean, jint, jlong};
 use jni::sys::{jfloatArray, jstring};
 use jni::JNIEnv;
@@ -39,13 +39,20 @@ const ICON_N: usize = DENSITY + 1;
 const ICONS: usize = ICON_N + 1;
 /// The most icons on the liquid.
 pub const ICONS_MAX: usize = engine::host::ICONS_MOST;
-pub const IN: usize = ICONS + 4 * ICONS_MAX;
+/// An int: 1 when more steps follow this one this frame, so its maps aren't shown (only the
+/// frame's last step's are: [`fluid_maps`]); 0 shows them.
+const MAPS_LATER: usize = ICONS + 4 * ICONS_MAX;
+pub const IN: usize = MAPS_LATER + 1;
 // Output slots, after the input.
 const OUT: usize = IN;
 /// The surface liquid after the step (the engine's, as it pushed the liquid): its clock, offset
 /// (x, y), warp, zoom, swirl clock, turn (m00, m01, m10, m11) and waves (w1x, w1y, w2x, w2y),
 /// what the look's `surf`'s time, `surfM`, `surfK`, `surfD` and `surfW` take.
 const SURFACE: usize = OUT + 48;
+/// Ints: the newest finished picture of the maps' ring ([`fluid_maps`]), its place (-1 none
+/// yet), and how many were finished (it changes when a newer one is).
+const PIC: usize = OUT + 62;
+const PIC_N: usize = OUT + 63;
 pub const SCALARS: usize = 64;
 pub const MAPS: usize = OUT + SCALARS;
 const MW: usize = FluidCore::MAX_W * FluidCore::MAX_W;
@@ -70,6 +77,14 @@ pub struct Fluid {
     /// The dot's engine host: its settings (the swipely profile's until the app gives its own,
     /// [`fluid_values`]) and, on the graphics chip, the chip's liquid, run as every app's is.
     host: Box<Host>,
+    /// The buffers the app gave for the maps' pictures ([`fluid_maps`]) before the graphics
+    /// chip was ready: taken on at the first step after.
+    #[cfg(target_os = "android")]
+    maps_buffers: Option<Buffers>,
+    /// Why the maps couldn't go to the app's surface (the recorder's status).
+    maps_trouble: Option<String>,
+    /// Time spent stepping the chip and showing its maps, ns, and the steps (the status's means).
+    spent: [u64; 5],
     /// Whether the app gave its settings: from then on everything they say of the liquid and its
     /// look (its base liquid, sparkles, pouring, glow, light) is theirs, the app's input giving
     /// only where the dot is, how it moves and what pours.
@@ -84,8 +99,13 @@ enum Chip {
 }
 
 /// What the dot keeps of the graphics chip besides the liquid on it (the host's).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 struct OnChip {
     queue: wgpu::Queue,
+    /// The device takes in the app's hardware buffers ([`crate::maps_out::import`]).
+    imports: bool,
+    /// Where the liquid's maps go for the app's own renderer ([`fluid_maps`]), once given.
+    maps: Option<Box<crate::maps_out::MapsOut>>,
     /// What the graphics chip refused (a pass that didn't compile on this phone's driver), first
     /// few kept.
     refused: Arc<std::sync::Mutex<Vec<String>>>,
@@ -106,8 +126,18 @@ impl OnChip {
             apply_limit_buckets: false,
         }))
         .map_err(|e| format!("adapter: {e}"))?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
-            .map_err(|e| format!("device: {e}"))?;
+        // With the app's hardware buffers taken in for the maps' pictures, where it can.
+        #[cfg(target_os = "android")]
+        // SAFETY: a Vulkan adapter (the instance has no other backend).
+        let opened = unsafe { crate::maps_out::open_device(&adapter) };
+        #[cfg(not(target_os = "android"))]
+        let opened: Option<(wgpu::Device, wgpu::Queue)> = None;
+        let imports = opened.is_some();
+        let (device, queue) = match opened {
+            Some(d) => d,
+            None => pollster::block_on(adapter.request_device(&Default::default()))
+                .map_err(|e| format!("device: {e}"))?,
+        };
         let refused = Arc::new(std::sync::Mutex::new(Vec::new()));
         let kept = refused.clone();
         device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
@@ -122,6 +152,8 @@ impl OnChip {
         Ok((
             OnChip {
                 queue,
+                imports,
+                maps: None,
                 refused,
                 steps: 0,
             },
@@ -146,6 +178,10 @@ impl Fluid {
             buf: std::ptr::null_mut(),
             chip: None,
             host: Box::new(host),
+            #[cfg(target_os = "android")]
+            maps_buffers: None,
+            maps_trouble: None,
+            spent: [0; 5],
             given: false,
         }
     }
@@ -178,47 +214,61 @@ impl Fluid {
         }
     }
 
-    /// The app's settings `vals` (the engine's, in their order): the host's from now on.
+    /// The app's settings `vals` (the engine's, in their order): the host's from now on (a
+    /// bucket taken away turns its liquid in the water back into base liquid, as in every app).
     fn give(&mut self, vals: Vec<f32>) {
-        self.host.vals = vals;
+        if self.given && vals.len() == self.host.vals.len() {
+            self.host.set_vals(&vals);
+        } else {
+            self.host.vals = vals;
+        }
         self.host.gpu = true;
         self.given = true;
     }
 }
 
-/// What the chip's liquid takes besides the app's input: the base liquid (the body colour, its
-/// alpha its dye) and what pours (the item's ink, as strong as Ink opacity and its alpha say, in
-/// water that keeps the rest of the base liquid; no ink: the base liquid itself pours back).
-fn chip_input(p: &mut FluidInput, host: Option<&Host>) {
+/// What the chip's liquid takes besides the app's input. With the app's settings given: its
+/// liquid (Base liquid). Before them: the body colour as the base liquid (its alpha its dye).
+/// What pours is that liquid, in the item's own colour, or with no item the base liquid pouring
+/// back. (Buckets are Goo lab's alone, to test liquids mixing: Olex 2026-12-18.)
+fn chip_input(p: &mut FluidInput, host: Option<&mut Host>) {
     let rgb = |c: i32| {
         let c = c as u32;
         [16, 8, 0].map(|s| ((c >> s) & 0xFF) as f32 / 255.0)
     };
     let alpha = |c: i32| (c as u32 >> 24) as f32 / 255.0;
-    // Its glow as the app's look has it: Liquid glow's own (1), as the look gives a liquid not
-    // mixed (0 left the goo's whole liquid glow out: Swipely 2026-12-15, a grey dot).
-    p.base = match host {
-        // The app's settings: Base liquid's colour, dye and glow.
-        Some(h) => h.base_bucket(),
-        None => Bucket {
-            colour: rgb(p.base_color),
-            dye: alpha(p.base_color),
-            glow: 1.0,
-        },
-    };
-    p.bucket_count = 0;
-    p.pour_from = 0;
     (p.pour_x, p.pour_y) = (0.0, 0.0);
-    let pour = if p.ink_color != 0 {
-        (p.look.ink.clamp(0.0, 1.0) * alpha(p.ink_color), p.ink_color)
+    let item = p.ink_color;
+    match host {
+        Some(h) => {
+            h.liquids(p);
+            p.bucket_count = 0;
+        }
+        None => {
+            // Its glow as the app's look has it: Liquid glow's own (1), as the look gives a
+            // liquid not mixed (0 left the goo's whole liquid glow out: Swipely 2026-12-15, a
+            // grey dot).
+            p.base = Bucket {
+                colour: rgb(p.base_color),
+                dye: alpha(p.base_color),
+                glow: 1.0,
+            };
+            p.bucket_count = 0;
+        }
+    }
+    let (from, pour) = (0, if item != 0 { item } else { p.base_color });
+    p.pour_from = from;
+    // The base liquid pours back whole; an item's pour is as strong as Ink opacity says.
+    let strength = if item == 0 {
+        1.0
     } else {
-        (1.0, p.base_color)
+        p.look.ink.clamp(0.0, 1.0) * alpha(pour)
     };
-    let a = (pour.0 * 255.0).round() as u32;
+    let a = (strength * 255.0).round() as u32;
     p.ink_color = if a == 0 {
         0
     } else {
-        ((a << 24) | (pour.1 as u32 & 0xFF_FFFF)) as i32
+        ((a << 24) | (pour as u32 & 0xFF_FFFF)) as i32
     };
 }
 
@@ -451,6 +501,12 @@ impl Fluid {
             self.put_f(OUT + 21 + k, o.glint_ev[k]);
             self.put_f(OUT + 33 + k, o.wall_ev[k]);
         }
+        let pic = match &self.chip {
+            Some(Chip::Ready(c)) => c.maps.as_ref().and_then(|m| m.done()),
+            _ => None,
+        };
+        self.put_i(PIC, pic.map_or(-1, |(place, _)| place as i32));
+        self.put_i(PIC_N, pic.map_or(0, |(_, n)| n as i32));
         if self.given {
             let st = self.host.slosh();
             let surface = [
@@ -532,6 +588,132 @@ impl Fluid {
     }
 }
 
+impl Fluid {
+    /// The step's maps onto the app's surface for them, if it gave one (taken on here if it
+    /// came before the graphics chip was ready).
+    fn show_maps(&mut self) {
+        #[cfg(target_os = "android")]
+        if let Some(b) = self.maps_buffers.take() {
+            if let Err(e) = self.take_maps_buffers(b) {
+                self.maps_trouble = Some(e);
+            }
+        }
+        let later = self.i(MAPS_LATER) != 0;
+        let Some(Chip::Ready(c)) = &mut self.chip else {
+            return;
+        };
+        let (Some(out), Some(on)) = (c.maps.as_mut(), self.host.chip_mut()) else {
+            return;
+        };
+        let device = on.device().clone();
+        out.show(&device, &c.queue, on.liquid_mut(), !later);
+    }
+
+    /// Whether its steps leave their last commands for the maps' picture to join
+    /// ([`engine::gpu::liquid::Liquid::hold`]): while the app took a surface for them.
+    fn hold_for_maps(&mut self) {
+        let on = matches!(&self.chip, Some(Chip::Ready(c)) if c.maps.is_some());
+        if let Some(chip) = self.host.chip_mut() {
+            chip.liquid_mut().hold(on);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn take_maps_buffers(&mut self, buffers: Buffers) -> Result<(), String> {
+        let Some(Chip::Ready(c)) = &mut self.chip else {
+            self.maps_buffers = Some(buffers);
+            return Ok(());
+        };
+        let Some(on) = self.host.chip() else {
+            return Err("the graphics chip was lost".into());
+        };
+        if !c.imports {
+            return Err("this graphics chip can't take in hardware buffers".into());
+        }
+        // SAFETY: the app's buffers, held until taken in (`buffers` drops after), of the
+        // picture's size and format (GelFluid.maps makes them so); the device opened for them.
+        let pictures = unsafe { crate::maps_out::import(on.device(), &buffers.0)? };
+        c.maps = Some(Box::new(crate::maps_out::MapsOut::new(
+            on.device(),
+            pictures,
+        )));
+        Ok(())
+    }
+}
+
+/// The app's hardware buffers, held (acquired) until dropped.
+#[cfg(target_os = "android")]
+struct Buffers(Vec<*mut ndk_sys::AHardwareBuffer>);
+
+// SAFETY: an AHardwareBuffer is reference counted and may be used and released from any thread.
+#[cfg(target_os = "android")]
+unsafe impl Send for Buffers {}
+
+#[cfg(target_os = "android")]
+impl Drop for Buffers {
+    fn drop(&mut self) {
+        for &b in &self.0 {
+            // SAFETY: each acquired once in `fluid_maps`.
+            unsafe { ndk_sys::AHardwareBuffer_release(b) };
+        }
+    }
+}
+
+/// The app's ring of hardware buffers for the liquid's maps' pictures (`android.hardware.
+/// HardwareBuffer`s, [`maps_out`]): from the next step on, each step's maps are drawn into the
+/// next of them on the graphics chip, and the step's output says which is the newest finished
+/// ([`PIC`]). Null: none any more.
+pub extern "system" fn fluid_maps(mut env: JNIEnv, _c: JClass, h: jlong, buffers: JObjectArray) {
+    let Some(t) = obj::<Fluid>(h) else { return };
+    if let Some(Chip::Ready(c)) = &mut t.chip {
+        c.maps = None;
+    }
+    t.maps_trouble = None;
+    #[cfg(target_os = "android")]
+    {
+        t.maps_buffers = None;
+    }
+    if buffers.is_null() {
+        return;
+    }
+    #[cfg(target_os = "android")]
+    {
+        let n = env.get_array_length(&buffers).unwrap_or(0).max(0) as usize;
+        let mut held = Buffers(Vec::with_capacity(n));
+        for k in 0..n.min(crate::maps_out::RING) {
+            let Ok(o) = env.get_object_array_element(&buffers, k as i32) else {
+                break;
+            };
+            // SAFETY: a live env and a live android.hardware.HardwareBuffer for the call; the
+            // native buffer is acquired so it outlives the Java object.
+            let b = unsafe {
+                let b = ndk_sys::AHardwareBuffer_fromHardwareBuffer(
+                    env.get_raw().cast(),
+                    o.as_raw().cast(),
+                );
+                if !b.is_null() {
+                    ndk_sys::AHardwareBuffer_acquire(b);
+                }
+                b
+            };
+            let _ = env.delete_local_ref(o);
+            if b.is_null() {
+                t.maps_trouble = Some("no native buffer for a maps' picture".into());
+                return;
+            }
+            held.0.push(b);
+        }
+        if let Err(e) = t.take_maps_buffers(held) {
+            t.maps_trouble = Some(e);
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &mut env;
+        t.maps_trouble = Some("hardware buffers are Android's only".into());
+    }
+}
+
 pub fn fluid_step(h: jlong) {
     if let Some(t) = obj::<Fluid>(h) {
         t.step();
@@ -588,7 +770,7 @@ impl Fluid {
         self.settle(px_per_dp);
         if self.chip.is_some() {
             let mut i = self.input.clone();
-            chip_input(&mut i, self.given.then_some(&*self.host));
+            chip_input(&mut i, self.given.then_some(&mut *self.host));
             // The icons' dip: the floor under the liquid (and the look's, [`DIP`]).
             self.host.set_icons(&icons);
             self.host.lay_icons(&mut i, px_per_dp);
@@ -597,7 +779,18 @@ impl Fluid {
             if let Some(c) = self.on_chip() {
                 let queue = c.queue.clone();
                 c.steps += 1;
+                self.hold_for_maps();
+                let t0 = std::time::Instant::now();
+                let c0 = thread_cpu_ns();
                 self.host.run_chip_input(&queue, &i, px_per_dp);
+                let t1 = std::time::Instant::now();
+                let c1 = thread_cpu_ns();
+                self.show_maps();
+                self.spent[0] += (t1 - t0).as_nanos() as u64;
+                self.spent[1] += t1.elapsed().as_nanos() as u64;
+                self.spent[2] += 1;
+                self.spent[3] += c1 - c0;
+                self.spent[4] += thread_cpu_ns() - c1;
             }
         } else {
             self.core.step(&self.input, &mut self.out);
@@ -792,6 +985,32 @@ pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstrin
             if let Some(e) = on.error() {
                 s += &format!(", error: {e}");
             }
+            match &c.maps {
+                Some(m) => {
+                    s += &format!(
+                        ", maps drawn {} ({} us each)",
+                        m.shown,
+                        m.spent / m.shown.max(1) / 1000
+                    );
+                    if let Some(e) = &m.trouble {
+                        s += &format!(" ({e})");
+                    }
+                }
+                None => s += ", maps not given",
+            }
+            if let Some(t) = obj::<Fluid>(h) {
+                if let Some(e) = &t.maps_trouble {
+                    s += &format!(", maps: {e}");
+                }
+                let n = t.spent[2].max(1);
+                s += &format!(
+                    ", mean step {} us (cpu {} us), maps {} us (cpu {} us)",
+                    t.spent[0] / n / 1000,
+                    t.spent[3] / n / 1000,
+                    t.spent[1] / n / 1000,
+                    t.spent[4] / n / 1000
+                );
+            }
             if let Ok(r) = c.refused.lock() {
                 for e in r.iter() {
                     s += &format!(", refused: {}", e.replace('\n', " "));
@@ -856,12 +1075,35 @@ pub extern "system" fn fluid_region(env: JNIEnv, _c: JClass, h: jlong, mask: JBo
     t.input.region = Some(Arc::new(v.into_iter().map(|b| b != 0).collect()));
 }
 
+/// The processor time this thread has used, ns (0 where it can't be read): what a step costs
+/// the processor, waits left out.
+fn thread_cpu_ns() -> u64 {
+    #[cfg(target_os = "android")]
+    {
+        #[repr(C)]
+        struct Timespec {
+            s: i64,
+            ns: i64,
+        }
+        extern "C" {
+            fn clock_gettime(id: i32, t: *mut Timespec) -> i32;
+        }
+        const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
+        let mut t = Timespec { s: 0, ns: 0 };
+        // SAFETY: a valid out pointer for the call.
+        if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0 {
+            return t.s as u64 * 1_000_000_000 + t.ns as u64;
+        }
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_dots_liquid_on_the_graphics_chip_fills_the_apps_buffer_as_the_processors_did() {
+    fn the_dots_liquid_on_the_graphics_chip_keeps_its_maps_there_and_fills_the_apps_readings() {
         // Swipely 2026-12-15: its goo dot keeps its own look; only its liquid moves on the chip.
         let mut words = vec![0u32; SIZE];
         let mut t = Fluid {
@@ -888,28 +1130,16 @@ mod tests {
         assert_eq!(c.steps, 10);
         assert_eq!(t.host.chip().and_then(|c| c.error()), None);
         assert_eq!(t.i(OUT + 17), 24, "its cells");
-        let drawn = t.i(OUT + 18);
-        assert_eq!(drawn, 0b1111, "every map drawn");
-        let w = 26;
-        let ink = |k: usize| t.i(MAPS + FluidCore::G * FluidCore::G + 2 * MW + k) as u32;
-        let mid = ink(13 * w + 13);
         assert_eq!(
-            mid >> 24,
-            0xCC,
-            "the base liquid's dye, its alpha: {mid:08x}"
+            t.i(OUT + 18),
+            0,
+            "no map comes to the buffer: they stay on the chip"
         );
         assert!(
-            (((mid >> 16) & 0xFF) as i32 - 0x20).abs() <= 2
-                && ((mid & 0xFF) as i32 - 0xF0).abs() <= 2,
-            "its colour, straight: {mid:08x}"
+            t.host.chip().and_then(|c| c.liquid().maps()).is_some(),
+            "its maps, on the chip"
         );
         assert!(fluid_sparkles_of(&t) > 0, "sparkles carried");
-        let liquid = t.i(MAPS + FluidCore::G * FluidCore::G + MW + 13 * w + 13) as u32;
-        assert_eq!(
-            liquid & 0xFF,
-            0x40,
-            "the flow map's blue: it glows as the look's own liquid glow (1, a quarter): {liquid:08x}"
-        );
     }
 
     /// A Swipely dot (`r` px round, `n` cells, 2.975 px a dp) with Text depth 0.5 and the swipely
@@ -1289,8 +1519,11 @@ mod tests {
         );
         assert_eq!(i.look.brightness, 0.25, "Sparkles");
         assert!(
-            (i.look.ink_diffusion - 0.6).abs() < 1e-6,
-            "Pouring › Spread"
+            // 2 mm² a second on a 30 dp ripple.
+            (i.look.ink_diffusion - 2f32.sqrt() / (30.0 * engine::material::MM_PER_DIP)).abs()
+                < 1e-5,
+            "Pouring › Spread: {}",
+            i.look.ink_diffusion
         );
         assert_eq!(i.sparkles, 0.5, "the app's own share of its sparkles kept");
         let mut host = engine::host::Host::default();
@@ -1313,7 +1546,9 @@ mod tests {
         // liquid are the engine's, stepped as Oryx's host steps them; the app's own drift is
         // dropped, its body's speed kept. The look's extra rows are the water and skin glow.
         let mut words = vec![0u32; SIZE];
-        let vals = engine::host::profile::values("swipely").unwrap();
+        let mut vals = engine::host::profile::values("swipely").unwrap();
+        // Moving › Drift on (0 by default since engine 0.48: a liquid left alone rests).
+        vals[engine::host::settings::S::DRIFT as usize] = 4.0;
         let mut t = Fluid {
             buf: words.as_mut_ptr() as *mut u8,
             ..Fluid::new()
@@ -1370,6 +1605,34 @@ mod tests {
             host.skin_glow().strength.max(0.0) * (v[13] > 0.0) as i32 as f32
         );
         assert_eq!(v[19], 1.0);
+    }
+
+    #[test]
+    fn an_item_pours_the_liquid_in_its_own_colour_and_no_buckets_go_to_the_liquid() {
+        // Olex 2026-12-18: "leave buckets for goolab only". Swipely has its one liquid: an item
+        // pours it in the item's own colour, however many buckets the settings hold.
+        let mut host = Host::default();
+        host.set("buckets", 3.0);
+        host.set("ink_bucket", 2.0);
+        let item = 0xFF_20_C0_40u32 as i32; // green
+        let mut p = FluidInput {
+            ink_color: item,
+            ..FluidInput::default()
+        };
+        p.look.ink = 0.5;
+        chip_input(&mut p, Some(&mut host));
+        assert_eq!((p.bucket_count, p.pour_from), (0, 0));
+        assert_eq!(p.ink_color as u32 & 0xFF_FFFF, item as u32 & 0xFF_FFFF);
+        assert_eq!(
+            p.ink_color as u32 >> 24,
+            128,
+            "as strong as Ink opacity says"
+        );
+        assert_eq!(p.base.colour, host.base_bucket().colour, "the app's liquid");
+        // No item: the base liquid pours back.
+        let mut r = FluidInput::default();
+        chip_input(&mut r, Some(&mut host));
+        assert_eq!(r.pour_from, 0);
     }
 
     fn fluid_sparkles_of(t: &Fluid) -> usize {

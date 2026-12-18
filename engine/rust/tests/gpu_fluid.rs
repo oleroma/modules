@@ -840,7 +840,8 @@ fn a_wider_swirl_size_rolls_the_gas_into_bigger_whirls() {
         let mut fluid = Fluid::new(&device);
         let e = Effects {
             grip: 2.0,
-            swirl_size,
+            // Cells as design units (128 across the screen).
+            swirl_size: swirl_size * SCREEN[0] / 128.0,
             ..Effects::default()
         };
         let s = Step {
@@ -1564,6 +1565,27 @@ mod liquid {
     use engine::host::{Host, Shape};
     use engine::pushes::Finger;
 
+    /// Sets `set` on `host`, "gravity" (a share of Earth's) as the Wave speed a layer as deep as
+    /// the set's Layer depth (else the host's) has under it, √(g × gravity × depth).
+    fn set_all(host: &mut Host, set: &[(&str, f32)]) {
+        let depth = set
+            .iter()
+            .find(|(n, _)| *n == "depth")
+            .map_or(host.layer().depth, |&(_, d)| d);
+        for &(name, v) in set {
+            if name == "gravity" {
+                set_gravity(host, v, depth);
+            } else {
+                assert!(host.set(name, v), "no setting {name}");
+            }
+        }
+    }
+
+    /// Wave speed as a layer `depth` mm deep pulled by `gravity` (a share of Earth's) has.
+    fn set_gravity(host: &mut Host, gravity: f32, depth: f32) {
+        assert!(host.set("wave", engine::material::Layer::wave_of(gravity, depth)));
+    }
+
     /// A map's texels (RGBA, 0..255), row by row.
     fn texels(
         device: &wgpu::Device,
@@ -1697,9 +1719,7 @@ mod liquid {
         fn new(device: &wgpu::Device, set: &[(&str, f32)]) -> Run {
             let mut host = Host::default();
             host.gpu = true;
-            for (name, v) in set {
-                assert!(host.set(name, *v), "no setting {name}");
-            }
+            set_all(&mut host, set);
             Run {
                 host,
                 liquid: Liquid::new(device),
@@ -1735,7 +1755,7 @@ mod liquid {
                     self.host.step(len, &SHAPE, f);
                     let mut layer = self.host.layer();
                     if self.sealed {
-                        layer.gravity = 0.0;
+                        layer.wave = 0.0;
                     }
                     for i in self.host.take_fed() {
                         self.liquid.step(device, queue, &i, &layer).unwrap();
@@ -1804,7 +1824,8 @@ mod liquid {
         liquid.set_px_per_dp(3.5);
         let mut host = Host::default();
         host.vals = engine::host::profile::values("swipely").unwrap();
-        assert!(host.set("gravity", 0.03));
+        let depth = host.layer().depth;
+        set_gravity(&mut host, 0.03, depth);
         let layer = host.layer();
         let mut i = FluidInput {
             cx: 600.0,
@@ -1872,10 +1893,12 @@ mod liquid {
     }
 
     #[test]
-    fn swipelys_dot_stepped_on_the_chip_gives_back_what_its_goo_shader_reads() {
+    fn swipelys_dot_stepped_on_the_chip_keeps_its_maps_and_sparkles_there_and_gives_back_its_readings(
+    ) {
         // Swipely 2026-12-15: its goo dot must look as it did, its liquid moved by the chip's.
-        // Its own input (the dot, the finger) goes in; out come its maps in the processor's
-        // form, sparkles carried by the chip's flow, and the flow's readings.
+        // Its own input (the dot, the finger) goes in; its maps and sparkles stay on the chip for
+        // its goo shader to read there (2026-12-18: no map comes back to the processor), and
+        // the flow's readings and the sparkles' flashes come back, a step late.
         use engine::fluid::{Bucket, FluidCore, FluidInput, FluidLook, FluidOutput};
         let (device, queue, _turn) = device();
         let mut liquid = Liquid::new(&device);
@@ -1907,6 +1930,7 @@ mod liquid {
         };
         let mut o = FluidOutput::default();
         let mut kinetic = 0f32;
+        let mut flashes = 0;
         for k in 0..60 {
             // A finger drawn across the dot for half a second, then let go.
             let pressed = k < 30;
@@ -1922,41 +1946,49 @@ mod liquid {
                 .step_out(&device, &queue, &i, &layer, &mut o)
                 .unwrap();
             kinetic = kinetic.max(o.kinetic);
+            flashes += o.glint_n;
         }
         assert_eq!(o.cells, 30, "the dot's grid as asked");
-        assert!(o.liquid_drawn && o.ink_drawn && o.height_drawn && o.glints_drawn);
-        let w = 32;
-        let mid = 16 * w + 16;
-        let argb = |v: i32| (v as u32).to_be_bytes();
-        let [a, r, g, b] = argb(o.ink[mid]);
         assert!(
-            (110..=220).contains(&a),
-            "the dye map holds the base liquid's dye straight, its alpha its dye (153) as deep as \
-             the water is there: {a}"
+            !(o.liquid_drawn || o.height_drawn || o.glints_drawn),
+            "no map comes back"
         );
-        for (got, want) in [(r, 51), (g, 102), (b, 204)] {
-            assert!((got as i32 - want).abs() <= 3, "its colour: {r} {g} {b}");
-        }
         assert!(
             kinetic > 0.05,
             "the finger stirred it, as its readings say: {kinetic}"
         );
-        let [ha, _, _, hb] = argb(o.height[mid]);
-        assert!(
-            ha == 255 && (120..=200).contains(&hb),
-            "the height map holds the layer about as deep as at rest: alpha {ha}, blue {hb}"
-        );
-        assert_eq!(
-            argb(o.liquid[mid])[0],
-            255,
-            "the flow map's alpha as the processor's"
-        );
         assert!(o.reach >= FluidCore::MIN_R, "the grid's reach: {}", o.reach);
-        let stirred = o.liquid[..w * w]
+        assert!(flashes > 0, "the sparkles flash as they tumble: {flashes}");
+        assert!(
+            liquid.sparkle_count() > 20,
+            "sparkles ride it: {}",
+            liquid.sparkle_count()
+        );
+        let [flow, ink, height, glints] = liquid.maps().unwrap();
+        let ink = texels(&device, &queue, ink);
+        let w = ink[0].len();
+        let mid = ink[w / 2][w / 2];
+        assert!(
+            (120..=170).contains(&mid[3]),
+            "the dye map holds the base liquid's dye (153) at the middle: {mid:?}"
+        );
+        let stirred = texels(&device, &queue, flow)
             .iter()
-            .any(|&v| argb(v)[1] != 128 || argb(v)[2] != 128);
+            .flatten()
+            .any(|t| t[0] != 128 || t[1] != 128);
         assert!(stirred, "the flow map shows it flowing");
-        let lit = o.glints.iter().filter(|&&v| argb(v)[3] > 0).count();
+        let deep = texels(&device, &queue, height)[w / 2][w / 2];
+        assert!(
+            deep[3] == 255 && (120..=200).contains(&deep[2]),
+            "the height map holds the layer about as deep as at rest: {deep:?}"
+        );
+        let glints = texels(&device, &queue, glints);
+        assert_eq!(
+            (glints[0].len(), glints.len()),
+            (FluidCore::G, FluidCore::G),
+            "the dot's glints map, G cells each way"
+        );
+        let lit = glints.iter().flatten().filter(|t| t[2] > 0).count();
         assert!(lit > 10, "sparkles ride the liquid: {lit}");
     }
 
@@ -2582,7 +2614,7 @@ mod liquid {
                 ("gravity", 1.0),
                 ("feature", 40.0),
                 ("detail", 1.0),
-                ("ink_spread", 1.0),
+                ("ink_spread", 0.44),
                 ("ink_pour", 1.0),
                 ("b1_random", 1.0),
             ],
@@ -2754,9 +2786,7 @@ mod liquid {
     fn on_both(device: &wgpu::Device, queue: &wgpu::Queue, set: &[(&str, f32)]) -> [[f64; 2]; 3] {
         let mut run = Run::new(device, set);
         let mut cpu = Host::default();
-        for (name, v) in set {
-            assert!(cpu.set(name, *v), "no setting {name}");
-        }
+        set_all(&mut cpu, set);
         let mut read = [[0.0; 2]; 3];
         for second in 0..4 {
             let finger = |t: f32| (second < 2).then(|| sweep(t + second as f32)).flatten();
@@ -3002,10 +3032,12 @@ mod liquid {
         let shaken = spare_mass(&run, &device, &queue) - rest;
         let (_, heaped) = thickness(&run, &device, &queue);
         for k in 0..20 {
-            assert!(run.host.set(
-                "gravity",
-                0.003 * (1.0f32 / 0.003).powf((k + 1) as f32 / 20.0)
-            ));
+            let depth = run.host.layer().depth;
+            set_gravity(
+                &mut run.host,
+                0.003 * (1.0f32 / 0.003).powf((k + 1) as f32 / 20.0),
+                depth,
+            );
             run.go(&device, &queue, 0.015, |_| None);
         }
         run.shake = 0.0;
@@ -3037,7 +3069,8 @@ mod liquid {
         // times its mass over, heaped and the flow map full.
         let (device, queue, _turn) = device();
         let mut run = Run::new(&device, &OLEXS);
-        assert!(run.host.set("gravity", 1.0));
+        let depth = run.host.layer().depth;
+        set_gravity(&mut run.host, 1.0, depth);
         run.go(&device, &queue, 0.1, |_| None);
         let rest = spare_mass(&run, &device, &queue);
         run.frames = 4.0;
@@ -3439,7 +3472,7 @@ mod liquid {
             &device,
             &[
                 ("shallow", 0.0),
-                ("shallow_margin", 14.0),
+                ("shallow_margin", 3.0),
                 ("shallow_soft", 0.0),
             ],
         );
@@ -3466,7 +3499,6 @@ mod liquid {
             x1: x1 + mx,
             y1: y1 + my,
             circle,
-            margin: 3.0,
         };
         run.host.set_text_parts(&[
             part(-52.0, -12.0, -28.0, 12.0, true),
@@ -3488,10 +3520,7 @@ mod liquid {
             !dry(-40.0 - 12.0, 12.0),
             "the backplate's box corner, past the circle, is water"
         );
-        assert!(
-            !dry(-40.0, 19.0),
-            "water past the icon's margin, not the text's 14 px"
-        );
+        assert!(!dry(-40.0, 19.0), "water past the icon's margin");
         // The label's land: its letters and 3 px round them.
         assert!(
             dry(10.0, 0.0) && dry(26.0, 4.0) && dry(-10.0, -4.0),
@@ -3651,7 +3680,7 @@ mod liquid {
                 ("b2_dye", 100.0),
                 ("b2_glow", 0.0),
                 ("ink_pour", 2.0),
-                ("ink_spread", 1.0),
+                ("ink_spread", 0.44),
                 ("gravity", 1.0),
                 ("depth", 1.0),
                 ("nu", 0.005),
@@ -3801,7 +3830,7 @@ mod liquid {
         let mut run = clear_and_bucket(
             &device,
             &[
-                ("ink_spread", 3.0),
+                ("ink_spread", 3.96),
                 ("nu", 0.005),
                 ("detail", 2.0),
                 ("gravity", 1.0),
@@ -3857,7 +3886,7 @@ mod liquid {
                 ("b2_dye", 100.0),
                 ("b3_dye", 100.0),
                 ("ink_pour", 2.0),
-                ("ink_spread", 3.0),
+                ("ink_spread", 3.96),
                 ("nu", 0.005),
                 ("flow", 1.51),
                 ("feature", 30.0),
@@ -3977,6 +4006,121 @@ mod liquid {
             "the pour drained: {poured:.0} -> {left:.0}"
         );
     }
+
+    /// The liquid with `app`'s profile (Goo lab's tab of that name), but for `set`.
+    fn run_as(device: &wgpu::Device, app: &str, set: &[(&str, f32)]) -> Run {
+        let mut run = Run::new(device, &[]);
+        run.host.vals = engine::host::profile::values(app).unwrap();
+        set_all(&mut run.host, set);
+        run
+    }
+
+    #[test]
+    fn a_liquid_left_alone_settles_with_every_apps_settings() {
+        // Olex 2026-12-18 (Goo lab, Oryx's tab): "the liquid starts to wobble uncontrollably and
+        // it does not stop". The old rules' Temperature drove a hidden drift, at its most, into
+        // every liquid: thin as Oryx's and Swipely's (Viscosity 0.012) nothing damped it, and
+        // the liquid, never touched, ran faster and faster (0.9 to 3.2 in 12 s). Drift is a
+        // setting now (Moving › Drift, a cheat, 0): with it off, a liquid stirred then left
+        // alone calms, and one never touched stays still.
+        let (device, queue, _turn) = device();
+        for app in ["lab", "oryx-win", "swipely"] {
+            let mut run = if app == "lab" {
+                Run::new(&device, &[])
+            } else {
+                run_as(&device, app, &[])
+            };
+            run.go(&device, &queue, 6.0, |_| None);
+            let still = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            run.go(&device, &queue, 1.0, sweep);
+            let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            run.go(&device, &queue, 3.0, |_| None);
+            let soon = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            run.go(&device, &queue, 6.0, |_| None);
+            let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            eprintln!("{app}: untouched {still:.2}, stirred {stirred:.2}, 3 s on {soon:.2}, 9 s on {later:.2}");
+            assert!(
+                still < 1.2,
+                "{app}: untouched, it moved by itself: {still:.2}"
+            );
+            assert!(
+                later <= soon + 0.1,
+                "{app}: left alone it sped up: {soon:.2} to {later:.2}"
+            );
+            assert!(
+                later < stirred,
+                "{app}: it never calmed: {stirred:.2} to {later:.2}"
+            );
+        }
+        // Drift on, it keeps moving, as a cheat should.
+        let mut run = run_as(&device, "oryx-win", &[("drift", 4.0)]);
+        run.go(&device, &queue, 6.0, |_| None);
+        let drifting = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+        eprintln!("oryx-win with Drift 4: {drifting:.2}");
+        assert!(drifting > 1.2, "Drift moves nothing: {drifting:.2}");
+    }
+
+    #[test]
+    fn a_liquid_pulled_along_the_screen_comes_to_rest() {
+        // Olex 2026-12-18: "get rid of breaking parameters or uncontrollable behaviors". Rise
+        // (the glass tilting) never let a liquid settle. The pull went into the flow cell by
+        // cell and the pressure's slope across the cells' sides never quite cancelled it along
+        // the curved wall: a thin liquid (Viscosity 0.012) kept streaming round the wall, faster
+        // and faster (18 after 24 s, the still floor about 0.9). And a pull the layer can't hold
+        // (Rise 250 at Wave speed 6.64) drained the top of the shape, whose empty cells then fell
+        // at full speed forever. Now the pull tilts the level, in the pressure's own push, and a
+        // cell run dry holds no flow.
+        let (device, queue, _turn) = device();
+        for (rise, wave) in [(40.0, 99.0), (250.0, 6.64)] {
+            let mut run = Run::new(&device, &[("rise", rise), ("wave", wave), ("nu", 0.012)]);
+            run.go(&device, &queue, 24.0, |_| None);
+            let left = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            eprintln!("Rise {rise}, Wave speed {wave}: {left:.2} after 24 s");
+            assert!(
+                left < 1.5,
+                "Rise {rise}, Wave speed {wave}: still streaming, {left:.2}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_setting_at_either_end_breaks_the_liquid() {
+        // Olex 2026-12-18: "get rid of breaking parameters or uncontrollable behaviors". Every
+        // setting a liquid app shows, at its slider's least and most, the rest at Oryx's: the
+        // liquid stirred, then left alone, stays finite, never runs away, and slows but for the
+        // settings that keep it moving on purpose (Drift and Kept stirred, cheats; Spin turns
+        // the shape). (Rise at either end ran it at full speed forever:
+        // `a_liquid_pulled_along_the_screen_comes_to_rest`.)
+        use engine::host::settings::{liquid_uses, SETTINGS};
+        let groups = ["Grid", "Liquid", "Rise", "Solid", "Moving", "Pouring"];
+        let moving = ["drift", "stirred", "spin"];
+        let (device, queue, _turn) = device();
+        let mut broken = Vec::new();
+        for s in SETTINGS
+            .iter()
+            .filter(|s| groups.contains(&s.group) && liquid_uses(s.name))
+        {
+            for v in [s.min, s.max] {
+                let mut run = run_as(&device, "oryx-win", &[(s.name, v)]);
+                run.ink = Some(0xFF20_C0E0_u32 as i32);
+                run.go(&device, &queue, 1.0, sweep);
+                run.ink = None;
+                let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+                run.go(&device, &queue, 4.0, |_| None);
+                let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+                eprintln!("{} {v}: stirred {stirred:.2}, 4 s on {later:.2}", s.name);
+                // Thin as Oryx's (Viscosity 0.012), a liquid calms slowly: it must not speed up.
+                let calms = moving.contains(&s.name) || later < stirred.max(1.5);
+                // Spin turns the liquid with its vessel, a turn a second at its ends: as fast as
+                // the flow map holds, steadily.
+                let bounded = s.name == "spin" || (stirred < 40.0 && later < 40.0);
+                if !(stirred.is_finite() && later.is_finite() && bounded && calms) {
+                    broken.push(format!("{} {v}: {stirred:.2} -> {later:.2}", s.name));
+                }
+            }
+        }
+        assert!(broken.is_empty(), "broken: {broken:#?}");
+    }
 }
 
 /// The host runs the liquid on the chip it is handed (`Host::attach_chip`, `Host::run_chip`),
@@ -4030,10 +4174,15 @@ mod host_chip {
             chip.liquid().grid(),
             "the look's grid is the chip's"
         );
+        let [cols, rows, _] = chip.liquid().glint_grid();
+        assert!(
+            cols > 1.0 && rows > 1.0,
+            "the sparkles' own grid: {cols} by {rows}"
+        );
         assert_eq!(
             [u[d + 8], u[d + 9], u[d + 11]],
-            [1.0, 1.0, 1.0],
-            "one glint cell a cell, on"
+            [cols, rows, 1.0],
+            "the look reads the sparkles' grid, on"
         );
         assert!(host.detach_chip().is_some() && host.chip().is_none());
     }
@@ -4106,6 +4255,10 @@ mod host_chip {
                     h.step(h.step_len(), &shape, Some((finger, (0.0, 0.0))));
                 }
             }
+            // Each reads back what the chip gave last (its read-back is waited for): both the
+            // same step's. (Not waited for, one could read a step later than the other, as the
+            // card happened to finish: the PC's full checks failed on it 1 run in 7, 2026-12-18.)
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             own.run_chip(&queue);
             let fed = apart.take_fed();
             let layer = apart.layer();

@@ -49,6 +49,15 @@ The app's `main` changes only when Olex merges that PR. Never edit the copy in a
 here. During work on a branch, a thread runs the same scripts by hand (`engine/sync.sh <app>/engine`,
 or `build-aar.sh` and copy the file) and commits the result.
 
+**Engine-only builds** (no app build): `engine/dev.sh <app>` on the PC builds only the engine from this
+checkout and hands it to the running app. Swipely takes a pushed `libengine_jni.so` and restarts;
+Wall takes a pushed `libwallcore.so` (its core built with this engine, in a copy under `build/`) and
+Android restarts the wallpaper with it (Wall's `core/NativeLib.kt`, its calls' number in
+`core/android/API`); old GPUI Oryx swaps `engine.dll`. Each takes the file only while it is newer
+than the app's install and speaks the same calls. Oryx (Rune) has none yet: its liquid runs on
+Rune's own graphics device, which a library built apart can't share safely, so it needs the
+engine to hand its maps across devices first.
+
 The apps are listed in `engine/apps.json`, one line each: `repo`, `kind` (`source` for a Rust app,
 `aar` for an Android app) and `dest` (the folder in the app).
 
