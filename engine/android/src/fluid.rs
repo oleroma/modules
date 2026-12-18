@@ -178,47 +178,65 @@ impl Fluid {
         }
     }
 
-    /// The app's settings `vals` (the engine's, in their order): the host's from now on.
+    /// The app's settings `vals` (the engine's, in their order): the host's from now on (a
+    /// bucket taken away turns its liquid in the water back into base liquid, as in every app).
     fn give(&mut self, vals: Vec<f32>) {
-        self.host.vals = vals;
+        if self.given && vals.len() == self.host.vals.len() {
+            self.host.set_vals(&vals);
+        } else {
+            self.host.vals = vals;
+        }
         self.host.gpu = true;
         self.given = true;
     }
 }
 
-/// What the chip's liquid takes besides the app's input: the base liquid (the body colour, its
-/// alpha its dye) and what pours (the item's ink, as strong as Ink opacity and its alpha say, in
-/// water that keeps the rest of the base liquid; no ink: the base liquid itself pours back).
-fn chip_input(p: &mut FluidInput, host: Option<&Host>) {
+/// What the chip's liquid takes besides the app's input. With the app's settings given: the base
+/// liquid and the buckets, and what pours: the item's pour from Pouring › From bucket
+/// ([`Host::item_pour`]), or with no item the base liquid pouring back. Before them: the body
+/// colour as the base liquid (its alpha its dye), the item's ink pouring as it is.
+fn chip_input(p: &mut FluidInput, host: Option<&mut Host>) {
     let rgb = |c: i32| {
         let c = c as u32;
         [16, 8, 0].map(|s| ((c >> s) & 0xFF) as f32 / 255.0)
     };
     let alpha = |c: i32| (c as u32 >> 24) as f32 / 255.0;
-    // Its glow as the app's look has it: Liquid glow's own (1), as the look gives a liquid not
-    // mixed (0 left the goo's whole liquid glow out: Swipely 2026-12-15, a grey dot).
-    p.base = match host {
-        // The app's settings: Base liquid's colour, dye and glow.
-        Some(h) => h.base_bucket(),
-        None => Bucket {
-            colour: rgb(p.base_color),
-            dye: alpha(p.base_color),
-            glow: 1.0,
-        },
-    };
-    p.bucket_count = 0;
-    p.pour_from = 0;
     (p.pour_x, p.pour_y) = (0.0, 0.0);
-    let pour = if p.ink_color != 0 {
-        (p.look.ink.clamp(0.0, 1.0) * alpha(p.ink_color), p.ink_color)
-    } else {
-        (1.0, p.base_color)
+    let item = p.ink_color;
+    let (from, pour) = match host {
+        Some(h) => {
+            h.liquids(p);
+            if item != 0 {
+                h.item_pour(item)
+            } else {
+                (0, p.base_color)
+            }
+        }
+        None => {
+            // Its glow as the app's look has it: Liquid glow's own (1), as the look gives a
+            // liquid not mixed (0 left the goo's whole liquid glow out: Swipely 2026-12-15, a
+            // grey dot).
+            p.base = Bucket {
+                colour: rgb(p.base_color),
+                dye: alpha(p.base_color),
+                glow: 1.0,
+            };
+            p.bucket_count = 0;
+            (0, if item != 0 { item } else { p.base_color })
+        }
     };
-    let a = (pour.0 * 255.0).round() as u32;
+    p.pour_from = from;
+    // The base liquid pours back whole; an item's pour is as strong as Ink opacity says.
+    let strength = if item == 0 {
+        1.0
+    } else {
+        p.look.ink.clamp(0.0, 1.0) * alpha(pour)
+    };
+    let a = (strength * 255.0).round() as u32;
     p.ink_color = if a == 0 {
         0
     } else {
-        ((a << 24) | (pour.1 as u32 & 0xFF_FFFF)) as i32
+        ((a << 24) | (pour as u32 & 0xFF_FFFF)) as i32
     };
 }
 
@@ -588,7 +606,7 @@ impl Fluid {
         self.settle(px_per_dp);
         if self.chip.is_some() {
             let mut i = self.input.clone();
-            chip_input(&mut i, self.given.then_some(&*self.host));
+            chip_input(&mut i, self.given.then_some(&mut *self.host));
             // The icons' dip: the floor under the liquid (and the look's, [`DIP`]).
             self.host.set_icons(&icons);
             self.host.lay_icons(&mut i, px_per_dp);
@@ -1370,6 +1388,43 @@ mod tests {
             host.skin_glow().strength.max(0.0) * (v[13] > 0.0) as i32 as f32
         );
         assert_eq!(v[19], 1.0);
+    }
+
+    #[test]
+    fn an_items_pour_comes_from_the_from_bucket_in_its_hue_and_the_buckets_go_to_the_liquid() {
+        // Olex 2026-12-18: parity, no hidden settings: Swipely pours Pouring › From bucket's
+        // liquid as Oryx's tab does, in the item's hue while that bucket has Random colours on.
+        let mut host = Host::default();
+        host.set("buckets", 3.0);
+        host.set("ink_bucket", 2.0);
+        host.set("b2_random", 1.0);
+        let item = 0xFF_20_C0_40u32 as i32; // green
+        let mut p = FluidInput {
+            ink_color: item,
+            ..FluidInput::default()
+        };
+        p.look.ink = 0.5;
+        chip_input(&mut p, Some(&mut host));
+        assert_eq!((p.bucket_count, p.pour_from), (3, 2));
+        let c = p.ink_color as u32;
+        let rgb = [16, 8, 0].map(|s| ((c >> s) & 0xFF) as f32 / 255.0);
+        let hue = engine::host::hue_of(rgb).unwrap();
+        assert!((hue - engine::host::hue_of([0.125, 0.75, 0.25]).unwrap()).abs() < 0.01);
+        assert_eq!(c >> 24, 128, "as strong as Ink opacity says");
+        // Random colours off: the bucket's own colour, whatever the item's.
+        host.set("b2_random", 0.0);
+        let mut q = FluidInput {
+            ink_color: item,
+            ..FluidInput::default()
+        };
+        q.look.ink = 1.0;
+        chip_input(&mut q, Some(&mut host));
+        let own = engine::host::argb(host.bucket(2, None).colour, 1.0);
+        assert_eq!(q.ink_color, own);
+        // No item: the base liquid pours back.
+        let mut r = FluidInput::default();
+        chip_input(&mut r, Some(&mut host));
+        assert_eq!(r.pour_from, 0);
     }
 
     fn fluid_sparkles_of(t: &Fluid) -> usize {
