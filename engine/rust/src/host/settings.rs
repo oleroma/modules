@@ -50,6 +50,12 @@ settings! {
         "How hard the layer's own 3D eddies (as big as it is deep) break its flow up, so big swirls fray instead of living on: 1 is real physics (the textbook model, Elder's), 0 a purely 2D flow, more is a cheat.";
     BACKSCATTER = "Liquid" "backscatter" "Backscatter" 0.3, 0.0, 2.0, 0.01,
         "How much of what Turbulence takes comes back as small swirls where the flow tears, so it stays lively: a model (stochastic backscatter), real turbulence gives some back, how much is a guess; 0 none, 1 all it took, more a cheat.";
+    SWIRL = "Liquid" "swirl" "Swirl" 0.0, 0.0, 8.0, 0.01,
+        "How hard the flow's own whirls are kept spinning (vorticity confinement: a cheat that puts back the curl the grid smears out), so it rolls into lasting curls; 0 none.";
+    SWIRL_SIZE = "Liquid" "swirl_size" "Swirl size" 0.0, 0.0, 20.0, 0.05,
+        "How wide the whirls Swirl keeps spinning are, mm (0: a grid cell, the finest it holds): a size, so a finer Detail draws the same whirls sharper.";
+    SWIRL_ENERGY = "Liquid" "swirl_energy" "Swirl energy" 1.0, 0.0, 1.0, 0.01,
+        "How much of the energy the flow's drag and viscosity take Swirl may put back, 0 to 1.";
     SPARKLES = "Sparkles" "sparkles" "Brightness" 1.4, 0.0, 3.0, 0.01,
         "How bright the sparkles are.";
     SPARKLE_COUNT = "Sparkles" "sparkle_count" "How many" 2500.0, 0.0, 8000.0, 50.0,

@@ -45,7 +45,7 @@ const fn e(group: &'static str, name: &'static str, label: &'static str, min: f3
 }
 
 /// The settings, by index (`G`). Vinyl's sliders, with Vinyl's ranges and defaults.
-pub const GAS: [GasSetting; 22] = [
+pub const GAS: [GasSetting; 24] = [
     // How many jets round the rim.
     s("Jets", "Jets round the rim", 6.0, 120.0, 1.0, 90.0),
     // How hard they shoot out, %.
@@ -63,15 +63,18 @@ pub const GAS: [GasSetting; 22] = [
     // The cost limit, as the liquid's: the grid never has more cells (a bigger stage gets bigger
     // cells).
     s("Grid", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
-    // How wide the swirls are, mm (0: a cell, the finest the grid holds).
-    e("Grid", "swirl_size", "Swirl size", 0.0, 20.0, 0.05, 0.0),
+    // How big what stirs the gas is (its jets' width), px: its small eddies' size.
+    e("Grid", "feature", "Feature size", 4.0, 60.0, 0.1, 8.4),
     e("Liquid", "nu", "Viscosity", 0.0, 20.0, 0.01, 0.0),
+    e("Liquid", "turbulence", "Turbulence", 0.0, 5.0, 0.01, 1.0),
+    e("Liquid", "backscatter", "Backscatter", 0.0, 2.0, 0.01, 0.0),
+    e("Liquid", "swirl", "Swirl", 0.0, 8.0, 0.01, 4.0),
+    // How wide the swirls are, mm (0: a cell, the finest the grid holds).
+    e("Liquid", "swirl_size", "Swirl size", 0.0, 20.0, 0.05, 0.0),
+    e("Liquid", "swirl_energy", "Swirl energy", 0.0, 1.0, 0.01, 1.0),
     e("Pouring", "ink_spread", "Spread", 0.0, 5.0, 0.01, 1.7),
     e("Pouring", "ink_fade", "Fade", 0.8, 20.0, 0.1, 1.5),
     e("Gas", "wave", "Wave speed", 0.0, 2000.0, 1.0, 0.0),
-    e("Gas", "swirl", "Swirl", 0.0, 8.0, 0.01, 4.0),
-    e("Gas", "swirl_energy", "Swirl energy", 0.0, 1.0, 0.01, 1.0),
-    e("Gas", "eddy_size", "Eddy size", 0.0, 2.0, 0.01, 0.1),
     e("Gas", "grip", "Grip", 0.0, 20.0, 0.01, 2.0),
     e("Gas", "drag", "Drag", 0.0, 10.0, 0.01, 0.1),
     e("Gas", "rise", "Rise", -250.0, 250.0, 1.0, 0.0),
@@ -94,14 +97,16 @@ pub enum G {
     Amount,
     Detail,
     MostCells,
-    SwirlSize,
+    Feature,
     Viscosity,
+    Turbulence,
+    Backscatter,
+    Swirl,
+    SwirlSize,
+    Share,
     Spread,
     Fade,
     Wave,
-    Swirl,
-    Share,
-    EddySize,
     Grip,
     Drag,
     Rise,

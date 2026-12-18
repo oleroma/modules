@@ -44,7 +44,11 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
             "Layer depth",
             "Gravity",
             "Turbulence",
-            "Backscatter"
+            "Backscatter",
+            // Olex 2026-12-18: aligned with the gas's.
+            "Swirl",
+            "Swirl size",
+            "Swirl energy"
         ]
     );
     // Olex 2026-12-13: the glow controllable by what lights it, in a group of its own; 2026-12-14:

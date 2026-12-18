@@ -16,10 +16,13 @@
     Colour mixing mm² a second, Fade seconds (how long it takes to thin away, 0 never, as the
     liquid's), Rise mm a second², Cling mm a second, Swirl size mm (0: a cell, as Swirl size 1 was;
     `Effects::swirl_size` is design units now, so a finer Detail draws the same whirls sharper
-    instead of finer: Olex 2026-12-18, Wall build 80 "granular"); Gas › Eddy size (mm, a mixing
-    length): the gas's own eddies too small to draw mix its flow (a viscosity of this × its speed)
-    and its gas (÷ 0.7), so strands thin out smoothly at any Detail, as a coarse grid's own blur
-    once made them (Wall build 84 "curdled milk" at the finest Detail); `GasPlace::mm` (millimetres a design unit)
+    instead of finer: Olex 2026-12-18, Wall build 80 "granular"); the gas and the liquid share one set of settings (Olex 2026-12-18: "ALIGN EVERYTHING"):
+    the gas gets Grid › Feature size (what stirs it: its jets' width) and Liquid › Turbulence (its
+    own eddies too small to draw, Prandtl's mixing length 0.075 × Feature size × its speed, mixing
+    its flow and, ÷ 0.7, its gas, so strands thin out smoothly at any Detail as a coarse grid's own
+    blur once made them: Wall build 84 "curdled milk") and Backscatter; Swirl, Swirl size and
+    Swirl energy move to the Liquid group and the liquid has them too (`Layer::swirl`,
+    `swirl_size`, `swirl_energy`; 0, 0 and 1 by default: no change); `GasPlace::mm` (millimetres a design unit)
     turns them into the grid's. Squeeze is gone: Gas › Wave speed (mm a second; 0 never piles up)
     sets the same, as what drives it in a gas. `gas::cell_of` makes a Performance level's Detail
     the grid's cell. Goo lab's Gas scene takes the same settings (`gas::effects_of`, `fade_of`).

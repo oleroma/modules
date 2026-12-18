@@ -188,6 +188,11 @@ pub struct Layer {
     /// How much of what those eddies take comes back to the flow as small swirls where it
     /// shears (stochastic backscatter), 0 to 1: a model's constant, not a measured one.
     pub backscatter: f32,
+    /// How hard its own whirls are kept spinning (vorticity confinement, a cheat; 0 none), how
+    /// wide they are (mm; 0 a grid cell) and how much of what drag takes it may put back (0 to 1).
+    pub swirl: f32,
+    pub swirl_size: f32,
+    pub swirl_energy: f32,
 }
 
 impl Layer {
@@ -274,6 +279,9 @@ mod tests {
             gravity: 1.0,
             turbulence: 1.0,
             backscatter: 0.0,
+            swirl: 0.0,
+            swirl_size: 0.0,
+            swirl_energy: 1.0,
         };
         // √(9810 × 5) mm a second, and 3 ν / d².
         assert!((water.wave() - 221.47).abs() < 0.01, "{}", water.wave());

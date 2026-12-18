@@ -203,9 +203,9 @@ own Viscosity, Gravity and Skin › Tightness.
 
 The engine's fluid as a gas (Wall's smoke), through `host::gas::Gases`, one per graphics device,
 each gas by its key. Its settings (`GAS_SETTINGS`) are named, grouped and measured as the liquid's
-where they mean the same (Liquid › Viscosity mm²/s, Pouring › Spread mm²/s, Fade s, Colour mixing)
-and in a Gas group where only a gas has them (Wave speed, Rise, Swirl, Swirl size, Swirl energy, Eddy size,
-Drag, Grip, Cling, Spin). Its grid's cells are a Performance level's Detail (`gas::cell_of`).
+where they mean the same (Grid › Feature size; Liquid › Viscosity mm²/s, Turbulence, Backscatter,
+Swirl, Swirl size mm, Swirl energy; Pouring › Spread mm²/s, Fade s, Colour mixing) and in a Gas
+group where only a gas has them (Wave speed, Rise, Drag, Grip, Cling, Spin). Its grid's cells are a Performance level's Detail (`gas::cell_of`).
 
 | Call | What it does |
 |---|---|

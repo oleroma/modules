@@ -1055,6 +1055,9 @@ impl Host {
             gravity: held(S::GRAVITY),
             turbulence: held(S::TURBULENCE),
             backscatter: held(S::BACKSCATTER),
+            swirl: held(S::SWIRL),
+            swirl_size: held(S::SWIRL_SIZE),
+            swirl_energy: held(S::SWIRL_ENERGY),
         }
     }
 

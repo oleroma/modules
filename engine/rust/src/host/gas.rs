@@ -26,8 +26,14 @@ macro_rules! gas_settings {
 }
 
 gas_settings! {
+    FEATURE = "Grid" "feature" "Feature size" 14.0,
+        "How big what stirs the gas is, px (1 px is 0.159 mm), as the liquid's: its jets' width, which sets how big its small eddies are (Turbulence).";
     NU = "Liquid" "nu" "Viscosity" 0.0,
         "How thick the flow is, mm² a second, as the liquid's (air 15): neighbouring flow drags itself alike, so fine swirls smooth out first (0 none).";
+    TURBULENCE = "Liquid" "turbulence" "Turbulence" 1.0,
+        "How hard its own eddies, too small to draw, break its flow up and mix the gas, as the liquid's: 1 is the textbook (Prandtl's mixing length, 0.075 × Feature size, × its speed), 0 none, more a cheat. A size, so strands thin out alike at any Detail.";
+    BACKSCATTER = "Liquid" "backscatter" "Backscatter" 0.0,
+        "How much of what Turbulence takes comes back as small swirls where the flow tears, as the liquid's: 0 none, 1 all it took, more a cheat.";
     WAVE = "Gas" "wave" "Wave speed" 0.0,
         "How fast its pressure waves run, mm a second (a gas's speed of sound; a liquid's come from its Layer depth and Gravity): where the flow gathers, gas piles up and pushes back, higher the slower they run. 0: never piles up.";
     SPREAD = "Pouring" "ink_spread" "Spread" 0.0,
@@ -42,14 +48,12 @@ gas_settings! {
         "Which way it rises on the screen, across (with Rise down; not a number: the grid's y).";
     RISE_Y = "Gas" "rise_y" "Rise down" f32::NAN,
         "Which way it rises on the screen, down (with Rise across).";
-    EDDY_SIZE = "Gas" "eddy_size" "Eddy size" 0.0,
-        "How big the gas's own eddies too small to draw are, mm (Prandtl's mixing length): they mix its flow, as a viscosity of this × its speed, and the gas it carries a little faster (÷ 0.7), so a strand thins out into a smooth haze, the faster it runs the sooner, at any Detail. 0 none.";
-    SWIRL = "Gas" "swirl" "Swirl" 0.0,
-        "How hard the flow's own whirls are kept spinning.";
-    SWIRL_SIZE = "Gas" "swirl_size" "Swirl size" 0.0,
-        "How wide the eddies kept spinning are, mm (at least a cell, the finest the grid holds; 0 that): a size, so a finer Detail draws the same whirls sharper.";
-    SWIRL_ENERGY = "Gas" "swirl_energy" "Swirl energy" 1.0,
-        "How much of the energy drag takes the swirl may put back, 0 to 1.";
+    SWIRL = "Liquid" "swirl" "Swirl" 0.0,
+        "How hard the flow's own whirls are kept spinning, as the liquid's (vorticity confinement, a cheat; 0 none).";
+    SWIRL_SIZE = "Liquid" "swirl_size" "Swirl size" 0.0,
+        "How wide the whirls Swirl keeps spinning are, mm, as the liquid's (0: a grid cell): a size, so a finer Detail draws the same whirls sharper.";
+    SWIRL_ENERGY = "Liquid" "swirl_energy" "Swirl energy" 1.0,
+        "How much of the energy drag takes Swirl may put back, 0 to 1, as the liquid's.";
     DRAG = "Gas" "drag" "Drag" 0.0,
         "How fast the flow slows, a second.";
     GRIP = "Gas" "grip" "Grip" 0.0,
@@ -59,6 +63,9 @@ gas_settings! {
     SPIN = "Gas" "spin" "Spin" 0.0,
         "How fast the body spins round the grid's middle, degrees a second (above 0 clockwise), dragging the gas by Grip.";
 }
+
+/// A free shear flow's mixing length over its width (Prandtl's, a round jet's).
+pub const MIXING_LENGTH: f32 = 0.075;
 
 /// A gas's settings at their defaults, in [`GAS_SETTINGS`]' order.
 pub fn gas_defaults() -> Vec<f32> {
@@ -204,8 +211,15 @@ pub fn effects_of(v: &[f32], mm: f32) -> Effects {
             .map(|(x, y)| [x, y]),
         colour: num(g(G::COLOUR_MIX)).map(area),
         cling: length(g(G::CLING)),
-        turbulence: length(g(G::EDDY_SIZE).max(0.0)),
-        // What a liquid has besides (a layer's depth and gravity, its backscatter, shallows)
+        // Prandtl's mixing length: a jet's eddies are 0.075 × its width.
+        turbulence: length(
+            g(G::TURBULENCE).max(0.0)
+                * MIXING_LENGTH
+                * g(G::FEATURE).max(0.0)
+                * crate::material::MM_PER_DIP,
+        ),
+        backscatter: g(G::BACKSCATTER).max(0.0),
+        // What a liquid has besides (a layer's depth and gravity, shallows)
         // stays off: a gas.
         ..Default::default()
     }
@@ -229,7 +243,17 @@ mod tests {
     fn a_gas_shares_the_liquids_names_where_they_mean_the_same() {
         // #25 Single entry point (Olex 2026-12-17: "Wall's gas as a Host preset, same groups and
         // names").
-        for name in ["nu", "ink_spread", "ink_fade"] {
+        for name in [
+            "nu",
+            "ink_spread",
+            "ink_fade",
+            "feature",
+            "turbulence",
+            "backscatter",
+            "swirl",
+            "swirl_size",
+            "swirl_energy",
+        ] {
             let gas = GAS_SETTINGS.iter().find(|s| s.name == name).unwrap();
             let liquid = super::super::settings::SETTINGS
                 .iter()
@@ -265,7 +289,8 @@ mod tests {
         set("cling", 5.0);
         set("colour_mix", 3.0);
         set("swirl_size", 2.0);
-        set("eddy_size", 0.5);
+        set("turbulence", 2.0);
+        set("feature", 10.0);
         let e = effects_of(&v, 0.05);
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3 * b.abs().max(1.0);
         assert!(near(e.viscosity, 400.0), "{}", e.viscosity);
@@ -274,7 +299,12 @@ mod tests {
         assert!(near(e.wave, 2000.0) && near(e.lift, 200.0) && near(e.cling, 100.0));
         assert!(near(fade_of(&v), 0.25));
         assert!(near(e.swirl_size, 40.0), "swirls a size, not cells");
-        assert!(near(e.turbulence, 10.0), "eddies a size");
+        // 2 × 0.075 × 10 px (1.5875 mm) = 0.238 mm, 4.76 design units.
+        assert!(
+            near(e.turbulence, 4.7625),
+            "eddies a size: {}",
+            e.turbulence
+        );
         // Twice the design units a millimetre: twice as far, four times the area.
         assert!(near(effects_of(&v, 0.025).viscosity, 1600.0));
         v[G::FADE as usize] = 0.0;
