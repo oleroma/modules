@@ -204,12 +204,12 @@ Turbulence nor Backscatter (it is to go).
 | Viscosity (`nu`) | mm²/s, log | 0.005–5000 | 0.012 (Oryx's own step, so its profile reads unchanged; with no Calm the chip's liquid settles only slowly there: 0.3–1 settles in seconds) | ν at rest: water 1, oil 50–100, honey 2000–10000 |
 | Flow index (`flow`) | – | 0.5–2 | 2 | n: below 1 thins when stirred (paint), above thickens (starch) |
 | Layer depth (`depth`) | mm | 0.2–30 | 1.5 | d: the drag on the glass 3 ν / d², the shear through the layer 3 \|v\| / d that thickens or thins it, and the waves' speed |
-| Gravity (`gravity`) | share of Earth's, log | 0.001–1 | 0.003 | the waves' speed √(9810 G d) mm/s: 1 a real layer, nearly level; 0.003 heaps up softly, as the processor's liquid does |
+| Wave speed (`wave`) | mm/s, log | 0.1–5000 | 6.64 | how fast waves run: a layer's √(9810 G d) for gravity G (a real 1.5 mm layer 121, nearly level; 6.64 is the old Gravity 0.003, heaping up softly); at 5000, the slider's end, sealed: it never piles up (gas and liquid alike). It replaced Gravity in 0.48.0: one setting for both fluids |
 | Turbulence (`turbulence`) | share of the textbook amount | 0–5 | 1 | the layer's own small 3D eddies, which a 2D flow cannot carry, mixing it as a viscosity ν_t = T · 0.067 · √0.003 · d · \|v\| (Elder's, for a layer over a bed): 1 is real physics, 0 a purely 2D flow, **above 1 a cheat** |
 | Backscatter (`backscatter`) | share of the energy taken | 0–2 | 0.3 | how much of the energy those eddies took they give back to the flow as swirls the size of the layer's depth (at least 3 cells), at random, drifting smoothly over 0.2 s: a model (stochastic backscatter), 0 none, **above 1 a cheat** (more back than was taken) |
 
-Sealed (no waves at all) is no setting of the liquid's: `Effects::wave` 0 with `squeeze` 0, as
-Wall's gas can be.
+Sealed (no waves at all) is Wave speed at its slider's end (`settings::wave_of` gives
+`Effects::wave` 0), for a liquid as for Wall's gas.
 
 **The look rules are fixed**: on the processor, Calm, the swirl keeper and how firmly a finger
 grips are Oryx's liquid as it was set (the chip's liquid has the grip only) (`host`'s `RULES`: Density 1.37, Viscosity step

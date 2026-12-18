@@ -18,8 +18,11 @@ const JETS: &str = include_str!("gas_jets.wgsl");
 /// The fluid's key (one gas).
 const KEY: &str = "Vinyl jets";
 
-/// One gas setting: its label, range, step and default, the group it is shown in, and its name
-/// among the engine's settings (`engine::host::settings::SETTINGS`) when it is one.
+/// One gas setting: its label, range, step (below 0: its slider runs over the value's
+/// logarithm) and default, the group it is shown in, and its name among the engine's settings
+/// (`engine::host::settings::SETTINGS`) when it is one: then its label, range, step and group
+/// are the engine's, and only its default is Vinyl's.
+#[derive(Clone, Copy)]
 pub struct GasSetting {
     pub group: &'static str,
     pub label: &'static str,
@@ -31,21 +34,32 @@ pub struct GasSetting {
 }
 
 /// The groups the panel shows, in order, as Vinyl's sections: the jets, then the engine's gas
-/// settings in the liquid's groups (Grid, Liquid, Pouring) and the Gas group, with the same
-/// names, units and defaults as Vinyl's; then the disc and the look.
-pub const GROUPS: [&str; 8] = ["Jets", "Grid", "Liquid", "Rise", "Solid", "Pouring", "Disc", "Look"];
+/// settings in the engine's groups, then the disc and the look.
+pub const GROUPS: [&str; 8] = [
+    "Jets", "Grid", "Liquid", "Rise", "Solid", "Pouring", "Disc", "Look",
+];
 
-const fn s(group: &'static str, label: &'static str, min: f32, max: f32, step: f32, default: f32) -> GasSetting {
-    GasSetting { group, label, min, max, step, default, name: None }
+const fn s(
+    group: &'static str,
+    label: &'static str,
+    min: f32,
+    max: f32,
+    step: f32,
+    default: f32,
+) -> GasSetting {
+    GasSetting {
+        group,
+        label,
+        min,
+        max,
+        step,
+        default,
+        name: None,
+    }
 }
 
-/// One of the engine's gas settings (by its `name`).
-const fn e(group: &'static str, name: &'static str, label: &'static str, min: f32, max: f32, step: f32, default: f32) -> GasSetting {
-    GasSetting { group, label, min, max, step, default, name: Some(name) }
-}
-
-/// The settings, by index (`G`). Vinyl's sliders, with Vinyl's ranges and defaults.
-pub const GAS: [GasSetting; 24] = [
+/// The scene's own settings (what pours the gas and the stage), by index (`G`).
+const OWN: [GasSetting; 10] = [
     // How many jets round the rim.
     s("Jets", "Jets round the rim", 6.0, 120.0, 1.0, 90.0),
     // How hard they shoot out, %.
@@ -63,30 +77,53 @@ pub const GAS: [GasSetting; 24] = [
     // The cost limit, as the liquid's: the grid never has more cells (a bigger stage gets bigger
     // cells).
     s("Grid", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
-    // How big what stirs the gas is (its jets' width), px: its small eddies' size.
-    e("Grid", "feature", "Feature size", 4.0, 60.0, 0.1, 8.4),
-    e("Liquid", "nu", "Viscosity", 0.0, 20.0, 0.01, 0.0),
-    e("Liquid", "turbulence", "Turbulence", 0.0, 5.0, 0.01, 1.0),
-    e("Liquid", "backscatter", "Backscatter", 0.0, 2.0, 0.01, 0.0),
-    e("Liquid", "swirl", "Swirl", 0.0, 8.0, 0.01, 4.0),
-    // How wide the swirls are, mm (0: a cell, the finest the grid holds).
-    e("Liquid", "swirl_size", "Swirl size", 0.0, 20.0, 0.05, 0.0),
-    e("Liquid", "swirl_energy", "Swirl energy", 0.0, 1.0, 0.01, 1.0),
-    e("Pouring", "ink_spread", "Spread", 0.0, 5.0, 0.01, 1.7),
-    e("Pouring", "ink_fade", "Fade", 0.8, 20.0, 0.1, 1.5),
-    e("Liquid", "wave", "Wave speed", 0.0, 2000.0, 1.0, 0.0),
-    e("Solid", "grip", "Grip", 0.0, 20.0, 0.01, 2.0),
-    e("Liquid", "drag", "Drag", 0.0, 10.0, 0.01, 0.1),
-    e("Rise", "rise", "Rise", -250.0, 250.0, 1.0, 0.0),
     // The disc's diameter, % of the stage's smaller side.
     s("Disc", "Disc size", 10.0, 90.0, 1.0, 45.0),
-    // How fast the disc spins, turns a minute (clockwise): its rim drags the gas round.
-    s("Disc", "Disc spin", -60.0, 60.0, 1.0, 1.0),
     // How bright the gas glows, %.
     s("Look", "Brightness", 0.0, 100.0, 1.0, 70.0),
 ];
 
-/// The settings by name, in [`GAS`]'s order.
+/// Vinyl's own defaults for the engine's settings a gas runs on (`engine::host::gas::USES`);
+/// the rest at the engine's.
+const VINYL: [(&str, f32); 10] = [
+    ("feature", 8.4),
+    ("nu", 0.005),
+    ("flow", 1.0),
+    ("wave", 5000.0),
+    ("backscatter", 0.0),
+    ("drag", 0.1),
+    ("swirl", 4.0),
+    ("ink_spread", 1.7),
+    ("ink_fade", 1.5),
+    ("grip", 2.0),
+];
+
+/// Every setting the panel shows: the scene's own ([`OWN`], by `G`), then every engine setting a
+/// gas runs on, as the engine names and ranges them (Olex 2026-12-18: "nothing that controls
+/// simulation should be app specific").
+pub static GAS: std::sync::LazyLock<Vec<GasSetting>> = std::sync::LazyLock::new(|| {
+    use engine::host::settings::{SETTINGS, log_scale};
+    let mut all: Vec<GasSetting> = OWN.to_vec();
+    for s in engine::host::gas::USES {
+        let d = &SETTINGS[s as usize];
+        let default = VINYL
+            .iter()
+            .find(|(n, _)| *n == d.name)
+            .map_or(d.default, |&(_, v)| v);
+        all.push(GasSetting {
+            group: d.group,
+            label: d.label,
+            min: d.min,
+            max: d.max,
+            step: if log_scale(d.name) { -1.0 } else { d.step },
+            default: default.clamp(d.min, d.max),
+            name: Some(d.name),
+        });
+    }
+    all
+});
+
+/// The scene's own settings by name, in [`OWN`]'s order.
 #[derive(Clone, Copy)]
 pub enum G {
     Bursts,
@@ -97,21 +134,7 @@ pub enum G {
     Amount,
     Detail,
     MostCells,
-    Feature,
-    Viscosity,
-    Turbulence,
-    Backscatter,
-    Swirl,
-    SwirlSize,
-    Share,
-    Spread,
-    Fade,
-    Wave,
-    Grip,
-    Drag,
-    Rise,
     Size,
-    Spin,
     Brightness,
 }
 
@@ -131,7 +154,12 @@ pub struct GasScene {
 
 impl Default for GasScene {
     fn default() -> Self {
-        GasScene { vals: GAS.iter().map(|g| g.default).collect(), offset: (0.0, 0.0), t: 0.0, reset: false }
+        GasScene {
+            vals: GAS.iter().map(|g| g.default).collect(),
+            offset: (0.0, 0.0),
+            t: 0.0,
+            reset: false,
+        }
     }
 }
 
@@ -140,10 +168,21 @@ impl GasScene {
         self.vals[g as usize]
     }
 
+    /// Engine setting `name`'s value on the panel.
+    fn named(&self, name: &str) -> f32 {
+        GAS.iter()
+            .position(|g| g.name == Some(name))
+            .map_or(0.0, |i| self.vals[i])
+    }
+
     /// The disc's centre and diameter on a stage `size` design units big.
     fn disc(&self, size: (f32, f32)) -> (f32, f32, f32) {
         let d = size.0.min(size.1) * self.get(G::Size) / 100.0;
-        (size.0 / 2.0 + self.offset.0, size.1 / 2.0 + self.offset.1, d)
+        (
+            size.0 / 2.0 + self.offset.0,
+            size.1 / 2.0 + self.offset.1,
+            d,
+        )
     }
 
     /// The step for the stage `size` big, as Vinyl's scene makes it from its sliders: the stage's
@@ -175,14 +214,14 @@ impl GasScene {
                 engine::host::gas::cell_of(self.get(G::Detail), MM),
                 self.get(G::MostCells),
             ),
-            swirl: self.get(G::Swirl),
+            swirl: self.named("swirl"),
             fade: engine::host::gas::fade_of(&self.engine_vals()),
-            drag: self.get(G::Drag),
+            drag: self.named("drag"),
         }
     }
 
     /// The engine's settings (`engine::host::settings::SETTINGS`' order): the panel's where
-    /// it has them, the spin from Disc spin, the rest at their defaults.
+    /// it has them, the rest at their defaults.
     fn engine_vals(&self) -> Vec<f32> {
         use engine::host::{gas::gas_defaults, settings::SETTINGS};
         let mut v = gas_defaults();
@@ -196,7 +235,6 @@ impl GasScene {
                 set(name, *x);
             }
         }
-        set("spin", self.get(G::Spin) * 6.0);
         v
     }
 
@@ -298,38 +336,83 @@ struct Card {
 
 impl Card {
     fn new(device: &wgpu::Device, key: DeviceKey) -> Card {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("gas show"), source: wgpu::ShaderSource::Wgsl(SHOW.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gas show"),
+            source: wgpu::ShaderSource::Wgsl(SHOW.into()),
+        });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gas show"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let show_buf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("gas show"), size: 96, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Card { key, fluid: Fluid::new(device), module, layout, pipeline_layout, show_buf, pipelines: Default::default() }
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let show_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gas show"),
+            size: 96,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Card {
+            key,
+            fluid: Fluid::new(device),
+            module,
+            layout,
+            pipeline_layout,
+            show_buf,
+            pipelines: Default::default(),
+        }
     }
 
-    fn pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
+    fn pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> &wgpu::RenderPipeline {
         let (module, layout) = (&self.module, &self.pipeline_layout);
         self.pipelines.entry(format).or_insert_with(|| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("gas show"),
                 layout: Some(layout),
-                vertex: wgpu::VertexState { module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
-                fragment: Some(wgpu::FragmentState { module, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(format.into())] }),
-                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(format.into())],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
                 depth_stencil: None,
                 multisample: Default::default(),
                 multiview_mask: None,
@@ -372,7 +455,10 @@ impl GasPaint {
         let step = scene.step(stage);
         let effects = scene.effects(stage);
         let t0 = Instant::now();
-        if let Err(e) = card.fluid.step_with(device, queue, KEY, JETS, &step, &effects, scene.t) {
+        if let Err(e) = card
+            .fluid
+            .step_with(device, queue, KEY, JETS, &step, &effects, scene.t)
+        {
             lab.stats.lock().unwrap().note = e;
         }
         {
@@ -384,14 +470,22 @@ impl GasPaint {
         let (cx, cy, d) = scene.disc(stage);
         let brightness = scene.get(G::Brightness) / 100.0;
         drop(scene);
-        let Some(grid) = card.fluid.read(KEY) else { return f.draw_ui() };
+        let Some(grid) = card.fluid.read(KEY) else {
+            return f.draw_ui();
+        };
         let view = grid.create_view(&Default::default());
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gas show"),
             layout: &card.layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: card.show_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: card.show_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
             ],
         });
         let clear = f.rt.clear_color();
@@ -403,12 +497,30 @@ impl GasPaint {
             }
             let [x, y, w, h] = site.instance.rect;
             let show: [f32; 24] = [
-                x - site.origin[0], y - site.origin[1], w, h,
-                site.size[0] as f32, site.size[1] as f32, if site.srgb_blend { 1.0 } else { 0.0 }, brightness,
-                stage.0, stage.1, 0.0, 0.0,
-                cx, cy, d, 0.0,
-                0.0, 0.0, 0.0, 0.0,
-                0.0, 0.0, 0.0, 0.0,
+                x - site.origin[0],
+                y - site.origin[1],
+                w,
+                h,
+                site.size[0] as f32,
+                site.size[1] as f32,
+                if site.srgb_blend { 1.0 } else { 0.0 },
+                brightness,
+                stage.0,
+                stage.1,
+                0.0,
+                0.0,
+                cx,
+                cy,
+                d,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
             ];
             queue.write_buffer(&card.show_buf, 0, bytemuck::cast_slice(&show));
             pass.set_pipeline(card.pipeline(device, site.format));
@@ -424,8 +536,18 @@ mod tests {
 
     #[test]
     fn every_gas_setting_shows_in_one_of_the_panel_groups() {
-        for g in &GAS {
-            assert!(GROUPS.contains(&g.group), "{} is in no shown group ({})", g.label, g.group);
+        for g in GAS.iter() {
+            assert!(
+                GROUPS.contains(&g.group),
+                "{} is in no shown group ({})",
+                g.label,
+                g.group
+            );
+        }
+        // Every engine setting a gas runs on is on the panel, by its engine name.
+        for s in engine::host::gas::USES {
+            let name = engine::host::settings::SETTINGS[s as usize].name;
+            assert!(GAS.iter().any(|g| g.name == Some(name)), "{name}");
         }
     }
 }

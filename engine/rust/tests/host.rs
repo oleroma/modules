@@ -42,15 +42,15 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
             "Viscosity",
             "Flow index",
             "Layer depth",
-            "Gravity",
+            // Olex 2026-12-18: one model, the gas's and the liquid's waves alike.
+            "Wave speed",
             "Turbulence",
             "Backscatter",
             // Olex 2026-12-18: aligned with the gas's.
             "Drag",
             "Swirl",
             "Swirl size",
-            "Swirl energy",
-            "Wave speed"
+            "Swirl energy"
         ]
     );
     // Olex 2026-12-18: nothing that controls the simulation is an app's own: the gas's rise and
@@ -108,26 +108,53 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     assert!(!engine::host::settings::json().contains("\"on\""));
     let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
     for (i, s) in SETTINGS.iter().enumerate() {
-        // Wave speed is a gas's (a layer's waves are its depth's and gravity's).
-        if matches!(s.group, "Grid" | "Liquid") && s.name != "wave" {
+        if matches!(s.group, "Grid" | "Liquid") {
             assert!(engine::host::settings::shown(i, &vals), "{}", s.name);
         }
     }
 }
 
 #[test]
-fn what_only_a_gas_uses_shows_only_where_a_gas_runs() {
-    // Olex 2026-12-18: nothing that controls the simulation is an app's own; every app uses the
-    // engine's settings it needs. The liquid has no use for the gas's rise, a solid moving in it,
-    // a wave speed of its own (a layer's waves are its depth's and gravity's) or colour mixing.
+fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
+    // Olex 2026-12-18: "nothing that controls simulation should be app specific", every effect
+    // in the engine, each app uses it or not. A liquid takes Rise, Grip, Spin and Wave speed as a
+    // gas does; only what needs a solid inside it (Cling) or a colour apart from the fluid
+    // (Colour mixing) is a gas's alone, and a liquid's page leaves those out.
     let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
     for (i, s) in SETTINGS.iter().enumerate() {
-        let gas_only =
-            matches!(s.group, "Rise" | "Solid") || s.name == "wave" || s.name == "colour_mix";
+        let gas_only = s.name == "cling" || s.name == "colour_mix";
+        assert_eq!(
+            !engine::host::settings::liquid_uses(s.name),
+            gas_only,
+            "{}",
+            s.name
+        );
         if gas_only {
             assert!(!engine::host::settings::shown(i, &vals), "{}", s.name);
         }
     }
+    for name in ["wave", "rise", "rise_x", "rise_y", "grip", "spin", "flow"] {
+        assert!(engine::host::settings::liquid_uses(name), "{name}");
+    }
+    // The liquid's layer takes them, as a gas's effects do.
+    let mut h = Host::default();
+    for (n, v) in [
+        ("rise", 40.0),
+        ("rise_x", 1.0),
+        ("grip", 3.0),
+        ("spin", 90.0),
+        ("wave", 50.0),
+    ] {
+        assert!(h.set(n, v), "{n}");
+    }
+    let l = h.layer();
+    assert_eq!(
+        (l.rise, l.rise_way, l.grip, l.spin, l.wave),
+        (40.0, [1.0, 0.0], 3.0, 90.0, 50.0)
+    );
+    // At the slider's end, sealed.
+    h.set("wave", 5000.0);
+    assert_eq!(h.layer().wave(), 0.0);
 }
 
 /// One step's input as the engine takes it, the liquid on the processor or the graphics chip.
@@ -152,7 +179,7 @@ fn the_processor_and_the_graphics_chip_read_the_same_settings() {
     let sets: [&[(&str, f32)]; 5] = [
         &[],
         &[("nu", 0.12), ("flow", 1.0)],
-        &[("gravity", 0.03), ("depth", 3.0)],
+        &[("wave", 29.71), ("depth", 3.0)],
         &[("detail", 0.9)],
         &[("feature", 28.0)],
     ];
@@ -192,20 +219,20 @@ fn the_processor_takes_its_numbers_from_the_six_settings() {
     assert!((at.look.viscosity - 0.012 / (mm * mm)).abs() < 1e-6);
     assert!((at.look.shear - 3.0 * mm / 1.5).abs() < 1e-5);
     assert_eq!(at.look.flow_index, 2.0);
-    // Its waves: a share of the layer's own, √(9810 × 0.003 × 1.5) mm a second (the
+    // Its waves: a share of Wave speed's, 6.64 mm a second (a 1.5 mm layer's at 0.003 g; the
     // processor's squeeze holds it up too).
-    let wave = (9810.0f32 * 0.003 * 1.5).sqrt() / mm;
+    let wave = 6.64 / mm;
     assert!(
         (at.look.wave - 0.68 * wave).abs() < 1e-3,
         "{}",
         at.look.wave
     );
     assert_eq!(at.look.compress, 1.0);
-    // Ten times the gravity, or the depth: waves √10 times as fast. Twice the Feature size:
+    // Twice the Wave speed: twice as fast; the depth leaves them be. Twice the Feature size:
     // half as fast in ripples (the same in mm).
     for (set, times) in [
-        (("gravity", 0.03), 10f32.sqrt()),
-        (("depth", 15.0), 10f32.sqrt()),
+        (("wave", 13.28), 2.0),
+        (("depth", 15.0), 1.0),
         (("feature", 28.0), 0.5),
     ] {
         let more = fed(false, &[set], &b);
@@ -319,7 +346,7 @@ fn oryx_reads_its_own_settings_from_its_profile() {
         assert_eq!(profile::app_value("oryx-win", key, &vals), Some(v), "{key}");
     }
     // Its liquid is the list's defaults.
-    for name in ["feature", "detail", "nu", "flow", "depth", "gravity"] {
+    for name in ["feature", "detail", "nu", "flow", "depth", "wave"] {
         let i = SETTINGS.iter().position(|s| s.name == name).unwrap();
         assert_eq!(vals[i], SETTINGS[i].default, "{name}");
     }
@@ -358,11 +385,16 @@ fn an_apps_viscosity_step_and_compressibility_read_to_the_new_settings_and_back(
             let back = profile::app_value(app, step_key, &vals);
             assert_eq!(back, Some(step as f32), "{app}");
         }
-        // Compressibility 1 is the default Gravity; less is more of it.
-        for (pct, gravity) in [(100.0, 0.003), (50.0, 0.006), (0.0, 0.009)] {
+        // Compressibility 1 is the default Wave speed; less is faster waves (as twice and three
+        // times the old Gravity).
+        for (pct, wave) in [
+            (100.0, 6.64),
+            (50.0, 6.64 * 2f32.sqrt()),
+            (0.0, 6.64 * 3f32.sqrt()),
+        ] {
             let (i, g) = profile::from_app(app, compress_key, pct).unwrap();
-            assert_eq!(i, at("gravity"));
-            assert!((g - gravity).abs() < 1e-6, "{app} {pct}: {g}");
+            assert_eq!(i, at("wave"));
+            assert!((g - wave).abs() < 1e-4, "{app} {pct}: {g}");
             vals[i] = g;
             assert_eq!(profile::app_value(app, compress_key, &vals), Some(pct));
         }
@@ -382,7 +414,7 @@ fn a_profile_from_an_older_engine_still_reads() {
     let vals = profile::read(old).unwrap();
     let v = |name: &str| vals[SETTINGS.iter().position(|s| s.name == name).unwrap()];
     assert_eq!((v("flow"), v("sparkles")), (1.5, 0.5));
-    assert_eq!((v("nu"), v("gravity"), v("feature")), (0.012, 0.003, 14.0));
+    assert_eq!((v("nu"), v("wave"), v("feature")), (0.012, 6.64, 14.0));
 }
 
 #[test]
@@ -403,7 +435,7 @@ fn swipelys_profile_is_swipelys_defaults_today() {
             "\"goo_skin_glow_pct\":0,\"skin_glow_thickness_pm\":80,\"skin_clarity_pct\":70,",
             "\"selector_inner_bloom_pct\":0,\"goo_liquid_glow_pct\":0,\"goo_sparkle_pct\":0,",
             "\"goo_sparkle_size_pct\":100,\"goo_sparkle_twinkle_pct\":60,\"goo_ink_pour_pct\":50,",
-            "\"goo_ink_diffusion_pct\":30,\"lamp\":1,",
+            "\"goo_slosh_direction_pct\":80,\"goo_ink_diffusion_pct\":30,\"lamp\":1,",
             "\"lamp_brightness_pct\":100,\"lamp_direction_deg\":323,\"lamp_height_deg\":41,",
             "\"lamp_ambient_pct\":100}"
         )
@@ -640,7 +672,6 @@ fn a_part_and_the_text_round_it_make_one_zone_with_no_box_edges() {
         x1: 191.0,
         y1: 45.0,
         circle: false,
-        margin: 3.0,
     }]);
     let z = |x: u32, y: u32| f32::from(host.maps[4].rgba[((y * w + x) * 4 + 3) as usize]);
     // The steepest the soft edges slope: the label's (half its 10 px height, 0.5 of it).

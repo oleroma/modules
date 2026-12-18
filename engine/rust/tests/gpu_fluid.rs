@@ -1565,6 +1565,27 @@ mod liquid {
     use engine::host::{Host, Shape};
     use engine::pushes::Finger;
 
+    /// Sets `set` on `host`, "gravity" (a share of Earth's) as the Wave speed a layer as deep as
+    /// the set's Layer depth (else the host's) has under it, √(g × gravity × depth).
+    fn set_all(host: &mut Host, set: &[(&str, f32)]) {
+        let depth = set
+            .iter()
+            .find(|(n, _)| *n == "depth")
+            .map_or(host.layer().depth, |&(_, d)| d);
+        for &(name, v) in set {
+            if name == "gravity" {
+                set_gravity(host, v, depth);
+            } else {
+                assert!(host.set(name, v), "no setting {name}");
+            }
+        }
+    }
+
+    /// Wave speed as a layer `depth` mm deep pulled by `gravity` (a share of Earth's) has.
+    fn set_gravity(host: &mut Host, gravity: f32, depth: f32) {
+        assert!(host.set("wave", engine::material::Layer::wave_of(gravity, depth)));
+    }
+
     /// A map's texels (RGBA, 0..255), row by row.
     fn texels(
         device: &wgpu::Device,
@@ -1698,9 +1719,7 @@ mod liquid {
         fn new(device: &wgpu::Device, set: &[(&str, f32)]) -> Run {
             let mut host = Host::default();
             host.gpu = true;
-            for (name, v) in set {
-                assert!(host.set(name, *v), "no setting {name}");
-            }
+            set_all(&mut host, set);
             Run {
                 host,
                 liquid: Liquid::new(device),
@@ -1736,7 +1755,7 @@ mod liquid {
                     self.host.step(len, &SHAPE, f);
                     let mut layer = self.host.layer();
                     if self.sealed {
-                        layer.gravity = 0.0;
+                        layer.wave = 0.0;
                     }
                     for i in self.host.take_fed() {
                         self.liquid.step(device, queue, &i, &layer).unwrap();
@@ -1805,7 +1824,8 @@ mod liquid {
         liquid.set_px_per_dp(3.5);
         let mut host = Host::default();
         host.vals = engine::host::profile::values("swipely").unwrap();
-        assert!(host.set("gravity", 0.03));
+        let depth = host.layer().depth;
+        set_gravity(&mut host, 0.03, depth);
         let layer = host.layer();
         let mut i = FluidInput {
             cx: 600.0,
@@ -2583,7 +2603,7 @@ mod liquid {
                 ("gravity", 1.0),
                 ("feature", 40.0),
                 ("detail", 1.0),
-                ("ink_spread", 1.0),
+                ("ink_spread", 0.44),
                 ("ink_pour", 1.0),
                 ("b1_random", 1.0),
             ],
@@ -2755,9 +2775,7 @@ mod liquid {
     fn on_both(device: &wgpu::Device, queue: &wgpu::Queue, set: &[(&str, f32)]) -> [[f64; 2]; 3] {
         let mut run = Run::new(device, set);
         let mut cpu = Host::default();
-        for (name, v) in set {
-            assert!(cpu.set(name, *v), "no setting {name}");
-        }
+        set_all(&mut cpu, set);
         let mut read = [[0.0; 2]; 3];
         for second in 0..4 {
             let finger = |t: f32| (second < 2).then(|| sweep(t + second as f32)).flatten();
@@ -3003,10 +3021,12 @@ mod liquid {
         let shaken = spare_mass(&run, &device, &queue) - rest;
         let (_, heaped) = thickness(&run, &device, &queue);
         for k in 0..20 {
-            assert!(run.host.set(
-                "gravity",
-                0.003 * (1.0f32 / 0.003).powf((k + 1) as f32 / 20.0)
-            ));
+            let depth = run.host.layer().depth;
+            set_gravity(
+                &mut run.host,
+                0.003 * (1.0f32 / 0.003).powf((k + 1) as f32 / 20.0),
+                depth,
+            );
             run.go(&device, &queue, 0.015, |_| None);
         }
         run.shake = 0.0;
@@ -3038,7 +3058,8 @@ mod liquid {
         // times its mass over, heaped and the flow map full.
         let (device, queue, _turn) = device();
         let mut run = Run::new(&device, &OLEXS);
-        assert!(run.host.set("gravity", 1.0));
+        let depth = run.host.layer().depth;
+        set_gravity(&mut run.host, 1.0, depth);
         run.go(&device, &queue, 0.1, |_| None);
         let rest = spare_mass(&run, &device, &queue);
         run.frames = 4.0;
@@ -3440,7 +3461,7 @@ mod liquid {
             &device,
             &[
                 ("shallow", 0.0),
-                ("shallow_margin", 14.0),
+                ("shallow_margin", 3.0),
                 ("shallow_soft", 0.0),
             ],
         );
@@ -3467,7 +3488,6 @@ mod liquid {
             x1: x1 + mx,
             y1: y1 + my,
             circle,
-            margin: 3.0,
         };
         run.host.set_text_parts(&[
             part(-52.0, -12.0, -28.0, 12.0, true),
@@ -3489,10 +3509,7 @@ mod liquid {
             !dry(-40.0 - 12.0, 12.0),
             "the backplate's box corner, past the circle, is water"
         );
-        assert!(
-            !dry(-40.0, 19.0),
-            "water past the icon's margin, not the text's 14 px"
-        );
+        assert!(!dry(-40.0, 19.0), "water past the icon's margin");
         // The label's land: its letters and 3 px round them.
         assert!(
             dry(10.0, 0.0) && dry(26.0, 4.0) && dry(-10.0, -4.0),
@@ -3652,7 +3669,7 @@ mod liquid {
                 ("b2_dye", 100.0),
                 ("b2_glow", 0.0),
                 ("ink_pour", 2.0),
-                ("ink_spread", 1.0),
+                ("ink_spread", 0.44),
                 ("gravity", 1.0),
                 ("depth", 1.0),
                 ("nu", 0.005),
@@ -3802,7 +3819,7 @@ mod liquid {
         let mut run = clear_and_bucket(
             &device,
             &[
-                ("ink_spread", 3.0),
+                ("ink_spread", 3.96),
                 ("nu", 0.005),
                 ("detail", 2.0),
                 ("gravity", 1.0),
@@ -3858,7 +3875,7 @@ mod liquid {
                 ("b2_dye", 100.0),
                 ("b3_dye", 100.0),
                 ("ink_pour", 2.0),
-                ("ink_spread", 3.0),
+                ("ink_spread", 3.96),
                 ("nu", 0.005),
                 ("flow", 1.51),
                 ("feature", 30.0),

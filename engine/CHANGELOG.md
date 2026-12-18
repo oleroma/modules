@@ -37,7 +37,26 @@
     turns them into the grid's. Squeeze is gone: Gas › Wave speed (mm a second; 0 never piles up)
     sets the same, as what drives it in a gas. `gas::cell_of` makes a Performance level's Detail
     the grid's cell. Goo lab's Gas scene takes the same settings (`gas::effects_of`, `fade_of`).
-  - What each app must change: Wall passes `mm` and gives its scenes' props in these units, and
+  - A text part (`host::Part`) has no margin of its own: it lies out to Shallows › Margin as the
+    text does (breaking for Oryx: its tab's own Shallow margin is gone).
+  - One fluid model (Olex 2026-12-18: "i told you how architecture must look"): every setting works
+    for a liquid and a gas alike. Liquid › Wave speed (`wave`, mm a second, log; 6.64 = the old
+    Gravity 0.003 at 1.5 mm, Swipely 21.01) replaces Gravity (breaking: `Layer::gravity` is
+    `Layer::wave`, `Layer::wave_of(g, depth)` gives it from a gravity; Compressibility reads
+    through it, `profile::heaps`); its slider's end (5000) is sealed (`settings::wave_of` 0). The
+    liquid takes the Rise group (a tilt pushing its mass, `Layer::rise`, `rise_way`) and Solid ›
+    Grip and Spin (its vessel's walls, `Layer::grip`, `spin`); the gas takes Flow index. Only Cling
+    and Colour mixing are left gas-only (`NOT_LIQUID`). `gas::USES` / `gas::uses` list what a gas
+    runs on; Goo lab's Gas panel and Wall's sliders are made from it with the settings' own labels,
+    groups and ranges.
+  - Moving › Finger grip (`finger_grip`, 0–2, 0.8): how much the finger's own movement drags the
+    liquid, in every app with a finger on its goo. It was a constant (`LiquidPhysics::grip`), and
+    Swipely's own Finger grip slider did nothing on the chip; Swipely's saved one carries over
+    (`goo_slosh_direction_pct`).
+  - Oryx's `gooInkSpread` reads through a curve to Pouring › Spread's mm² a second (old 100% =
+    0.44), so its saved spread looks the same.
+  - What each app must change: Swipely and Oryx drop their own Finger grip and tab margin; Wall
+    takes its sliders from the engine's settings (`{"engine": name}` in its manifest); Wall passes `mm` and gives its scenes' props in these units, and
     its grid from the level's Detail; Swipely shows the bucket cards, From bucket and Snap kick;
     Oryx passes `Host::stream` as the look's pointer.
 

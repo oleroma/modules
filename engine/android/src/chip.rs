@@ -1116,8 +1116,8 @@ mod tests {
         );
         assert!((own[at("flow")] - 1.5).abs() < 1e-4);
         assert!(
-            own[at("gravity")] < profile[at("gravity")],
-            "softer, less weight"
+            own[at("wave")] < profile[at("wave")],
+            "softer, slower waves"
         );
         assert_eq!(
             own[at("depth")],

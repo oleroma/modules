@@ -92,7 +92,7 @@ Light, Shape, Moving, Surface, Text, Shallows.
 | `settings::json_with(&defaults)` | The whole list as JSON with the app's defaults: what an app builds its settings page from (`GelChip.settings(app)` on Android). |
 | `settings::shown(i, &vals)` | Whether setting `i` is shown now (a bucket past the count, a part switched off). |
 | `settings::lab_only(name)` | Goo lab's own controls, not shown in apps. |
-| `settings::log_scale(name)` | Its slider runs over the logarithm (Viscosity, Gravity). |
+| `settings::log_scale(name)` | Its slider runs over the logarithm (Viscosity, Wave speed). |
 | `host.buckets()`, `add_bucket()`, `remove_bucket(k)` | How many liquids there are, one more, one taken away (its liquid turns back into base liquid). |
 
 ### Shape and zones
@@ -103,7 +103,7 @@ Light, Shape, Moving, Surface, Text, Shallows.
 | `host.set_outline(Some(&points))` | The shape is the app's own outline (Oryx's tab and input as one), clockwise from the middle; `None` the box again. |
 | `host.shifted(dx, dy)` | The shape's frame moved round the liquid without the liquid feeling it (a window resized). |
 | `host.set_text(w, h, &cover)` | **Live zone.** The text as the app drew it, device px of cover (0..255), centred on the shape. The water over it is held shallow in its zone: Host lays a floor under it for the liquid and the look draws the dip to the pixel. The zone is made again when the text changes. Oryx calls this as the user types. |
-| `host.set_text_parts(&parts)` | Parts of that picture that keep a zone of their own: an icon (`circle: true`, the circle round its box) or a label (its letters), each with its own margin. |
+| `host.set_text_parts(&parts)` | Parts of that picture that keep a zone of their own: an icon (`circle: true`, the circle round its box) or a label (its letters), each out to Shallows › Margin as the text is (one margin for all). |
 | `host.set_icon_mask(id, size, alpha)`, `host.set_icons(&icons)` | **Fixed zones.** Icons lying on the liquid (`Icon { x, y, r, mask }`, device px), each zoned in its own picture's outline (`alpha`, 0..1, `size`² spots), worked out once and kept. Swipely's icons. |
 | `host.lay_icons(&mut input, px_per_dp)`, `host.dip()` | Lays the icons' dip under the input as its floor (worked out again only when the icons or the settings change) and gives it as a picture (`Dip`: spots, spacing, `shoal`, `version`) for the look to draw at every pixel. |
 | `host.shallow_now()`, `host.dip_shoal()` | The shallows' depth now and the icons' dip's `shoal` now: from none at the liquid's start to Shallows › Depth over Rise time, then held. The host uses them itself (the floor, the look's `shoal`); an app that draws the icons' dip itself reads `dip_shoal` every frame. |
@@ -152,7 +152,7 @@ The liquid steps on a fixed clock so it looks and moves the same at any frame ra
 | `host.run_chip_input(&queue, &input, px_per_dp)` | One step of an app's own input on the chip, read back the same way (Swipely's dot builds its input itself, in device px). |
 | `chip.run(&queue, &fed, &layer, Some(&mut out))` + `host.take_out(out)` | For an app whose host works on another thread than its graphics device (Oryx: the goo's thread and the frame's): the frame runs the host's `take_fed()` steps of its `layer()` on its own `Chip` and reads the last back into `out`; the host's thread takes it, as `run_chip` with read-back would. |
 | `host.detach_chip()` | The device is going away; the next chip starts its liquid anew. |
-| `host.layer()` | The liquid in real units (Viscosity, Flow index, Layer depth, Gravity), as the chip steps it. |
+| `host.layer()` | The liquid in real units (Viscosity, Flow index, Layer depth, Wave speed, Rise, Grip, Spin), as the chip steps it. |
 | `host.take_fed()`, `Liquid::step` | What `run_chip` does inside; an app needn't call them. |
 
 ### Outputs: what the app draws
@@ -190,7 +190,7 @@ Android: `GelChip.power(mode, cap, screenHz)` (`BATTERY`, `NORMAL`, `PERFORMANCE
 The springy bag of liquid an app's goo is (Swipely's dot, Oryx's tab, Goo lab's box as it springs
 back): the Gel body group (Stiffness, Softness, Elasticity, Damping, Density, Surface tension,
 Throw from finger speed, Momentum, Max build-up, Rim wobble, Liquid pushes rim), with the liquid's
-own Viscosity, Gravity and Skin › Tightness.
+own Viscosity, Wave speed and Skin › Tightness.
 
 | Call | What it does |
 |---|---|
@@ -203,11 +203,15 @@ own Viscosity, Gravity and Skin › Tightness.
 
 The engine's fluid as a gas (Wall's smoke), through `host::gas::Gases`, one per graphics device,
 each gas by its key. It reads the engine's one settings list (`settings::SETTINGS`), as the liquid
-does: the same setting means the same in every app, and each app uses those that apply to it. A
-liquid layer has no use for Liquid › Wave speed (its waves are Layer depth's and Gravity's), the
-Rise group (its gravity points into the glass), the Solid group (Grip, Cling, Spin: no solid
-moves through it) or Pouring › Colour mixing; `settings::shown` hides them from a liquid's page
-(`settings::NOT_LIQUID`). Its grid's cells are a Performance level's Detail (`gas::cell_of`).
+does: one fluid model, every setting meaning the same for a liquid and a gas. Liquid › Wave
+speed is how fast waves run in either (a liquid layer's √(g × depth), a gas's pressure waves; at
+its slider's end the fluid is sealed and never piles up); the Rise group lifts either (on a liquid
+a tilt pushing its mass), the Solid group's Grip and Spin act on a liquid's vessel walls as on a
+gas's solids. Only what needs a solid inside the fluid (Solid › Cling) or a dyed gas's colours
+mixing (Pouring › Colour mixing) does nothing on a liquid layer; `settings::shown` hides them from
+a liquid's page (`settings::NOT_LIQUID`). What a gas runs on is `gas::USES` (`gas::uses(name)`):
+Wall's sliders and Goo lab's Gas panel are made from it and the settings' own labels, groups and
+ranges. Its grid's cells are a Performance level's Detail (`gas::cell_of`).
 
 | Call | What it does |
 |---|---|
@@ -268,13 +272,13 @@ honest answer to whether it has to stay that way.
 | # | What | Which app | Why it's like that | Needed? |
 |---|---|---|---|---|
 | 1 | The goo's motion parts as their own bridge classes: `GelBody`, `GelTrail`, `GelTaps`, `GelFeedback`, `GelDrive`, `GelSlosh`, `GelFrame` | Swipely | Swipely's Rust/Kotlin debug switch swaps each part with its Kotlin twin, the reference they match bit for bit (Olex's decision to keep it) | Yes, while the switch stays. Their settings come from `Host` (`physics`, the Gel body group) and the sound goes through `GelSound`; `GelGovernor` goes once Swipely paces through `GelChip.power`/`pace`. |
-| 2 | Old processor liquid, `GelFluid` | Swipely | The dot before the chip liquid | No: the chip liquid replaced it (Olex 2026-12-13: remove the processor liquid). |
+| 2 | Old processor liquid, `GelFluid` without `chip()` | tests | The dot before the chip liquid | No: since 0.48.0 Swipely runs only the chip liquid (its own Kotlin liquid and the processor fallback are gone); the bridge's processor path stays only for its reference tests. |
 | 3 | Wall's scene files name the gas's props their own way (`viscosity` for `nu`, `spread`, `fade`, `wave`…) | Wall | They are its wallpaper packages' format | Partly: since 0.48.0 they take the engine's units and Vinyl's sliders show the engine's names and groups; Wall maps each prop to the engine's name (`Gases::set`). |
-| 11 | A gas uses Wave speed where a liquid layer uses Layer depth and Gravity | Wall, Goo lab's Gas scene | A gas's pressure waves are sound; a layer's run at √(g × depth): a gas has no layer | Yes: both are the engine's settings; each fluid uses the one that drives its waves. |
+| 11 | Cling and Colour mixing do nothing on a liquid layer; Layer depth, Shallows, buckets and the finger nothing on a gas | Wall, Goo lab's Gas scene; Swipely, Oryx | Cling needs a solid inside the fluid; a layer's depth and floor need a layer | Yes: one fluid model since 0.48.0 (Wave speed for both, Gravity gone); each app shows what does something in it. |
 | 4 | Oryx runs its chip on the frame's thread, its host on the goo's | Oryx (`rune/src/chip.rs`) | Its host and its graphics device live on different threads | Fixed in 0.46.0: it runs `host::Chip::run` and hands the read-back to `Host::take_out`, the same output as `run_chip`'s; its own liquid loop, read-back and measures are gone. |
 | 5 | Reading the system's power mode and screen rate | Swipely, Oryx | Operating-system calls (Android's power saver and the phone maker's modes; Windows' power mode) | Yes: only that. The governor, its ladder and the brake are the host's (`set_power`, `frame_time`). |
 | 6 | Zones: Swipely's icons fixed (`set_icons`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |
-| 7 | Swipely's Finger pull and Finger grip | Swipely | Only Swipely's goo is touched by a finger (Oryx's tab and Goo lab's box are not) | Yes, while no other app has a finger on its goo. Oryx's Tab knobs are the Gel body group now. |
+| 7 | Swipely's Finger pull | Swipely | Only Swipely's goo is touched by a finger (Oryx's tab and Goo lab's box are not) | Yes, while no other app has a finger on its goo. Finger grip is the engine's since 0.48.0 (Moving › Finger grip); Oryx's Tab knobs are the Gel body group and its tab margin Shallows › Margin. |
 | 8 | Old app setting names (`profile::ORYX`, `profile::SWIPELY` key tables, `appValues`) | Oryx, Swipely | To carry settings users saved before the one list | Only until saved settings have moved over; then they go. |
 | 9 | Processor liquid still in `Host` (`gpu = false`) | tests, reference scenes | The reference scenes are on the processor | For tests only, until the chip has its own reference. |
 | 10 | The audio stream: AAudio (`GelSound`) on Android, WASAPI on Windows | Swipely, Oryx | Operating-system calls | Yes: only that. What plays, the mixer and its commands are the engine's (`play`). |
