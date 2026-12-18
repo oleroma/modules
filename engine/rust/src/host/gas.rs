@@ -42,6 +42,8 @@ gas_settings! {
         "Which way it rises on the screen, across (with Rise down; not a number: the grid's y).";
     RISE_Y = "Gas" "rise_y" "Rise down" f32::NAN,
         "Which way it rises on the screen, down (with Rise across).";
+    EDDY_SIZE = "Gas" "eddy_size" "Eddy size" 0.0,
+        "How big the gas's own eddies too small to draw are, mm (Prandtl's mixing length): they mix its flow, as a viscosity of this × its speed, and the gas it carries a little faster (÷ 0.7), so a strand thins out into a smooth haze, the faster it runs the sooner, at any Detail. 0 none.";
     SWIRL = "Gas" "swirl" "Swirl" 0.0,
         "How hard the flow's own whirls are kept spinning.";
     SWIRL_SIZE = "Gas" "swirl_size" "Swirl size" 0.0,
@@ -202,7 +204,8 @@ pub fn effects_of(v: &[f32], mm: f32) -> Effects {
             .map(|(x, y)| [x, y]),
         colour: num(g(G::COLOUR_MIX)).map(area),
         cling: length(g(G::CLING)),
-        // What a liquid has besides (a layer's depth and gravity, turbulence, shallows)
+        turbulence: length(g(G::EDDY_SIZE).max(0.0)),
+        // What a liquid has besides (a layer's depth and gravity, its backscatter, shallows)
         // stays off: a gas.
         ..Default::default()
     }
@@ -262,6 +265,7 @@ mod tests {
         set("cling", 5.0);
         set("colour_mix", 3.0);
         set("swirl_size", 2.0);
+        set("eddy_size", 0.5);
         let e = effects_of(&v, 0.05);
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3 * b.abs().max(1.0);
         assert!(near(e.viscosity, 400.0), "{}", e.viscosity);
@@ -270,6 +274,7 @@ mod tests {
         assert!(near(e.wave, 2000.0) && near(e.lift, 200.0) && near(e.cling, 100.0));
         assert!(near(fade_of(&v), 0.25));
         assert!(near(e.swirl_size, 40.0), "swirls a size, not cells");
+        assert!(near(e.turbulence, 10.0), "eddies a size");
         // Twice the design units a millimetre: twice as far, four times the area.
         assert!(near(effects_of(&v, 0.025).viscosity, 1600.0));
         v[G::FADE as usize] = 0.0;

@@ -538,6 +538,9 @@ struct Friction {
 /// planned for, a second: about a finger's stir. (How thick each cell is comes from its own
 /// shear, whatever it is; this only sets how many sweeps settle it.)
 const SHEAR_PLANNED: f32 = 100.0;
+/// The fastest flow a friction solve is planned for, cells a step: what the eddies' viscosity
+/// ([`Effects::turbulence`] × speed) reaches at most is planned at this.
+const CARRY_MOST_CELLS: f32 = 16.0;
 /// What a friction solve leaves of the error it starts with, at most.
 const FRICTION_LEFT: f32 = 0.01;
 /// A friction solve's multigrid cycles (each leaves about a tenth), and the sweeps on its
@@ -554,7 +557,7 @@ const FRICTION_BOTTOM_SWEEPS: usize = 4;
 /// thick one's reaches many cells and is settled on coarser grids, each with cells twice as big
 /// (a quarter the a), down to where a sweep settles it.
 fn friction(e: &Effects, drag: f32, cell: f32, dt: f32, coarser: usize) -> Option<Friction> {
-    if e.viscosity <= 0.0 {
+    if e.viscosity <= 0.0 && e.turbulence <= 0.0 {
         return None;
     }
     let n = e.flow_index.clamp(0.2, 3.0);
@@ -564,7 +567,9 @@ fn friction(e: &Effects, drag: f32, cell: f32, dt: f32, coarser: usize) -> Optio
     } else {
         1.0
     };
-    let a = e.viscosity * thickens * dt / (cell * cell).max(1e-12);
+    // The eddies' viscosity (length × speed) at the fastest a step carries the flow.
+    let eddies = e.turbulence.max(0.0) * CARRY_MOST_CELLS * cell / dt.max(1e-6);
+    let a = (e.viscosity.max(0.0) * thickens + eddies) * dt / (cell * cell).max(1e-12);
     // (A layer on a floor: the forces take its drag, `sim_force`.)
     let solved = if e.depth > 0.0 { 0.0 } else { drag.max(0.0) };
     let hold = 1.0 + solved * dt;
@@ -1925,6 +1930,22 @@ mod tests {
         );
         // Vinyl's High (288 across) fits as asked.
         assert_eq!(Step { cells: 288, ..s }.size(), [288, 634]);
+    }
+
+    #[test]
+    fn a_gas_with_eddies_and_no_viscosity_still_has_them_solved() {
+        // Olex 2026-12-18, Wall build 84: strands curdled at the finest Detail; a gas's small
+        // eddies (Eddy size) mix its flow with no viscosity of its own.
+        let e = Effects {
+            turbulence: 5.0,
+            ..Effects::default()
+        };
+        assert!(friction(&Effects::default(), 0.0, 2.0, 1.0 / 60.0, 4).is_none());
+        let f = friction(&e, 0.0, 2.0, 1.0 / 60.0, 4).expect("eddies solved");
+        assert!(
+            f.levels > 0,
+            "a fast flow's eddies reach far: solved on coarser grids"
+        );
     }
 
     #[test]
