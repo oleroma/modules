@@ -889,7 +889,10 @@ fn the_rings_ring_under_the_pours_stream_where_no_finger_presses() {
     assert_eq!(host.stream(&b), None, "nothing pours yet");
     host.pour(&b, (40.0, -10.0), 0xFF_FF_00_00u32 as i32);
     let s = host.stream(&b).expect("a stream");
-    assert!((s.0 - 40.0).abs() < 1e-3 && (s.1 + 10.0).abs() < 1e-3, "{s:?}");
+    assert!(
+        (s.0 - 40.0).abs() < 1e-3 && (s.1 + 10.0).abs() < 1e-3,
+        "{s:?}"
+    );
     let mut ring = |on: f32| {
         host.set("surface_finger", on);
         let at = Shown {

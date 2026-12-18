@@ -485,7 +485,7 @@ impl Host {
     /// Surface › Rings under the stream rings there (Oryx's tab, as under Goo lab's pour).
     pub fn stream(&self, shape: &Shape) -> Option<(f32, f32)> {
         let r = self.ripple(shape);
-        (self.input.ink_color != 0).then(|| (self.input.pour_x * r, self.input.pour_y * r))
+        (self.input.ink_color != 0).then_some((self.input.pour_x * r, self.input.pour_y * r))
     }
 
     /// The colour the next pour takes (argb).
@@ -1228,7 +1228,11 @@ impl Host {
         let kicks: Vec<(f32, f32)>;
         let body = match body {
             Some(b) => {
-                kicks = b.ticks.iter().map(|&(x, y)| (x * shake, y * shake)).collect();
+                kicks = b
+                    .ticks
+                    .iter()
+                    .map(|&(x, y)| (x * shake, y * shake))
+                    .collect();
                 Some(Body { ticks: &kicks, ..b })
             }
             None => None,
