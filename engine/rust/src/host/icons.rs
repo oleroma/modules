@@ -198,19 +198,7 @@ impl Icons {
             .iter()
             .map(|c| soft * crate::sdf::SOFT_R * c.r)
             .fold(0.0, f32::max);
-        // The zones melted where they meet: a smooth minimum of their distances, as round as
-        // Merge.
-        let mut dist = vec![0f32; cols * rows];
-        for (j, row) in dist.chunks_mut(cols).enumerate() {
-            let y = y0 + (j as f32 + 0.5) * step;
-            for (i, spot) in row.iter_mut().enumerate() {
-                let x = x0 + (i as f32 + 0.5) * step;
-                *spot = placed
-                    .iter()
-                    .map(|(zx, zy, z)| z.distance(x - zx, y - zy))
-                    .fold(f32::MAX, |a, b| smooth_min(a, b, grow));
-            }
-        }
+        let dist = melted(&placed, (x0, y0, step), (cols, rows), grow);
         // Grown in over Rise time (Olex 2026-12-18: "shallow area actually grows and not spawns
         // all together ... It starts from shrinked icon and then grown to its full size with
         // margin"): its edge moves out along the same distance, from inside its deepest spot
@@ -232,6 +220,29 @@ impl Icons {
             shoal: crate::sdf::shoal(depth),
         };
     }
+}
+
+/// The `placed` zones (each at its middle, px) melted where they meet, a smooth minimum of their
+/// distances as round as `grow` (Merge): each spot's distance from their edge, `cols` × `rows`
+/// spots `step` px apart from (`x0`, `y0`).
+fn melted(
+    placed: &[(f32, f32, Arc<Zone>)],
+    (x0, y0, step): (f32, f32, f32),
+    (cols, rows): (usize, usize),
+    grow: f32,
+) -> Vec<f32> {
+    let mut dist = vec![0f32; cols * rows];
+    for (j, row) in dist.chunks_mut(cols).enumerate() {
+        let y = y0 + (j as f32 + 0.5) * step;
+        for (i, spot) in row.iter_mut().enumerate() {
+            let x = x0 + (i as f32 + 0.5) * step;
+            *spot = placed
+                .iter()
+                .map(|(zx, zy, z)| z.distance(x - zx, y - zy))
+                .fold(f32::MAX, |a, b| smooth_min(a, b, grow));
+        }
+    }
+    dist
 }
 
 /// How far past a zone's edge (px, below 0 inside) its shallows reach once `grown` (0..1) of
