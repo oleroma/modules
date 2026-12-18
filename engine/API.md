@@ -202,16 +202,18 @@ own Viscosity, Gravity and Skin › Tightness.
 ### Gas
 
 The engine's fluid as a gas (Wall's smoke), through `host::gas::Gases`, one per graphics device,
-each gas by its key. Its settings (`GAS_SETTINGS`) are named, grouped and measured as the liquid's
-where they mean the same (Grid › Feature size; Liquid › Viscosity mm²/s, Turbulence, Backscatter,
-Swirl, Swirl size mm, Swirl energy; Pouring › Spread mm²/s, Fade s, Colour mixing) and in a Gas
-group where only a gas has them (Wave speed, Rise, Drag, Grip, Cling, Spin). Its grid's cells are a Performance level's Detail (`gas::cell_of`).
+each gas by its key. It reads the engine's one settings list (`settings::SETTINGS`), as the liquid
+does: the same setting means the same in every app, and each app uses those that apply to it. A
+liquid layer has no use for Liquid › Wave speed (its waves are Layer depth's and Gravity's), the
+Rise group (its gravity points into the glass), the Solid group (Grip, Cling, Spin: no solid
+moves through it) or Pouring › Colour mixing; `settings::shown` hides them from a liquid's page
+(`settings::NOT_LIQUID`). Its grid's cells are a Performance level's Detail (`gas::cell_of`).
 
 | Call | What it does |
 |---|---|
 | `gases.set(key, name, v)`, `gases.get(key, name)` | A gas's setting by name, each frame as the app's scene says. |
 | `gases.picture(device, queue, key, picture)` | The picture its source reads. |
-| `gases.step(device, queue, key, wgsl, &GasPlace { uniforms, rect, ring, cells, body, mm }, t)` | Steps it up to `t`, poured by the app's WGSL source, where it lies (`mm`: millimetres a design unit). |
+| `gases.step(device, queue, key, wgsl, &GasPlace { uniforms, rect, ring, cells, body, mm, colour }, t)` | Steps it up to `t`, poured by the app's WGSL source, where it lies (`mm`: millimetres a design unit; `colour`: its source pours colour). |
 | `gas::cell_of(detail, mm)` | A Performance level's Detail as a cell's size in design units. |
 | `gas::effects_of(vals, mm)`, `gas::fade_of(vals)` | What the settings make of the fluid's effects (Goo lab's Gas scene uses them). |
 | `gases.read(key)`, `gases.colour(key)`, `gases.status()` | What shaders read: its grid and the colour it carries. |
@@ -268,8 +270,7 @@ honest answer to whether it has to stay that way.
 | 1 | The goo's motion parts as their own bridge classes: `GelBody`, `GelTrail`, `GelTaps`, `GelFeedback`, `GelDrive`, `GelSlosh`, `GelFrame` | Swipely | Swipely's Rust/Kotlin debug switch swaps each part with its Kotlin twin, the reference they match bit for bit (Olex's decision to keep it) | Yes, while the switch stays. Their settings come from `Host` (`physics`, the Gel body group) and the sound goes through `GelSound`; `GelGovernor` goes once Swipely paces through `GelChip.power`/`pace`. |
 | 2 | Old processor liquid, `GelFluid` | Swipely | The dot before the chip liquid | No: the chip liquid replaced it (Olex 2026-12-13: remove the processor liquid). |
 | 3 | Wall's scene files name the gas's props their own way (`viscosity` for `nu`, `spread`, `fade`, `wave`…) | Wall | They are its wallpaper packages' format | Partly: since 0.48.0 they take the engine's units and Vinyl's sliders show the engine's names and groups; Wall maps each prop to the engine's name (`Gases::set`). |
-| 11 | A gas has Wave speed where the liquid has Layer depth and Gravity | Wall, Goo lab's Gas scene | A gas's pressure waves are sound; a liquid layer's run at √(g × depth): the gas has no floor or layer | Yes: the same effect (how much it piles where the flow gathers), measured as what drives it in each. |
-| 12 | The liquid's Spread is a multiplier (0 to 3), the gas's mm² a second | Wall | The liquid's ink blur is tied to its grid's own diffusion | No: the liquid's Spread could take mm² a second too; not done yet. |
+| 11 | A gas uses Wave speed where a liquid layer uses Layer depth and Gravity | Wall, Goo lab's Gas scene | A gas's pressure waves are sound; a layer's run at √(g × depth): a gas has no layer | Yes: both are the engine's settings; each fluid uses the one that drives its waves. |
 | 4 | Oryx runs its chip on the frame's thread, its host on the goo's | Oryx (`rune/src/chip.rs`) | Its host and its graphics device live on different threads | Fixed in 0.46.0: it runs `host::Chip::run` and hands the read-back to `Host::take_out`, the same output as `run_chip`'s; its own liquid loop, read-back and measures are gone. |
 | 5 | Reading the system's power mode and screen rate | Swipely, Oryx | Operating-system calls (Android's power saver and the phone maker's modes; Windows' power mode) | Yes: only that. The governor, its ladder and the brake are the host's (`set_power`, `frame_time`). |
 | 6 | Zones: Swipely's icons fixed (`set_icons`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |

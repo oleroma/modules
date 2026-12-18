@@ -34,7 +34,11 @@ pub fn cover(text: &str, size: f32, hx: f32, hy: f32, dpr: f32) -> (u32, u32, Ve
     // As big as Text size, smaller when it wouldn't fit across the shape.
     let room = 2.0 * hx * 0.86;
     let wide = width(size);
-    let size = if wide > room { (size * room / wide).max(6.0) } else { size };
+    let size = if wide > room {
+        (size * room / wide).max(6.0)
+    } else {
+        size
+    };
     let px = size * dpr;
     let f = font.as_scaled(PxScale::from(px));
     let total = width(px);

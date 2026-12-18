@@ -46,11 +46,17 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
             "Turbulence",
             "Backscatter",
             // Olex 2026-12-18: aligned with the gas's.
+            "Drag",
             "Swirl",
             "Swirl size",
-            "Swirl energy"
+            "Swirl energy",
+            "Wave speed"
         ]
     );
+    // Olex 2026-12-18: nothing that controls the simulation is an app's own: the gas's rise and
+    // the solid moving through it are the engine's settings too, each app using those it needs.
+    assert_eq!(names("Rise"), ["Rise", "Rise across", "Rise down"]);
+    assert_eq!(names("Solid"), ["Grip", "Cling", "Spin"]);
     // Olex 2026-12-13: the glow controllable by what lights it, in a group of its own; 2026-12-14:
     // how bright each dye glows is that dye's own (each liquid's Glow).
     assert_eq!(names("Glow"), ["From depth", "From stirring", "From speed"]);
@@ -70,7 +76,14 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     }
     assert_eq!(
         names("Pouring"),
-        ["Buckets", "From bucket", "Pour", "Spread", "Fade"]
+        [
+            "Buckets",
+            "From bucket",
+            "Pour",
+            "Spread",
+            "Fade",
+            "Colour mixing"
+        ]
     );
     // Olex 2026-12-14: "lets take them out and focus on mixing just liquids": no oily liquids,
     // reagents or reaction.
@@ -95,8 +108,24 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     assert!(!engine::host::settings::json().contains("\"on\""));
     let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
     for (i, s) in SETTINGS.iter().enumerate() {
-        if matches!(s.group, "Grid" | "Liquid") {
+        // Wave speed is a gas's (a layer's waves are its depth's and gravity's).
+        if matches!(s.group, "Grid" | "Liquid") && s.name != "wave" {
             assert!(engine::host::settings::shown(i, &vals), "{}", s.name);
+        }
+    }
+}
+
+#[test]
+fn what_only_a_gas_uses_shows_only_where_a_gas_runs() {
+    // Olex 2026-12-18: nothing that controls the simulation is an app's own; every app uses the
+    // engine's settings it needs. The liquid has no use for the gas's rise, a solid moving in it,
+    // a wave speed of its own (a layer's waves are its depth's and gravity's) or colour mixing.
+    let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
+    for (i, s) in SETTINGS.iter().enumerate() {
+        let gas_only =
+            matches!(s.group, "Rise" | "Solid") || s.name == "wave" || s.name == "colour_mix";
+        if gas_only {
+            assert!(!engine::host::settings::shown(i, &vals), "{}", s.name);
         }
     }
 }

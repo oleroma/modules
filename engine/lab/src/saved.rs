@@ -24,16 +24,31 @@ fn path() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("APPDATA") {
         return Some(PathBuf::from(d).join("Goo lab").join("settings.json"));
     }
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join("goo-lab").join("settings.json"))
+    std::env::var_os("HOME").map(|h| {
+        PathBuf::from(h)
+            .join(".config")
+            .join("goo-lab")
+            .join("settings.json")
+    })
 }
 
 /// What was saved, or nothing (no file, or one that doesn't read).
 pub fn load() -> Saved {
-    let Some(v) = path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+    let Some(v) = path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
         return Saved::default();
     };
     let num = |v: &Value| v.as_f64().map(|f| f as f32);
-    let settings = v["settings"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), num(v)?))).collect()).unwrap_or_default();
+    let settings = v["settings"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| Some((k.clone(), num(v)?)))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut knobs = Vec::new();
     if let Some(parts) = v["tune"].as_object() {
         for (part, m) in parts {
@@ -49,16 +64,38 @@ pub fn load() -> Saved {
         .map(|m| {
             m.iter()
                 .map(|(app, vals)| {
-                    let vals = vals.as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), num(v)?))).collect()).unwrap_or_default();
+                    let vals = vals
+                        .as_object()
+                        .map(|m| {
+                            m.iter()
+                                .filter_map(|(k, v)| Some((k.clone(), num(v)?)))
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     (app.clone(), vals)
                 })
                 .collect()
         })
         .unwrap_or_default();
     let tab = v["tab"].as_u64().unwrap_or(0) as usize;
-    let gas = v["gas"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), num(v)?))).collect()).unwrap_or_default();
+    let gas = v["gas"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| Some((k.clone(), num(v)?)))
+                .collect()
+        })
+        .unwrap_or_default();
     let gas_shown = v["scene"].as_str() == Some("Gas");
-    Saved { settings, knobs, text: v["text"].as_str().map(str::to_string), tab, apps, gas_shown, gas }
+    Saved {
+        settings,
+        knobs,
+        text: v["text"].as_str().map(str::to_string),
+        tab,
+        apps,
+        gas_shown,
+        gas,
+    }
 }
 
 pub fn store(s: &Saved) -> Result<(), String> {
@@ -67,11 +104,20 @@ pub fn store(s: &Saved) -> Result<(), String> {
     for (part, name, v) in &s.knobs {
         tune.entry(part.clone()).or_insert_with(|| json!({}))[name] = json!(v);
     }
-    let settings: Map<String, Value> = s.settings.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+    let settings: Map<String, Value> = s
+        .settings
+        .iter()
+        .map(|(k, v)| (k.clone(), json!(v)))
+        .collect();
     let apps: Map<String, Value> = s
         .apps
         .iter()
-        .map(|(app, vals)| (app.clone(), Value::Object(vals.iter().map(|(k, v)| (k.clone(), json!(v))).collect())))
+        .map(|(app, vals)| {
+            (
+                app.clone(),
+                Value::Object(vals.iter().map(|(k, v)| (k.clone(), json!(v))).collect()),
+            )
+        })
         .collect();
     let gas: Map<String, Value> = s.gas.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
     let scene = if s.gas_shown { "Gas" } else { "Liquid" };

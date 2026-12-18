@@ -78,7 +78,9 @@ pub fn current(app: &str) -> Option<Vec<(usize, f32)>> {
 /// Where the app's own setup is read from, to say so.
 pub fn source(app: &str) -> String {
     match app {
-        "oryx-win" => oryx_config().map_or("Oryx's config.json".into(), |p| p.display().to_string()),
+        "oryx-win" => {
+            oryx_config().map_or("Oryx's config.json".into(), |p| p.display().to_string())
+        }
         _ => "not readable yet".into(),
     }
 }
@@ -109,7 +111,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("config.json");
         // Its Density is no setting here any more; its Compressibility reads as Gravity.
-        std::fs::write(&p, r#"{"gooDensity": 150, "gooCompress": 50, "gooRipple": 20, "theme": "dark"}"#).unwrap();
+        std::fs::write(
+            &p,
+            r#"{"gooDensity": 150, "gooCompress": 50, "gooRipple": 20, "theme": "dark"}"#,
+        )
+        .unwrap();
         let got = oryx(&p).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(SETTINGS[got[0].0].name, "gravity");

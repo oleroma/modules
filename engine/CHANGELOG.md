@@ -22,7 +22,18 @@
     its flow and, ÷ 0.7, its gas, so strands thin out smoothly at any Detail as a coarse grid's own
     blur once made them: Wall build 84 "curdled milk") and Backscatter; Swirl, Swirl size and
     Swirl energy move to the Liquid group and the liquid has them too (`Layer::swirl`,
-    `swirl_size`, `swirl_energy`; 0, 0 and 1 by default: no change); `GasPlace::mm` (millimetres a design unit)
+    `swirl_size`, `swirl_energy`; 0, 0 and 1 by default: no change), and Liquid › Drag (the
+    flow slowing by itself besides its floor, `Layer::air_drag`; 0: no change);
+  - One settings list (Olex 2026-12-18: "nothing that controls simulation should be app
+    specific"): `GAS_SETTINGS` is gone; a gas reads `settings::SETTINGS` by name. What only a gas
+    uses is there too: Liquid › Wave speed, the Rise group (Rise, Rise across, Rise down: both 0
+    now means up the grid, no longer not-a-number), the Solid group (Grip, Cling, Spin) and
+    Pouring › Colour mixing (whether a gas carries colour is `GasPlace::colour`, no longer a
+    not-a-number Colour mixing). `settings::shown` hides them from a liquid's page
+    (`settings::NOT_LIQUID`, `liquid_uses`).
+  - Pouring › Spread is mm² a second for the liquid too (it was a share, 0 to 3): 0.44 is the old
+    1 at the default ripple (Feature size 14 px); Swipely's old `goo_ink_diffusion_pct` reads
+    through the same curve. `GasPlace::mm` (millimetres a design unit)
     turns them into the grid's. Squeeze is gone: Gas › Wave speed (mm a second; 0 never piles up)
     sets the same, as what drives it in a gas. `gas::cell_of` makes a Performance level's Detail
     the grid's cell. Goo lab's Gas scene takes the same settings (`gas::effects_of`, `fade_of`).

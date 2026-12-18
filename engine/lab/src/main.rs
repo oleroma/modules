@@ -24,7 +24,10 @@ use rune::{App, AppSpec, Cx, Drag, El, Phase, PointerButton, TextEdit, Tx, col, 
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune_kit::{Button, ButtonVariant, Checkbox, Collapsible, Kit, NumberField, NumberFieldState, SegmentedControl, Select, SelectAppearance, Slider, TextInput, root};
+use rune_kit::{
+    Button, ButtonVariant, Checkbox, Collapsible, Kit, NumberField, NumberFieldState,
+    SegmentedControl, Select, SelectAppearance, Slider, TextInput, root,
+};
 
 /// What the window and the compositor share.
 pub struct Lab {
@@ -62,7 +65,16 @@ pub struct Stats {
 }
 
 /// Groups open when the lab starts.
-const OPEN: [&str; 8] = ["Shape", "Text", "Shallows", "Jets", "Gas", "Glow", "Base liquid", "Bucket 1"];
+const OPEN: [&str; 8] = [
+    "Shape",
+    "Text",
+    "Shallows",
+    "Jets",
+    "Gas",
+    "Glow",
+    "Base liquid",
+    "Bucket 1",
+];
 
 pub struct State {
     lab: Arc<Lab>,
@@ -113,14 +125,21 @@ impl State {
         let saved = saved::load();
         let mut goo = lab.goo.lock().unwrap();
         for (i, d) in SETTINGS.iter().enumerate() {
-            if let Some(v) = saved.settings.iter().find(|(n, _)| n == d.name).map(|(_, v)| *v) {
+            if let Some(v) = saved
+                .settings
+                .iter()
+                .find(|(n, _)| n == d.name)
+                .map(|(_, v)| *v)
+            {
                 goo.vals[i] = v.clamp(d.min, d.max);
             }
         }
         let lab_vals = goo.vals.clone();
         drop(goo);
         // Each app tab: its profile as saved, with the changes not saved yet.
-        let profiles: Vec<Vec<f32>> = (0..apps::TABS.len()).map(|t| apps::app(t).map_or_else(|| lab_vals.clone(), apps::load)).collect();
+        let profiles: Vec<Vec<f32>> = (0..apps::TABS.len())
+            .map(|t| apps::app(t).map_or_else(|| lab_vals.clone(), apps::load))
+            .collect();
         let mut tabs = profiles.clone();
         tabs[0] = lab_vals.clone();
         for (t, vals) in tabs.iter_mut().enumerate().skip(1) {
@@ -133,11 +152,19 @@ impl State {
                 }
             }
         }
-        let current = (0..apps::TABS.len()).map(|t| apps::app(t).and_then(apps::current)).collect();
+        let current = (0..apps::TABS.len())
+            .map(|t| apps::app(t).and_then(apps::current))
+            .collect();
         let vals = lab_vals;
         let knobs: Vec<Option<f32>> = KNOBS
             .iter()
-            .map(|k| saved.knobs.iter().find(|(p, n, _)| p == k.part && n == k.name).map(|(_, _, v)| v.clamp(k.min, k.max)))
+            .map(|k| {
+                saved
+                    .knobs
+                    .iter()
+                    .find(|(p, n, _)| p == k.part && n == k.name)
+                    .map(|(_, _, v)| v.clamp(k.min, k.max))
+            })
             .collect();
         engine::tune::set(&knobs);
         let words = saved.text.unwrap_or_else(|| "oryx".into());
@@ -147,17 +174,40 @@ impl State {
             fields.insert(format!("s-{}", d.name), boxed(*v, fine_of(d)));
         }
         for (k, v) in KNOBS.iter().zip(&knobs) {
-            fields.insert(format!("k-{}-{}", k.part, k.name), boxed(v.unwrap_or(k.default), knob_step(k.max - k.min)));
+            fields.insert(
+                format!("k-{}-{}", k.part, k.name),
+                boxed(v.unwrap_or(k.default), knob_step(k.max - k.min)),
+            );
         }
         for (i, g) in gas::GAS.iter().enumerate() {
-            fields.insert(format!("g-{i}"), boxed(g.default, if g.step > 0.0 { g.step } else { (g.max - g.min) / 1000.0 }));
+            fields.insert(
+                format!("g-{i}"),
+                boxed(
+                    g.default,
+                    if g.step > 0.0 {
+                        g.step
+                    } else {
+                        (g.max - g.min) / 1000.0
+                    },
+                ),
+            );
         }
         {
             let mut g = lab.gas.lock().unwrap();
             for (i, d) in gas::GAS.iter().enumerate() {
                 if let Some((_, v)) = saved.gas.iter().find(|(n, _)| n == d.label) {
                     g.vals[i] = v.clamp(d.min, d.max);
-                    fields.insert(format!("g-{i}"), boxed(g.vals[i], if d.step > 0.0 { d.step } else { (d.max - d.min) / 1000.0 }));
+                    fields.insert(
+                        format!("g-{i}"),
+                        boxed(
+                            g.vals[i],
+                            if d.step > 0.0 {
+                                d.step
+                            } else {
+                                (d.max - d.min) / 1000.0
+                            },
+                        ),
+                    );
                 }
             }
         }
@@ -208,18 +258,30 @@ impl State {
 
     /// The tab's settings now (the one shown is in `vals`).
     fn tab_vals(&self, t: usize) -> &[f32] {
-        if t == self.tab { &self.vals } else { &self.tabs[t] }
+        if t == self.tab {
+            &self.vals
+        } else {
+            &self.tabs[t]
+        }
     }
 
     /// How many of an app tab's settings differ from its saved profile.
     fn unsaved(&self, t: usize) -> usize {
         let v = self.tab_vals(t);
-        SETTINGS.iter().enumerate().filter(|(i, d)| !settings::lab_only(d.name) && (v[*i] - self.profiles[t][*i]).abs() > 1e-6).count()
+        SETTINGS
+            .iter()
+            .enumerate()
+            .filter(|(i, d)| {
+                !settings::lab_only(d.name) && (v[*i] - self.profiles[t][*i]).abs() > 1e-6
+            })
+            .count()
     }
 
     /// Saves the app tab's settings as that app's defaults (its profile in this repository).
     fn save_profile(&mut self) {
-        let Some(app) = apps::app(self.tab) else { return };
+        let Some(app) = apps::app(self.tab) else {
+            return;
+        };
         match apps::save(app, &self.vals) {
             Ok(p) => {
                 self.profiles[self.tab] = self.vals.clone();
@@ -247,7 +309,9 @@ impl State {
 
     /// The app tab takes what the app on this PC has set itself.
     fn take_current(&mut self) {
-        let Some(app) = apps::app(self.tab) else { return };
+        let Some(app) = apps::app(self.tab) else {
+            return;
+        };
         self.current[self.tab] = apps::current(app);
         match self.current[self.tab].clone() {
             Some(set) => {
@@ -255,9 +319,20 @@ impl State {
                     let d = &SETTINGS[*i];
                     self.set(*i, v.clamp(d.min, d.max));
                 }
-                self.status = format!("Took {} settings {} set itself ({}).", set.len(), apps::TABS[self.tab], apps::source(app));
+                self.status = format!(
+                    "Took {} settings {} set itself ({}).",
+                    set.len(),
+                    apps::TABS[self.tab],
+                    apps::source(app)
+                );
             }
-            None => self.status = format!("Can't read {}'s own settings: {}.", apps::TABS[self.tab], apps::source(app)),
+            None => {
+                self.status = format!(
+                    "Can't read {}'s own settings: {}.",
+                    apps::TABS[self.tab],
+                    apps::source(app)
+                )
+            }
         }
     }
 
@@ -274,7 +349,11 @@ impl State {
         engine::tune::set(&self.knobs);
         self.dirty = true;
         let k = &KNOBS[i];
-        self.show(format!("k-{}-{}", k.part, k.name), v.unwrap_or(k.default), knob_step(k.max - k.min));
+        self.show(
+            format!("k-{}-{}", k.part, k.name),
+            v.unwrap_or(k.default),
+            knob_step(k.max - k.min),
+        );
     }
 
     /// The value box shows `v`, unless it's being typed in.
@@ -292,7 +371,11 @@ impl State {
 
     fn saved(&self) -> saved::Saved {
         saved::Saved {
-            settings: SETTINGS.iter().zip(self.tab_vals(0)).map(|(d, v)| (d.name.to_string(), *v)).collect(),
+            settings: SETTINGS
+                .iter()
+                .zip(self.tab_vals(0))
+                .map(|(d, v)| (d.name.to_string(), *v))
+                .collect(),
             knobs: KNOBS
                 .iter()
                 .zip(&self.knobs)
@@ -306,19 +389,30 @@ impl State {
                     let set = SETTINGS
                         .iter()
                         .enumerate()
-                        .filter(|(i, d)| !settings::lab_only(d.name) && (v[*i] - self.profiles[t][*i]).abs() > 1e-6)
+                        .filter(|(i, d)| {
+                            !settings::lab_only(d.name)
+                                && (v[*i] - self.profiles[t][*i]).abs() > 1e-6
+                        })
                         .map(|(i, d)| (d.name.to_string(), v[i]))
                         .collect();
                     (apps::app(t).unwrap().to_string(), set)
                 })
                 .collect(),
             gas_shown: self.showing_gas(),
-            gas: gas::GAS.iter().zip(&self.lab.gas.lock().unwrap().vals).map(|(g, v)| (g.label.to_string(), *v)).collect(),
+            gas: gas::GAS
+                .iter()
+                .zip(&self.lab.gas.lock().unwrap().vals)
+                .map(|(g, v)| (g.label.to_string(), *v))
+                .collect(),
         }
     }
 
     fn settings_json(&self) -> String {
-        let rows: Vec<String> = SETTINGS.iter().zip(&self.vals).map(|(d, v)| format!("  \"{}\": {}", d.name, v)).collect();
+        let rows: Vec<String> = SETTINGS
+            .iter()
+            .zip(&self.vals)
+            .map(|(d, v)| format!("  \"{}\": {}", d.name, v))
+            .collect();
         format!("{{\n{}\n}}", rows.join(",\n"))
     }
 
@@ -384,7 +478,15 @@ fn boxed(v: f32, fine: f32) -> NumberFieldState {
 
 /// The step an engine knob's slider takes over `range`.
 fn knob_step(range: f32) -> f32 {
-    if range <= 1.0 { 0.001 } else if range <= 10.0 { 0.01 } else if range <= 100.0 { 0.1 } else { 1.0 }
+    if range <= 1.0 {
+        0.001
+    } else if range <= 10.0 {
+        0.01
+    } else if range <= 100.0 {
+        0.1
+    } else {
+        1.0
+    }
 }
 
 /// A value as the slider shows it: as many decimals as its step needs.
@@ -394,22 +496,53 @@ fn shown(v: f32, step: f32) -> String {
         let places = (2 - v.abs().max(1e-9).log10().floor() as i32).clamp(0, 4) as usize;
         return format!("{v:.places$}");
     }
-    let places = if step <= 0.0 || step < 0.01 { 3 } else if step < 0.1 { 2 } else if step < 1.0 { 1 } else { 0 };
+    let places = if step <= 0.0 || step < 0.01 {
+        3
+    } else if step < 0.1 {
+        2
+    } else if step < 1.0 {
+        1
+    } else {
+        0
+    };
     format!("{v:.places$}")
 }
 
-fn slider(kit: &Kit, s: &State, key: String, label: &str, v: f32, (lo, hi, step): (f32, f32, f32), changed: bool, set: impl Fn(&mut State, f32) + 'static) -> El {
+fn slider(
+    kit: &Kit,
+    s: &State,
+    key: String,
+    label: &str,
+    v: f32,
+    (lo, hi, step): (f32, f32, f32),
+    changed: bool,
+    set: impl Fn(&mut State, f32) + 'static,
+) -> El {
     // A log slider (`step` below 0) moves over the value's logarithm, a hundredth of a tenfold a
     // step; its value box takes the value itself.
     let log = step < 0.0;
-    let fine = if log { 0.0001 } else if step > 0.0 { step } else { (hi - lo) / 1000.0 };
+    let fine = if log {
+        0.0001
+    } else if step > 0.0 {
+        step
+    } else {
+        (hi - lo) / 1000.0
+    };
     let places = shown(fine, fine).split('.').nth(1).map_or(0, |d| d.len()) as u8;
     let set = Rc::new(set);
     let slid = set.clone();
-    let (at, from, to, by) = if log { (v.max(lo).log10(), lo.log10(), hi.log10(), 0.01) } else { (v, lo, hi, fine) };
+    let (at, from, to, by) = if log {
+        (v.max(lo).log10(), lo.log10(), hi.log10(), 0.01)
+    } else {
+        (v, lo, hi, fine)
+    };
     let typed = set.clone();
     let lens = key.clone();
-    let field = s.fields.get(&key).cloned().unwrap_or_else(|| NumberFieldState::new(Some(v as f64)));
+    let field = s
+        .fields
+        .get(&key)
+        .cloned()
+        .unwrap_or_else(|| NumberFieldState::new(Some(v as f64)));
     row()
         .gap(8.0)
         .items_center()
@@ -417,10 +550,16 @@ fn slider(kit: &Kit, s: &State, key: String, label: &str, v: f32, (lo, hi, step)
             Slider::new(key.clone(), at)
                 .range(from..=to)
                 .step(by)
-                .label(if changed { format!("{label} •") } else { label.to_string() })
+                .label(if changed {
+                    format!("{label} •")
+                } else {
+                    label.to_string()
+                })
                 .value_text(shown(v, if log { LOG } else { fine }))
                 .width(180.0)
-                .on_change(move |s: &mut State, v, _| slid(s, if log { 10f32.powf(v).clamp(lo, hi) } else { v }))
+                .on_change(move |s: &mut State, v, _| {
+                    slid(s, if log { 10f32.powf(v).clamp(lo, hi) } else { v })
+                })
                 .build(kit),
         )
         .child(
@@ -432,7 +571,11 @@ fn slider(kit: &Kit, s: &State, key: String, label: &str, v: f32, (lo, hi, step)
                 .scrub(true)
                 .label(label)
                 .width(Some(78.0))
-                .on_edit(move |s: &mut State| s.fields.get_mut(&lens).expect("every slider has a value box"))
+                .on_edit(move |s: &mut State| {
+                    s.fields
+                        .get_mut(&lens)
+                        .expect("every slider has a value box")
+                })
                 .on_commit(move |s: &mut State, v| {
                     if let Some(v) = v {
                         typed(s, (v as f32).clamp(lo, hi));
@@ -445,21 +588,26 @@ fn slider(kit: &Kit, s: &State, key: String, label: &str, v: f32, (lo, hi, step)
 /// Whether the search (lower case, empty: everything) finds these words.
 fn found(q: &str, words: &[&str]) -> bool {
     q.is_empty()
-        || q.split_whitespace()
-            .all(|w| words.iter().any(|t| t.to_lowercase().replace('_', " ").contains(w)))
+        || q.split_whitespace().all(|w| {
+            words
+                .iter()
+                .any(|t| t.to_lowercase().replace('_', " ").contains(w))
+        })
 }
 
 fn group(kit: &Kit, s: &State, title: &str, rows: Vec<El>) -> El {
     // While searching, every group with a match is open.
     let open = !s.search.text.trim().is_empty() || s.open.iter().any(|g| g == title);
     let name = title.to_string();
-    let mut c = Collapsible::new(title, open).arrow_always().on_toggle(move |s: &mut State| {
-        if let Some(i) = s.open.iter().position(|g| *g == name) {
-            s.open.remove(i);
-        } else {
-            s.open.push(name.clone());
-        }
-    });
+    let mut c = Collapsible::new(title, open)
+        .arrow_always()
+        .on_toggle(move |s: &mut State| {
+            if let Some(i) = s.open.iter().position(|g| *g == name) {
+                s.open.remove(i);
+            } else {
+                s.open.push(name.clone());
+            }
+        });
     if open {
         c = c.child(col().gap(10.0).padding(4.0).children(rows));
     }
@@ -467,27 +615,47 @@ fn group(kit: &Kit, s: &State, title: &str, rows: Vec<El>) -> El {
 }
 
 fn button(kit: &Kit, label: &str, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    Button::new(label).variant(ButtonVariant::Outline).on_press_tx(f).build(kit)
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .on_press_tx(f)
+        .build(kit)
 }
 
 /// An app tab's line and buttons: what isn't saved yet, what the app set itself, and saving.
 fn app_bar(kit: &Kit, s: &State, t: &tok::Theme) -> Vec<El> {
-    let Some(app) = apps::app(s.tab) else { return Vec::new() };
+    let Some(app) = apps::app(s.tab) else {
+        return Vec::new();
+    };
     let name = apps::TABS[s.tab];
     let unsaved = s.unsaved(s.tab);
     let own = match &s.current[s.tab] {
         Some(c) if c.is_empty() => format!("{name} on this PC follows its defaults."),
-        Some(c) => format!("{name} on this PC changed {} of them itself (shown as \"app\").", c.len()),
+        Some(c) => format!(
+            "{name} on this PC changed {} of them itself (shown as \"app\").",
+            c.len()
+        ),
         None => format!("{name}'s own settings: {}.", apps::source(app)),
     };
-    let line = if unsaved == 0 { format!("{name}'s defaults, as saved. {own}") } else { format!("{unsaved} changed from {name}'s saved defaults (•). {own}") };
+    let line = if unsaved == 0 {
+        format!("{name}'s defaults, as saved. {own}")
+    } else {
+        format!("{unsaved} changed from {name}'s saved defaults (•). {own}")
+    };
     vec![
-        text(line).font(type_::BODY).color(t.text_secondary).wrap().w(278.0),
+        text(line)
+            .font(type_::BODY)
+            .color(t.text_secondary)
+            .wrap()
+            .w(278.0),
         row()
             .gap(8.0)
-            .child(button(kit, &format!("Save as {name} defaults"), |s, _| s.save_profile()))
+            .child(button(kit, &format!("Save as {name} defaults"), |s, _| {
+                s.save_profile()
+            }))
             .child(button(kit, "Revert", |s, _| s.revert_profile())),
-        button(kit, &format!("Take {name}'s own settings"), |s, _| s.take_current()),
+        button(kit, &format!("Take {name}'s own settings"), |s, _| {
+            s.take_current()
+        }),
     ]
 }
 
@@ -530,39 +698,63 @@ fn gas_panel(kit: &Kit, s: &State, t: &tok::Theme) -> El {
             .iter()
             .enumerate()
             .filter(|(_, g)| g.group == name)
-            .map(|(i, g)| slider(kit, s, format!("g-{i}"), g.label, vals[i], (g.min, g.max, g.step), (vals[i] - g.default).abs() > 1e-6, move |s, v| s.set_gas(i, v)))
+            .map(|(i, g)| {
+                slider(
+                    kit,
+                    s,
+                    format!("g-{i}"),
+                    g.label,
+                    vals[i],
+                    (g.min, g.max, g.step),
+                    (vals[i] - g.default).abs() > 1e-6,
+                    move |s, v| s.set_gas(i, v),
+                )
+            })
             .collect::<Vec<El>>();
         panel = panel.child(group(kit, s, name, rows));
     }
-    panel.child(button(kit, "Defaults", |s, _| {
-        for (i, g) in gas::GAS.iter().enumerate() {
-            s.set_gas(i, g.default);
-        }
-        s.status = "Every gas setting back to Vinyl's default.".into();
-    }))
-    .child(text(s.status.clone()).font(type_::BODY).color(t.text_secondary).wrap().w(278.0))
+    panel
+        .child(button(kit, "Defaults", |s, _| {
+            for (i, g) in gas::GAS.iter().enumerate() {
+                s.set_gas(i, g.default);
+            }
+            s.status = "Every gas setting back to Vinyl's default.".into();
+        }))
+        .child(
+            text(s.status.clone())
+                .font(type_::BODY)
+                .color(t.text_secondary)
+                .wrap()
+                .w(278.0),
+        )
 }
 
 /// The Gas scene's stage: left drag moves the disc, the scroll wheel scales it.
 fn gas_stage(s: &State) -> El {
     let _ = s;
-    rune::el().effect(gfx::SLOT).key("gas").w_full().grow(1.0).on_wheel(|s: &mut State, w: rune::WheelEvent, _: &mut Tx| {
-        // A notch up (about 100 points) grows the disc by a tenth, down shrinks it.
-        let i = gas::G::Size as usize;
-        let g = &gas::GAS[i];
-        let now = s.lab.gas.lock().unwrap().vals[i];
-        s.set_gas(i, (now * (w.dy / 1000.0).exp()).clamp(g.min, g.max));
-        true
-    }).on_drag(|s: &mut State, d: &mut Drag, _: &mut Tx| {
-        if d.phase == Phase::Down {
-            s.dragged = (0.0, 0.0);
-            return;
-        }
-        let mut g = s.lab.gas.lock().unwrap();
-        g.offset.0 += d.dx - s.dragged.0;
-        g.offset.1 += d.dy - s.dragged.1;
-        s.dragged = (d.dx, d.dy);
-    })
+    rune::el()
+        .effect(gfx::SLOT)
+        .key("gas")
+        .w_full()
+        .grow(1.0)
+        .on_wheel(|s: &mut State, w: rune::WheelEvent, _: &mut Tx| {
+            // A notch up (about 100 points) grows the disc by a tenth, down shrinks it.
+            let i = gas::G::Size as usize;
+            let g = &gas::GAS[i];
+            let now = s.lab.gas.lock().unwrap().vals[i];
+            s.set_gas(i, (now * (w.dy / 1000.0).exp()).clamp(g.min, g.max));
+            true
+        })
+        .on_drag(|s: &mut State, d: &mut Drag, _: &mut Tx| {
+            if d.phase == Phase::Down {
+                s.dragged = (0.0, 0.0);
+                return;
+            }
+            let mut g = s.lab.gas.lock().unwrap();
+            g.offset.0 += d.dx - s.dragged.0;
+            g.offset.1 += d.dy - s.dragged.1;
+            s.dragged = (d.dx, d.dy);
+        })
 }
 
 fn gas_view(s: &State, kit: &Kit, t: &tok::Theme) -> El {
@@ -572,16 +764,42 @@ fn gas_view(s: &State, kit: &Kit, t: &tok::Theme) -> El {
         .gap(8.0)
         .padding(10.0)
         .items_center()
-        .child(button(kit, if paused { "Play" } else { "Pause" }, |s, _| {
-            let p = !s.lab.paused.load(Ordering::Relaxed);
-            s.lab.paused.store(p, Ordering::Relaxed);
+        .child(button(
+            kit,
+            if paused { "Play" } else { "Pause" },
+            |s, _| {
+                let p = !s.lab.paused.load(Ordering::Relaxed);
+                s.lab.paused.store(p, Ordering::Relaxed);
+            },
+        ))
+        .child(button(kit, "Reset gas", |s, _| {
+            s.lab.gas.lock().unwrap().reset = true
         }))
-        .child(button(kit, "Reset gas", |s, _| s.lab.gas.lock().unwrap().reset = true))
-        .child(button(kit, "Centre disc", |s, _| s.lab.gas.lock().unwrap().offset = (0.0, 0.0)))
+        .child(button(kit, "Centre disc", |s, _| {
+            s.lab.gas.lock().unwrap().offset = (0.0, 0.0)
+        }))
         .child(rune::spacer())
-        .child(text(s.readout.clone()).font(type_::MONO_CAPTION).color(t.text_secondary).truncate());
-    let left = col().grow(1.0).min_w(0.0).h_full().child(bar).child(gas_stage(s));
-    root(row().w_full().h_full().fill(t.bg).child(left).child(gas_panel(kit, s, t)), Vec::new())
+        .child(
+            text(s.readout.clone())
+                .font(type_::MONO_CAPTION)
+                .color(t.text_secondary)
+                .truncate(),
+        );
+    let left = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(bar)
+        .child(gas_stage(s));
+    root(
+        row()
+            .w_full()
+            .h_full()
+            .fill(t.bg)
+            .child(left)
+            .child(gas_panel(kit, s, t)),
+        Vec::new(),
+    )
 }
 
 /// The settings on the right: none of the liquids' (the left panel's), nor how many buckets
@@ -608,7 +826,9 @@ fn setting_row(kit: &Kit, s: &State, i: usize, layer: &mut Vec<El>) -> El {
             .width(278.0)
             .current(Some(now))
             .open(s.picking == Some(i))
-            .on_toggle(move |s: &mut State| s.picking = if s.picking == Some(i) { None } else { Some(i) })
+            .on_toggle(move |s: &mut State| {
+                s.picking = if s.picking == Some(i) { None } else { Some(i) }
+            })
             .on_close(|s: &mut State| s.picking = None)
             .on_choose(move |s: &mut State, v, _| {
                 s.picking = None;
@@ -618,20 +838,60 @@ fn setting_row(kit: &Kit, s: &State, i: usize, layer: &mut Vec<El>) -> El {
             })
             .build(kit, layer);
     }
-    let base = if s.tab == 0 { d.default } else { s.profiles[s.tab][i] };
-    let own = s.current[s.tab].as_ref().and_then(|c| c.iter().find(|(k, _)| *k == i)).map(|(_, v)| *v);
+    let base = if s.tab == 0 {
+        d.default
+    } else {
+        s.profiles[s.tab][i]
+    };
+    let own = s.current[s.tab]
+        .as_ref()
+        .and_then(|c| c.iter().find(|(k, _)| *k == i))
+        .map(|(_, v)| *v);
     let label = match own {
-        Some(o) => format!("{} (app: {})", d.label, shown(o, if settings::log_scale(d.name) { LOG } else if d.step > 0.0 { d.step } else { 0.001 })),
+        Some(o) => format!(
+            "{} (app: {})",
+            d.label,
+            shown(
+                o,
+                if settings::log_scale(d.name) {
+                    LOG
+                } else if d.step > 0.0 {
+                    d.step
+                } else {
+                    0.001
+                }
+            )
+        ),
         None => d.label.to_string(),
     };
     // An on/off setting (0 or 1, step 1): a checkbox.
     if d.min == 0.0 && d.max == 1.0 && d.step == 1.0 {
         let on = v > 0.5;
-        let text = if (v - base).abs() > 1e-6 { format!("{label} •") } else { label };
-        return Checkbox::new(on).label(text).on_toggle(move |s: &mut State| s.set(i, if on { 0.0 } else { 1.0 })).build(kit);
+        let text = if (v - base).abs() > 1e-6 {
+            format!("{label} •")
+        } else {
+            label
+        };
+        return Checkbox::new(on)
+            .label(text)
+            .on_toggle(move |s: &mut State| s.set(i, if on { 0.0 } else { 1.0 }))
+            .build(kit);
     }
-    let step = if settings::log_scale(d.name) { LOG } else { d.step };
-    slider(kit, s, format!("s-{}", d.name), &label, v, (d.min, d.max, step), (v - base).abs() > 1e-6, move |s, v| s.set(i, v))
+    let step = if settings::log_scale(d.name) {
+        LOG
+    } else {
+        d.step
+    };
+    slider(
+        kit,
+        s,
+        format!("s-{}", d.name),
+        &label,
+        v,
+        (d.min, d.max, step),
+        (v - base).abs() > 1e-6,
+        move |s, v| s.set(i, v),
+    )
 }
 
 /// The rows of group `g` that are shown and match the search `q`.
@@ -639,7 +899,11 @@ fn group_rows(kit: &Kit, s: &State, g: &str, q: &str, layer: &mut Vec<El>) -> Ve
     (0..SETTINGS.len())
         .filter(|&i| {
             let d = &SETTINGS[i];
-            d.group == g && i != S::SHAPE as usize && on_the_right_or_liquid(d) && settings::shown(i, &s.vals) && found(q, &[d.group, d.name, d.label, d.about])
+            d.group == g
+                && i != S::SHAPE as usize
+                && on_the_right_or_liquid(d)
+                && settings::shown(i, &s.vals)
+                && found(q, &[d.group, d.name, d.label, d.about])
         })
         .map(|i| setting_row(kit, s, i, layer))
         .collect()
@@ -653,19 +917,37 @@ fn on_the_right_or_liquid(d: &settings::Setting) -> bool {
 /// Bucket `k`'s colour (1 on; 0 the base liquid's), for its swatch.
 fn liquid_colour(s: &State, k: usize) -> rune::Color {
     let (hue, vivid) = if k == 0 {
-        (s.vals[S::LIQUID_HUE as usize], s.vals[S::LIQUID_SATURATION as usize])
+        (
+            s.vals[S::LIQUID_HUE as usize],
+            s.vals[S::LIQUID_SATURATION as usize],
+        )
     } else {
         let at = S::B1_HUE as usize + (k - 1) * settings::BUCKET_SETTINGS;
         (s.vals[at], s.vals[at + 1])
     };
     let [r, g, b] = engine::host::hsv(hue / 360.0, vivid);
-    let lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
-    rune::Color { r: lin(r), g: lin(g), b: lin(b), a: 1.0 }
+    let lin = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    rune::Color {
+        r: lin(r),
+        g: lin(g),
+        b: lin(b),
+        a: 1.0,
+    }
 }
 
 /// A round swatch of colour `c`, `size` across.
 fn swatch(c: rune::Color, size: f32, t: &tok::Theme) -> El {
-    rune::el().size(size, size).radius(size / 2.0).fill(c).border(1.0, t.card_border)
+    rune::el()
+        .size(size, size)
+        .radius(size / 2.0)
+        .fill(c)
+        .border(1.0, t.card_border)
 }
 
 /// How many buckets there are.
@@ -696,7 +978,13 @@ fn liquids_panel(kit: &Kit, s: &State, t: &tok::Theme, layer: &mut Vec<El>) -> E
         );
     let base = group_rows(kit, s, "Base liquid", &q, layer);
     if !base.is_empty() {
-        panel = panel.child(row().gap(8.0).items_center().child(swatch(liquid_colour(s, 0), 16.0, t)).child(text("Base liquid").font(type_::LABEL).color(t.text)));
+        panel = panel.child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(swatch(liquid_colour(s, 0), 16.0, t))
+                .child(text("Base liquid").font(type_::LABEL).color(t.text)),
+        );
         panel = panel.child(group(kit, s, "Base liquid", base));
     }
     for k in 1..=n {
@@ -705,14 +993,22 @@ fn liquids_panel(kit: &Kit, s: &State, t: &tok::Theme, layer: &mut Vec<El>) -> E
         if rows.is_empty() {
             continue;
         }
-        let mut head = row().w(278.0).gap(8.0).items_center().child(swatch(liquid_colour(s, k), 16.0, t)).child(text(title.clone()).font(type_::LABEL).color(t.text)).child(rune::spacer());
+        let mut head = row()
+            .w(278.0)
+            .gap(8.0)
+            .items_center()
+            .child(swatch(liquid_colour(s, k), 16.0, t))
+            .child(text(title.clone()).font(type_::LABEL).color(t.text))
+            .child(rune::spacer());
         if n > 1 {
             head = head.child(
                 Button::new("Remove")
                     .variant(ButtonVariant::GhostMuted)
                     .on_press_tx(move |s: &mut State, _| {
                         s.buckets_changed(|g| g.remove_bucket(k));
-                        s.status = format!("Bucket {k} taken away: its liquid in the water is base liquid again.");
+                        s.status = format!(
+                            "Bucket {k} taken away: its liquid in the water is base liquid again."
+                        );
                     })
                     .build(kit),
             );
@@ -744,7 +1040,21 @@ fn bucket_picker(s: &State, t: &tok::Theme) -> El {
     for k in 1..=bucket_count(s) {
         let c = liquid_colour(s, k);
         let on = k == from;
-        let ink = if c.luminance() > 0.35 { rune::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { rune::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } };
+        let ink = if c.luminance() > 0.35 {
+            rune::Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            }
+        } else {
+            rune::Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            }
+        };
         bar = bar.child(
             row()
                 .key(format!("pour-{k}"))
@@ -753,7 +1063,10 @@ fn bucket_picker(s: &State, t: &tok::Theme) -> El {
                 .items_center()
                 .justify_center()
                 .fill(c)
-                .border(if on { 3.0 } else { 1.0 }, if on { t.text } else { t.card_border })
+                .border(
+                    if on { 3.0 } else { 1.0 },
+                    if on { t.text } else { t.card_border },
+                )
                 .child(text(k.to_string()).font(type_::LABEL).color(ink))
                 .on_press(move |s: &mut State| s.set(S::INK_BUCKET as usize, k as f32)),
         );
@@ -836,7 +1149,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         let on = s.category == *g;
         tabs = tabs.child(
             Button::new(*g)
-                .variant(if on { ButtonVariant::Contrast } else { ButtonVariant::Ghost })
+                .variant(if on {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Ghost
+                })
                 .on_press_tx(move |s: &mut State, _| {
                     s.category = name.clone();
                     s.dirty = true;
@@ -846,23 +1163,32 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     }
     panel = panel.child(tabs);
     if q.is_empty() {
-        let g = groups.iter().find(|g| **g == s.category).copied().unwrap_or(groups[0]);
-        panel = panel.child(col().gap(10.0).padding(4.0).children(group_rows(&kit, s, g, &q, &mut layer)));
+        let g = groups
+            .iter()
+            .find(|g| **g == s.category)
+            .copied()
+            .unwrap_or(groups[0]);
+        panel = panel.child(
+            col()
+                .gap(10.0)
+                .padding(4.0)
+                .children(group_rows(&kit, s, g, &q, &mut layer)),
+        );
     } else {
         for g in &groups {
             let rows = group_rows(&kit, s, g, &q, &mut layer);
             if !rows.is_empty() {
-                panel = panel.child(text(*g).font(type_::SECTION).color(t.text_secondary)).child(col().gap(10.0).padding(4.0).children(rows));
+                panel = panel
+                    .child(text(*g).font(type_::SECTION).color(t.text_secondary))
+                    .child(col().gap(10.0).padding(4.0).children(rows));
             }
         }
     }
     panel = panel
-        .child(
-            row().gap(8.0).child(button(&kit, "Copy settings", |s, tx| {
-                tx.copy(s.settings_json());
-                s.status = "Settings copied.".into();
-            })),
-        )
+        .child(row().gap(8.0).child(button(&kit, "Copy settings", |s, tx| {
+            tx.copy(s.settings_json());
+            s.status = "Settings copied.".into();
+        })))
         .child(button(&kit, "Defaults", |s, _| {
             if s.tab > 0 {
                 s.revert_profile();
@@ -876,7 +1202,13 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             }
             s.status = "Every setting and knob back to its default.".into();
         }))
-        .child(text(s.status.clone()).font(type_::BODY).color(t.text_secondary).wrap().w(278.0));
+        .child(
+            text(s.status.clone())
+                .font(type_::BODY)
+                .color(t.text_secondary)
+                .wrap()
+                .w(278.0),
+        );
     let liquids = liquids_panel(&kit, s, &t, &mut layer);
 
     let paused = s.lab.paused.load(Ordering::Relaxed);
@@ -885,15 +1217,30 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .gap(8.0)
         .padding(10.0)
         .items_center()
-        .child(button(&kit, if paused { "Play" } else { "Pause" }, |s, _| {
-            let p = !s.lab.paused.load(Ordering::Relaxed);
-            s.lab.paused.store(p, Ordering::Relaxed);
+        .child(button(
+            &kit,
+            if paused { "Play" } else { "Pause" },
+            |s, _| {
+                let p = !s.lab.paused.load(Ordering::Relaxed);
+                s.lab.paused.store(p, Ordering::Relaxed);
+            },
+        ))
+        .child(button(&kit, "Reset liquid", |s, _| {
+            s.lab.goo.lock().unwrap().reset()
         }))
-        .child(button(&kit, "Reset liquid", |s, _| s.lab.goo.lock().unwrap().reset()))
-        .child(button(&kit, "Tab switch", |s, _| s.lab.goo.lock().unwrap().shake()))
-        .child(button(&kit, "Burst", |s, _| s.lab.goo.lock().unwrap().burst()))
+        .child(button(&kit, "Tab switch", |s, _| {
+            s.lab.goo.lock().unwrap().shake()
+        }))
+        .child(button(&kit, "Burst", |s, _| {
+            s.lab.goo.lock().unwrap().burst()
+        }))
         .child(rune::spacer())
-        .child(text(s.readout.clone()).font(type_::MONO_CAPTION).color(t.text_secondary).truncate());
+        .child(
+            text(s.readout.clone())
+                .font(type_::MONO_CAPTION)
+                .color(t.text_secondary)
+                .truncate(),
+        );
     let stage = rune::el()
         .effect(gfx::SLOT)
         .key("goo")
@@ -907,7 +1254,12 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 match d.phase {
                     Phase::Down => {
                         s.ink = Some((x, y, 0.0, 0.0, Instant::now()));
-                        s.lab.goo.lock().unwrap().stream_at(Some(Stream { x, y, vx: 0.0, vy: 0.0 }));
+                        s.lab.goo.lock().unwrap().stream_at(Some(Stream {
+                            x,
+                            y,
+                            vx: 0.0,
+                            vy: 0.0,
+                        }));
                     }
                     Phase::Move => {
                         if let Some((x0, y0, mut vx, mut vy, t0)) = s.ink {
@@ -920,7 +1272,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                                 vy += ((y - y0) / dt - vy) * a;
                             }
                             s.ink = Some((x, y, vx, vy, now));
-                            s.lab.goo.lock().unwrap().stream_at(Some(Stream { x, y, vx, vy }));
+                            s.lab
+                                .goo
+                                .lock()
+                                .unwrap()
+                                .stream_at(Some(Stream { x, y, vx, vy }));
                         }
                     }
                     Phase::Up => s.ink_end(),
@@ -944,9 +1300,23 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             }
         });
     // The bucket picker floats over the liquid's top left corner.
-    let stage = col().w_full().grow(1.0).min_h(0.0).child(stage.h_full()).child(bucket_picker(s, &t).absolute(12.0, 12.0));
+    let stage = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(stage.h_full())
+        .child(bucket_picker(s, &t).absolute(12.0, 12.0));
     let middle = col().grow(1.0).min_w(0.0).h_full().child(bar).child(stage);
-    root(row().w_full().h_full().fill(t.bg).child(liquids).child(middle).child(panel), layer)
+    root(
+        row()
+            .w_full()
+            .h_full()
+            .fill(t.bg)
+            .child(liquids)
+            .child(middle)
+            .child(panel),
+        layer,
+    )
 }
 
 /// Twice a second: the readout, the text for the compositor, and the settings saved.
@@ -964,11 +1334,27 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         return false;
     }
     let st = s.lab.stats.lock().unwrap();
-    let (frames, steps, busy) = (st.frames - s.last.1, st.steps - s.last.2, st.busy - s.last.3);
-    let why = if st.ripple < st.asked * 0.99 { " (capped: half the shape)" } else { "" };
+    let (frames, steps, busy) = (
+        st.frames - s.last.1,
+        st.steps - s.last.2,
+        st.busy - s.last.3,
+    );
+    let why = if st.ripple < st.asked * 0.99 {
+        " (capped: half the shape)"
+    } else {
+        ""
+    };
     // Detail as drawn, and why it isn't the Detail asked for: the cost limit where the liquid runs.
-    let most = if st.chip { engine::host::CHIP_MOST_CELLS } else { engine::host::PROCESSOR_MOST_CELLS };
-    let coarser = if st.cell > st.cell_asked * 1.01 { format!(" (asked {:.2}: at most {most} cells)", st.cell_asked) } else { String::new() };
+    let most = if st.chip {
+        engine::host::CHIP_MOST_CELLS
+    } else {
+        engine::host::PROCESSOR_MOST_CELLS
+    };
+    let coarser = if st.cell > st.cell_asked * 1.01 {
+        format!(" (asked {:.2}: at most {most} cells)", st.cell_asked)
+    } else {
+        String::new()
+    };
     let grid = format!(
         " · grid {}×{} · detail {:.2} px a cell{coarser} · feature {:.1} px{why}",
         st.grid.0, st.grid.1, st.cell, st.ripple
@@ -983,12 +1369,24 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     }
     if s.lab.showing_gas.load(Ordering::Relaxed) {
         let st = s.lab.stats.lock().unwrap();
-        let note = if st.note.is_empty() { String::new() } else { format!(" · {}", st.note) };
+        let note = if st.note.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", st.note)
+        };
         s.readout = format!("{:.0} fps · {}{note}", frames as f64 / secs, st.gas);
         return true;
     }
-    let per = if steps > 0 { format!(" · {:.2} ms a step", busy * 1000.0 / steps as f64) } else { String::new() };
-    s.readout = format!("{:.0} fps · {:.0} steps/s{per}", frames as f64 / secs, steps as f64 / secs) + &grid;
+    let per = if steps > 0 {
+        format!(" · {:.2} ms a step", busy * 1000.0 / steps as f64)
+    } else {
+        String::new()
+    };
+    s.readout = format!(
+        "{:.0} fps · {:.0} steps/s{per}",
+        frames as f64 / secs,
+        steps as f64 / secs
+    ) + &grid;
     true
 }
 

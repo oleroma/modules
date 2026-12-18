@@ -1307,8 +1307,11 @@ mod tests {
         );
         assert_eq!(i.look.brightness, 0.25, "Sparkles");
         assert!(
-            (i.look.ink_diffusion - 0.6).abs() < 1e-6,
-            "Pouring › Spread"
+            // 2 mm² a second on a 30 dp ripple.
+            (i.look.ink_diffusion - 2f32.sqrt() / (30.0 * engine::material::MM_PER_DIP)).abs()
+                < 1e-5,
+            "Pouring › Spread: {}",
+            i.look.ink_diffusion
         );
         assert_eq!(i.sparkles, 0.5, "the app's own share of its sparkles kept");
         let mut host = engine::host::Host::default();
