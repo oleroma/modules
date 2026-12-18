@@ -164,6 +164,7 @@ dependencies = [
 name = "engine-jni"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "engine",
  "jni",
  "ndk-sys",

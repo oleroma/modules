@@ -59,6 +59,18 @@
     takes its sliders from the engine's settings (`{"engine": name}` in its manifest); Wall passes `mm` and gives its scenes' props in these units, and
     its grid from the level's Detail; Swipely shows the bucket cards, From bucket and Snap kick;
     Oryx passes `Host::stream` as the look's pointer.
+- GPU maps (Olex 2026-12-18: "we want our phone to work less hard and to draw faster without CPU
+  round trips"): the liquid's maps stay on the graphics chip. Sparkles, the without-squeeze flow,
+  the readings and the glint and wall events are made there (`gpu/sparkles.rs`); a step reads back
+  about 184 bytes and is one submission. Swipely's bridge opens the device with Vulkan's Android
+  hardware-buffer extensions, takes in the app's ring of 8 `HardwareBuffer`s (`GelFluid.maps`) and
+  draws each frame's last step's maps side by side into the next of them (`ATLAS_*`, input
+  `MAPS_LATER`, output `PIC`/`PIC_N`; API 22). On the phone Swipely's liquid took 0.85 ms a frame
+  instead of 1.6, its look the same.
+  - What each app must change: Swipely gives its buffers and draws from the newest finished
+    picture (`ChipMaps`); its ink is drawn raw, as Oryx's (no depth-darkened ink of its own). Oryx
+    and Goo lab get real sparkles: their chip's 4th map (`maps()[3]`) is the glints at the glint
+    grid's size, no longer a 1×1 placeholder, and Oryx's Rune binds it.
 
 ## 0.47.0
 

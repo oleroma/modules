@@ -1893,10 +1893,12 @@ mod liquid {
     }
 
     #[test]
-    fn swipelys_dot_stepped_on_the_chip_gives_back_what_its_goo_shader_reads() {
+    fn swipelys_dot_stepped_on_the_chip_keeps_its_maps_and_sparkles_there_and_gives_back_its_readings(
+    ) {
         // Swipely 2026-12-15: its goo dot must look as it did, its liquid moved by the chip's.
-        // Its own input (the dot, the finger) goes in; out come its maps in the processor's
-        // form, sparkles carried by the chip's flow, and the flow's readings.
+        // Its own input (the dot, the finger) goes in; its maps and sparkles stay on the chip for
+        // its goo shader to read there (2026-12-18: no map comes back to the processor), and
+        // the flow's readings and the sparkles' flashes come back, a step late.
         use engine::fluid::{Bucket, FluidCore, FluidInput, FluidLook, FluidOutput};
         let (device, queue, _turn) = device();
         let mut liquid = Liquid::new(&device);
@@ -1928,6 +1930,7 @@ mod liquid {
         };
         let mut o = FluidOutput::default();
         let mut kinetic = 0f32;
+        let mut flashes = 0;
         for k in 0..60 {
             // A finger drawn across the dot for half a second, then let go.
             let pressed = k < 30;
@@ -1943,41 +1946,49 @@ mod liquid {
                 .step_out(&device, &queue, &i, &layer, &mut o)
                 .unwrap();
             kinetic = kinetic.max(o.kinetic);
+            flashes += o.glint_n;
         }
         assert_eq!(o.cells, 30, "the dot's grid as asked");
-        assert!(o.liquid_drawn && o.ink_drawn && o.height_drawn && o.glints_drawn);
-        let w = 32;
-        let mid = 16 * w + 16;
-        let argb = |v: i32| (v as u32).to_be_bytes();
-        let [a, r, g, b] = argb(o.ink[mid]);
         assert!(
-            (110..=220).contains(&a),
-            "the dye map holds the base liquid's dye straight, its alpha its dye (153) as deep as \
-             the water is there: {a}"
+            !(o.liquid_drawn || o.height_drawn || o.glints_drawn),
+            "no map comes back"
         );
-        for (got, want) in [(r, 51), (g, 102), (b, 204)] {
-            assert!((got as i32 - want).abs() <= 3, "its colour: {r} {g} {b}");
-        }
         assert!(
             kinetic > 0.05,
             "the finger stirred it, as its readings say: {kinetic}"
         );
-        let [ha, _, _, hb] = argb(o.height[mid]);
-        assert!(
-            ha == 255 && (120..=200).contains(&hb),
-            "the height map holds the layer about as deep as at rest: alpha {ha}, blue {hb}"
-        );
-        assert_eq!(
-            argb(o.liquid[mid])[0],
-            255,
-            "the flow map's alpha as the processor's"
-        );
         assert!(o.reach >= FluidCore::MIN_R, "the grid's reach: {}", o.reach);
-        let stirred = o.liquid[..w * w]
+        assert!(flashes > 0, "the sparkles flash as they tumble: {flashes}");
+        assert!(
+            liquid.sparkle_count() > 20,
+            "sparkles ride it: {}",
+            liquid.sparkle_count()
+        );
+        let [flow, ink, height, glints] = liquid.maps().unwrap();
+        let ink = texels(&device, &queue, ink);
+        let w = ink[0].len();
+        let mid = ink[w / 2][w / 2];
+        assert!(
+            (120..=170).contains(&mid[3]),
+            "the dye map holds the base liquid's dye (153) at the middle: {mid:?}"
+        );
+        let stirred = texels(&device, &queue, flow)
             .iter()
-            .any(|&v| argb(v)[1] != 128 || argb(v)[2] != 128);
+            .flatten()
+            .any(|t| t[0] != 128 || t[1] != 128);
         assert!(stirred, "the flow map shows it flowing");
-        let lit = o.glints.iter().filter(|&&v| argb(v)[3] > 0).count();
+        let deep = texels(&device, &queue, height)[w / 2][w / 2];
+        assert!(
+            deep[3] == 255 && (120..=200).contains(&deep[2]),
+            "the height map holds the layer about as deep as at rest: {deep:?}"
+        );
+        let glints = texels(&device, &queue, glints);
+        assert_eq!(
+            (glints[0].len(), glints.len()),
+            (FluidCore::G, FluidCore::G),
+            "the dot's glints map, G cells each way"
+        );
+        let lit = glints.iter().flatten().filter(|t| t[2] > 0).count();
         assert!(lit > 10, "sparkles ride the liquid: {lit}");
     }
 
@@ -4048,10 +4059,15 @@ mod host_chip {
             chip.liquid().grid(),
             "the look's grid is the chip's"
         );
+        let [cols, rows, _] = chip.liquid().glint_grid();
+        assert!(
+            cols > 1.0 && rows > 1.0,
+            "the sparkles' own grid: {cols} by {rows}"
+        );
         assert_eq!(
             [u[d + 8], u[d + 9], u[d + 11]],
-            [1.0, 1.0, 1.0],
-            "one glint cell a cell, on"
+            [cols, rows, 1.0],
+            "the look reads the sparkles' grid, on"
         );
         assert!(host.detach_chip().is_some() && host.chip().is_none());
     }
