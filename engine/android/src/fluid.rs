@@ -80,7 +80,7 @@ pub struct Fluid {
     /// Why the maps couldn't go to the app's surface (the recorder's status).
     maps_trouble: Option<String>,
     /// Time spent stepping the chip and showing its maps, ns, and the steps (the status's means).
-    spent: [u64; 3],
+    spent: [u64; 5],
     /// Whether the app gave its settings: from then on everything they say of the liquid and its
     /// look (its base liquid, sparkles, pouring, glow, light) is theirs, the app's input giving
     /// only where the dot is, how it moves and what pours.
@@ -168,7 +168,7 @@ impl Fluid {
             #[cfg(target_os = "android")]
             maps_window: None,
             maps_trouble: None,
-            spent: [0; 3],
+            spent: [0; 5],
             given: false,
         }
     }
@@ -723,12 +723,16 @@ impl Fluid {
                 c.steps += 1;
                 self.hold_for_maps();
                 let t0 = std::time::Instant::now();
+                let c0 = thread_cpu_ns();
                 self.host.run_chip_input(&queue, &i, px_per_dp);
                 let t1 = std::time::Instant::now();
+                let c1 = thread_cpu_ns();
                 self.show_maps();
                 self.spent[0] += (t1 - t0).as_nanos() as u64;
                 self.spent[1] += t1.elapsed().as_nanos() as u64;
                 self.spent[2] += 1;
+                self.spent[3] += c1 - c0;
+                self.spent[4] += thread_cpu_ns() - c1;
             }
         } else {
             self.core.step(&self.input, &mut self.out);
@@ -946,9 +950,11 @@ pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstrin
                 }
                 let n = t.spent[2].max(1);
                 s += &format!(
-                    ", mean step {} us, maps {} us",
+                    ", mean step {} us (cpu {} us), maps {} us (cpu {} us)",
                     t.spent[0] / n / 1000,
-                    t.spent[1] / n / 1000
+                    t.spent[3] / n / 1000,
+                    t.spent[1] / n / 1000,
+                    t.spent[4] / n / 1000
                 );
             }
             if let Ok(r) = c.refused.lock() {
@@ -1013,6 +1019,29 @@ pub extern "system" fn fluid_region(env: JNIEnv, _c: JClass, h: jlong, mask: JBo
         return;
     }
     t.input.region = Some(Arc::new(v.into_iter().map(|b| b != 0).collect()));
+}
+
+/// The processor time this thread has used, ns (0 where it can't be read): what a step costs
+/// the processor, waits left out.
+fn thread_cpu_ns() -> u64 {
+    #[cfg(target_os = "android")]
+    {
+        #[repr(C)]
+        struct Timespec {
+            s: i64,
+            ns: i64,
+        }
+        extern "C" {
+            fn clock_gettime(id: i32, t: *mut Timespec) -> i32;
+        }
+        const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
+        let mut t = Timespec { s: 0, ns: 0 };
+        // SAFETY: a valid out pointer for the call.
+        if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0 {
+            return t.s as u64 * 1_000_000_000 + t.ns as u64;
+        }
+    }
+    0
 }
 
 #[cfg(test)]
