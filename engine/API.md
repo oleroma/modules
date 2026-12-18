@@ -176,11 +176,13 @@ The engine keeps the frame rate up itself. The app hands in what only the operat
 | `host.fps()` | The frame rate to draw at now. |
 | `host.braked()` | Only when even 24 fps can't be held: the liquid's grid is one level coarser for the session (Feature size and the liquid's settings unchanged). |
 | `host.pace()`, `host.hold_pace(true)` | The governor's state for a readout; holding it at its first rung (reference runs, a debug switch). |
-| Detail | A setting: px a cell. Finer costs more, never changes the liquid. |
+| The Performance group | Power (Follow system, Battery saver, Balanced, Smooth), then each level's frame rate, liquid steps, detail (px a cell; finer costs more, never changes the liquid) and sparkles. Every app shows this one group; the values differ per app (its profile), the names and order never. |
+| `host.level()`, `host.budget()` | The level the engine runs at (Power's, or with Follow system the mode `set_power` gave) and what it may spend: `fps`, `steps`, `detail`, `sparkles`. The governor starts from the level's frame rate; the chip steps at most `steps` a second; the grid follows `detail`. |
+| `engine::host::perf::{Level::of, budget}` | The same, from settings values alone, with no host (the Android bridge; Swipely's own frame governor). `Budget::quality(cells)` gives it as Swipely's `AnimQuality`. |
 | `host.most_cells()` | The cost limit: 250,000 cells on the chip, 40,000 on the processor; past it, cells get coarser. |
 
 Android: `GelChip.power(mode, cap, screenHz)` (`BATTERY`, `NORMAL`, `PERFORMANCE`, `CUSTOM`),
-`GelChip.pace(workMs, intervalMs)` (gives the frame rate), `getFps()`, `isBraked()`.
+`GelChip.pace(workMs, intervalMs)` (gives the frame rate), `getFps()`, `isBraked()`, `GelChip.budget(vals, mode, out)` (the level and what it spends, from the settings alone).
 
 ### Gel body
 

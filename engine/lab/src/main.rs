@@ -61,9 +61,6 @@ pub struct Stats {
     pub note: String,
 }
 
-const SHAPES: [&str; 4] = ["Circle", "Square", "Pill", "Oryx"];
-/// Swipely's surface patterns, in the order its shader numbers them.
-const SURFACES: [&str; 8] = ["None", "Ripples", "Frosted", "Hammered", "Cells", "Caustics", "Flow", "Bubbles"];
 /// Groups open when the lab starts.
 const OPEN: [&str; 8] = ["Shape", "Text", "Shallows", "Jets", "Gas", "Glow", "Base liquid", "Bucket 1"];
 
@@ -89,7 +86,7 @@ pub struct State {
     /// The right button's stream: where it was, its speed, when.
     ink: Option<(f32, f32, f32, f32, Instant)>,
     /// The surface pattern's list is open.
-    picking: bool,
+    picking: Option<usize>,
     /// The settings' category shown on the right (its tab in the top row).
     category: String,
     readout: String,
@@ -180,7 +177,7 @@ impl State {
             open: OPEN.iter().map(|s| s.to_string()).collect(),
             dragged: (0.0, 0.0),
             ink: None,
-            picking: false,
+            picking: None,
             category: SETTINGS[0].group.to_string(),
             readout: String::new(),
             status: String::new(),
@@ -598,23 +595,24 @@ fn liquid_group(g: &str) -> bool {
     g == "Base liquid" || g.starts_with("Bucket ")
 }
 
-/// Setting `i`'s row: a slider, a checkbox for an on/off one, or the surface pattern's list.
+/// Setting `i`'s row: a slider, a checkbox for an on/off one, or a choice's list.
 fn setting_row(kit: &Kit, s: &State, i: usize, layer: &mut Vec<El>) -> El {
     let d = &SETTINGS[i];
     let v = s.vals[i];
-    if i == S::SURFACE as usize {
-        let now = SURFACES[(v.round() as usize).min(SURFACES.len() - 1)];
-        return Select::new("surface", &SURFACES)
+    // A choice (the surface pattern, Power): the engine's list.
+    if let Some(list) = settings::options(d.name) {
+        let now = list[(v.round() as usize).min(list.len() - 1)];
+        return Select::new(d.name, list)
             .label(d.label)
             .appearance(SelectAppearance::Field)
             .width(278.0)
             .current(Some(now))
-            .open(s.picking)
-            .on_toggle(|s: &mut State| s.picking = !s.picking)
-            .on_close(|s: &mut State| s.picking = false)
+            .open(s.picking == Some(i))
+            .on_toggle(move |s: &mut State| s.picking = if s.picking == Some(i) { None } else { Some(i) })
+            .on_close(|s: &mut State| s.picking = None)
             .on_choose(move |s: &mut State, v, _| {
-                s.picking = false;
-                if let Some(k) = SURFACES.iter().position(|n| *n == v) {
+                s.picking = None;
+                if let Some(k) = list.iter().position(|n| *n == v) {
                     s.set(i, k as f32);
                 }
             })
@@ -815,7 +813,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .build(&kit),
         )
         .child(
-            SegmentedControl::new(&SHAPES, Some(s.vals[S::SHAPE as usize].round() as usize))
+            SegmentedControl::new(settings::options("shape").unwrap_or(&[]), Some(s.vals[S::SHAPE as usize].round() as usize))
                 .label("Shape")
                 .width(Some(278.0))
                 .on_pick(|s: &mut State, i, _| s.set(S::SHAPE as usize, i as f32))

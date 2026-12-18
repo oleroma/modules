@@ -33,7 +33,9 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
             .map(|s| s.label)
             .collect()
     };
-    assert_eq!(names("Grid"), ["Feature size", "Detail"]);
+    assert_eq!(names("Grid"), ["Feature size"]);
+    // Detail is each performance level's own (the Balanced one keeps its name).
+    assert!(names("Performance").contains(&"Balanced: detail"));
     assert_eq!(
         names("Liquid"),
         [
@@ -736,4 +738,39 @@ fn the_gel_body_is_the_gel_body_group_with_an_apps_own_values_over_it() {
         h.physics(&Settings::default()).unwrap().hz < p.hz,
         "less stiff rings slower"
     );
+}
+
+#[test]
+fn the_performance_level_sets_the_frame_rate_the_detail_and_the_sparkles() {
+    // Olex 2026-12-18: one Performance group in every app, its levels his to tune.
+    use engine::host::perf::Level;
+    use engine::host::{Host, Mode};
+    let shape = Shape {
+        cx: 0.0,
+        cy: 0.0,
+        hx: 120.0,
+        hy: 60.0,
+        rc: 30.0,
+    };
+    let mut host = Host::default();
+    host.set_power(Mode::Normal, 120);
+    assert_eq!(host.level(), Level::Balanced);
+    assert_eq!(host.fps(), 120, "up to the screen's rate");
+    let fine = host.dot_cells(&shape);
+    host.set_power(Mode::Battery, 120);
+    assert_eq!((host.level(), host.fps()), (Level::Saver, 30));
+    assert!(
+        host.dot_cells(&shape) < fine,
+        "coarser at the battery saver's detail"
+    );
+    // Power picks a level whatever the system says, and a level's own settings take at once.
+    assert!(host.set("power", 3.0) && host.set("smooth_fps", 90.0));
+    host.frame_time(1.0, 8.0);
+    assert_eq!((host.level(), host.fps()), (Level::Smooth, 90));
+    assert!(host.dot_cells(&shape) > fine);
+    // Its liquid steps: frames faster than them are stepped together.
+    host.gpu = true;
+    host.set("smooth_steps", 60.0);
+    assert_eq!(host.due(1.0 / 120.0), 0);
+    assert_eq!(host.due(1.0 / 120.0), 1);
 }

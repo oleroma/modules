@@ -3,6 +3,14 @@
 ## 0.46.0
 
 - (0.45.0 was never released: a tag by that name was made by mistake on unmerged work, so this release skips it.)
+- One Performance group in every app (Olex 2026-12-18: performance settings he can tune to a good-looking
+  low): Power (Follow system, Battery saver, Balanced, Smooth) and, for each level, its frame rate,
+  liquid steps, detail and sparkles. Detail moved here from Grid: it is the Balanced level's detail
+  (same name `detail`, same default, so saved values carry over). `Host::level`, `Host::budget`,
+  `perf::budget`; the governor starts from the level's frame rate, the chip steps at most the level's
+  steps a second, the grid follows its detail, the sparkles its share. Apps hand in the system's power
+  mode as before (`set_power`) and show the group; their own quality pages go. Android:
+  `GelChip.budget(vals, mode, out)` (API 21), what the level spends from the settings alone.
 - The host runs the liquid on the graphics chip itself (#25 Single entry point, step 1; Olex
   2026-12-17: one engine API for every app). `engine::host::Chip` is the liquid on one graphics
   device (`Chip::new`, `Chip::warm` to compile its passes ahead on a thread of its own);

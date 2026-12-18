@@ -234,6 +234,12 @@ pub struct GooPaint {
     uniforms: Vec<f32>,
     card: Option<Card>,
     time: f64,
+    /// Time since the liquid's last frame, s: it moves on at the frame rate the engine gives
+    /// (its Performance level, dropped by the governor when frames run late), not every redraw.
+    since: f64,
+    /// The screen's rate as the shortest gap between redraws shows it, s, and the rate handed to
+    /// the engine, Hz.
+    screen: (f64, i32),
     /// What the text's cover picture was made for: text, size, shape and pixel density.
     words: Option<(String, [u32; 4])>,
     /// The Gas scene, drawn in place of the liquid while it is picked.
@@ -242,7 +248,7 @@ pub struct GooPaint {
 
 impl GooPaint {
     pub fn new(lab: Arc<crate::Lab>) -> GooPaint {
-        GooPaint { gas: crate::gas::GasPaint::new(lab.clone()), lab, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0, words: None }
+        GooPaint { gas: crate::gas::GasPaint::new(lab.clone()), lab, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0, since: 0.0, screen: (1.0, 0), words: None }
     }
 
     /// The text's cover picture made again when the text, its size, the shape or the density changed.
@@ -289,12 +295,31 @@ impl<St: 'static> Compositor<St> for GooPaint {
             goo.stream_at(None);
         }
         goo.host.use_device(f.device);
-        if !lab.paused.load(Ordering::Relaxed) {
+        // The screen's rate (gaps under 1/360 s are the display link catching up, not the screen).
+        if f.dt > 1.0 / 360.0 && f.dt < self.screen.0 {
+            self.screen.0 = f.dt;
+        }
+        let hz = (1.0 / self.screen.0).round() as i32;
+        if hz != self.screen.1 {
+            self.screen.1 = hz;
+            // A PC: plugged in, so the system's power mode is the normal one.
+            goo.host.set_power(engine::governor::Mode::Normal, hz);
+        }
+        self.since += f.dt;
+        // A liquid frame once the engine's frame time has come (within half a redraw).
+        let due = self.since + 0.5 * f.dt >= 1.0 / goo.host.fps().max(1) as f64;
+        if lab.paused.load(Ordering::Relaxed) {
+            self.since = 0.0;
+        } else if due {
             let (t0, n) = (Instant::now(), goo.steps);
-            goo.advance(f.dt as f32);
+            goo.advance(self.since as f32);
             goo.host.run_chip(f.queue);
+            let work = t0.elapsed().as_secs_f32() * 1000.0;
+            goo.host.frame_time(work, self.since as f32 * 1000.0);
+            self.since = 0.0;
             let note = goo.host.chip().and_then(|c| c.error()).unwrap_or_default().to_owned();
             let mut st = lab.stats.lock().unwrap();
+            st.frames += 1;
             st.steps += goo.steps - n;
             st.busy += t0.elapsed().as_secs_f64();
             if !note.is_empty() {
@@ -303,7 +328,6 @@ impl<St: 'static> Compositor<St> for GooPaint {
         }
         {
             let mut st = lab.stats.lock().unwrap();
-            st.frames += 1;
             st.ripple = goo.ripple();
             st.cell_asked = goo.cell();
             st.cell = goo.cell_in_use();

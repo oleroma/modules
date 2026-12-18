@@ -1049,6 +1049,44 @@ pub fn chip_pace(h: jlong, work: jfloat, interval: jfloat) -> jint {
     })
 }
 
+/// What the performance level spends, from the settings `vals` alone (no host, nothing
+/// allocated): the level Power picks, or with Follow system the one the system's power mode
+/// `mode` (`GelChip.BATTERY`..) means. `out` (8 floats): the level as `frame::quality` numbers
+/// it, frame cap, liquid steps a second, sparkles share, the liquid's cells across a dot at the
+/// level's detail, rim lobes, liquid rim (1/0), idle frame rate. False if the count is wrong.
+pub extern "system" fn chip_budget(
+    mut env: JNIEnv,
+    _c: JClass,
+    vals: JFloatArray,
+    mode: jint,
+    out: JFloatArray,
+) -> jboolean {
+    // SAFETY: `vals` is a live float[] for this call; nothing else touches it meanwhile.
+    let Ok(v) = (unsafe { env.get_array_elements(&vals, jni::objects::ReleaseMode::NoCopyBack) })
+    else {
+        return 0;
+    };
+    if v.len() != settings::SETTINGS.len() {
+        return 0;
+    }
+    let level = engine::host::perf::Level::of(&v, engine::governor::Mode::of(mode, 60));
+    let b = engine::host::perf::budget(&v, level);
+    let cells = b.dot_cells(v[settings::S::FEATURE as usize]);
+    drop(v);
+    let q = b.quality(cells);
+    let o = [
+        level.quality_mode() as f32,
+        q.fps_cap as f32,
+        q.liquid_hz as f32,
+        q.sparkles,
+        q.liquid_cells as f32,
+        q.rim_lobes as f32,
+        q.liquid_rim as i32 as f32,
+        q.idle_fps as f32,
+    ];
+    env.set_float_array_region(&out, 0, &o).is_ok() as jboolean
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

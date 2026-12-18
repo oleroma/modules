@@ -481,6 +481,7 @@ fn chip_calls() -> Vec<(&'static str, Vec<Native>)> {
             ("nBuckets", "([FI)[F", f(chip::chip_buckets as *const ())),
             ("nValues", "(J[F)Z", f(chip::chip_values as *const ())),
             ("nPrepare", "(J)V", f(chip::chip_prepare as *const ())),
+            ("nBudget", "([FI[F)Z", f(chip::chip_budget as *const ())),
             (
                 "nAppValues",
                 "(Ljava/lang/String;[Ljava/lang/String;[F)[F",

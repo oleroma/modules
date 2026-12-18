@@ -92,6 +92,15 @@ public final class GelChip implements AutoCloseable {
         if (FAST) C.nPour(handle.h, x, y, r, argb); else J.nPour(handle.h, x, y, r, argb);
     }
 
+    /**
+     * What the performance level spends, from the settings {@code vals} alone: the level Power
+     * picks, or with Follow system the one the system's power {@code mode} ({@link #BATTERY}..)
+     * means. {@code out}, 8 numbers: the level as AnimQuality numbers it, frame cap, liquid steps
+     * a second, sparkles share, the liquid's cells across a dot, rim lobes, liquid rim (1 or 0),
+     * idle frame rate. False if the count is wrong.
+     */
+    public static boolean budget(float[] vals, int mode, float[] out) { return J.nBudget(vals, mode, out); }
+
     /** Battery saver, as the system's power mode says ({@link #power}). */
     public static final int BATTERY = 0;
     public static final int NORMAL = 1;
@@ -160,6 +169,7 @@ public final class GelChip implements AutoCloseable {
         static native boolean nValues(long h, float[] vals);
         static native void nPrepare(long h);
         static native float[] nAppValues(String app, String[] keys, float[] vals);
+        static native boolean nBudget(float[] vals, int mode, float[] out);
         static native int nFrame(long h, long now, float x, float y, float r, float fx, float fy, boolean pressed, float density);
         static native void nPour(long h, float x, float y, float r, int argb);
         static native void nPower(long h, int mode, int cap, int hz);
