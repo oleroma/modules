@@ -51,7 +51,7 @@ public final class GelFluid implements AutoCloseable {
     public static final int ICONS_MAX = 12, ICON_N = DENSITY + 1, ICONS = ICON_N + 1;
     /**
      * Int: 1 when more steps follow this one this frame, so its maps aren't drawn into the
-     * surface given to {@link #maps} (only the frame's last step's are); 0 draws them.
+     * pictures given to {@link #maps} (only the frame's last step's are); 0 draws them.
      */
     public static final int MAPS_LATER = ICONS + 4 * ICONS_MAX;
     public static final int IN = MAPS_LATER + 1;
@@ -71,6 +71,13 @@ public final class GelFluid implements AutoCloseable {
      * {@code surfW}. Set once {@link #values} is given.
      */
     public static final int SURFACE = IN + 48, SURFACE_N = 14;
+    /**
+     * Ints: the newest finished picture of those given to {@link #maps}, its place in them (-1
+     * none yet), and how many were finished (it changes when a newer one is).
+     */
+    public static final int PIC = IN + 62, PIC_N = IN + 63;
+    /** The most pictures {@link #maps} takes. */
+    public static final int PICTURES_MAX = 8;
     private static final int MAPS = IN + 64;
 
     /** The maps, as {@link #DRAWN}'s bits. */
@@ -158,12 +165,15 @@ public final class GelFluid implements AutoCloseable {
     public void chip() { J.nChip(handle.h); }
 
     /**
-     * On the graphics chip, each step's maps go to {@code surface} from now on, drawn there on the
-     * chip ({@link #ATLAS_W}): an {@code android.media.ImageReader}'s, {@code RGBA_8888}, sampled by
-     * the app's renderer (its pictures as hardware bitmaps), so the maps never pass through the
-     * processor; null: none any more. Then {@link #map} gives nothing and {@link #DRAWN} says none.
+     * On the graphics chip, each step's maps are drawn from now on into the next of
+     * {@code pictures}, a ring (up to {@link #PICTURES_MAX}), on the chip: hardware buffers
+     * {@link #ATLAS_W} by {@link #ATLAS_H}, {@code RGBA_8888}, made for sampling and drawing into
+     * ({@code USAGE_GPU_SAMPLED_IMAGE | USAGE_GPU_COLOR_OUTPUT}), which the app's renderer samples
+     * as hardware bitmaps; {@link #PIC} says which is the newest finished. The maps never pass
+     * through the processor; null: none any more. Then {@link #map} gives nothing and
+     * {@link #DRAWN} says none.
      */
-    public void maps(android.view.Surface surface) { J.nMaps(handle.h, surface); }
+    public void maps(android.hardware.HardwareBuffer[] pictures) { J.nMaps(handle.h, pictures); }
 
     /**
      * The app's settings ({@link GelChip#settings}' values in order): from now on they make the
@@ -216,7 +226,7 @@ public final class GelFluid implements AutoCloseable {
         static native void nStep(long h);
         static native int nSparkles(long h);
         static native void nChip(long h);
-        static native void nMaps(long h, android.view.Surface surface);
+        static native void nMaps(long h, android.hardware.HardwareBuffer[] pictures);
         static native boolean nValues(long h, float[] vals);
         static native void nIconMask(long h, int id, int size, byte[] alpha);
         static native float[] nLook(float[] vals, String names);

@@ -422,7 +422,7 @@ fn fluid_calls() -> Vec<(&'static str, Vec<Native>)> {
             ("nChip", "(J)V", f(fluid::fluid_chip as *const ())),
             (
                 "nMaps",
-                "(JLandroid/view/Surface;)V",
+                "(J[Landroid/hardware/HardwareBuffer;)V",
                 f(fluid::fluid_maps as *const ()),
             ),
             ("nValues", "(J[F)Z", f(fluid::fluid_values as *const ())),

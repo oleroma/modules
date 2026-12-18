@@ -13,7 +13,7 @@ use engine::fluid::Bucket;
 use engine::fluid::{FluidCore, FluidInput, FluidOutput};
 use engine::host::{Host, Icon, DIP_MOST};
 use jni::objects::JFloatArray;
-use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass, JObject, JString};
+use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass, JObjectArray, JString};
 use jni::sys::{jboolean, jint, jlong};
 use jni::sys::{jfloatArray, jstring};
 use jni::JNIEnv;
@@ -49,6 +49,10 @@ const OUT: usize = IN;
 /// (x, y), warp, zoom, swirl clock, turn (m00, m01, m10, m11) and waves (w1x, w1y, w2x, w2y),
 /// what the look's `surf`'s time, `surfM`, `surfK`, `surfD` and `surfW` take.
 const SURFACE: usize = OUT + 48;
+/// Ints: the newest finished picture of the maps' ring ([`fluid_maps`]), its place (-1 none
+/// yet), and how many were finished (it changes when a newer one is).
+const PIC: usize = OUT + 62;
+const PIC_N: usize = OUT + 63;
 pub const SCALARS: usize = 64;
 pub const MAPS: usize = OUT + SCALARS;
 const MW: usize = FluidCore::MAX_W * FluidCore::MAX_W;
@@ -73,10 +77,10 @@ pub struct Fluid {
     /// The dot's engine host: its settings (the swipely profile's until the app gives its own,
     /// [`fluid_values`]) and, on the graphics chip, the chip's liquid, run as every app's is.
     host: Box<Host>,
-    /// The surface the app gave for the maps ([`fluid_maps`]) before the graphics chip was
-    /// ready: taken on at the first step after.
+    /// The buffers the app gave for the maps' pictures ([`fluid_maps`]) before the graphics
+    /// chip was ready: taken on at the first step after.
     #[cfg(target_os = "android")]
-    maps_window: Option<crate::chip::Window>,
+    maps_buffers: Option<Buffers>,
     /// Why the maps couldn't go to the app's surface (the recorder's status).
     maps_trouble: Option<String>,
     /// Time spent stepping the chip and showing its maps, ns, and the steps (the status's means).
@@ -97,9 +101,9 @@ enum Chip {
 /// What the dot keeps of the graphics chip besides the liquid on it (the host's).
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 struct OnChip {
-    instance: wgpu::Instance,
-    adapter: wgpu::Adapter,
     queue: wgpu::Queue,
+    /// The device takes in the app's hardware buffers ([`crate::maps_out::import`]).
+    imports: bool,
     /// Where the liquid's maps go for the app's own renderer ([`fluid_maps`]), once given.
     maps: Option<Box<crate::maps_out::MapsOut>>,
     /// What the graphics chip refused (a pass that didn't compile on this phone's driver), first
@@ -122,8 +126,18 @@ impl OnChip {
             apply_limit_buckets: false,
         }))
         .map_err(|e| format!("adapter: {e}"))?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
-            .map_err(|e| format!("device: {e}"))?;
+        // With the app's hardware buffers taken in for the maps' pictures, where it can.
+        #[cfg(target_os = "android")]
+        // SAFETY: a Vulkan adapter (the instance has no other backend).
+        let opened = unsafe { crate::maps_out::open_device(&adapter) };
+        #[cfg(not(target_os = "android"))]
+        let opened: Option<(wgpu::Device, wgpu::Queue)> = None;
+        let imports = opened.is_some();
+        let (device, queue) = match opened {
+            Some(d) => d,
+            None => pollster::block_on(adapter.request_device(&Default::default()))
+                .map_err(|e| format!("device: {e}"))?,
+        };
         let refused = Arc::new(std::sync::Mutex::new(Vec::new()));
         let kept = refused.clone();
         device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
@@ -137,9 +151,8 @@ impl OnChip {
         chip.warm(&queue)?;
         Ok((
             OnChip {
-                instance,
-                adapter,
                 queue,
+                imports,
                 maps: None,
                 refused,
                 steps: 0,
@@ -166,7 +179,7 @@ impl Fluid {
             chip: None,
             host: Box::new(host),
             #[cfg(target_os = "android")]
-            maps_window: None,
+            maps_buffers: None,
             maps_trouble: None,
             spent: [0; 5],
             given: false,
@@ -474,6 +487,12 @@ impl Fluid {
             self.put_f(OUT + 21 + k, o.glint_ev[k]);
             self.put_f(OUT + 33 + k, o.wall_ev[k]);
         }
+        let pic = match &self.chip {
+            Some(Chip::Ready(c)) => c.maps.as_ref().and_then(|m| m.done()),
+            _ => None,
+        };
+        self.put_i(PIC, pic.map_or(-1, |(place, _)| place as i32));
+        self.put_i(PIC_N, pic.map_or(0, |(_, n)| n as i32));
         if self.given {
             let st = self.host.slosh();
             let surface = [
@@ -560,8 +579,8 @@ impl Fluid {
     /// came before the graphics chip was ready).
     fn show_maps(&mut self) {
         #[cfg(target_os = "android")]
-        if let Some(w) = self.maps_window.take() {
-            if let Err(e) = self.take_maps_window(w) {
+        if let Some(b) = self.maps_buffers.take() {
+            if let Err(e) = self.take_maps_buffers(b) {
                 self.maps_trouble = Some(e);
             }
         }
@@ -586,73 +605,98 @@ impl Fluid {
     }
 
     #[cfg(target_os = "android")]
-    fn take_maps_window(&mut self, window: crate::chip::Window) -> Result<(), String> {
-        use std::ptr::NonNull;
-        use wgpu::rwh::{
-            AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
-        };
+    fn take_maps_buffers(&mut self, buffers: Buffers) -> Result<(), String> {
         let Some(Chip::Ready(c)) = &mut self.chip else {
-            self.maps_window = Some(window);
+            self.maps_buffers = Some(buffers);
             return Ok(());
         };
         let Some(on) = self.host.chip() else {
             return Err("the graphics chip was lost".into());
         };
-        let ptr = NonNull::new(window.0.cast()).ok_or("no native window for the maps")?;
-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-            raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
-            raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(ptr)),
-        };
-        // SAFETY: `window` is kept with the surface (in MapsOut, dropped after it).
-        let surface = unsafe { c.instance.create_surface_unsafe(target) }
-            .map_err(|e| format!("maps surface: {e}"))?;
+        if !c.imports {
+            return Err("this graphics chip can't take in hardware buffers".into());
+        }
+        // SAFETY: the app's buffers, held until taken in (`buffers` drops after), of the
+        // picture's size and format (GelFluid.maps makes them so); the device opened for them.
+        let pictures = unsafe { crate::maps_out::import(on.device(), &buffers.0)? };
         c.maps = Some(Box::new(crate::maps_out::MapsOut::new(
-            surface,
-            &c.adapter,
             on.device(),
-            window,
-        )?));
+            pictures,
+        )));
         Ok(())
     }
 }
 
-/// The app's surface for the liquid's maps (an `android.media.ImageReader`'s, [`maps_out`]):
-/// from the next step on, each step's maps go there on the graphics chip. Null: none any more.
-pub extern "system" fn fluid_maps(env: JNIEnv, _c: JClass, h: jlong, surface: JObject) {
+/// The app's hardware buffers, held (acquired) until dropped.
+#[cfg(target_os = "android")]
+struct Buffers(Vec<*mut ndk_sys::AHardwareBuffer>);
+
+// SAFETY: an AHardwareBuffer is reference counted and may be used and released from any thread.
+#[cfg(target_os = "android")]
+unsafe impl Send for Buffers {}
+
+#[cfg(target_os = "android")]
+impl Drop for Buffers {
+    fn drop(&mut self) {
+        for &b in &self.0 {
+            // SAFETY: each acquired once in `fluid_maps`.
+            unsafe { ndk_sys::AHardwareBuffer_release(b) };
+        }
+    }
+}
+
+/// The app's ring of hardware buffers for the liquid's maps' pictures (`android.hardware.
+/// HardwareBuffer`s, [`maps_out`]): from the next step on, each step's maps are drawn into the
+/// next of them on the graphics chip, and the step's output says which is the newest finished
+/// ([`PIC`]). Null: none any more.
+pub extern "system" fn fluid_maps(mut env: JNIEnv, _c: JClass, h: jlong, buffers: JObjectArray) {
     let Some(t) = obj::<Fluid>(h) else { return };
     if let Some(Chip::Ready(c)) = &mut t.chip {
         c.maps = None;
     }
     t.maps_trouble = None;
-    if surface.is_null() {
-        #[cfg(target_os = "android")]
-        {
-            t.maps_window = None;
-        }
+    #[cfg(target_os = "android")]
+    {
+        t.maps_buffers = None;
+    }
+    if buffers.is_null() {
         return;
     }
     #[cfg(target_os = "android")]
     {
-        // SAFETY: a live env and a live android.view.Surface for the call.
-        let w = unsafe {
-            ndk_sys::ANativeWindow_fromSurface(env.get_raw().cast(), surface.as_raw().cast())
-        };
-        if w.is_null() {
-            t.maps_trouble = Some("no native window for the maps' surface".into());
-            return;
-        }
-        t.maps_window = Some(crate::chip::Window(w));
-        if matches!(t.chip, Some(Chip::Ready(_))) {
-            let w = t.maps_window.take().unwrap();
-            if let Err(e) = t.take_maps_window(w) {
-                t.maps_trouble = Some(e);
+        let n = env.get_array_length(&buffers).unwrap_or(0).max(0) as usize;
+        let mut held = Buffers(Vec::with_capacity(n));
+        for k in 0..n.min(crate::maps_out::RING) {
+            let Ok(o) = env.get_object_array_element(&buffers, k as i32) else {
+                break;
+            };
+            // SAFETY: a live env and a live android.hardware.HardwareBuffer for the call; the
+            // native buffer is acquired so it outlives the Java object.
+            let b = unsafe {
+                let b = ndk_sys::AHardwareBuffer_fromHardwareBuffer(
+                    env.get_raw().cast(),
+                    o.as_raw().cast(),
+                );
+                if !b.is_null() {
+                    ndk_sys::AHardwareBuffer_acquire(b);
+                }
+                b
+            };
+            let _ = env.delete_local_ref(o);
+            if b.is_null() {
+                t.maps_trouble = Some("no native buffer for a maps' picture".into());
+                return;
             }
+            held.0.push(b);
+        }
+        if let Err(e) = t.take_maps_buffers(held) {
+            t.maps_trouble = Some(e);
         }
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = env;
-        t.maps_trouble = Some("surfaces are Android's only".into());
+        let _ = &mut env;
+        t.maps_trouble = Some("hardware buffers are Android's only".into());
     }
 }
 
@@ -929,14 +973,10 @@ pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstrin
             }
             match &c.maps {
                 Some(m) => {
-                    let n = m.shown.max(1) * 1000;
                     s += &format!(
-                        ", maps shown {} ({:?}: get {} us, draw {} us, present {} us)",
+                        ", maps drawn {} ({} us each)",
                         m.shown,
-                        m.mode,
-                        m.spent[0] / n,
-                        m.spent[1] / n,
-                        m.spent[2] / n
+                        m.spent / m.shown.max(1) / 1000
                     );
                     if let Some(e) = &m.trouble {
                         s += &format!(" ({e})");

@@ -1,9 +1,10 @@
 //! The liquid's maps handed to the app's own renderer on the graphics chip: the app gives a
-//! surface (an `android.media.ImageReader`'s, its buffers ones Android's renderer can sample)
-//! and each step the engine copies its maps (flow, dye, height, sparkles) side by side into the
-//! surface's next picture, on the chip, and presents it. The app takes each picture as a
-//! hardware bitmap and draws its goo from it as it drew from its own bitmaps: nothing of the
-//! liquid passes through the processor.
+//! ring of hardware buffers ([`RING`] of them, ones Android's renderer can sample), the engine
+//! imports them as its own textures, and each step it copies its maps (flow, dye, height,
+//! sparkles) side by side into the ring's next buffer, in the step's own submission. Once that
+//! submission is done it says which buffer is the newest finished ([`MapsOut::done`]); the app
+//! draws its goo from that one, wrapped once as a hardware bitmap. Nothing of the liquid passes
+//! through the processor, and nothing is presented.
 //!
 //! The picture is [`WIDTH`] × [`HEIGHT`] texels: each map in its own column of the picture from
 //! its top left corner, at [`AT`] across, its own size (the grid's cells, or the glints map's),
@@ -16,7 +17,9 @@ pub const AT: [u32; 4] = [3 * COLUMN, 2 * COLUMN, 0, COLUMN];
 /// A grid map's column: the widest grid and two clear texels, so a map read between its last
 /// texels and past them reads no other map.
 pub const COLUMN: u32 = FluidCore::MAX_W as u32 + 2;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub const WIDTH: u32 = 3 * COLUMN + FluidCore::G as u32;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub const HEIGHT: u32 = FluidCore::G as u32;
 
 const BLIT: &str = r#"
@@ -67,21 +70,23 @@ pub struct Atlas {
     group: Option<(u64, wgpu::BindGroup)>,
 }
 
-/// The surface the maps go to, and the pass that copies them there.
+/// The buffers the app takes pictures from, a ring.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub const RING: usize = 8;
+
+/// The ring of pictures the maps go to, and the pass that copies them there.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct MapsOut {
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
+    pictures: Vec<(wgpu::Texture, wgpu::TextureView)>,
     atlas: Atlas,
-    /// Pictures presented, and why the last one couldn't be (none: it was).
+    /// Pictures drawn, the ring's next, and the newest finished: its place in the ring and
+    /// how many were finished, (count << 8) | place (none yet: 0).
     pub shown: u64,
+    next: usize,
+    done: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub trouble: Option<String>,
-    /// Time spent getting a picture, drawing into it and presenting it, ns, all told.
-    pub spent: [u64; 3],
-    /// How pictures are presented.
-    pub mode: wgpu::PresentMode,
-    #[cfg(target_os = "android")]
-    _window: crate::chip::Window,
+    /// Time spent drawing pictures and submitting the steps with them, ns, all told.
+    pub spent: u64,
 }
 
 fn tex(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -237,64 +242,35 @@ impl Atlas {
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl MapsOut {
-    /// The maps' way onto `surface` for `device` on `adapter`: plain 8-bit RGBA ([`FORMAT`]),
-    /// the newest picture shown at once.
-    pub fn new(
-        surface: wgpu::Surface<'static>,
-        adapter: &wgpu::Adapter,
-        device: &wgpu::Device,
-        #[cfg(target_os = "android")] window: crate::chip::Window,
-    ) -> Result<MapsOut, String> {
-        let caps = surface.get_capabilities(adapter);
-        if !caps.formats.contains(&FORMAT) {
-            return Err(format!(
-                "the maps' surface takes no Rgba8Unorm: {:?}",
-                caps.formats
-            ));
-        }
-        // The app takes pictures as they come: the newest replaces any not yet taken, and the
-        // engine never waits for the app.
-        let present_mode = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate]
-            .into_iter()
-            .find(|m| caps.present_modes.contains(m))
-            .unwrap_or(wgpu::PresentMode::Fifo);
-        let alpha_mode = [
-            wgpu::CompositeAlphaMode::Inherit,
-            wgpu::CompositeAlphaMode::PreMultiplied,
-            wgpu::CompositeAlphaMode::PostMultiplied,
-        ]
-        .into_iter()
-        .find(|m| caps.alpha_modes.contains(m))
-        .unwrap_or(caps.alpha_modes[0]);
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: FORMAT,
-            width: WIDTH,
-            height: HEIGHT,
-            present_mode,
-            desired_maximum_frame_latency: 2,
-            alpha_mode,
-            view_formats: vec![],
-            color_space: wgpu::SurfaceColorSpace::Auto,
-        };
-        surface.configure(device, &config);
-        Ok(MapsOut {
-            surface,
-            config,
+    /// The maps' way into `pictures`, the app's buffers as `device`'s textures ([`WIDTH`] ×
+    /// [`HEIGHT`], [`FORMAT`], a ring).
+    pub fn new(device: &wgpu::Device, pictures: Vec<wgpu::Texture>) -> MapsOut {
+        MapsOut {
+            pictures: pictures
+                .into_iter()
+                .map(|t| {
+                    let v = t.create_view(&Default::default());
+                    (t, v)
+                })
+                .collect(),
             atlas: Atlas::new(device),
             shown: 0,
+            next: 0,
+            done: Default::default(),
             trouble: None,
-            spent: [0; 3],
-            mode: present_mode,
-            #[cfg(target_os = "android")]
-            _window: window,
-        })
+            spent: 0,
+        }
+    }
+
+    /// The newest finished picture: its place in the ring and how many were finished, or none.
+    pub fn done(&self) -> Option<(usize, u64)> {
+        let d = self.done.load(std::sync::atomic::Ordering::Acquire);
+        (d > 0).then_some(((d & 0xFF) as usize, d >> 8))
     }
 
     /// The last step of `liquid` submitted ([`Liquid::submit_held`]), with its maps drawn into
-    /// the surface's next picture in the same submission and presented when `show` (the frame's
-    /// last step). False when no picture was drawn ([`MapsOut::trouble`] says why, if it was
-    /// asked for).
+    /// the ring's next picture in the same submission when `show` (the frame's last step).
+    /// False when no picture was drawn.
     ///
     /// [`Liquid::submit_held`]: engine::gpu::liquid::Liquid::submit_held
     pub fn show(
@@ -304,49 +280,193 @@ impl MapsOut {
         liquid: &mut engine::gpu::liquid::Liquid,
         show: bool,
     ) -> bool {
-        if !show || liquid.maps().is_none() {
+        if !show || self.pictures.is_empty() || liquid.maps().is_none() {
             liquid.submit_held(queue);
             return false;
         }
         let t0 = std::time::Instant::now();
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(f)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                liquid.submit_held(queue);
-                self.surface.configure(device, &self.config);
-                self.trouble = Some("the surface was outdated: configured again".into());
-                return false;
-            }
-            _ => {
-                liquid.submit_held(queue);
-                self.trouble = Some("no picture to draw into".into());
-                return false;
-            }
-        };
-        let t1 = std::time::Instant::now();
-        let view = frame.texture.create_view(&Default::default());
+        let place = self.next;
+        self.next = (place + 1) % self.pictures.len();
+        let view = &self.pictures[place].1;
         if let Some((encoder, maps, made)) = liquid.held() {
-            self.atlas.record(device, queue, encoder, maps, made, &view);
+            self.atlas.record(device, queue, encoder, maps, made, view);
+            liquid.submit_held(queue);
         } else {
             // Its commands went already: the maps on their own.
             let mut encoder = device.create_command_encoder(&Default::default());
             if let Some(maps) = liquid.maps() {
                 self.atlas
-                    .record(device, queue, &mut encoder, maps, liquid.made(), &view);
+                    .record(device, queue, &mut encoder, maps, liquid.made(), view);
             }
             queue.submit([encoder.finish()]);
         }
-        liquid.submit_held(queue);
-        let t2 = std::time::Instant::now();
-        queue.present(frame);
-        self.spent[0] += (t1 - t0).as_nanos() as u64;
-        self.spent[1] += (t2 - t1).as_nanos() as u64;
-        self.spent[2] += t2.elapsed().as_nanos() as u64;
         self.shown += 1;
+        let done = self.done.clone();
+        let mark = (self.shown << 8) | place as u64;
+        queue.on_submitted_work_done(move || {
+            done.store(mark, std::sync::atomic::Ordering::Release);
+        });
+        self.spent += t0.elapsed().as_nanos() as u64;
         self.trouble = None;
         true
     }
+}
+
+/// The app's hardware buffers as textures of `device`, through Vulkan's Android hardware
+/// buffer import (the device opened with it: [`open_device`]): each [`WIDTH`] × [`HEIGHT`]
+/// RGBA 8 bits, made for sampling and drawing into.
+///
+/// # Safety
+/// Each buffer must be a live `AHardwareBuffer` of that size and format, and `device` one
+/// [`open_device`] made.
+#[cfg(target_os = "android")]
+pub unsafe fn import(
+    device: &wgpu::Device,
+    buffers: &[*mut ndk_sys::AHardwareBuffer],
+) -> Result<Vec<wgpu::Texture>, String> {
+    use ash::vk;
+    use wgpu::hal::api::Vulkan;
+    let hal_desc = wgpu::hal::TextureDescriptor {
+        label: Some("liquid maps picture"),
+        size: wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUses::COLOR_TARGET | wgpu::TextureUses::RESOURCE,
+        memory_flags: wgpu::hal::MemoryFlags::empty(),
+        view_formats: vec![],
+    };
+    let desc = wgpu::TextureDescriptor {
+        label: Some("liquid maps picture"),
+        size: hal_desc.size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    };
+    let mut out = Vec::with_capacity(buffers.len());
+    for &buffer in buffers {
+        // SAFETY: the device is wgpu's Vulkan one ([`open_device`]); every handle made here
+        // goes to wgpu, which destroys the image and frees its memory with the texture.
+        let hal_texture = unsafe {
+            let Some(hal) = device.as_hal::<Vulkan>() else {
+                return Err("not a Vulkan device".into());
+            };
+            let raw = hal.raw_device();
+            let instance = hal.shared_instance().raw_instance();
+            let ahb =
+                ash::android::external_memory_android_hardware_buffer::Device::new(instance, raw);
+            let mut props = vk::AndroidHardwareBufferPropertiesANDROID::default();
+            ahb.get_android_hardware_buffer_properties(buffer.cast(), &mut props)
+                .map_err(|e| format!("buffer properties: {e}"))?;
+            let mut external = vk::ExternalMemoryImageCreateInfo::default()
+                .handle_types(vk::ExternalMemoryHandleTypeFlags::ANDROID_HARDWARE_BUFFER_ANDROID);
+            let info = vk::ImageCreateInfo::default()
+                .image_type(vk::ImageType::TYPE_2D)
+                .format(vk::Format::R8G8B8A8_UNORM)
+                .extent(vk::Extent3D {
+                    width: WIDTH,
+                    height: HEIGHT,
+                    depth: 1,
+                })
+                .mip_levels(1)
+                .array_layers(1)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .tiling(vk::ImageTiling::OPTIMAL)
+                .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED)
+                .sharing_mode(vk::SharingMode::EXCLUSIVE)
+                .initial_layout(vk::ImageLayout::UNDEFINED)
+                .push_next(&mut external);
+            let image = raw
+                .create_image(&info, None)
+                .map_err(|e| format!("image: {e}"))?;
+            let mut import =
+                vk::ImportAndroidHardwareBufferInfoANDROID::default().buffer(buffer.cast());
+            let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
+            let kind = props.memory_type_bits.trailing_zeros();
+            let alloc = vk::MemoryAllocateInfo::default()
+                .allocation_size(props.allocation_size)
+                .memory_type_index(kind)
+                .push_next(&mut import)
+                .push_next(&mut dedicated);
+            let memory = match raw.allocate_memory(&alloc, None) {
+                Ok(m) => m,
+                Err(e) => {
+                    raw.destroy_image(image, None);
+                    return Err(format!("memory: {e}"));
+                }
+            };
+            if let Err(e) = raw.bind_image_memory(image, memory, 0) {
+                raw.destroy_image(image, None);
+                raw.free_memory(memory, None);
+                return Err(format!("bind: {e}"));
+            }
+            hal.texture_from_raw(
+                image,
+                &hal_desc,
+                None,
+                wgpu::hal::vulkan::TextureMemory::Dedicated(memory),
+            )
+        };
+        // SAFETY: the texture is this device's, made with `desc`'s size, format and uses.
+        out.push(unsafe {
+            device.create_texture_from_hal::<Vulkan>(
+                hal_texture,
+                &desc,
+                wgpu::TextureUses::UNINITIALIZED,
+            )
+        });
+    }
+    Ok(out)
+}
+
+/// The device and queue of `adapter`, with Vulkan's Android hardware buffer import on
+/// ([`import`]); none where the adapter can't.
+///
+/// # Safety
+/// `adapter` must be a Vulkan adapter.
+#[cfg(target_os = "android")]
+pub unsafe fn open_device(adapter: &wgpu::Adapter) -> Option<(wgpu::Device, wgpu::Queue)> {
+    use wgpu::hal::api::Vulkan;
+    let wanted = [
+        ash::android::external_memory_android_hardware_buffer::NAME,
+        ash::ext::queue_family_foreign::NAME,
+    ];
+    let desc = wgpu::DeviceDescriptor::default();
+    // SAFETY: wgpu's own adapter, opened once with its own features and limits.
+    let open = unsafe {
+        let hal = adapter.as_hal::<Vulkan>()?;
+        let instance = hal.shared_instance().raw_instance();
+        let have = instance
+            .enumerate_device_extension_properties(hal.raw_physical_device())
+            .ok()?;
+        let has = |n: &std::ffi::CStr| have.iter().any(|e| e.extension_name_as_c_str() == Ok(n));
+        if !wanted.iter().all(|n| has(n)) {
+            return None;
+        }
+        hal.open_with_callback(
+            desc.required_features,
+            &desc.required_limits,
+            &desc.memory_hints,
+            Some(Box::new(move |args| {
+                for n in wanted {
+                    if !args.extensions.contains(&n) {
+                        args.extensions.push(n);
+                    }
+                }
+            })),
+        )
+        .ok()?
+    };
+    // SAFETY: the device was opened from this adapter just now.
+    unsafe { adapter.create_device_from_hal(open, &desc) }.ok()
 }
 
 #[cfg(test)]
