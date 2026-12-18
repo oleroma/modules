@@ -1,5 +1,27 @@
 # engine changelog
 
+## 0.48.0
+
+- Parity (Olex 2026-12-18: "we want parity in how our effects work in all apps, that means we don't
+  hide any settings or keep some hidden parameters"):
+  - Moving › Snap kick scales the snap throws an app gives in its body (`Body::ticks`), so Swipely's
+    dot snapping to an item throws its liquid as hard as Snap kick says, as Oryx's tab switch does.
+  - Swipely's bridge takes the buckets and pours from Pouring › From bucket (`Host::liquids`,
+    `Host::item_pour`): in the item's hue while that bucket has Random colours on, as Oryx's tab
+    pours in its icon's hue. `host::hue_of` is the engine's (Oryx's own copy is gone). A bucket
+    taken away in the app's settings turns its liquid back into base liquid (`set_vals`).
+  - `Host::stream`: where the pour falls, the look's pointer in an app with no finger on its liquid,
+    so Surface › Rings under the stream ring under Oryx's tab pour.
+  - The gas's settings are in the liquid's real units (breaking for Wall): Viscosity, Spread and
+    Colour mixing mm² a second, Fade seconds (how long it takes to thin away, 0 never, as the
+    liquid's), Rise mm a second², Cling mm a second; `GasPlace::mm` (millimetres a design unit)
+    turns them into the grid's. Squeeze is gone: Gas › Wave speed (mm a second; 0 never piles up)
+    sets the same, as what drives it in a gas. `gas::cell_of` makes a Performance level's Detail
+    the grid's cell. Goo lab's Gas scene takes the same settings (`gas::effects_of`, `fade_of`).
+  - What each app must change: Wall passes `mm` and gives its scenes' props in these units, and
+    its grid from the level's Detail; Swipely shows the bucket cards, From bucket and Snap kick;
+    Oryx passes `Host::stream` as the look's pointer.
+
 ## 0.47.0
 
 - Shallows › Rise time (`shallow_rise`, seconds, 0 by default: there at once as before). Olex
