@@ -1181,6 +1181,18 @@ impl Host {
             typing: self.get(S::TYPING),
             stirred: self.get(S::STIRRED).max(std::mem::take(&mut self.stir)),
         };
+        // Moving › Snap kick: how hard each snap throws the liquid, for a body that snaps by
+        // itself (Swipely's dot: its snaps' kicks) as for a tab switch ([`Host::kick`]) (Olex
+        // 2026-12-18: "we don't hide any settings or keep some hidden parameters").
+        let shake = self.get(S::SHAKE).max(0.0);
+        let kicks: Vec<(f32, f32)>;
+        let body = match body {
+            Some(b) => {
+                kicks = b.ticks.iter().map(|&(x, y)| (x * shake, y * shake)).collect();
+                Some(Body { ticks: &kicks, ..b })
+            }
+            None => None,
+        };
         self.pushes
             .step(dt, &feel, body, finger, &mut motion, &self.grid, i);
         i.look.motion = motion;

@@ -854,3 +854,26 @@ fn the_texts_shallows_grow_out_from_its_letters_over_rise_time() {
     }
     assert_eq!(zone_at(&host, 25), 255, "grown out to its margin");
 }
+
+#[test]
+fn snap_kick_throws_a_body_that_snaps_by_itself_as_hard_as_it_asks() {
+    // Olex 2026-12-18: "we don't hide any settings or keep some hidden parameters". Swipely's
+    // dot snaps by itself (its kicks come as the body's ticks); Moving › Snap kick scales them
+    // as it scales Oryx's tab switch.
+    let thrown = |shake: f32| {
+        let mut h = Host::default();
+        h.set("shake", shake);
+        let mut i = engine::fluid::FluidInput::default();
+        let ticks = [(120.0f32, -40.0f32)];
+        let body = engine::pushes::Body {
+            vx: 0.0,
+            vy: 0.0,
+            ticks: &ticks,
+        };
+        h.push(1.0 / 60.0, 14.0, Some(body), None, &mut i);
+        (i.tick_n, i.tick_ax[0], i.tick_ay[0])
+    };
+    assert_eq!(thrown(1.0), (1, 120.0, -40.0), "1: as made");
+    assert_eq!(thrown(2.0), (1, 240.0, -80.0));
+    assert_eq!(thrown(0.0).0, 0, "0: none");
+}
