@@ -877,3 +877,31 @@ fn snap_kick_throws_a_body_that_snaps_by_itself_as_hard_as_it_asks() {
     assert_eq!(thrown(2.0), (1, 240.0, -80.0));
     assert_eq!(thrown(0.0).0, 0, "0: none");
 }
+
+#[test]
+fn the_rings_ring_under_the_pours_stream_where_no_finger_presses() {
+    // Olex 2026-12-18: parity, no hidden settings. Oryx has no pointer on its liquid, so
+    // Surface › Rings under the stream did nothing there; its pour's stream stands in for it.
+    let mut host = Host::default();
+    host.set("surface", 1.0);
+    host.set("surface_strength", 0.5);
+    let b = pill();
+    assert_eq!(host.stream(&b), None, "nothing pours yet");
+    host.pour(&b, (40.0, -10.0), 0xFF_FF_00_00u32 as i32);
+    let s = host.stream(&b).expect("a stream");
+    assert!((s.0 - 40.0).abs() < 1e-3 && (s.1 + 10.0).abs() < 1e-3, "{s:?}");
+    let mut ring = |on: f32| {
+        host.set("surface_finger", on);
+        let at = Shown {
+            x: b.cx,
+            y: b.cy,
+            pointer: host.stream(&b),
+        };
+        let mut v = Vec::new();
+        host.uniforms(&["surfF"], &b, &at, &mut v);
+        (v[0], v[1])
+    };
+    let (x, y) = ring(1.0);
+    assert!(x > 0.0 && y < 0.0, "rings where it pours: {x} {y}");
+    assert!(ring(0.0).0 < -1e4, "off: no rings");
+}

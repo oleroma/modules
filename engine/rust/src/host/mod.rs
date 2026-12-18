@@ -480,6 +480,14 @@ impl Host {
         self.input.pour_from = 0;
     }
 
+    /// Where the pour's stream falls now (from the shape's middle, CSS px), if anything pours:
+    /// the pointer for the look ([`Shown::pointer`]) in an app with no finger on its liquid, so
+    /// Surface › Rings under the stream rings there (Oryx's tab, as under Goo lab's pour).
+    pub fn stream(&self, shape: &Shape) -> Option<(f32, f32)> {
+        let r = self.ripple(shape);
+        (self.input.ink_color != 0).then(|| (self.input.pour_x * r, self.input.pour_y * r))
+    }
+
     /// The colour the next pour takes (argb).
     pub fn ink(&self) -> i32 {
         self.input.ink_color
