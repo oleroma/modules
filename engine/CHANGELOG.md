@@ -1,5 +1,21 @@
 # engine changelog
 
+## 0.47.0
+
+- Shallows › Rise time (`shallow_rise`, seconds, 0 by default: there at once as before). Olex
+  2026-12-18: "on initial swipe liquid sloshes all around our dot and then our depth around icon or
+  text gets applied gradually squeezing out the liquid". From the liquid's start (a new swipe, the
+  launcher opening: `FluidInput::fresh`, or `Host::reset`) the water over the text or icons goes
+  from its full depth to Depth over Rise time, for the flow (the floor rises and squeezes the
+  water out) and the drawn dip alike. Each new icon on the liquid (Swipely: each item activated)
+  starts at full depth and sinks over Rise time again; text, once in, follows the typing at once.
+  The shallow area grows in over the same time (Olex 2026-12-18: "shallow area actually grows and not
+  spawns all together"): its edge moves out along its own distance field, from the shape shrunk to
+  nothing to its whole zone and Margin (`icons::grown_reach`; the text's zone keeps its layers'
+  distances and is redrawn, the icons' dip picture is redrawn, each step until it is in). `Host::shallow_now` (the depth now), `Host::dip_shoal` (the icons' dip's `shoal`
+  now). Android: the dip's `shoal` (`GelFluid.DIP_SHOAL`) is written every step, so an app reads
+  it every frame, not only when the dip's version changes (Swipely: `LiquidCore`).
+
 ## 0.46.0
 
 - (0.45.0 was never released: a tag by that name was made by mistake on unmerged work, so this release skips it.)

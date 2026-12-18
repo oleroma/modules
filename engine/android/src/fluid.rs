@@ -52,9 +52,10 @@ const MW: usize = FluidCore::MAX_W * FluidCore::MAX_W;
 pub const MAP_SLOTS: usize = FluidCore::G * FluidCore::G + 3 * MW;
 /// The icons' dip ([`Dip`]), for the look to draw at every pixel: its version (an int, up by one
 /// each time it changes), where its first spot's corner lies (x, y px), its spots' spacing (px),
-/// how many across and down (ints, none 0), how much shallower it takes the water at most (the
-/// look's `shoal`), then a free slot; then its spots row by row, `cols` a row, each an ARGB int
-/// (alpha 255, red, green and blue how far down it takes the water, 0 to 255).
+/// how many across and down (ints, none 0), how much shallower it takes the water now (the
+/// look's `shoal`, written every step as the shallows come in over Rise time), then a free slot;
+/// then its spots row by row, `cols` a row, each an ARGB int (alpha 255, red, green and blue how
+/// far down it takes the water, 0 to 255).
 pub const DIP: usize = MAPS + MAP_SLOTS;
 const DIP_HEAD: usize = 8;
 pub const SIZE: usize = DIP + DIP_HEAD + DIP_MOST * DIP_MOST;
@@ -507,7 +508,6 @@ impl Fluid {
         if self.i(DIP) != d.version {
             let (version, cols, rows) = (d.version, d.cols, d.rows);
             let head = [d.x0, d.y0, d.step];
-            let shoal = d.shoal;
             let px: Vec<i32> = d
                 .cover
                 .iter()
@@ -524,9 +524,11 @@ impl Fluid {
             }
             self.put_i(DIP + 4, cols as i32);
             self.put_i(DIP + 5, rows as i32);
-            self.put_f(DIP + 6, shoal);
             self.put_i(DIP, version);
         }
+        // How shallow it takes the water now: every step, as the shallows come in over Rise
+        // time ([`engine::host::Host::dip_shoal`]).
+        self.put_f(DIP + 6, self.host.dip_shoal());
     }
 }
 
@@ -1160,6 +1162,60 @@ mod tests {
         assert_eq!(dip_at(&t, 100.0, 100.0), 255, "the hole is closed");
         assert_eq!(dip_at(&t, 100.0 + 24.0, 100.0), 255, "on the ring");
         assert_eq!(dip_at(&t, 100.0 + 32.0, 100.0), 0, "past its outline");
+    }
+
+    #[test]
+    fn an_icons_dip_comes_in_over_rise_time_once_the_liquid_starts_and_for_each_new_icon() {
+        // Olex 2026-12-18: "on initial swipe liquid sloshes all around our dot and then our depth
+        // around icon or text gets applied gradually squeezing out the liquid", and "shallow
+        // area actually grows and not spawns all together ... It starts from shrinked icon and
+        // then grown to its full size with margin". The drawn dip (its `shoal`, every step) and
+        // the floor under the liquid come in together over Shallows › Rise time, the dip's area
+        // growing out from the icon's middle; once in, it is worked out no more.
+        let rise = [("shallow", 0.5), ("shallow_rise", 0.5)];
+        let (mut t, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &rise, 1);
+        let full = 0.5;
+        let first = t.f(DIP + 6);
+        assert!(first > 0.0 && first < 0.1 * full, "just started: {first}");
+        let edge = |t: &Fluid| dip_at(t, 100.0 + 20.0, 100.0);
+        assert_eq!(
+            edge(&t),
+            0,
+            "just started: the area hasn't reached the icon's edge"
+        );
+        for _ in 1..30 {
+            t.step();
+        }
+        let at_rise = t.f(DIP + 6) / full;
+        assert!((at_rise - 0.632).abs() < 0.03, "after Rise time: {at_rise}");
+        let mid = dip_at(&t, 100.0, 100.0);
+        assert!(mid > 0, "grown out from the middle");
+        for _ in 0..300 {
+            t.step();
+        }
+        assert_eq!(t.f(DIP + 6), full, "in: as deep as Depth");
+        assert_eq!(edge(&t), 255, "grown to the whole icon");
+        let version = t.i(DIP);
+        t.step();
+        assert_eq!(t.i(DIP), version, "in: worked out no more");
+        // Olex 2026-12-18: "it should raise on each item activation in swipely. So each next
+        // icon starts from full depth and then reaches its shallow depth with rise time".
+        t.put_f(ICONS, 104.0);
+        t.step();
+        assert_eq!(t.f(DIP + 6), full, "the same icon moved a little: still in");
+        t.put_f(ICONS, 150.0);
+        t.step();
+        let next = t.f(DIP + 6);
+        assert!(
+            next < 0.1 * full,
+            "the next icon starts from full depth: {next}"
+        );
+        for _ in 0..330 {
+            t.step();
+        }
+        assert_eq!(t.f(DIP + 6), full, "and sinks to Depth");
+        let (now, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &[], 1);
+        assert_eq!(now.f(DIP + 6), full, "Rise time 0: at once");
     }
 
     #[test]

@@ -774,3 +774,83 @@ fn the_performance_level_sets_the_frame_rate_the_detail_and_the_sparkles() {
     assert_eq!(host.due(1.0 / 120.0), 0);
     assert_eq!(host.due(1.0 / 120.0), 1);
 }
+
+#[test]
+fn the_shallows_come_in_over_rise_time_once_the_liquid_starts_then_follow_at_once() {
+    // Olex 2026-12-18: "on initial swipe liquid sloshes all around our dot and then our depth
+    // around icon or text gets applied gradually squeezing out the liquid". Shallows › Rise
+    // time: from the liquid's start the water over the text goes from its full depth to Depth
+    // over it; once in, a change of the text is there at once (Olex 2026-12-16).
+    let (w, h) = (80u32, 40u32);
+    let dt = 1.0 / 60.0;
+    let fed = |host: &mut Host| {
+        host.step(dt, &pill(), None);
+        host.take_fed().pop().unwrap().shallow
+    };
+    let mut host = Host::default();
+    host.gpu = true;
+    host.dpr = 1.0;
+    host.set("shallow", 0.2);
+    host.set("shallow_rise", 0.5);
+    host.set_text(w, h, &ring_letter(w, h, (40.0, 20.0)));
+    let first = fed(&mut host);
+    assert!(
+        first > 0.95,
+        "just started: almost its full depth ({first})"
+    );
+    let mut at_rise = first;
+    for _ in 1..30 {
+        at_rise = fed(&mut host);
+    }
+    // After Rise time (30 steps, 0.5 s): about two thirds of the way down to Depth.
+    let gone = (1.0 - at_rise) / (1.0 - 0.2);
+    assert!((gone - 0.632).abs() < 0.02, "{gone}");
+    for _ in 0..300 {
+        fed(&mut host);
+    }
+    assert_eq!(fed(&mut host), 0.2, "in: as deep as Depth");
+    assert_eq!(host.shallow_now(), 0.2);
+    host.set_text(w, h, &ring_letter(w, h, (30.0, 20.0)));
+    assert_eq!(fed(&mut host), 0.2, "new text: in at once");
+    host.reset();
+    host.gpu = true;
+    assert!(fed(&mut host) > 0.95, "a liquid anew: they come in again");
+
+    // Rise time 0: there at once.
+    let mut now = Host::default();
+    now.gpu = true;
+    now.dpr = 1.0;
+    now.set("shallow", 0.2);
+    now.set_text(w, h, &ring_letter(w, h, (40.0, 20.0)));
+    assert_eq!(fed(&mut now), 0.2);
+}
+
+#[test]
+fn the_texts_shallows_grow_out_from_its_letters_over_rise_time() {
+    // Olex 2026-12-18: "shallow area actually grows and not spawns all together ... It starts
+    // from shrinked icon and then grown to its full size with margin" (Oryx's text as
+    // Swipely's icons).
+    let (w, h) = (80u32, 40u32);
+    let mut host = Host::default();
+    host.gpu = true;
+    host.dpr = 1.0;
+    host.set("shallow_margin", 4.0);
+    host.set("shallow_soft", 0.0);
+    host.set("shallow_merge", 0.0);
+    host.set("shallow_rise", 0.5);
+    host.set_text(w, h, &ring_letter(w, h, (40.0, 20.0)));
+    let zone_at = |host: &Host, x: usize| host.maps[4].rgba[(20 * w as usize + x) * 4 + 3];
+    host.step(1.0 / 60.0, &pill(), None);
+    host.step(1.0 / 60.0, &pill(), None);
+    // The ring's stroke lies 8..12 px from its middle (x 28..32); Margin reaches to 24.
+    assert_eq!(zone_at(&host, 30), 0, "just started: nothing yet");
+    for _ in 0..30 {
+        host.step(1.0 / 60.0, &pill(), None);
+    }
+    assert_eq!(zone_at(&host, 30), 255, "the stroke first");
+    assert_eq!(zone_at(&host, 24), 0, "not yet out to its margin");
+    for _ in 0..300 {
+        host.step(1.0 / 60.0, &pill(), None);
+    }
+    assert_eq!(zone_at(&host, 25), 255, "grown out to its margin");
+}

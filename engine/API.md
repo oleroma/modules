@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.46.0. Each part names the code it describes; the code's own comments
+As of engine 0.47.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
@@ -106,6 +106,7 @@ Light, Shape, Moving, Surface, Text, Shallows.
 | `host.set_text_parts(&parts)` | Parts of that picture that keep a zone of their own: an icon (`circle: true`, the circle round its box) or a label (its letters), each with its own margin. |
 | `host.set_icon_mask(id, size, alpha)`, `host.set_icons(&icons)` | **Fixed zones.** Icons lying on the liquid (`Icon { x, y, r, mask }`, device px), each zoned in its own picture's outline (`alpha`, 0..1, `size`² spots), worked out once and kept. Swipely's icons. |
 | `host.lay_icons(&mut input, px_per_dp)`, `host.dip()` | Lays the icons' dip under the input as its floor (worked out again only when the icons or the settings change) and gives it as a picture (`Dip`: spots, spacing, `shoal`, `version`) for the look to draw at every pixel. |
+| `host.shallow_now()`, `host.dip_shoal()` | The shallows' depth now and the icons' dip's `shoal` now: from none at the liquid's start to Shallows › Depth over Rise time, then held. The host uses them itself (the floor, the look's `shoal`); an app that draws the icons' dip itself reads `dip_shoal` every frame. |
 | `host.zone()`, `host.zones_made` | Makes the zone now (steps do it when needed); the count goes up each time, so an app knows the text map is new. |
 | `host.maps[4]` | The text map: cover in RGB, the zone in alpha (the look's `shoalAt`). |
 | `sdf::shoal(depth)`, `sdf::eased(d, ease, spot)` | How deep the dip is (Shallows › Depth) and its soft edge: the same maths for Oryx's text and Swipely's icons. |
