@@ -186,10 +186,10 @@ impl Host {
         true
     }
 
-    /// The look's grid block from the chip's own grid, once it has maps: its reach and cells,
-    /// and one glint cell a cell.
-    pub(super) fn chip_grid(&self) -> Option<[f32; 4]> {
+    /// The look's grid and glints blocks from the chip's own grid, once it has maps: its reach
+    /// and cells, and its glints map's cells and a cell's size.
+    pub(super) fn chip_grid(&self) -> Option<([f32; 4], [f32; 3])> {
         let l = self.chip.as_ref()?.liquid();
-        l.maps().map(|_| l.grid())
+        l.maps().map(|_| (l.grid(), l.glint_grid()))
     }
 }

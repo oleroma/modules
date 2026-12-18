@@ -26,6 +26,7 @@ mod fluid;
 mod frame;
 mod governor;
 mod io;
+mod maps_out;
 mod out;
 mod play;
 mod slosh;
@@ -419,6 +420,11 @@ fn fluid_calls() -> Vec<(&'static str, Vec<Native>)> {
             ),
             ("nRegion", "(J[Z)V", f(fluid::fluid_region as *const ())),
             ("nChip", "(J)V", f(fluid::fluid_chip as *const ())),
+            (
+                "nMaps",
+                "(JLandroid/view/Surface;)V",
+                f(fluid::fluid_maps as *const ()),
+            ),
             ("nValues", "(J[F)Z", f(fluid::fluid_values as *const ())),
             (
                 "nIconMask",

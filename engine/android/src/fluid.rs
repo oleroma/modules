@@ -13,7 +13,7 @@ use engine::fluid::Bucket;
 use engine::fluid::{FluidCore, FluidInput, FluidOutput};
 use engine::host::{Host, Icon, DIP_MOST};
 use jni::objects::JFloatArray;
-use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass, JString};
+use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass, JObject, JString};
 use jni::sys::{jboolean, jint, jlong};
 use jni::sys::{jfloatArray, jstring};
 use jni::JNIEnv;
@@ -70,6 +70,12 @@ pub struct Fluid {
     /// The dot's engine host: its settings (the swipely profile's until the app gives its own,
     /// [`fluid_values`]) and, on the graphics chip, the chip's liquid, run as every app's is.
     host: Box<Host>,
+    /// The surface the app gave for the maps ([`fluid_maps`]) before the graphics chip was
+    /// ready: taken on at the first step after.
+    #[cfg(target_os = "android")]
+    maps_window: Option<crate::chip::Window>,
+    /// Why the maps couldn't go to the app's surface (the recorder's status).
+    maps_trouble: Option<String>,
     /// Whether the app gave its settings: from then on everything they say of the liquid and its
     /// look (its base liquid, sparkles, pouring, glow, light) is theirs, the app's input giving
     /// only where the dot is, how it moves and what pours.
@@ -84,8 +90,13 @@ enum Chip {
 }
 
 /// What the dot keeps of the graphics chip besides the liquid on it (the host's).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 struct OnChip {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     queue: wgpu::Queue,
+    /// Where the liquid's maps go for the app's own renderer ([`fluid_maps`]), once given.
+    maps: Option<Box<crate::maps_out::MapsOut>>,
     /// What the graphics chip refused (a pass that didn't compile on this phone's driver), first
     /// few kept.
     refused: Arc<std::sync::Mutex<Vec<String>>>,
@@ -121,7 +132,10 @@ impl OnChip {
         chip.warm(&queue)?;
         Ok((
             OnChip {
+                instance,
+                adapter,
                 queue,
+                maps: None,
                 refused,
                 steps: 0,
             },
@@ -146,6 +160,9 @@ impl Fluid {
             buf: std::ptr::null_mut(),
             chip: None,
             host: Box::new(host),
+            #[cfg(target_os = "android")]
+            maps_window: None,
+            maps_trouble: None,
             given: false,
         }
     }
@@ -532,6 +549,96 @@ impl Fluid {
     }
 }
 
+impl Fluid {
+    /// The step's maps onto the app's surface for them, if it gave one (taken on here if it
+    /// came before the graphics chip was ready).
+    fn show_maps(&mut self) {
+        #[cfg(target_os = "android")]
+        if let Some(w) = self.maps_window.take() {
+            if let Err(e) = self.take_maps_window(w) {
+                self.maps_trouble = Some(e);
+            }
+        }
+        let Some(Chip::Ready(c)) = &mut self.chip else {
+            return;
+        };
+        let (Some(out), Some(on)) = (c.maps.as_mut(), self.host.chip()) else {
+            return;
+        };
+        out.show(on.device(), &c.queue, on.liquid());
+    }
+
+    #[cfg(target_os = "android")]
+    fn take_maps_window(&mut self, window: crate::chip::Window) -> Result<(), String> {
+        use std::ptr::NonNull;
+        use wgpu::rwh::{
+            AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
+        };
+        let Some(Chip::Ready(c)) = &mut self.chip else {
+            self.maps_window = Some(window);
+            return Ok(());
+        };
+        let Some(on) = self.host.chip() else {
+            return Err("the graphics chip was lost".into());
+        };
+        let ptr = NonNull::new(window.0.cast()).ok_or("no native window for the maps")?;
+        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+            raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(ptr)),
+        };
+        // SAFETY: `window` is kept with the surface (in MapsOut, dropped after it).
+        let surface = unsafe { c.instance.create_surface_unsafe(target) }
+            .map_err(|e| format!("maps surface: {e}"))?;
+        c.maps = Some(Box::new(crate::maps_out::MapsOut::new(
+            surface,
+            &c.adapter,
+            on.device(),
+            window,
+        )?));
+        Ok(())
+    }
+}
+
+/// The app's surface for the liquid's maps (an `android.media.ImageReader`'s, [`maps_out`]):
+/// from the next step on, each step's maps go there on the graphics chip. Null: none any more.
+pub extern "system" fn fluid_maps(env: JNIEnv, _c: JClass, h: jlong, surface: JObject) {
+    let Some(t) = obj::<Fluid>(h) else { return };
+    if let Some(Chip::Ready(c)) = &mut t.chip {
+        c.maps = None;
+    }
+    t.maps_trouble = None;
+    if surface.is_null() {
+        #[cfg(target_os = "android")]
+        {
+            t.maps_window = None;
+        }
+        return;
+    }
+    #[cfg(target_os = "android")]
+    {
+        // SAFETY: a live env and a live android.view.Surface for the call.
+        let w = unsafe {
+            ndk_sys::ANativeWindow_fromSurface(env.get_raw().cast(), surface.as_raw().cast())
+        };
+        if w.is_null() {
+            t.maps_trouble = Some("no native window for the maps' surface".into());
+            return;
+        }
+        t.maps_window = Some(crate::chip::Window(w));
+        if matches!(t.chip, Some(Chip::Ready(_))) {
+            let w = t.maps_window.take().unwrap();
+            if let Err(e) = t.take_maps_window(w) {
+                t.maps_trouble = Some(e);
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = env;
+        t.maps_trouble = Some("surfaces are Android's only".into());
+    }
+}
+
 pub fn fluid_step(h: jlong) {
     if let Some(t) = obj::<Fluid>(h) {
         t.step();
@@ -598,6 +705,7 @@ impl Fluid {
                 let queue = c.queue.clone();
                 c.steps += 1;
                 self.host.run_chip_input(&queue, &i, px_per_dp);
+                self.show_maps();
             }
         } else {
             self.core.step(&self.input, &mut self.out);
@@ -792,6 +900,18 @@ pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstrin
             if let Some(e) = on.error() {
                 s += &format!(", error: {e}");
             }
+            match &c.maps {
+                Some(m) => {
+                    s += &format!(", maps shown {}", m.shown);
+                    if let Some(e) = &m.trouble {
+                        s += &format!(" ({e})");
+                    }
+                }
+                None => s += ", maps not given",
+            }
+            if let Some(e) = obj::<Fluid>(h).and_then(|t| t.maps_trouble.clone()) {
+                s += &format!(", maps: {e}");
+            }
             if let Ok(r) = c.refused.lock() {
                 for e in r.iter() {
                     s += &format!(", refused: {}", e.replace('\n', " "));
@@ -861,7 +981,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_dots_liquid_on_the_graphics_chip_fills_the_apps_buffer_as_the_processors_did() {
+    fn the_dots_liquid_on_the_graphics_chip_keeps_its_maps_there_and_fills_the_apps_readings() {
         // Swipely 2026-12-15: its goo dot keeps its own look; only its liquid moves on the chip.
         let mut words = vec![0u32; SIZE];
         let mut t = Fluid {
@@ -888,28 +1008,16 @@ mod tests {
         assert_eq!(c.steps, 10);
         assert_eq!(t.host.chip().and_then(|c| c.error()), None);
         assert_eq!(t.i(OUT + 17), 24, "its cells");
-        let drawn = t.i(OUT + 18);
-        assert_eq!(drawn, 0b1111, "every map drawn");
-        let w = 26;
-        let ink = |k: usize| t.i(MAPS + FluidCore::G * FluidCore::G + 2 * MW + k) as u32;
-        let mid = ink(13 * w + 13);
         assert_eq!(
-            mid >> 24,
-            0xCC,
-            "the base liquid's dye, its alpha: {mid:08x}"
+            t.i(OUT + 18),
+            0,
+            "no map comes to the buffer: they stay on the chip"
         );
         assert!(
-            (((mid >> 16) & 0xFF) as i32 - 0x20).abs() <= 2
-                && ((mid & 0xFF) as i32 - 0xF0).abs() <= 2,
-            "its colour, straight: {mid:08x}"
+            t.host.chip().and_then(|c| c.liquid().maps()).is_some(),
+            "its maps, on the chip"
         );
         assert!(fluid_sparkles_of(&t) > 0, "sparkles carried");
-        let liquid = t.i(MAPS + FluidCore::G * FluidCore::G + MW + 13 * w + 13) as u32;
-        assert_eq!(
-            liquid & 0xFF,
-            0x40,
-            "the flow map's blue: it glows as the look's own liquid glow (1, a quarter): {liquid:08x}"
-        );
     }
 
     /// A Swipely dot (`r` px round, `n` cells, 2.975 px a dp) with Text depth 0.5 and the swipely

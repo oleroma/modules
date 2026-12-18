@@ -84,6 +84,14 @@ public final class GelFluid implements AutoCloseable {
     private static final int DIP_PX = DIP + 8;
     private static final int SIZE = DIP_PX + DIP_MOST * DIP_MOST;
 
+    /**
+     * The maps on the graphics chip, side by side in one picture ({@link #maps}): {@link #ATLAS_W}
+     * by {@link #ATLAS_H} texels, each map from its top left corner at {@code ATLAS_AT[map]} across
+     * (by {@link #DRAWN}'s order: glints, height, flow, dye), its own size, nothing past it.
+     */
+    public static final int ATLAS_COLUMN = MAX_W + 2, ATLAS_W = 3 * ATLAS_COLUMN + G, ATLAS_H = G;
+    public static final int[] ATLAS_AT = {3 * ATLAS_COLUMN, 2 * ATLAS_COLUMN, 0, ATLAS_COLUMN};
+
     private static final boolean FAST = Engine.fastCalls();
 
     private final FloatBuffer f;
@@ -145,6 +153,14 @@ public final class GelFluid implements AutoCloseable {
     public void chip() { J.nChip(handle.h); }
 
     /**
+     * On the graphics chip, each step's maps go to {@code surface} from now on, drawn there on the
+     * chip ({@link #ATLAS_W}): an {@code android.media.ImageReader}'s, {@code RGBA_8888}, sampled by
+     * the app's renderer (its pictures as hardware bitmaps), so the maps never pass through the
+     * processor; null: none any more. Then {@link #map} gives nothing and {@link #DRAWN} says none.
+     */
+    public void maps(android.view.Surface surface) { J.nMaps(handle.h, surface); }
+
+    /**
      * The app's settings ({@link GelChip#settings}' values in order): from now on they make the
      * liquid and its look (its layer, base liquid, sparkles, pouring, glow and light; the icons'
      * shallows) and push it (its surface's drift and swirls, {@link #SURFACE}), the input giving
@@ -195,6 +211,7 @@ public final class GelFluid implements AutoCloseable {
         static native void nStep(long h);
         static native int nSparkles(long h);
         static native void nChip(long h);
+        static native void nMaps(long h, android.view.Surface surface);
         static native boolean nValues(long h, float[] vals);
         static native void nIconMask(long h, int id, int size, byte[] alpha);
         static native float[] nLook(float[] vals, String names);

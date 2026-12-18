@@ -29,6 +29,8 @@ use std::collections::HashMap;
 
 /// The grid's uniforms, bindings and full-grid triangle; the app's WGSL comes after it.
 pub mod liquid;
+/// The liquid's sparkles and readings on the card.
+pub mod sparkles;
 
 const HEAD: &str = include_str!("head.wgsl");
 /// The passes.

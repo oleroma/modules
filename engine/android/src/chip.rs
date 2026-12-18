@@ -71,7 +71,11 @@ struct Waiting {
 
 /// The native window under a surface, released when dropped (after the surface).
 #[cfg(target_os = "android")]
-struct Window(*mut ndk_sys::ANativeWindow);
+pub(crate) struct Window(pub(crate) *mut ndk_sys::ANativeWindow);
+
+// SAFETY: an ANativeWindow is reference counted and may be used and released from any thread.
+#[cfg(target_os = "android")]
+unsafe impl Send for Window {}
 
 #[cfg(target_os = "android")]
 impl Drop for Window {
