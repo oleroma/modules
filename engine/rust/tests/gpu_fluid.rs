@@ -840,7 +840,8 @@ fn a_wider_swirl_size_rolls_the_gas_into_bigger_whirls() {
         let mut fluid = Fluid::new(&device);
         let e = Effects {
             grip: 2.0,
-            swirl_size,
+            // Cells as design units (128 across the screen).
+            swirl_size: swirl_size * SCREEN[0] / 128.0,
             ..Effects::default()
         };
         let s = Step {

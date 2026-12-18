@@ -422,8 +422,9 @@ pub struct Effects {
     /// How thick the flow is, design units² a second: neighbouring flow drags itself alike, so
     /// fine swirls smooth out first (0 none).
     pub viscosity: f32,
-    /// How wide the eddies kept spinning are, cells (1 the finest the grid holds): swirl turns
-    /// the flow round whirls this wide, so the gas curls in bigger rolls.
+    /// How wide the eddies kept spinning are, design units (at least a cell, the finest the grid
+    /// holds; 0 that): swirl turns the flow round whirls this wide, so the gas curls in bigger
+    /// rolls. A size, not cells: a finer grid draws the same whirls sharper.
     pub swirl_size: f32,
     /// Whether the gas carries the colour its source pours (`gas_colour`), and how fast colours
     /// mix besides the gas's own spread, design units² a second. `None`: no colour (and no cost).
@@ -482,7 +483,7 @@ impl Default for Effects {
             spread: 0.0,
             spin: 0.0,
             viscosity: 0.0,
-            swirl_size: 1.0,
+            swirl_size: 0.0,
             colour: None,
             cling: 0.0,
             depth: 0.0,
@@ -650,6 +651,11 @@ impl Step {
         }
     }
 
+    /// How many cells of a grid `size` wide the eddies [`Effects::swirl_size`] keeps spinning are.
+    fn swirl_cells(&self, e: &Effects, size: [u32; 2]) -> f32 {
+        (e.swirl_size / self.cell(size).max(1e-6)).clamp(1.0, SWIRL_SIZE_MAX)
+    }
+
     /// The grid's own uniforms for a grid `size` stepped `dt` seconds; `friction`: drag is
     /// solved with the viscosity ([`friction`]).
     fn sim_block(
@@ -702,7 +708,7 @@ impl Step {
             m.centre[0],
             m.centre[1],
             0.0,
-            e.swirl_size.clamp(1.0, SWIRL_SIZE_MAX),
+            self.swirl_cells(e, size),
             e.lift_way.map_or(0.0, |w| w[0]),
             e.lift_way.map_or(0.0, |w| w[1]),
             if e.lift_way.is_some() { 1.0 } else { 0.0 },
@@ -1919,6 +1925,36 @@ mod tests {
         );
         // Vinyl's High (288 across) fits as asked.
         assert_eq!(Step { cells: 288, ..s }.size(), [288, 634]);
+    }
+
+    #[test]
+    fn a_swirl_is_as_wide_whatever_the_grid_and_detail_only_sharpens_it() {
+        // Olex 2026-12-18, Wall build 80: "granular". Swirl size counted cells, so a finer
+        // grid (his phone's screen scale, a finer Detail) rolled the gas into finer whirls.
+        let s = Step {
+            uniforms: Vec::new(),
+            rect: [0.0, 0.0, 1272.0, 2772.0],
+            ring: None,
+            cells: 200,
+            swirl: 0.0,
+            fade: 0.0,
+            drag: 0.0,
+            body: None,
+        };
+        let e = Effects {
+            swirl_size: 63.6,
+            ..Effects::default()
+        };
+        let width = |s: &Step| {
+            let size = s.size();
+            s.swirl_cells(&e, size) * s.cell(size)
+        };
+        let coarse = width(&s);
+        // At least a cell: 0 is the finest the grid holds.
+        assert_eq!(s.swirl_cells(&Effects::default(), s.size()), 1.0);
+        let fine = Step { cells: 400, ..s };
+        assert!((coarse - 63.6).abs() < 0.01 && (width(&fine) - 63.6).abs() < 0.01);
+        assert!((fine.swirl_cells(&e, fine.size()) - 20.0).abs() < 0.01);
     }
 
     #[test]

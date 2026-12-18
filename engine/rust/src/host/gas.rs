@@ -44,8 +44,8 @@ gas_settings! {
         "Which way it rises on the screen, down (with Rise across).";
     SWIRL = "Gas" "swirl" "Swirl" 0.0,
         "How hard the flow's own whirls are kept spinning.";
-    SWIRL_SIZE = "Gas" "swirl_size" "Swirl size" 1.0,
-        "How wide the eddies kept spinning are, cells (1 the finest the grid holds).";
+    SWIRL_SIZE = "Gas" "swirl_size" "Swirl size" 0.0,
+        "How wide the eddies kept spinning are, mm (at least a cell, the finest the grid holds; 0 that): a size, so a finer Detail draws the same whirls sharper.";
     SWIRL_ENERGY = "Gas" "swirl_energy" "Swirl energy" 1.0,
         "How much of the energy drag takes the swirl may put back, 0 to 1.";
     DRAG = "Gas" "drag" "Drag" 0.0,
@@ -196,7 +196,7 @@ pub fn effects_of(v: &[f32], mm: f32) -> Effects {
         spread: area(g(G::SPREAD)),
         spin: g(G::SPIN).to_radians(),
         viscosity: area(g(G::NU)),
-        swirl_size: g(G::SWIRL_SIZE),
+        swirl_size: length(g(G::SWIRL_SIZE).max(0.0)),
         lift_way: num(g(G::RISE_X))
             .zip(num(g(G::RISE_Y)))
             .map(|(x, y)| [x, y]),
@@ -261,6 +261,7 @@ mod tests {
         set("rise", 10.0);
         set("cling", 5.0);
         set("colour_mix", 3.0);
+        set("swirl_size", 2.0);
         let e = effects_of(&v, 0.05);
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3 * b.abs().max(1.0);
         assert!(near(e.viscosity, 400.0), "{}", e.viscosity);
@@ -268,6 +269,7 @@ mod tests {
         assert!(near(e.colour.unwrap(), 1200.0));
         assert!(near(e.wave, 2000.0) && near(e.lift, 200.0) && near(e.cling, 100.0));
         assert!(near(fade_of(&v), 0.25));
+        assert!(near(e.swirl_size, 40.0), "swirls a size, not cells");
         // Twice the design units a millimetre: twice as far, four times the area.
         assert!(near(effects_of(&v, 0.025).viscosity, 1600.0));
         v[G::FADE as usize] = 0.0;

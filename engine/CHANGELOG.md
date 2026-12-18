@@ -14,7 +14,9 @@
     so Surface › Rings under the stream ring under Oryx's tab pour.
   - The gas's settings are in the liquid's real units (breaking for Wall): Viscosity, Spread and
     Colour mixing mm² a second, Fade seconds (how long it takes to thin away, 0 never, as the
-    liquid's), Rise mm a second², Cling mm a second; `GasPlace::mm` (millimetres a design unit)
+    liquid's), Rise mm a second², Cling mm a second, Swirl size mm (0: a cell, as Swirl size 1 was;
+    `Effects::swirl_size` is design units now, so a finer Detail draws the same whirls sharper
+    instead of finer: Olex 2026-12-18, Wall build 80 "granular"); `GasPlace::mm` (millimetres a design unit)
     turns them into the grid's. Squeeze is gone: Gas › Wave speed (mm a second; 0 never piles up)
     sets the same, as what drives it in a gas. `gas::cell_of` makes a Performance level's Detail
     the grid's cell. Goo lab's Gas scene takes the same settings (`gas::effects_of`, `fade_of`).

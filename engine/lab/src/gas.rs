@@ -63,7 +63,8 @@ pub const GAS: [GasSetting; 21] = [
     // The cost limit, as the liquid's: the grid never has more cells (a bigger stage gets bigger
     // cells).
     s("Grid", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
-    e("Grid", "swirl_size", "Swirl size", 1.0, 128.0, 0.5, 1.0),
+    // How wide the swirls are, mm (0: a cell, the finest the grid holds).
+    e("Grid", "swirl_size", "Swirl size", 0.0, 20.0, 0.05, 0.0),
     e("Liquid", "nu", "Viscosity", 0.0, 20.0, 0.01, 0.0),
     e("Pouring", "ink_spread", "Spread", 0.0, 5.0, 0.01, 1.7),
     e("Pouring", "ink_fade", "Fade", 0.8, 20.0, 0.1, 1.5),
