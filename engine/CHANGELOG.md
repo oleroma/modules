@@ -43,7 +43,8 @@
     for a liquid and a gas alike. Liquid › Wave speed (`wave`, mm a second, log; 6.64 = the old
     Gravity 0.003 at 1.5 mm, Swipely 21.01) replaces Gravity (breaking: `Layer::gravity` is
     `Layer::wave`, `Layer::wave_of(g, depth)` gives it from a gravity; Compressibility reads
-    through it, `profile::heaps`); its slider's end (5000) is sealed (`settings::wave_of` 0). The
+    through it, `profile::heaps`); its slider runs to 100 000 and only its very end is sealed
+    (`settings::wave_of` 0), so a layer far stiffer than 5000 can still be set. The
     liquid takes the Rise group (a tilt pushing its mass, `Layer::rise`, `rise_way`) and Solid ›
     Grip and Spin (its vessel's walls, `Layer::grip`, `spin`); the gas takes Flow index. Only Cling
     and Colour mixing are left gas-only (`NOT_LIQUID`). `gas::USES` / `gas::uses` list what a gas

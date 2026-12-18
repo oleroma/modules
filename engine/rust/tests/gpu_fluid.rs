@@ -2168,6 +2168,36 @@ mod liquid {
     }
 
     #[test]
+    fn waves_far_faster_than_5000_mm_a_second_stay_calm_and_level_short_of_sealed() {
+        // Olex 2026-12-18: Wave speed's slider stopped at 5000 ("if it can be higher than 5k,
+        // give an option"). It now runs to 100 000, sealed only at its very end; a layer that
+        // stiff, stirred, stays as calm and as level as a sealed one and never runs away.
+        let (device, queue, _turn) = device();
+        for wave in [5000.0, 50000.0] {
+            assert!(wave < engine::host::settings::SETTINGS[engine::host::settings::S::WAVE as usize].max);
+            let mut run = Run::new(&device, &[("wave", wave)]);
+            run.go(&device, &queue, 2.0, sweep);
+            let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            run.go(&device, &queue, 1.0, |_| None);
+            let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            let height = run.map(&device, &queue, 2);
+            let ink = run.open(&device, &queue);
+            let deep: Vec<u8> = height
+                .iter()
+                .flatten()
+                .zip(ink.iter().flatten())
+                .filter(|(_, i)| i[3] > 0)
+                .map(|(t, _)| t[2])
+                .collect();
+            let piled = deep.iter().max().unwrap() - deep.iter().min().unwrap();
+            eprintln!("wave {wave}: stirred {stirred:.1}, a second on {later:.1}, piled {piled}");
+            assert!(stirred > 5.0 && stirred < 40.0, "wave {wave}: stirred {stirred:.1}");
+            assert!(later < stirred, "wave {wave}: left alone it sped up");
+            assert!(piled <= 2, "wave {wave}: piled {piled}");
+        }
+    }
+
+    #[test]
     fn a_swirl_on_a_level_layer_leaves_the_surface_level() {
         // Olex 2026-12-13: swirls left shiny dots that faded only after a very long time. The
         // surface wasn't the liquid's: it was a made-up height, dipped in every swirl and where
