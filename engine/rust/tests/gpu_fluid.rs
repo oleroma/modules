@@ -2168,42 +2168,6 @@ mod liquid {
     }
 
     #[test]
-    fn waves_far_faster_than_5000_mm_a_second_stay_calm_and_level_short_of_sealed() {
-        // Olex 2026-12-18: Wave speed's slider stopped at 5000 ("if it can be higher than 5k,
-        // give an option"). It now runs to 100 000, sealed only at its very end; a layer that
-        // stiff, stirred, stays as calm and as level as a sealed one and never runs away.
-        let (device, queue, _turn) = device();
-        for wave in [5000.0, 50000.0] {
-            assert!(
-                wave < engine::host::settings::SETTINGS[engine::host::settings::S::WAVE as usize]
-                    .max
-            );
-            let mut run = Run::new(&device, &[("wave", wave)]);
-            run.go(&device, &queue, 2.0, sweep);
-            let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
-            run.go(&device, &queue, 1.0, |_| None);
-            let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
-            let height = run.map(&device, &queue, 2);
-            let ink = run.open(&device, &queue);
-            let deep: Vec<u8> = height
-                .iter()
-                .flatten()
-                .zip(ink.iter().flatten())
-                .filter(|(_, i)| i[3] > 0)
-                .map(|(t, _)| t[2])
-                .collect();
-            let piled = deep.iter().max().unwrap() - deep.iter().min().unwrap();
-            eprintln!("wave {wave}: stirred {stirred:.1}, a second on {later:.1}, piled {piled}");
-            assert!(
-                stirred > 5.0 && stirred < 40.0,
-                "wave {wave}: stirred {stirred:.1}"
-            );
-            assert!(later < stirred, "wave {wave}: left alone it sped up");
-            assert!(piled <= 2, "wave {wave}: piled {piled}");
-        }
-    }
-
-    #[test]
     fn a_swirl_on_a_level_layer_leaves_the_surface_level() {
         // Olex 2026-12-13: swirls left shiny dots that faded only after a very long time. The
         // surface wasn't the liquid's: it was a made-up height, dipped in every swirl and where
@@ -4041,6 +4005,121 @@ mod liquid {
             left > 0.97 * poured,
             "the pour drained: {poured:.0} -> {left:.0}"
         );
+    }
+
+    /// The liquid with `app`'s profile (Goo lab's tab of that name), but for `set`.
+    fn run_as(device: &wgpu::Device, app: &str, set: &[(&str, f32)]) -> Run {
+        let mut run = Run::new(device, &[]);
+        run.host.vals = engine::host::profile::values(app).unwrap();
+        set_all(&mut run.host, set);
+        run
+    }
+
+    #[test]
+    fn a_liquid_left_alone_settles_with_every_apps_settings() {
+        // Olex 2026-12-18 (Goo lab, Oryx's tab): "the liquid starts to wobble uncontrollably and
+        // it does not stop". The old rules' Temperature drove a hidden drift, at its most, into
+        // every liquid: thin as Oryx's and Swipely's (Viscosity 0.012) nothing damped it, and
+        // the liquid, never touched, ran faster and faster (0.9 to 3.2 in 12 s). Drift is a
+        // setting now (Moving › Drift, a cheat, 0): with it off, a liquid stirred then left
+        // alone calms, and one never touched stays still.
+        let (device, queue, _turn) = device();
+        for app in ["lab", "oryx-win", "swipely"] {
+            let mut run = if app == "lab" {
+                Run::new(&device, &[])
+            } else {
+                run_as(&device, app, &[])
+            };
+            run.go(&device, &queue, 6.0, |_| None);
+            let still = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            run.go(&device, &queue, 1.0, sweep);
+            let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            run.go(&device, &queue, 3.0, |_| None);
+            let soon = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            run.go(&device, &queue, 6.0, |_| None);
+            let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            eprintln!("{app}: untouched {still:.2}, stirred {stirred:.2}, 3 s on {soon:.2}, 9 s on {later:.2}");
+            assert!(
+                still < 1.2,
+                "{app}: untouched, it moved by itself: {still:.2}"
+            );
+            assert!(
+                later <= soon + 0.1,
+                "{app}: left alone it sped up: {soon:.2} to {later:.2}"
+            );
+            assert!(
+                later < stirred,
+                "{app}: it never calmed: {stirred:.2} to {later:.2}"
+            );
+        }
+        // Drift on, it keeps moving, as a cheat should.
+        let mut run = run_as(&device, "oryx-win", &[("drift", 4.0)]);
+        run.go(&device, &queue, 6.0, |_| None);
+        let drifting = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+        eprintln!("oryx-win with Drift 4: {drifting:.2}");
+        assert!(drifting > 1.2, "Drift moves nothing: {drifting:.2}");
+    }
+
+    #[test]
+    fn a_liquid_pulled_along_the_screen_comes_to_rest() {
+        // Olex 2026-12-18: "get rid of breaking parameters or uncontrollable behaviors". Rise
+        // (the glass tilting) never let a liquid settle. The pull went into the flow cell by
+        // cell and the pressure's slope across the cells' sides never quite cancelled it along
+        // the curved wall: a thin liquid (Viscosity 0.012) kept streaming round the wall, faster
+        // and faster (18 after 24 s, the still floor about 0.9). And a pull the layer can't hold
+        // (Rise 250 at Wave speed 6.64) drained the top of the shape, whose empty cells then fell
+        // at full speed forever. Now the pull tilts the level, in the pressure's own push, and a
+        // cell run dry holds no flow.
+        let (device, queue, _turn) = device();
+        for (rise, wave) in [(40.0, 99.0), (250.0, 6.64)] {
+            let mut run = Run::new(&device, &[("rise", rise), ("wave", wave), ("nu", 0.012)]);
+            run.go(&device, &queue, 24.0, |_| None);
+            let left = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            eprintln!("Rise {rise}, Wave speed {wave}: {left:.2} after 24 s");
+            assert!(
+                left < 1.5,
+                "Rise {rise}, Wave speed {wave}: still streaming, {left:.2}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_setting_at_either_end_breaks_the_liquid() {
+        // Olex 2026-12-18: "get rid of breaking parameters or uncontrollable behaviors". Every
+        // setting a liquid app shows, at its slider's least and most, the rest at Oryx's: the
+        // liquid stirred, then left alone, stays finite, never runs away, and slows but for the
+        // settings that keep it moving on purpose (Drift and Kept stirred, cheats; Spin turns
+        // the shape). (Rise at either end ran it at full speed forever:
+        // `a_liquid_pulled_along_the_screen_comes_to_rest`.)
+        use engine::host::settings::{liquid_uses, SETTINGS};
+        let groups = ["Grid", "Liquid", "Rise", "Solid", "Moving", "Pouring"];
+        let moving = ["drift", "stirred", "spin"];
+        let (device, queue, _turn) = device();
+        let mut broken = Vec::new();
+        for s in SETTINGS
+            .iter()
+            .filter(|s| groups.contains(&s.group) && liquid_uses(s.name))
+        {
+            for v in [s.min, s.max] {
+                let mut run = run_as(&device, "oryx-win", &[(s.name, v)]);
+                run.ink = Some(0xFF20_C0E0_u32 as i32);
+                run.go(&device, &queue, 1.0, sweep);
+                run.ink = None;
+                let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+                run.go(&device, &queue, 4.0, |_| None);
+                let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+                eprintln!("{} {v}: stirred {stirred:.2}, 4 s on {later:.2}", s.name);
+                // Thin as Oryx's (Viscosity 0.012), a liquid calms slowly: it must not speed up.
+                let calms = moving.contains(&s.name) || later < stirred.max(1.5);
+                // Spin turns the liquid with its vessel, a turn a second at its ends: as fast as
+                // the flow map holds, steadily.
+                let bounded = s.name == "spin" || (stirred < 40.0 && later < 40.0);
+                if !(stirred.is_finite() && later.is_finite() && bounded && calms) {
+                    broken.push(format!("{} {v}: {stirred:.2} -> {later:.2}", s.name));
+                }
+            }
+        }
+        assert!(broken.is_empty(), "broken: {broken:#?}");
     }
 }
 

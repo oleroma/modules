@@ -43,8 +43,7 @@
     for a liquid and a gas alike. Liquid › Wave speed (`wave`, mm a second, log; 6.64 = the old
     Gravity 0.003 at 1.5 mm, Swipely 21.01) replaces Gravity (breaking: `Layer::gravity` is
     `Layer::wave`, `Layer::wave_of(g, depth)` gives it from a gravity; Compressibility reads
-    through it, `profile::heaps`); its slider runs to 100 000 and only its very end is sealed
-    (`settings::wave_of` 0), so a layer far stiffer than 5000 can still be set. The
+    through it, `profile::heaps`); its slider's end (5000) is sealed (`settings::wave_of` 0). The
     liquid takes the Rise group (a tilt pushing its mass, `Layer::rise`, `rise_way`) and Solid ›
     Grip and Spin (its vessel's walls, `Layer::grip`, `spin`); the gas takes Flow index. Only Cling
     and Colour mixing are left gas-only (`NOT_LIQUID`). `gas::USES` / `gas::uses` list what a gas
@@ -60,6 +59,18 @@
     takes its sliders from the engine's settings (`{"engine": name}` in its manifest); Wall passes `mm` and gives its scenes' props in these units, and
     its grid from the level's Detail; Swipely shows the bucket cards, From bucket and Snap kick;
     Oryx passes `Host::stream` as the look's pointer.
+- No setting breaks the liquid (Olex 2026-12-18: "get rid of breaking parameters or uncontrollable
+  behaviors"):
+  - Moving › Drift (`drift`, 0 to 4, 0 by default): the slow wander that keeps a liquid moving
+    while nothing touches it is a setting, a cheat. It was always on at its most (4), hidden in the
+    old rules' Temperature, and a thin liquid (Viscosity 0.012, Oryx's and Swipely's) never
+    settled: left alone it ran faster and faster. 0 now, so a liquid left alone comes to rest; an
+    app that wants the old idle wander sets Drift 4.
+  - Rise (a tilt) in a liquid tilts its level: the pull goes in with the pressure's push across
+    each cell's sides (`Effects::lift_tilts`), so a layer pulled to its slope stands still (it
+    streamed round the wall forever, faster the thinner), and sealed it moves nothing. A cell run
+    dry holds no flow (below 5 % of the rest depth its flow fades out): the empty cells a strong
+    pull left fell at full speed forever.
 - GPU maps (Olex 2026-12-18: "we want our phone to work less hard and to draw faster without CPU
   round trips"): the liquid's maps stay on the graphics chip. Sparkles, the without-squeeze flow,
   the readings and the glint and wall events are made there (`gpu/sparkles.rs`); a step reads back

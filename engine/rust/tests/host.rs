@@ -152,13 +152,8 @@ fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
         (l.rise, l.rise_way, l.grip, l.spin, l.wave),
         (40.0, [1.0, 0.0], 3.0, 90.0, 50.0)
     );
-    // At the slider's very end, sealed; 5000 (the old end) is a stiff but open layer.
+    // At the slider's end, sealed.
     h.set("wave", 5000.0);
-    assert_eq!(h.layer().wave(), 5000.0);
-    h.set(
-        "wave",
-        engine::host::settings::SETTINGS[engine::host::settings::S::WAVE as usize].max,
-    );
     assert_eq!(h.layer().wave(), 0.0);
 }
 
