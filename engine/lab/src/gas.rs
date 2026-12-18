@@ -1,4 +1,5 @@
-//! The Gas scene: the engine's fluid on the graphics card (`engine::gpu`), as Wall's Vinyl runs it.
+//! The Gas scene: the engine's fluid on the graphics card (`engine::gpu`), as Wall's Vinyl runs it,
+//! on the engine's gas settings in their real units (`engine::host::gas`).
 //! Vinyl's jets burst from the rim of a disc (the record) into the stage's still air, and the gas
 //! glows where it is dense, as Vinyl's corona does with "Corona gas: Simulation". Left drag moves
 //! the disc through the air, as the record slides between pages: it pushes the gas aside and
@@ -17,7 +18,8 @@ const JETS: &str = include_str!("gas_jets.wgsl");
 /// The fluid's key (one gas).
 const KEY: &str = "Vinyl jets";
 
-/// One gas setting: its label, range, step and default, and the group it is shown in.
+/// One gas setting: its label, range, step and default, the group it is shown in, and its name
+/// among the engine's gas settings (`engine::host::gas::GAS_SETTINGS`) when it is one.
 pub struct GasSetting {
     pub group: &'static str,
     pub label: &'static str,
@@ -25,15 +27,21 @@ pub struct GasSetting {
     pub max: f32,
     pub step: f32,
     pub default: f32,
+    pub name: Option<&'static str>,
 }
 
-/// The groups the panel shows, in order, as Vinyl's sections. The names the gas shares with the
-/// liquid (Cell size, Most cells, Swirl size, Viscosity, Eddies, Slip, Squeeze,
-/// Spread) mean the same in both; Gas holds what only a gas has.
-pub const GROUPS: [&str; 6] = ["Jets", "Grid", "Flow", "Gas", "Disc", "Look"];
+/// The groups the panel shows, in order, as Vinyl's sections: the jets, then the engine's gas
+/// settings in the liquid's groups (Grid, Liquid, Pouring) and the Gas group, with the same
+/// names, units and defaults as Vinyl's; then the disc and the look.
+pub const GROUPS: [&str; 7] = ["Jets", "Grid", "Liquid", "Pouring", "Gas", "Disc", "Look"];
 
 const fn s(group: &'static str, label: &'static str, min: f32, max: f32, step: f32, default: f32) -> GasSetting {
-    GasSetting { group, label, min, max, step, default }
+    GasSetting { group, label, min, max, step, default, name: None }
+}
+
+/// One of the engine's gas settings (by its `name`).
+const fn e(group: &'static str, name: &'static str, label: &'static str, min: f32, max: f32, step: f32, default: f32) -> GasSetting {
+    GasSetting { group, label, min, max, step, default, name: Some(name) }
 }
 
 /// The settings, by index (`G`). Vinyl's sliders, with Vinyl's ranges and defaults.
@@ -47,34 +55,24 @@ pub const GAS: [GasSetting; 21] = [
     // How fast they flare and die, %.
     s("Jets", "Jet flicker", 0.0, 300.0, 5.0, 100.0),
     // How much they wobble sideways, %.
-    s("Jets", "Turbulence", 0.0, 100.0, 1.0, 40.0),
+    s("Jets", "Jet wobble", 0.0, 100.0, 1.0, 40.0),
     // How much gas they carry, %.
     s("Jets", "Gas amount", 0.0, 100.0, 1.0, 50.0),
-    // One cell's size, px, as the liquid's (Vinyl's 6.6: 192 across its screen).
-    s("Grid", "Cell size", 2.0, 40.0, 0.1, 6.6),
+    // One cell's size, px, as a Performance level's Detail (Wall's Balanced: 2.35).
+    s("Grid", "Detail", 0.5, 8.0, 0.01, 2.35),
     // The cost limit, as the liquid's: the grid never has more cells (a bigger stage gets bigger
     // cells).
     s("Grid", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
-    // How wide the eddies kept spinning are, cells, as the liquid's.
-    s("Grid", "Swirl size", 1.0, 128.0, 0.5, 1.0),
-    // How thick the flow is, %: it drags on itself, so fine swirls smooth out first.
-    s("Flow", "Viscosity", 0.0, 100.0, 1.0, 0.0),
-    // How hard eddies are kept spinning, % (8 × this at 100 %).
-    s("Flow", "Eddies", 0.0, 100.0, 1.0, 50.0),
-    // How much of the energy the carry's smoothing took the eddies may put back, %.
-    s("Flow", "Swirl energy", 0.0, 100.0, 1.0, 100.0),
-    // How freely it slides along the disc's edge, %, as the liquid's (100 % freely).
-    s("Flow", "Slip", 0.0, 100.0, 1.0, 90.0),
-    // How much the flow can be squeezed, %: 0 the gas never piles up, 100 it packs freely.
-    s("Flow", "Squeeze", 0.0, 100.0, 1.0, 0.0),
-    // How fast the gas blurs into the air, %.
-    s("Flow", "Spread", 0.0, 100.0, 1.0, 50.0),
-    // How fast the flow slows, a share a second.
-    s("Gas", "Drag", 0.0, 2.0, 0.01, 0.1),
-    // How fast gas rises outward, % (below 0 it sinks back to the disc).
-    s("Gas", "Rise", -100.0, 100.0, 1.0, 0.0),
-    // How slowly the gas fades, %.
-    s("Gas", "Gas lifetime", 0.0, 100.0, 1.0, 50.0),
+    e("Grid", "swirl_size", "Swirl size", 1.0, 128.0, 0.5, 1.0),
+    e("Liquid", "nu", "Viscosity", 0.0, 20.0, 0.01, 0.0),
+    e("Pouring", "ink_spread", "Spread", 0.0, 5.0, 0.01, 1.7),
+    e("Pouring", "ink_fade", "Fade", 0.8, 20.0, 0.1, 1.5),
+    e("Gas", "wave", "Wave speed", 0.0, 2000.0, 1.0, 0.0),
+    e("Gas", "swirl", "Swirl", 0.0, 8.0, 0.01, 4.0),
+    e("Gas", "swirl_energy", "Swirl energy", 0.0, 1.0, 0.01, 1.0),
+    e("Gas", "grip", "Grip", 0.0, 20.0, 0.01, 2.0),
+    e("Gas", "drag", "Drag", 0.0, 10.0, 0.01, 0.1),
+    e("Gas", "rise", "Rise", -250.0, 250.0, 1.0, 0.0),
     // The disc's diameter, % of the stage's smaller side.
     s("Disc", "Disc size", 10.0, 90.0, 1.0, 45.0),
     // How fast the disc spins, turns a minute (clockwise): its rim drags the gas round.
@@ -92,22 +90,25 @@ pub enum G {
     Flicker,
     Stir,
     Amount,
-    Cell,
+    Detail,
     MostCells,
     SwirlSize,
     Viscosity,
-    Eddies,
-    Share,
-    Slip,
-    Squeeze,
     Spread,
+    Fade,
+    Wave,
+    Swirl,
+    Share,
+    Grip,
     Drag,
     Rise,
-    Lifetime,
     Size,
     Spin,
     Brightness,
 }
+
+/// A lab px in millimetres (CSS px, as the engine's Feature size): the stage's design units.
+const MM: f32 = engine::material::MM_PER_DIP;
 
 /// What the window and the compositor share about the gas.
 pub struct GasScene {
@@ -160,31 +161,41 @@ impl GasScene {
             rect: [0.0, 0.0, size.0, size.1],
             ring: None,
             body: Some([cx, cy, d / 2.0]),
-            cells: engine::gpu::cells_across(size.0, size.1, self.get(G::Cell), self.get(G::MostCells)),
-            swirl: 8.0 * self.get(G::Eddies) / 100.0,
-            fade: 0.05 + 1.2 * (1.0 - self.get(G::Lifetime) / 100.0),
+            cells: engine::gpu::cells_across(
+                size.0,
+                size.1,
+                engine::host::gas::cell_of(self.get(G::Detail), MM),
+                self.get(G::MostCells),
+            ),
+            swirl: self.get(G::Swirl),
+            fade: engine::host::gas::fade_of(&self.engine_vals()),
             drag: self.get(G::Drag),
         }
     }
 
-    /// The effects for the stage `size` big, scaled by the disc so they look the same at any size.
-    fn effects(&self, size: (f32, f32)) -> Effects {
-        let d = self.disc(size).2;
-        let pct = |g| self.get(g) / 100.0;
-        Effects {
-            share: pct(G::Share),
-            squeeze: pct(G::Squeeze),
-            grip: (1.0 - pct(G::Slip)) * 20.0,
-            lift: pct(G::Rise) * 2.0 * d,
-            spread: pct(G::Spread) * 2e-4 * d * d,
-            spin: self.get(G::Spin) * std::f32::consts::TAU / 60.0,
-            viscosity: pct(G::Viscosity) * 2e-4 * d * d,
-            swirl_size: self.get(G::SwirlSize),
-            lift_way: None,
-            colour: None,
-            cling: 0.0,
-            ..Effects::default()
+    /// The engine's gas settings (`engine::host::gas::GAS_SETTINGS`' order): the panel's where
+    /// it has them, the spin from Disc spin, the rest at their defaults.
+    fn engine_vals(&self) -> Vec<f32> {
+        use engine::host::gas::{gas_defaults, GAS_SETTINGS};
+        let mut v = gas_defaults();
+        let mut set = |name: &str, x: f32| {
+            if let Some(k) = GAS_SETTINGS.iter().position(|s| s.name == name) {
+                v[k] = x;
+            }
+        };
+        for (g, x) in GAS.iter().zip(&self.vals) {
+            if let Some(name) = g.name {
+                set(name, *x);
+            }
         }
+        set("spin", self.get(G::Spin) * 6.0);
+        v
+    }
+
+    /// The effects, as Wall's gas takes them (`engine::host::gas::effects_of`), on the lab's
+    /// px.
+    fn effects(&self, _size: (f32, f32)) -> Effects {
+        engine::host::gas::effects_of(&self.engine_vals(), MM)
     }
 }
 
