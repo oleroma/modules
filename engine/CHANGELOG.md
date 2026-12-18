@@ -7,8 +7,8 @@
   text gets applied gradually squeezing out the liquid". From the liquid's start (a new swipe, the
   launcher opening: `FluidInput::fresh`, or `Host::reset`) the water over the text or icons goes
   from its full depth to Depth over Rise time, for the flow (the floor rises and squeezes the
-  water out) and the drawn dip alike. Once in, the shallows follow the text and move from icon to
-  icon at once. `Host::shallow_now` (the depth now), `Host::dip_shoal` (the icons' dip's `shoal`
+  water out) and the drawn dip alike. Each new icon on the liquid (Swipely: each item activated)
+  starts at full depth and sinks over Rise time again; text, once in, follows the typing at once. `Host::shallow_now` (the depth now), `Host::dip_shoal` (the icons' dip's `shoal`
   now). Android: the dip's `shoal` (`GelFluid.DIP_SHOAL`) is written every step, so an app reads
   it every frame, not only when the dip's version changes (Swipely: `LiquidCore`).
 

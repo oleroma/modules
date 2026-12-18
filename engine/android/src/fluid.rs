@@ -1165,7 +1165,7 @@ mod tests {
     }
 
     #[test]
-    fn an_icons_dip_comes_in_over_rise_time_once_the_liquid_starts() {
+    fn an_icons_dip_comes_in_over_rise_time_once_the_liquid_starts_and_for_each_new_icon() {
         // Olex 2026-12-18: "on initial swipe liquid sloshes all around our dot and then our depth
         // around icon or text gets applied gradually squeezing out the liquid". The drawn dip
         // (its `shoal`, every step) and the floor under the liquid come in together over Shallows
@@ -1186,6 +1186,22 @@ mod tests {
             t.step();
         }
         assert_eq!(t.f(DIP + 6), full, "in: as deep as Depth");
+        // Olex 2026-12-18: "it should raise on each item activation in swipely. So each next
+        // icon starts from full depth and then reaches its shallow depth with rise time".
+        t.put_f(ICONS, 104.0);
+        t.step();
+        assert_eq!(t.f(DIP + 6), full, "the same icon moved a little: still in");
+        t.put_f(ICONS, 150.0);
+        t.step();
+        let next = t.f(DIP + 6);
+        assert!(
+            next < 0.1 * full,
+            "the next icon starts from full depth: {next}"
+        );
+        for _ in 0..330 {
+            t.step();
+        }
+        assert_eq!(t.f(DIP + 6), full, "and sinks to Depth");
         let (now, _w) = dot_with(&[[100.0, 100.0, 24.0, 0.0]], &[], &[], 1);
         assert_eq!(now.f(DIP + 6), full, "Rise time 0: at once");
     }

@@ -23,8 +23,9 @@ type FloorKey = (i32, [i32; 3]);
 /// it passes there only as much as that depth lets it, none at Depth 0 (as Oryx's text).
 #[derive(Default)]
 pub(super) struct Icons {
-    /// The icons lying on the liquid ([`Host::set_icons`]).
+    /// The icons lying on the liquid ([`Host::set_icons`]), and those of the last step.
     list: Vec<Icon>,
+    seen: Vec<Icon>,
     /// Their outlines by id ([`Host::set_icon_mask`]).
     masks: HashMap<i32, Mask>,
     /// Shallows › Depth, Margin, Depth slope and Merge, as last laid.
@@ -366,9 +367,21 @@ impl Host {
         ic.soft = v(S::SHALLOW_SOFT);
         ic.merge = v(S::SHALLOW_MERGE);
         let on = !ic.list.is_empty();
+        // An icon that wasn't on the liquid last step (Swipely: the item just activated) starts
+        // at full depth and sinks to Depth over Rise time (Olex 2026-12-18: "it should raise on
+        // each item activation in swipely. So each next icon starts from full depth and then
+        // reaches its shallow depth with rise time"). The same icon moving a little is no new
+        // one.
+        let new = ic.list.iter().any(|c| {
+            !ic.seen
+                .iter()
+                .any(|s| s.mask == c.mask && (c.x - s.x).hypot(c.y - s.y) < s.r.max(c.r))
+        });
+        ic.seen.clone_from(&ic.list);
         ic.lay(i, px_per_dp);
-        // The shallows come in over Rise time once the liquid starts ([`Host::shallow_now`]).
-        self.rise_shallows(on, i.fresh, i.dt);
+        // The shallows come in over Rise time once the liquid starts ([`Host::shallow_now`]),
+        // and again under each new icon.
+        self.rise_shallows(on, i.fresh || new, i.dt);
         if i.floor.is_some() {
             i.shallow = self.shallow_now();
         }

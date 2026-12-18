@@ -612,7 +612,8 @@ impl Host {
     /// squeezed off the text or icons as the floor rises (Olex 2026-12-18: "on initial swipe
     /// liquid sloshes all around our dot and then our depth around icon or text gets applied
     /// gradually squeezing out the liquid"). Only while there are shallows (`on`); once in, they
-    /// stay in, so they move with the text or from icon to icon at once (Olex 2026-12-16).
+    /// stay in, so they move with the text at once. Icons start again with each new icon
+    /// ([`Host::lay_icons`]: `fresh` set then).
     fn rise_shallows(&mut self, on: bool, fresh: bool, dt: f32) {
         if fresh {
             self.risen = 0.0;
