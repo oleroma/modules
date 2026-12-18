@@ -2174,7 +2174,10 @@ mod liquid {
         // stiff, stirred, stays as calm and as level as a sealed one and never runs away.
         let (device, queue, _turn) = device();
         for wave in [5000.0, 50000.0] {
-            assert!(wave < engine::host::settings::SETTINGS[engine::host::settings::S::WAVE as usize].max);
+            assert!(
+                wave < engine::host::settings::SETTINGS[engine::host::settings::S::WAVE as usize]
+                    .max
+            );
             let mut run = Run::new(&device, &[("wave", wave)]);
             run.go(&device, &queue, 2.0, sweep);
             let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
@@ -2191,7 +2194,10 @@ mod liquid {
                 .collect();
             let piled = deep.iter().max().unwrap() - deep.iter().min().unwrap();
             eprintln!("wave {wave}: stirred {stirred:.1}, a second on {later:.1}, piled {piled}");
-            assert!(stirred > 5.0 && stirred < 40.0, "wave {wave}: stirred {stirred:.1}");
+            assert!(
+                stirred > 5.0 && stirred < 40.0,
+                "wave {wave}: stirred {stirred:.1}"
+            );
             assert!(later < stirred, "wave {wave}: left alone it sped up");
             assert!(piled <= 2, "wave {wave}: piled {piled}");
         }
