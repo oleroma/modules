@@ -89,6 +89,10 @@ pub struct Liquid {
     /// size (radii).
     sparkles: super::sparkles::Sparkles,
     glint_grid: [f32; 3],
+    /// Each step's last commands are left for the app to add its own to ([`Liquid::held`]) and
+    /// submit ([`Liquid::submit_held`]), and whether that step asks for its fastest flow.
+    hold: bool,
+    held: Option<(wgpu::CommandEncoder, bool)>,
 }
 
 /// The fastest the liquid flows (cells a second), read back from the card a frame late: each
@@ -532,6 +536,8 @@ impl Liquid {
             binds: Binds::default(),
             sparkles: super::sparkles::Sparkles::new(device),
             glint_grid: [1.0, 1.0, 1.0],
+            hold: false,
+            held: None,
         }
     }
 
@@ -560,6 +566,8 @@ impl Liquid {
         i: &FluidInput,
         layer: &Layer,
     ) -> Result<(), String> {
+        // The last step's held commands go before this step's.
+        self.submit_held(queue);
         // One design unit (a ripple) is `i.r` px on the screen.
         let mm = (i.r / self.px_per_dp).max(1e-3) * MM_PER_DIP;
         let feed = self.feeder.feed(i);
@@ -780,12 +788,43 @@ impl Liquid {
                 size,
             );
         }
+        g.now = now;
+        self.held = Some((encoder, asking));
+        if !self.hold {
+            self.submit_held(queue);
+        }
+    }
+
+    /// Leaves each step's last commands for the app to add its own to, drawing from this
+    /// step's maps in the same submission: [`Liquid::held`], then [`Liquid::submit_held`]
+    /// (the next step submits them first if the app didn't).
+    pub fn hold(&mut self, on: bool) {
+        self.hold = on;
+    }
+
+    /// The last step's commands, not yet submitted, and its maps as [`Liquid::maps`] has them
+    /// (with what counts them made anew, [`Liquid::made`]): the app records into them.
+    pub fn held(&mut self) -> Option<(&mut wgpu::CommandEncoder, [&wgpu::Texture; 4], u64)> {
+        let made = self.made + self.sparkles.made();
+        let (encoder, _) = self.held.as_mut()?;
+        let g = self.grids.as_ref()?;
+        Some((
+            encoder,
+            [&g.maps[0], &g.maps[1], &g.maps[2], self.sparkles.glints()],
+            made,
+        ))
+    }
+
+    /// Submits the last step's commands, if held, and asks for what it reads back.
+    pub fn submit_held(&mut self, queue: &wgpu::Queue) {
+        let Some((encoder, asking)) = self.held.take() else {
+            return;
+        };
         queue.submit([encoder.finish()]);
         if asking {
             self.fastest.ask();
         }
         self.sparkles.ask();
-        g.now = now;
     }
 
     /// The maps the look reads, as `engine::host` lays them out: flow, ink (premultiplied),

@@ -39,7 +39,10 @@ const ICON_N: usize = DENSITY + 1;
 const ICONS: usize = ICON_N + 1;
 /// The most icons on the liquid.
 pub const ICONS_MAX: usize = engine::host::ICONS_MOST;
-pub const IN: usize = ICONS + 4 * ICONS_MAX;
+/// An int: 1 when more steps follow this one this frame, so its maps aren't shown (only the
+/// frame's last step's are: [`fluid_maps`]); 0 shows them.
+const MAPS_LATER: usize = ICONS + 4 * ICONS_MAX;
+pub const IN: usize = MAPS_LATER + 1;
 // Output slots, after the input.
 const OUT: usize = IN;
 /// The surface liquid after the step (the engine's, as it pushed the liquid): its clock, offset
@@ -562,13 +565,24 @@ impl Fluid {
                 self.maps_trouble = Some(e);
             }
         }
+        let later = self.i(MAPS_LATER) != 0;
         let Some(Chip::Ready(c)) = &mut self.chip else {
             return;
         };
-        let (Some(out), Some(on)) = (c.maps.as_mut(), self.host.chip()) else {
+        let (Some(out), Some(on)) = (c.maps.as_mut(), self.host.chip_mut()) else {
             return;
         };
-        out.show(on.device(), &c.queue, on.liquid());
+        let device = on.device().clone();
+        out.show(&device, &c.queue, on.liquid_mut(), !later);
+    }
+
+    /// Whether its steps leave their last commands for the maps' picture to join
+    /// ([`engine::gpu::liquid::Liquid::hold`]): while the app took a surface for them.
+    fn hold_for_maps(&mut self) {
+        let on = matches!(&self.chip, Some(Chip::Ready(c)) if c.maps.is_some());
+        if let Some(chip) = self.host.chip_mut() {
+            chip.liquid_mut().hold(on);
+        }
     }
 
     #[cfg(target_os = "android")]
@@ -707,6 +721,7 @@ impl Fluid {
             if let Some(c) = self.on_chip() {
                 let queue = c.queue.clone();
                 c.steps += 1;
+                self.hold_for_maps();
                 let t0 = std::time::Instant::now();
                 self.host.run_chip_input(&queue, &i, px_per_dp);
                 let t1 = std::time::Instant::now();

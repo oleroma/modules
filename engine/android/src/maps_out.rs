@@ -165,19 +165,20 @@ impl Atlas {
         }
     }
 
-    /// The liquid's maps side by side onto `view` ([`WIDTH`] × [`HEIGHT`]), submitted. False
-    /// before the liquid's first step.
-    pub fn draw(
+    /// The liquid's `maps` (flow, dye, height, glints, as [`Liquid::maps`] has them, `made`
+    /// counting them made anew) side by side onto `view` ([`WIDTH`] × [`HEIGHT`]), recorded
+    /// into `encoder`.
+    ///
+    /// [`Liquid::maps`]: engine::gpu::liquid::Liquid::maps
+    pub fn record(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        liquid: &engine::gpu::liquid::Liquid,
+        encoder: &mut wgpu::CommandEncoder,
+        maps: [&wgpu::Texture; 4],
+        made: u64,
         view: &wgpu::TextureView,
-    ) -> bool {
-        let Some(maps) = liquid.maps() else {
-            return false;
-        };
-        let made = liquid.made();
+    ) {
         if self.group.as_ref().is_none_or(|(m, _)| *m != made) {
             let views: Vec<wgpu::TextureView> = maps
                 .iter()
@@ -211,7 +212,6 @@ impl Atlas {
             });
             self.group = Some((made, group));
         }
-        let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("liquid maps out"),
@@ -232,8 +232,6 @@ impl Atlas {
                 pass.draw(0..3, 0..1);
             }
         }
-        queue.submit([encoder.finish()]);
-        true
     }
 }
 
@@ -293,15 +291,21 @@ impl MapsOut {
         })
     }
 
-    /// The liquid's maps into the surface's next picture, presented. False when there was
-    /// none to draw into ([`MapsOut::trouble`] says why).
+    /// The last step of `liquid` submitted ([`Liquid::submit_held`]), with its maps drawn into
+    /// the surface's next picture in the same submission and presented when `show` (the frame's
+    /// last step). False when no picture was drawn ([`MapsOut::trouble`] says why, if it was
+    /// asked for).
+    ///
+    /// [`Liquid::submit_held`]: engine::gpu::liquid::Liquid::submit_held
     pub fn show(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        liquid: &engine::gpu::liquid::Liquid,
+        liquid: &mut engine::gpu::liquid::Liquid,
+        show: bool,
     ) -> bool {
-        if liquid.maps().is_none() {
+        if !show || liquid.maps().is_none() {
+            liquid.submit_held(queue);
             return false;
         }
         let t0 = std::time::Instant::now();
@@ -309,18 +313,31 @@ impl MapsOut {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                liquid.submit_held(queue);
                 self.surface.configure(device, &self.config);
                 self.trouble = Some("the surface was outdated: configured again".into());
                 return false;
             }
             _ => {
+                liquid.submit_held(queue);
                 self.trouble = Some("no picture to draw into".into());
                 return false;
             }
         };
         let t1 = std::time::Instant::now();
         let view = frame.texture.create_view(&Default::default());
-        self.atlas.draw(device, queue, liquid, &view);
+        if let Some((encoder, maps, made)) = liquid.held() {
+            self.atlas.record(device, queue, encoder, maps, made, &view);
+        } else {
+            // Its commands went already: the maps on their own.
+            let mut encoder = device.create_command_encoder(&Default::default());
+            if let Some(maps) = liquid.maps() {
+                self.atlas
+                    .record(device, queue, &mut encoder, maps, liquid.made(), &view);
+            }
+            queue.submit([encoder.finish()]);
+        }
+        liquid.submit_held(queue);
         let t2 = std::time::Instant::now();
         queue.present(frame);
         self.spent[0] += (t1 - t0).as_nanos() as u64;
@@ -429,12 +446,16 @@ mod tests {
             view_formats: &[],
         });
         let mut atlas = Atlas::new(&device);
-        assert!(atlas.draw(
+        let mut encoder = device.create_command_encoder(&Default::default());
+        atlas.record(
             &device,
             &queue,
-            &liquid,
-            &picture.create_view(&Default::default())
-        ));
+            &mut encoder,
+            liquid.maps().expect("its maps"),
+            liquid.made(),
+            &picture.create_view(&Default::default()),
+        );
+        queue.submit([encoder.finish()]);
         let got = read(&device, &queue, &picture);
         let maps = liquid.maps().unwrap();
         // GelFluid's order: glints, height, flow, dye; liquid.maps(): flow, dye, height, glints.

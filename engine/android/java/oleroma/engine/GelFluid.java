@@ -49,7 +49,12 @@ public final class GelFluid implements AutoCloseable {
      * chip only).
      */
     public static final int ICONS_MAX = 12, ICON_N = DENSITY + 1, ICONS = ICON_N + 1;
-    public static final int IN = ICONS + 4 * ICONS_MAX;
+    /**
+     * Int: 1 when more steps follow this one this frame, so its maps aren't drawn into the
+     * surface given to {@link #maps} (only the frame's last step's are); 0 draws them.
+     */
+    public static final int MAPS_LATER = ICONS + 4 * ICONS_MAX;
+    public static final int IN = MAPS_LATER + 1;
 
     // What a step gives, from IN.
     public static final int INK_UNREST = IN, REACH = IN + 1, TOP = IN + 2, SWIRL = IN + 3, FLOW_X = IN + 4, FLOW_Y = IN + 5,

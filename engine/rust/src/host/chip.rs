@@ -61,6 +61,11 @@ impl Chip {
         &self.liquid
     }
 
+    /// The liquid, to change: hold its steps' commands for the app's own ([`Liquid::hold`]).
+    pub fn liquid_mut(&mut self) -> &mut Liquid {
+        &mut self.liquid
+    }
+
     /// The first error a step gave, if one did.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
@@ -131,6 +136,11 @@ impl Host {
     /// The chip the liquid runs on, if any.
     pub fn chip(&self) -> Option<&Chip> {
         self.chip.as_ref()
+    }
+
+    /// The chip the liquid runs on, if any, to change.
+    pub fn chip_mut(&mut self) -> Option<&mut Chip> {
+        self.chip.as_mut()
     }
 
     /// Runs on the chip every step taken since the last call, oldest first: how many. A step's
