@@ -972,3 +972,18 @@ fn the_rings_ring_under_the_pours_stream_where_no_finger_presses() {
     assert!(x > 0.0 && y < 0.0, "rings where it pours: {x} {y}");
     assert!(ring(0.0).0 < -1e4, "off: no rings");
 }
+
+#[test]
+fn finger_grip_is_how_hard_the_finger_drives_the_liquid() {
+    // #28 Parity: the finger's grip was a rule here and Swipely's own slider did nothing on the
+    // chip; Moving › Finger grip is it now, in every app with a finger on its goo.
+    let b = pill();
+    let drive = |g: f32| fed(true, &[("finger_grip", g)], &b).look.motion.drive;
+    let (none, made, twice) = (drive(0.0), drive(0.8), drive(1.6));
+    assert_eq!(none, 0.0);
+    assert!(made > 0.0);
+    assert!(
+        (twice - 2.0 * made).abs() < 1e-5 * made.max(1.0),
+        "{made} {twice}"
+    );
+}
