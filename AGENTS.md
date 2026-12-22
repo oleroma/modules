@@ -79,7 +79,7 @@ A library repo: shared code for Olex's apps. Its one app is Goo lab (`engine/lab
 - After each merge, run `bash tools/module-status.sh` and post its lines: each module's release and the apps still behind it.
 
 ## Traps
-- CI is off in this private repo: every workflow runs only by hand. Only when Olex says "CI", run `module-tags.yml` instead of releasing from the PC: it tags and starts `sync-engine.yml`.
+- This repo is public. Only `prune.yml` runs by itself (after each push to `main`, and daily). Releases run on the PC; only when Olex says "CI", run `module-tags.yml` instead: it tags and starts `sync-engine.yml`.
 - `engine/` has its own rules (`.claude/rules/engine.md`): read them before touching it.
 
 ## Docs

@@ -33,7 +33,7 @@ Everything else in PLAN.md is still to come.
 
 ## How apps get the engine
 
-Apps never fetch this private repo. Each engine release (`engine/send.sh --tag <app>` on the PC, or
+Apps never fetch this repo. Each engine release (`engine/send.sh --tag <app>` on the PC, or
 `sync-engine.yml` when Olex says "CI") tests it and sends it to each app as a PR named "Engine `<version>`"
 on branch `engine-sync` (opened, or updated while one is open, on top of any commits the app's thread
 added to it):
