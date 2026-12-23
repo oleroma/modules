@@ -150,8 +150,15 @@ fn a_carried_over_bank_follows_the_liquid_as_v1_did() {
             eb[at] += b.out.iter().map(|x| (*x as f64).powi(2)).sum::<f64>();
         }
     }
+    // Where the liquid has calmed and its held sound was let go: v1 fades it from as loud as it
+    // was, v2 still lifts it to its full level first (the review's number 39).
+    const LET_GO: [usize; 3] = [5, 13, 21];
     for k in 0..30 {
         if ea[k] < 1e-6 && eb[k] < 1e-6 {
+            continue;
+        }
+        if LET_GO.contains(&k) {
+            assert!(ea[k] < eb[k], "window {k}: v1 fades");
             continue;
         }
         let db = 10.0 * (eb[k].max(1e-12) / ea[k].max(1e-12)).log10();

@@ -5,8 +5,8 @@
 //! On the graphics chip ([`fluid_chip`]) the same input moves the chip's liquid, run by the dot's
 //! engine host as every app's is ([`engine::host::Host::run_chip_input`], Goo lab's and Oryx's
 //! liquid) and the same output comes back through it: the app draws it with its own goo shader as
-//! before. The device is made on a thread of its own; a step waits for it (call steps off the
-//! app's main thread).
+//! before. The device is made on a thread of its own, and anew when the phone takes it away; until
+//! it is ready a step gives an empty liquid and waits for nothing.
 
 use crate::io::{free, new, obj};
 use engine::fluid::Bucket;
@@ -17,8 +17,8 @@ use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass, JObjectArray,
 use jni::sys::{jboolean, jint, jlong};
 use jni::sys::{jfloatArray, jstring};
 use jni::JNIEnv;
-use std::sync::mpsc::{channel, Receiver};
-use std::sync::Arc;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 
 // Input slots.
 const CX: usize = 0;
@@ -50,7 +50,7 @@ const OUT: usize = IN;
 /// what the look's `surf`'s time, `surfM`, `surfK`, `surfD` and `surfW` take.
 const SURFACE: usize = OUT + 48;
 /// Ints: the newest finished picture of the maps' ring ([`fluid_maps`]), its place (-1 none
-/// yet), and how many were finished (it changes when a newer one is).
+/// yet of the liquid as it last started: [`FluidInput::fresh`]), and how many were finished (it changes when a newer one is).
 const PIC: usize = OUT + 62;
 const PIC_N: usize = OUT + 63;
 pub const SCALARS: usize = 64;
@@ -77,8 +77,8 @@ pub struct Fluid {
     /// The dot's engine host: its settings (the swipely profile's until the app gives its own,
     /// [`fluid_values`]) and, on the graphics chip, the chip's liquid, run as every app's is.
     host: Box<Host>,
-    /// The buffers the app gave for the maps' pictures ([`fluid_maps`]) before the graphics
-    /// chip was ready: taken on at the first step after.
+    /// The buffers the app gave for the maps' pictures ([`fluid_maps`]): each graphics chip made
+    /// takes them on at its first step.
     #[cfg(target_os = "android")]
     maps_buffers: Option<Buffers>,
     /// Why the maps couldn't go to the app's surface (the recorder's status).
@@ -89,6 +89,8 @@ pub struct Fluid {
     /// look (its base liquid, sparkles, pouring, glow, light) is theirs, the app's input giving
     /// only where the dot is, how it moves and what pours.
     given: bool,
+    /// The graphics chips lost ([`OnChip::lost`]) and made anew, and why the last was.
+    lost: (u32, String),
 }
 
 /// The graphics chip: being made, made, or why it couldn't be.
@@ -108,7 +110,10 @@ struct OnChip {
     maps: Option<Box<crate::maps_out::MapsOut>>,
     /// What the graphics chip refused (a pass that didn't compile on this phone's driver), first
     /// few kept.
-    refused: Arc<std::sync::Mutex<Vec<String>>>,
+    refused: Arc<Mutex<Vec<String>>>,
+    /// Why the phone took the device away, once it has (its driver started again): nothing runs
+    /// on it any more.
+    lost: Arc<Mutex<Option<String>>>,
     steps: u64,
 }
 
@@ -138,7 +143,7 @@ impl OnChip {
             None => pollster::block_on(adapter.request_device(&Default::default()))
                 .map_err(|e| format!("device: {e}"))?,
         };
-        let refused = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let refused = Arc::new(Mutex::new(Vec::new()));
         let kept = refused.clone();
         device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
             if let Ok(mut k) = kept.lock() {
@@ -147,6 +152,13 @@ impl OnChip {
                 }
             }
         }));
+        let lost = Arc::new(Mutex::new(None));
+        let why = lost.clone();
+        device.set_device_lost_callback(move |reason, message| {
+            if let Ok(mut w) = why.lock() {
+                w.get_or_insert(format!("{reason:?}: {message}"));
+            }
+        });
         let mut chip = engine::host::Chip::new(&device);
         chip.warm(&queue)?;
         Ok((
@@ -155,6 +167,7 @@ impl OnChip {
                 imports,
                 maps: None,
                 refused,
+                lost,
                 steps: 0,
             },
             chip,
@@ -183,21 +196,42 @@ impl Fluid {
             maps_trouble: None,
             spent: [0; 5],
             given: false,
+            lost: (0, String::new()),
         }
     }
 
-    /// The graphics chip, waited for if still coming (its liquid then handed to the host);
-    /// `None` if it couldn't be made or wasn't asked for.
+    /// The graphics chip, once it is ready (its liquid then handed to the host); `None` while it
+    /// is being made, if it couldn't be or wasn't asked for. One the phone took away is made
+    /// anew, and one that couldn't be made is tried again as a liquid starts.
     fn on_chip(&mut self) -> Option<&mut OnChip> {
-        if let Some(Chip::Coming(rx)) = &self.chip {
-            self.chip = Some(match rx.recv() {
-                Ok(Ok((c, liquid))) => {
-                    self.host.attach_chip(liquid);
-                    Chip::Ready(c)
+        match &self.chip {
+            Some(Chip::Coming(rx)) => {
+                let made = match rx.try_recv() {
+                    Ok(made) => made,
+                    Err(TryRecvError::Empty) => return None,
+                    Err(TryRecvError::Disconnected) => {
+                        Err("the graphics chip's thread ended".into())
+                    }
+                };
+                self.chip = Some(match made {
+                    Ok((c, liquid)) => {
+                        self.host.attach_chip(liquid);
+                        Chip::Ready(c)
+                    }
+                    Err(e) => Chip::Failed(e),
+                });
+            }
+            Some(Chip::Ready(c)) => {
+                let why = c.lost.lock().ok().and_then(|w| w.clone());
+                if let Some(why) = why {
+                    self.lost = (self.lost.0 + 1, why);
+                    self.host.detach_chip();
+                    self.maps_trouble = None;
+                    self.make_chip();
                 }
-                Ok(Err(e)) => Chip::Failed(e),
-                Err(_) => Chip::Failed("the graphics chip's thread ended".into()),
-            });
+            }
+            Some(Chip::Failed(_)) if self.input.fresh => self.make_chip(),
+            _ => {}
         }
         match &mut self.chip {
             Some(Chip::Ready(c)) => Some(c),
@@ -589,15 +623,8 @@ impl Fluid {
 }
 
 impl Fluid {
-    /// The step's maps onto the app's surface for them, if it gave one (taken on here if it
-    /// came before the graphics chip was ready).
+    /// The step's maps into the next of the app's pictures for them, if it gave any.
     fn show_maps(&mut self) {
-        #[cfg(target_os = "android")]
-        if let Some(b) = self.maps_buffers.take() {
-            if let Err(e) = self.take_maps_buffers(b) {
-                self.maps_trouble = Some(e);
-            }
-        }
         let later = self.i(MAPS_LATER) != 0;
         let Some(Chip::Ready(c)) = &mut self.chip else {
             return;
@@ -606,7 +633,16 @@ impl Fluid {
             return;
         };
         let device = on.device().clone();
-        out.show(&device, &c.queue, on.liquid_mut(), !later);
+        if self.input.fresh {
+            out.anew();
+        }
+        out.show(
+            &device,
+            &c.queue,
+            on.liquid_mut(),
+            !later,
+            crate::maps_out::FIRST_WAIT,
+        );
     }
 
     /// Whether its steps leave their last commands for the maps' picture to join
@@ -618,20 +654,30 @@ impl Fluid {
         }
     }
 
+    /// The app's buffers for the maps taken on by the graphics chip, unless it has them or they
+    /// already couldn't be.
     #[cfg(target_os = "android")]
-    fn take_maps_buffers(&mut self, buffers: Buffers) -> Result<(), String> {
-        let Some(Chip::Ready(c)) = &mut self.chip else {
-            self.maps_buffers = Some(buffers);
+    fn take_maps_buffers(&mut self) {
+        if self.maps_trouble.is_none() {
+            self.maps_trouble = self.import_maps_buffers().err();
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn import_maps_buffers(&mut self) -> Result<(), String> {
+        let (Some(Chip::Ready(c)), Some(buffers)) = (&mut self.chip, &self.maps_buffers) else {
             return Ok(());
         };
+        if c.maps.is_some() {
+            return Ok(());
+        }
         let Some(on) = self.host.chip() else {
             return Err("the graphics chip was lost".into());
         };
         if !c.imports {
             return Err("this graphics chip can't take in hardware buffers".into());
         }
-        // SAFETY: the app's buffers, held until taken in (`buffers` drops after), of the
-        // picture's size and format (GelFluid.maps makes them so); the device opened for them.
+        // SAFETY: the app's buffers, held as long as the liquid lives, of the picture's size and format (GelFluid.maps makes them so); the device opened for them.
         let pictures = unsafe { crate::maps_out::import(on.device(), &buffers.0)? };
         c.maps = Some(Box::new(crate::maps_out::MapsOut::new(
             on.device(),
@@ -703,9 +749,7 @@ pub extern "system" fn fluid_maps(mut env: JNIEnv, _c: JClass, h: jlong, buffers
             }
             held.0.push(b);
         }
-        if let Err(e) = t.take_maps_buffers(held) {
-            t.maps_trouble = Some(e);
-        }
+        t.maps_buffers = Some(held);
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -714,14 +758,17 @@ pub extern "system" fn fluid_maps(mut env: JNIEnv, _c: JClass, h: jlong, buffers
     }
 }
 
-pub fn fluid_step(h: jlong) {
+/// One step. A plain native: it hands the graphics chip its work, and waits a few ms for a new
+/// liquid's first picture ([`crate::maps_out::FIRST_WAIT`]), which a `@CriticalNative` call may
+/// not (the app's garbage collector would wait with it).
+pub extern "system" fn fluid_step(_env: JNIEnv, _c: JClass, h: jlong) {
     if let Some(t) = obj::<Fluid>(h) {
         t.step();
     }
 }
 
 /// The liquid moved on the graphics chip from now on: its device made on a thread of its own
-/// (the first step waits for it). Once is enough.
+/// (until it is ready the steps give an empty liquid). Once is enough.
 pub extern "system" fn fluid_chip(_env: JNIEnv, _c: JClass, h: jlong) {
     if let Some(t) = obj::<Fluid>(h) {
         t.start_chip();
@@ -730,9 +777,12 @@ pub extern "system" fn fluid_chip(_env: JNIEnv, _c: JClass, h: jlong) {
 
 impl Fluid {
     fn start_chip(&mut self) {
-        if self.chip.is_some() {
-            return;
+        if self.chip.is_none() {
+            self.make_chip();
         }
+    }
+
+    fn make_chip(&mut self) {
         let (tx, rx) = channel();
         let spawned = std::thread::Builder::new()
             .name("gel-fluid-chip".into())
@@ -779,6 +829,8 @@ impl Fluid {
             if let Some(c) = self.on_chip() {
                 let queue = c.queue.clone();
                 c.steps += 1;
+                #[cfg(target_os = "android")]
+                self.take_maps_buffers();
                 self.hold_for_maps();
                 let t0 = std::time::Instant::now();
                 let c0 = thread_cpu_ns();
@@ -988,9 +1040,11 @@ pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstrin
             match &c.maps {
                 Some(m) => {
                     s += &format!(
-                        ", maps drawn {} ({} us each)",
+                        ", maps drawn {} ({} us each, {} of {} first ones in time)",
                         m.shown,
-                        m.spent / m.shown.max(1) / 1000
+                        m.spent / m.shown.max(1) / 1000,
+                        m.firsts.1,
+                        m.firsts.0
                     );
                     if let Some(e) = &m.trouble {
                         s += &format!(" ({e})");
@@ -999,6 +1053,9 @@ pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstrin
                 None => s += ", maps not given",
             }
             if let Some(t) = obj::<Fluid>(h) {
+                if t.lost.0 > 0 {
+                    s += &format!(", made anew {} times ({})", t.lost.0, t.lost.1);
+                }
                 if let Some(e) = &t.maps_trouble {
                     s += &format!(", maps: {e}");
                 }
@@ -1120,7 +1177,7 @@ mod tests {
         t.input.look.ink = 1.0;
         t.input.look.brightness = 1.0;
         t.write_input();
-        t.start_chip();
+        ready_chip(&mut t);
         for _ in 0..10 {
             t.step();
         }
@@ -1140,6 +1197,94 @@ mod tests {
             "its maps, on the chip"
         );
         assert!(fluid_sparkles_of(&t) > 0, "sparkles carried");
+    }
+
+    /// The graphics chip asked for and waited for.
+    fn ready_chip(t: &mut Fluid) {
+        t.start_chip();
+        wait_for_chip(t);
+    }
+
+    /// Until the graphics chip being made is ready.
+    fn wait_for_chip(t: &mut Fluid) {
+        for _ in 0..6_000 {
+            if t.on_chip().is_some() {
+                return;
+            }
+            if let Some(Chip::Failed(e)) = &t.chip {
+                panic!("no graphics chip: {e}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the graphics chip took too long");
+    }
+
+    /// A plain dot of 24 cells in `words`.
+    fn small_dot(words: &mut [u32]) -> Fluid {
+        let mut t = Fluid {
+            buf: words.as_mut_ptr() as *mut u8,
+            ..Fluid::new()
+        };
+        t.input.r = 30.0;
+        t.input.cells = 24;
+        t.input.dt = 1.0 / 60.0;
+        t.input.base_color = 0xCC_20_80_F0u32 as i32;
+        t.write_input();
+        t
+    }
+
+    #[test]
+    fn a_step_never_waits_for_the_graphics_chip_to_be_made() {
+        // Review 2026-12-23, number 4: the first swipe froze until the chip was ready.
+        let mut words = vec![0u32; SIZE];
+        let mut t = small_dot(&mut words);
+        let (made, rx) = channel();
+        t.chip = Some(Chip::Coming(rx));
+        t.step();
+        assert_eq!(t.i(PIC), -1, "no picture yet");
+        assert_eq!(t.i(OUT + 18), 0, "nothing drawn");
+        assert_eq!(t.f(OUT + 8), 0.0, "a still liquid");
+        made.send(OnChip::ready()).ok().unwrap();
+        t.step();
+        let Some(Chip::Ready(c)) = &t.chip else {
+            panic!("taken on once it is ready");
+        };
+        assert_eq!(c.steps, 1);
+    }
+
+    #[test]
+    fn a_graphics_chip_the_phone_took_away_is_made_anew() {
+        // Number 27: after the driver started again the liquid stayed gone until the app did too.
+        let mut words = vec![0u32; SIZE];
+        let mut t = small_dot(&mut words);
+        ready_chip(&mut t);
+        t.step();
+        let device = t.host.chip().unwrap().device().clone();
+        device.destroy();
+        // It tells of it once its work is over (a real loss: at the next submission).
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        t.step();
+        wait_for_chip(&mut t);
+        assert_eq!(t.lost.0, 1, "made anew once");
+        t.step();
+        t.step();
+        assert_eq!(t.host.chip().and_then(|c| c.error()), None);
+        assert!(t.host.chip().and_then(|c| c.liquid().maps()).is_some());
+        assert!(t.output().reach > 0.0);
+    }
+
+    #[test]
+    fn a_graphics_chip_that_couldnt_be_made_is_tried_again_at_the_next_swipe() {
+        let mut words = vec![0u32; SIZE];
+        let mut t = small_dot(&mut words);
+        t.chip = Some(Chip::Failed("no device now".into()));
+        t.put_i(TICK_N + 7, 0);
+        t.step();
+        assert!(matches!(t.chip, Some(Chip::Failed(_))), "not mid-swipe");
+        t.put_i(TICK_N + 7, 1);
+        t.step();
+        assert!(!matches!(t.chip, Some(Chip::Failed(_))));
+        wait_for_chip(&mut t);
     }
 
     /// A Swipely dot (`r` px round, `n` cells, 2.975 px a dp) with Text depth 0.5 and the swipely
@@ -1186,7 +1331,7 @@ mod tests {
             }
             t.put_i(ICONS + 4 * k + 3, c[3] as i32);
         }
-        t.start_chip();
+        ready_chip(&mut t);
         for _ in 0..steps {
             t.step();
         }
