@@ -1213,6 +1213,10 @@ fn sim_spread_tint(pos: vec4<f32>) -> vec4<f32> {
     return sim_spread_stage(pos, u_sim.k6.w);
 }
 
+// How many times over a gas fades in a step to be made anew each step (MADE_ANEW in
+// engine/rust/src/gpu/mod.rs).
+const SIM_MADE_ANEW: f32 = 16.0;
+
 // The gas carried along the flow (sharp), fading, and what the sources add.
 // a: gas, b: velocity.
 fn sim_dye(pos: vec4<f32>) -> vec4<f32> {
@@ -1220,9 +1224,13 @@ fn sim_dye(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let at = sim_place(pos.xy);
     let v = sim_ld(t_b, c);
-    let came = sim_back(t_b, pos.xy, v.xy, dt);
-    var g = sim_sharp(t_a, t_b, came, 0.0).x;
-    g = g * exp(-u_sim.k.y * dt) + dt * max(gas_source(at.p).x, 0.0);
+    // (A gas made anew each step, a liquid's, keeps nothing to carry.)
+    var g = 0.0;
+    if (u_sim.k.y * dt <= SIM_MADE_ANEW) {
+        let came = sim_back(t_b, pos.xy, v.xy, dt);
+        g = sim_sharp(t_a, t_b, came, 0.0).x * exp(-u_sim.k.y * dt);
+    }
+    g += dt * max(gas_source(at.p).x, 0.0);
     return vec4<f32>(max(g, 0.0) * (1.0 - v.z), 0.0, 0.0, 1.0);
 }
 // How fast the flow at cell `c` spins (radians a second, either way round). b: velocity.
@@ -1240,12 +1248,15 @@ fn sim_spin(c: vec2<i32>) -> f32 {
 // way, and a glow lit by it was scored with dark lines). a: gas, b: velocity, c: mass (ρ − 1).
 fn sim_out(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
-    let s0 = sim_spin(c);
-    let s1 = sim_spin(c + SIM_X);
-    let s2 = sim_spin(c - SIM_X);
-    let s3 = sim_spin(c + SIM_Y);
-    let s4 = sim_spin(c - SIM_Y);
-    let swirl = sqrt((s0 * s0 + s1 * s1 + s2 * s2 + s3 * s3 + s4 * s4) / 5.0);
+    var swirl = 0.0;
+    if (u_sim.k11.w < 0.5) {
+        let s0 = sim_spin(c);
+        let s1 = sim_spin(c + SIM_X);
+        let s2 = sim_spin(c - SIM_X);
+        let s3 = sim_spin(c + SIM_Y);
+        let s4 = sim_spin(c - SIM_Y);
+        swirl = sqrt((s0 * s0 + s1 * s1 + s2 * s2 + s3 * s3 + s4 * s4) / 5.0);
+    }
     return vec4<f32>(sim_ld(t_a, c).x * max(1.0 + sim_ld(t_c, c).x, 0.0), sim_ld(t_b, c).xy, swirl);
 }
 // A grid emptied (a coarser grid's pressure, before its sweeps).

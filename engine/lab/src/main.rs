@@ -985,7 +985,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let (frames, steps, busy) = (st.frames - s.last.1, st.steps - s.last.2, st.busy - s.last.3);
     let why = if st.ripple < st.asked * 0.99 { " (capped: half the shape)" } else { "" };
     // Detail as drawn, and why it isn't the Detail asked for: the cost limit where the liquid runs.
-    let most = if st.chip { engine::host::CHIP_MOST_CELLS } else { engine::host::PROCESSOR_MOST_CELLS };
+    let most = if st.chip { engine::host::CHIP_MOST_CELLS_ULTRA } else { engine::host::PROCESSOR_MOST_CELLS };
     let coarser = if st.cell > st.cell_asked * 1.01 { format!(" (asked {:.2}: at most {most} cells)", st.cell_asked) } else { String::new() };
     let grid = format!(
         " · grid {}×{} · detail {:.2} px a cell{coarser} · feature {:.1} px{why}",

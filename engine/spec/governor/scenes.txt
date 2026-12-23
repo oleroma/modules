@@ -18,3 +18,6 @@ slow-phone battery 60 32 30 50 2 600x26+20 600x4+2
 pc-144 normal 144 64 120 100 4 600x4+4 600x1+1
 custom-90 custom:90 120 40 60 100 3 600x6+6
 edge normal 120 40 60 100 3 2000x5+3
+# Something else loads the device (Wall's music) while Swipely swipes, and goes again: short
+# swipes with pauses between climb back all the same.
+swipes-after-load normal 120 40 60 100 3 60x3+2 pause 40x3+13 pause 40x3+13 pause 45x3+2 pause 45x3+2 pause 45x3+2 pause 45x3+2 pause 45x3+2 pause 45x3+2 pause 45x3+2 pause 45x3+2 pause 45x3+2 pause 45x3+2 pause 45x3+2 pause 45x3+2
