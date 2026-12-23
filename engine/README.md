@@ -34,8 +34,9 @@ Everything else in PLAN.md is still to come.
 ## How apps get the engine
 
 Apps never fetch this repo. Each engine release (`engine/send.sh --tag <app>` on the PC, or
-`sync-engine.yml` when Olex says "CI") tests it and sends it to each app as a PR named "Engine `<version>`"
-on branch `engine-sync` (opened, or updated while one is open, on top of any commits the app's thread
+`sync-engine.yml` when Olex says "CI") starts from a commit of `main`, tests it, builds what the apps take,
+marks it with its tag `engine-v<version>` only then (`engine/release.sh`), and sends it to each app as a PR
+named "Engine `<version>`" on branch `engine-sync` (opened, or updated while one is open, on top of any commits the app's thread
 added to it):
 
 | App | Gets | Where | Built how |
@@ -62,7 +63,8 @@ The apps are listed in `engine/apps.json`, one line each: `repo`, `kind` (`sourc
 `aar` for an Android app) and `dest` (the folder in the app).
 
 Setup, once: a token with **Contents** and **Pull requests** read and write on the apps in that list only,
-saved in this repo as the Actions secret `ENGINE_SYNC_TOKEN`. **To add an app:** a line in `engine/apps.json`,
+saved in this repo as the Actions secret `ENGINE_SYNC_TOKEN` (only `sync-engine.yml`'s send job gets it, which
+builds nothing). **To add an app:** a line in `engine/apps.json`,
 and the app's repo in the token's repository list.
 
 ### The Android bridge (`engine/android`)
