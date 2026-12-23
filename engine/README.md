@@ -37,7 +37,7 @@ Apps never fetch this repo. Each engine release (`engine/send.sh --tag <app>` on
 `sync-engine.yml` when Olex says "CI") starts from a commit of `main`, tests it, builds what the apps take,
 marks it with its tag `engine-v<version>` only then (`engine/release.sh`), and sends it to each app as a PR
 named "Engine `<version>`" on branch `engine-sync` (opened, or updated while one is open, on top of any commits the app's thread
-added to it):
+added to it). The app's own CI build of that PR starts by itself:
 
 | App | Gets | Where | Built how |
 |---|---|---|---|
@@ -59,10 +59,19 @@ than the app's install and speaks the same calls. Oryx (Rune) has none yet: its 
 Rune's own graphics device, which a library built apart can't share safely, so it needs the
 engine to hand its maps across devices first.
 
+**Testing an engine in the apps before its merge:** on the branch, with `engine/VERSION` already
+bumped, start `sync-engine.yml` with `test=true` (and `apps="swipely Wall"` for only some), or run
+`engine/send.sh --test <app>` on the PC. Each app gets a PR named "TEST Engine `<version>`: don't merge" and
+builds it in its own CI. Nothing is tagged. A new commit is tested by sending it again: it goes on the
+same PR. After the merge here, the release takes TEST off the title. If the engine is still the one
+tested, it leaves the PR's commits alone, so the build that was tested is the one that gets merged
+(`tools/same-module.sh` compares them). An app holds one engine at a time: a release that waits there, or
+another branch's test, isn't replaced. To drop a test, close its PR.
+
 The apps are listed in `engine/apps.json`, one line each: `repo`, `kind` (`source` for a Rust app,
 `aar` for an Android app) and `dest` (the folder in the app).
 
-Setup, once: a token with **Contents** and **Pull requests** read and write on the apps in that list only,
+Setup, once: a token with **Contents**, **Pull requests** and **Actions** read and write on the apps in that list only,
 saved in this repo as the Actions secret `ENGINE_SYNC_TOKEN` (only `sync-engine.yml`'s send job gets it, which
 builds nothing). **To add an app:** a line in `engine/apps.json`,
 and the app's repo in the token's repository list.

@@ -5,6 +5,8 @@ name: Sync engine to apps
 # engine/apps.json as a PR named "Engine <version>" on branch engine-sync (opened, or updated while
 # one is open). module-tags.yml starts it on main for a new version. To send a released version
 # again, start it by hand on its tag. On anything but a commit of main, it stops at the build.
+# With test=true it runs on a branch before its merge: no tag, and each PR is a TEST PR. Every PR's
+# own CI build in the app starts by itself.
 # The apps never fetch this repo, so their builds and CI need no access to it. Their main
 # changes only when Olex merges that PR, after the app's thread has built and he has tested it.
 # Like sync-to-grip.yml in the Blender add-ons, but a PR instead of a push to main.
@@ -13,6 +15,15 @@ name: Sync engine to apps
 # so it gets no key; the send job has the key to the apps, and runs only git, gh and this repo's scripts.
 on:
   workflow_dispatch:
+    inputs:
+      test:
+        description: Send this branch's engine for a test in the apps, before its merge (no release)
+        type: boolean
+        default: false
+      apps:
+        description: Only these apps, such as "swipely Wall" (empty for all)
+        type: string
+        default: ""
 
 concurrency:
   group: sync-engine
@@ -35,13 +46,20 @@ jobs:
           persist-credentials: false
       - name: List the apps
         id: apps
-        run: echo "apps=$(jq -c 'map(.repo)' engine/apps.json)" >> "$GITHUB_OUTPUT"
+        env:
+          ONLY: ${{ inputs.apps }}
+        run: |
+          apps="$(jq -c --arg only "$ONLY" '($only | split(" ") | map(select(. != ""))) as $names
+            | map(.repo) as $all
+            | if $names == [] then $all
+              else $names | map(. as $n | first($all[] | select(endswith("/" + $n))) // error("no app " + $n)) end' engine/apps.json)"
+          echo "apps=$apps" >> "$GITHUB_OUTPUT"
       - name: Tools for the .aar
         run: |
           rustup target add aarch64-linux-android
           cargo install --locked cargo-ndk@4.1.2
       - name: Test and build
-        run: bash engine/release.sh build "$RUNNER_TEMP/engine"
+        run: bash engine/release.sh build ${{ inputs.test && '--test' || '' }} "$RUNNER_TEMP/engine"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: engine
@@ -50,6 +68,7 @@ jobs:
 
   tag:
     needs: build
+    if: ${{ !inputs.test }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -60,6 +79,7 @@ jobs:
 
   send:
     needs: [build, tag]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (inputs.test || needs.tag.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -88,4 +108,4 @@ jobs:
         run: |
           git -C app config user.name "github-actions[bot]"
           git -C app config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          bash engine/send.sh --built "$RUNNER_TEMP/engine" "${MATRIX_REPO#*/}" app
+          bash engine/send.sh ${{ inputs.test && '--test' || '' }} --built "$RUNNER_TEMP/engine" "${MATRIX_REPO#*/}" app
