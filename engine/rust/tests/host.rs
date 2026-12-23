@@ -503,18 +503,14 @@ fn settings_saved_with_a_bucket_taken_away_turn_its_liquid_back_into_base_liquid
     assert!(page.remove_bucket(2));
     h.set_vals(&page.vals);
     assert_eq!(h.buckets(), 3);
-    assert_eq!(
-        step(&mut h),
-        Some(2),
-        "bucket 2's liquid turns back into base"
-    );
+    assert_eq!(step(&mut h), [2], "bucket 2's liquid turns back into base");
     let mut other = h.vals.clone();
     other[S::NU as usize] = 3.0;
     other[S::BUCKETS as usize] = 2.0;
     h.set_vals(&other);
     assert_eq!(
         step(&mut h),
-        None,
+        [],
         "fewer buckets by Buckets alone isn't a Remove"
     );
     assert_eq!(h.get(S::NU), 3.0);

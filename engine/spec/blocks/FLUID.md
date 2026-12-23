@@ -308,7 +308,7 @@ of one texture array, how much of each poured liquid it holds (its share of the 
 water, with the colour it was poured in, times that); the rest of the water is the base liquid.
 Dye and glow are worked out from the shares where they are used, from what each liquid is now
 (read live), in full floats, so liquids that are the same are the same in the water to the bit.
-A bucket costs one layer more; one taken away (`FluidInput::removed`) turns its liquid back into
+A bucket costs one layer more; each taken away (`FluidInput::removed`, in order) turns its liquid back into
 base liquid and those after it move down a layer. The base liquid poured in a colour of its own
 (`Host::pour`, an app's ink) is a layer too.
 

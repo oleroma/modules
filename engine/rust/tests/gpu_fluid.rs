@@ -3574,6 +3574,68 @@ mod liquid {
     }
 
     #[test]
+    fn buckets_taken_away_and_added_between_two_steps_keep_their_own_liquids() {
+        // Review 2026-12-22, 35: changed while Goo lab is paused, no step comes between the
+        // changes, and only the last bucket taken away left the water.
+        let (device, queue, _turn) = device();
+        let own = [
+            ("buckets", 3.0),
+            ("ink_spread", 0.0),
+            ("b1_hue", 0.0),
+            ("b1_vivid", 1.0),
+            ("b2_hue", 120.0),
+            ("b2_vivid", 1.0),
+            ("b2_dye", 100.0),
+            ("b2_glow", 0.0),
+            ("b3_hue", 240.0),
+            ("b3_vivid", 1.0),
+            ("b3_dye", 100.0),
+            ("b3_glow", 0.0),
+        ];
+        let mut run = clear_and_bucket(&device, &own);
+        run.go(&device, &queue, 0.1, |_| None);
+        for (k, x) in [(1, -60.0), (2, 0.0), (3, 60.0)] {
+            pour_bucket(&mut run, k, (x, 0.0));
+            run.go(&device, &queue, 0.3, |_| None);
+        }
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        // How much red, green and blue dye the water shows.
+        let shown = |run: &Run| {
+            opened(run, &device, &queue, 1)
+                .iter()
+                .fold([0u32; 3], |s, t| {
+                    std::array::from_fn(|c| s[c] + u32::from(t[c]))
+                })
+        };
+        run.go(&device, &queue, 1.0 / 60.0, |_| None);
+        let [r, g, b] = shown(&run);
+        assert!(r > 1000 && g > 1000 && b > 1000, "all poured: {r} {g} {b}");
+
+        // Red and green taken away, one after the other: only blue is left, as bucket 1.
+        assert!(run.host.remove_bucket(1) && run.host.remove_bucket(1));
+        run.go(&device, &queue, 1.0 / 60.0, |_| None);
+        let [r, g, b2] = shown(&run);
+        assert!(
+            r < 100 && g < 100 && 10 * b2 > 9 * b,
+            "blue alone, as it was ({b}): {r} {g} {b2}"
+        );
+
+        // Blue moved to the end behind a new bucket, taken away, and a green one added in its
+        // place: none of the new one's liquid is in the water.
+        assert_eq!(run.host.add_bucket(), Some(2));
+        assert!(run.host.remove_bucket(1));
+        assert_eq!(run.host.add_bucket(), Some(2));
+        for k in ["b1", "b2"] {
+            run.host.set(&format!("{k}_hue"), 120.0);
+            run.host.set(&format!("{k}_vivid"), 1.0);
+            run.host.set(&format!("{k}_dye"), 100.0);
+        }
+        run.go(&device, &queue, 1.0 / 60.0, |_| None);
+        let left = shown(&run);
+        assert!(left.iter().all(|&c| c < 100), "clear water: {left:?}");
+    }
+
+    #[test]
     fn a_pour_of_the_base_liquid_itself_cannot_be_seen() {
         // Olex 2026-12-14: a liquid poured into the same liquid must mix seamlessly. Poured and
         // stirred in, the base liquid poured into itself leaves the water as it was: every open
