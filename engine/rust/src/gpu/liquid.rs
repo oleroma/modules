@@ -718,8 +718,9 @@ impl Liquid {
         // takes its liquid out of the water (it's the base liquid again), and those after it move
         // down a field; a new one starts from none.
         let pouring = 1 + i.bucket_count.min(FluidInput::BUCKETS);
-        let gone = i.removed.filter(|&k| k >= 1 && k < self.pouring && !fresh);
-        if gone.is_some() {
+        let poured = |k: usize, pouring: usize| (1..pouring).contains(&k);
+        let gone = !fresh && i.removed.iter().any(|&k| poured(k, self.pouring));
+        if gone {
             // A bucket taken out after this step's flow, as it always went.
             let fluid: Vec<_> = self.fluid.take_held().collect();
             if !fluid.is_empty() {
@@ -733,8 +734,15 @@ impl Liquid {
         ) else {
             return;
         };
-        if let Some(k) = gone {
-            remove(device, queue, g, k, self.pouring);
+        if gone {
+            // One at a time, each leaving a field fewer: a bucket added after them takes a field
+            // past those left, which starts from none (`fresh_from`).
+            for &k in &i.removed {
+                if poured(k, self.pouring) {
+                    remove(device, queue, g, k, self.pouring);
+                    self.pouring -= 1;
+                }
+            }
         }
         // The ink carried in substeps, each sweeping at most SWEPT_STEP cells through a side (the
         // fastest flow read a frame late, so with room to spare).

@@ -284,8 +284,8 @@ pub struct Host {
     fed: Vec<FluidInput>,
     /// The graphics chip's last step's length, seconds.
     chip_step: f32,
-    /// The bucket taken away since the last step, if one was (for the next step's input).
-    removed: Option<usize>,
+    /// The buckets taken away since the last step, in order (for the next step's input).
+    removed: Vec<usize>,
     /// The shape's own outline, if it isn't the rounded box (CSS px from the shape's middle,
     /// clockwise), and the engine's shape made of it for a ripple.
     outline: Option<Vec<(f32, f32)>>,
@@ -341,7 +341,7 @@ impl Default for Host {
             gpu: false,
             fed: Vec::new(),
             chip_step: 1.0 / 60.0,
-            removed: None,
+            removed: Vec::new(),
             outline: None,
             outline_domain: None,
             stir: 0.0,
@@ -936,7 +936,7 @@ impl Host {
         let from = self.get(S::INK_BUCKET).round() as usize;
         let from = if from > k { from - 1 } else { from.min(n - 1) };
         self.vals[S::INK_BUCKET as usize] = from.max(1) as f32;
-        self.removed = Some(k);
+        self.removed.push(k);
         true
     }
 
@@ -959,9 +959,7 @@ impl Host {
             was.remove_bucket(k) && was.vals[all.clone()] == vals[all.clone()]
         });
         self.vals.copy_from_slice(vals);
-        if removed.is_some() {
-            self.removed = removed;
-        }
+        self.removed.extend(removed);
     }
 
     /// Bucket `k` pours in at `at` (from the shape's middle) from the next step on, its hue `hue`
@@ -972,7 +970,7 @@ impl Host {
         self.input.pour_from = k.clamp(1, self.buckets());
     }
 
-    /// The liquids into the next step's input: the base liquid, the buckets, and the bucket taken
+    /// The liquids into the next step's input: the base liquid, the buckets, and the buckets taken
     /// away since the last step.
     fn liquids_in(&mut self) {
         let mut i = std::mem::take(&mut self.input);
@@ -981,12 +979,12 @@ impl Host {
     }
 
     /// The liquids into input `i` for an app that steps the liquid itself (Swipely's bridge): the
-    /// base liquid, the buckets, and the bucket taken away since the last time.
+    /// base liquid, the buckets, and the buckets taken away since the last time.
     pub fn liquids(&mut self, i: &mut FluidInput) {
         i.base = self.base_bucket();
         i.buckets = std::array::from_fn(|k| self.bucket(k + 1, None));
         i.bucket_count = self.buckets();
-        i.removed = self.removed.take();
+        i.removed = std::mem::take(&mut self.removed);
     }
 
     /// What the engine was given last step.

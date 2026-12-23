@@ -297,9 +297,10 @@ pub struct FluidInput {
     /// Which liquid pours in (in `ink_color`'s colour, as much of it as its alpha says): 0 the
     /// base liquid, 1 to `bucket_count` that bucket.
     pub pour_from: usize,
-    /// The bucket taken away since the last step, if one was (1 on): its liquid in the water
-    /// turns into the base liquid, and those after it move down one.
-    pub removed: Option<usize>,
+    /// The buckets taken away since the last step, in the order they were (1 on, each numbered as
+    /// the ones before it left them): its liquid in the water turns into the base liquid, and
+    /// those after it move down one.
+    pub removed: Vec<usize>,
 }
 
 impl Default for FluidInput {
@@ -357,7 +358,7 @@ impl Default for FluidInput {
             buckets: [Bucket::WATER; FluidInput::BUCKETS],
             bucket_count: 0,
             pour_from: 0,
-            removed: None,
+            removed: Vec::new(),
         }
     }
 }
