@@ -833,6 +833,14 @@ fn the_performance_level_sets_the_frame_rate_the_detail_and_the_sparkles() {
     host.set("smooth_steps", 60.0);
     assert_eq!(host.due(1.0 / 120.0), 0);
     assert_eq!(host.due(1.0 / 120.0), 1);
+    // Ultra may take more cells and carry more sparkles than Smooth; Light carries none.
+    let smooth = host.most_cells();
+    assert!(host.set("power", 5.0) && host.set("ultra_sparkles", 3.0));
+    assert_eq!(host.level(), Level::Ultra);
+    assert!(host.most_cells() > smooth);
+    assert_eq!(host.budget().sparkles, 3.0);
+    host.set("power", 4.0);
+    assert_eq!((host.level(), host.budget().sparkles), (Level::Light, 0.0));
 }
 
 #[test]

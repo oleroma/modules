@@ -24,6 +24,7 @@ pub struct Out {
     slow_ms: f32,
     budget_ms: f32,
     hold_ms: f32,
+    /// 1: a frame's work doesn't grow with its rate (kept for apps that show it).
     ratio_up: f32,
     fixed: i32,
     _pad: i32,
@@ -56,7 +57,7 @@ impl GelGovernor {
             slow_ms: slow,
             budget_ms: plan.budget_ms(),
             hold_ms: g.hold_ms(),
-            ratio_up: g.ratio_up(),
+            ratio_up: 1.0,
             fixed: g.fixed as i32,
             _pad: 0,
         };

@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.49.0. Each part names the code it describes; the code's own comments
+As of engine 0.50.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
@@ -147,7 +147,7 @@ The liquid steps on a fixed clock so it looks and moves the same at any frame ra
 | `Chip::new(&device)`, `chip.warm(&queue)` | The liquid on a graphics device; `warm` compiles its passes by one still step, so it can be made ahead on a thread of its own (Swipely does, so no swipe waits). |
 | `host.attach_chip(chip)`, `host.use_device(&device)` | Hands the host its chip (`use_device` makes one when the host has none on that device). |
 | `host.run_chip(&queue)` | Once a frame, after the steps: runs every step taken since the last call on the chip, oldest first. How many. |
-| `host.chip()` | The chip: `liquid().maps()` (flow, ink, height, glints, for the look), `.grid()`, `.cell()`, `.status()`, and `error()`, the first error a step gave. |
+| `host.chip()` | The chip: `liquid().maps()` (flow, ink, height, glints, for the look), `.grid()`, `.cell()`, `.status()`, `.rests()` (the last step was left out: the liquid is at rest and nothing new is asked of it, so its maps are as they were and needn't be drawn again), and `error()`, the first error a step gave. |
 | `host.read_back(true)` | From now on `run_chip` reads the last step back into `host.out()`: what the liquid did (flow, push, swirl, kinetic, curl, its maps), for an app's sound, haptics or push-back. A step late, so nothing waits. Off by default. |
 | `host.run_chip_input(&queue, &input, px_per_dp)` | One step of an app's own input on the chip, read back the same way (Swipely's dot builds its input itself, in device px). |
 | `chip.run(&queue, &fed, &layer, Some(&mut out))` + `host.take_out(out)` | For an app whose host works on another thread than its graphics device (Oryx: the goo's thread and the frame's): the frame runs the host's `take_fed()` steps of its `layer()` on its own `Chip` and reads the last back into `out`; the host's thread takes it, as `run_chip` with read-back would. |
@@ -177,10 +177,10 @@ The engine keeps the frame rate up itself. The app hands in what only the operat
 | `host.fps()` | The frame rate to draw at now. |
 | `host.braked()` | Only when even 24 fps can't be held: the liquid's grid is one level coarser for the session (Feature size and the liquid's settings unchanged). |
 | `host.pace()`, `host.hold_pace(true)` | The governor's state for a readout; holding it at its first rung (reference runs, a debug switch). |
-| The Performance group | Power (Follow system, Battery saver, Balanced, Smooth), then each level's frame rate, liquid steps, detail (px a cell; finer costs more, never changes the liquid) and sparkles. Every app shows this one group; the values differ per app (its profile), the names and order never. |
+| The Performance group | Power (Follow system, Battery saver, Balanced, Smooth, Light, Ultra; Follow system never picks the last two), then each level's frame rate, liquid steps, detail (px a cell; finer costs more, never changes the liquid) and sparkles. Every app shows this one group; the values differ per app (its profile), the names and order never. |
 | `host.level()`, `host.budget()` | The level the engine runs at (Power's, or with Follow system the mode `set_power` gave) and what it may spend: `fps`, `steps`, `detail`, `sparkles`. The governor starts from the level's frame rate; the chip steps at most `steps` a second; the grid follows `detail`. |
 | `engine::host::perf::{Level::of, budget}` | The same, from settings values alone, with no host (the Android bridge; Swipely's own frame governor). `Budget::quality(cells)` gives it as Swipely's `AnimQuality`. |
-| `host.most_cells()` | The cost limit: 250,000 cells on the chip, 40,000 on the processor; past it, cells get coarser. |
+| `host.most_cells()` | The cost limit: 250,000 cells on the chip (1,000,000 at Ultra), 40,000 on the processor; past it, cells get coarser. |
 
 Android: `GelChip.power(mode, cap, screenHz)` (`BATTERY`, `NORMAL`, `PERFORMANCE`, `CUSTOM`),
 `GelChip.pace(workMs, intervalMs)` (gives the frame rate), `getFps()`, `isBraked()`, `GelChip.budget(vals, mode, out)` (the level and what it spends, from the settings alone).

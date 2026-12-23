@@ -8,7 +8,7 @@ use super::*;
 /// (`cols` × `rows` cells, the walls' ring included, row by row).
 /// What the graphics chip's sparkles and readings take from a step's input, as the processor's
 /// liquid has them after [`FluidCore::feed`] ([`FluidCore::chip_sparkles`]).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SparklePlan {
     /// How many flakes, 0 with sparkles off.
     pub want: usize,
@@ -220,13 +220,13 @@ impl FluidCore {
     pub fn chip_sparkles(&self, i: &FluidInput) -> SparklePlan {
         let f = i.look;
         let share = i.sparkles;
-        let want = if f.brightness <= 0.0 {
+        let want = if f.brightness <= 0.0 || share <= 0.0 {
             0
         } else if self.domain.is_some() {
             coerce_i(
                 (260.0 * f.density * share * self.area / Self::PI_F) as i32,
                 20,
-                Self::DOMAIN_MAXP as i32,
+                (Self::DOMAIN_MAXP as f32 * share.max(1.0)) as i32,
             ) as usize
         } else {
             coerce_i((260.0 * f.density * share) as i32, 20, Self::MAXP as i32) as usize

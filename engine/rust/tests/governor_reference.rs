@@ -243,3 +243,31 @@ fn a_spike_does_not_stick() {
     }
     assert_eq!(g.rung(), 0);
 }
+
+#[test]
+fn short_swipes_climb_back_once_a_load_is_gone() {
+    // Swipely stayed at 40 fps, swipe after swipe, long after the music that had slowed it was
+    // over: each step down taught the governor that a frame at the higher rate cost more (the load
+    // had come between the two), and each pause between two swipes started its wait again.
+    let base = Base {
+        liquid_cells: 56,
+        liquid_hz: 120,
+        sparkles: 1.0,
+        rim_lobes: 4,
+    };
+    let mut g = Governor::new(Mode::Normal, 120, base);
+    let mut swipe = |ms: f32| {
+        for _ in 0..40 {
+            let p = g.plan();
+            g.frame(ms, ms.max(p.period_ms()));
+        }
+        g.frame(1.0, 1500.0);
+        g.plan().fps
+    };
+    for _ in 0..4 {
+        swipe(20.0);
+    }
+    assert!(swipe(20.0) <= 40, "the load slows it");
+    let rates: Vec<i32> = (0..12).map(|_| swipe(5.0)).collect();
+    assert_eq!(rates.last(), Some(&120), "after the load: {rates:?}");
+}

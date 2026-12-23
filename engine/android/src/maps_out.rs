@@ -291,9 +291,10 @@ impl MapsOut {
     /// The last step of `liquid` submitted ([`Liquid::submit_held`]), with its maps drawn into
     /// the ring's next picture in the same submission when `show` (the frame's last step). The
     /// first picture of a liquid is waited for up to `first_wait` ([`FIRST_WAIT`]). False when no
-    /// picture was drawn.
+    /// picture was drawn: a liquid at rest ([`Liquid::rests`]) keeps its last.
     ///
     /// [`Liquid::submit_held`]: engine::gpu::liquid::Liquid::submit_held
+    /// [`Liquid::rests`]: engine::gpu::liquid::Liquid::rests
     pub fn show(
         &mut self,
         device: &wgpu::Device,
@@ -302,7 +303,8 @@ impl MapsOut {
         show: bool,
         first_wait: Duration,
     ) -> bool {
-        if !show || self.pictures.is_empty() || liquid.maps().is_none() {
+        let drawn = liquid.rests() && self.done().is_some();
+        if !show || drawn || self.pictures.is_empty() || liquid.maps().is_none() {
             liquid.submit_held(queue);
             return false;
         }
@@ -630,6 +632,16 @@ mod tests {
         assert!(matches!(out.done(), None | Some((5, 6))));
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(out.done(), Some((5, 6)));
+
+        // Left alone the liquid comes to rest, and its picture is drawn no more.
+        let shown = (0..400)
+            .map(|_| {
+                step(&mut out, true, long);
+                out.shown
+            })
+            .collect::<Vec<_>>();
+        assert!(shown[0] > 6 && shown[399] < 400, "{:?}", shown[399]);
+        assert_eq!(shown[398], shown[399]);
     }
 
     #[test]

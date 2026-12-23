@@ -12,8 +12,9 @@ use std::sync::Arc;
 
 const SOURCE: &str = include_str!("sparkles.wgsl");
 const UNIFORM_BYTES: u64 = 8 * 16;
-/// The most flakes (a shape's: [`FluidCore`]'s `DOMAIN_MAXP`).
-pub const MOST: usize = 8000;
+/// The most flakes: a shape's ([`FluidCore`]'s `DOMAIN_MAXP`) at the finest level
+/// ([`MOST_SPARKLES`](crate::host::perf::MOST_SPARKLES) times as many).
+pub const MOST: usize = 24_000;
 const FLAKE_BYTES: u64 = 32;
 /// The glints map's most cells (G × G).
 const MOST_GLINTS: usize = FluidCore::G * FluidCore::G;
@@ -43,8 +44,7 @@ pub struct Readings {
 
 pub struct Sparkles {
     layout: wgpu::BindGroupLayout,
-    /// The squeeze taken out of the flow the flakes ride (sparkles.wgsl's SWEEPS sweeps, as the
-    /// processor's), in one dispatch.
+    /// The squeeze taken out of the flow the flakes ride, in one dispatch.
     project: wgpu::ComputePipeline,
     sparkle: wgpu::ComputePipeline,
     glints_pass: wgpu::ComputePipeline,
@@ -56,7 +56,7 @@ pub struct Sparkles {
     back: wgpu::Buffer,
     /// 0: none asked, 1: copied this step, 3: on its way, 2: back (mapped).
     state: Arc<AtomicU8>,
-    /// Each cell's buffers (divergence, pressure twice, the flow without squeeze, the dye last
+    /// Each cell's buffers (divergence, pressure, which cells are open, the flow without squeeze, the dye last
     /// step), for `cells` cells.
     cells: usize,
     grid_bufs: Option<[wgpu::Buffer; 5]>,
@@ -65,6 +65,8 @@ pub struct Sparkles {
     glint_size: [u32; 2],
     /// Counts the glints maps made anew.
     made: u64,
+    /// Whether the glints map was ever drawn (an empty one too).
+    drawn: bool,
     /// How many flakes there were last step.
     had: usize,
     /// The liquid's clock (seconds, wrapped at 600) and steps.
@@ -166,6 +168,7 @@ impl Sparkles {
             glints: glint_texture(device, [1, 1]),
             glint_size: [1, 1],
             made: 0,
+            drawn: false,
             had: 0,
             time: 0.0,
             steps: 0,
@@ -380,6 +383,7 @@ impl Sparkles {
         dt: f32,
         plan: &Plan,
     ) {
+        let had = (self.had, self.made);
         let fresh = self.fit(device, size, plan);
         let want = self.write_uniforms(queue, size, h, reach, dt, plan, fresh);
         let glint_size = self.glint_size;
@@ -430,12 +434,16 @@ impl Sparkles {
                 pass.set_pipeline(&self.sparkle);
                 pass.dispatch_workgroups((want as u32).div_ceil(64), 1, 1);
             }
-            pass.set_pipeline(&self.glints_pass);
-            pass.dispatch_workgroups(
-                glint_size[0].div_ceil(GROUP),
-                glint_size[1].div_ceil(GROUP),
-                1,
-            );
+            // With no sparkles now nor before, the map is as empty as it was.
+            if want > 0 || had.0 > 0 || had.1 != self.made || !self.drawn {
+                pass.set_pipeline(&self.glints_pass);
+                pass.dispatch_workgroups(
+                    glint_size[0].div_ceil(GROUP),
+                    glint_size[1].div_ceil(GROUP),
+                    1,
+                );
+                self.drawn = true;
+            }
             pass.set_pipeline(&self.read);
             pass.dispatch_workgroups(1, 1, 1);
         }

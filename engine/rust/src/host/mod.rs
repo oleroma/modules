@@ -64,6 +64,8 @@ const CHIP_LONGEST_STEP: f32 = 1.0 / 50.0;
 /// (Half a million cells step in a few milliseconds on a desktop chip; the limit keeps the
 /// processor's part, a wall and a push for every cell each frame, under a millisecond or two.)
 pub const CHIP_MOST_CELLS: i32 = 250_000;
+/// The same at Ultra, the level that spares nothing.
+pub const CHIP_MOST_CELLS_ULTRA: i32 = 1_000_000;
 /// The processor's cost limit, as the chip's: a shape that at Detail would need more cells gets
 /// coarser ones. (The processor steps every cell itself: a 240 × 120 px pill at Detail 0.9 is
 /// 37,000 cells; Oryx's input, 680 × 56 px, would be 51,000 there and is drawn at about 1 px.)
@@ -784,10 +786,10 @@ impl Host {
     }
 
     /// The cost limit: the grid never has more cells than this, on the graphics chip
-    /// ([`CHIP_MOST_CELLS`]) or the processor ([`PROCESSOR_MOST_CELLS`]).
+    /// ([`Level::chip_most_cells`](perf::Level::chip_most_cells)) or the processor ([`PROCESSOR_MOST_CELLS`]).
     pub fn most_cells(&self) -> i32 {
         if self.gpu {
-            CHIP_MOST_CELLS
+            self.level().chip_most_cells()
         } else {
             PROCESSOR_MOST_CELLS
         }

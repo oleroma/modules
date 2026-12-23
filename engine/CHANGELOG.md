@@ -1,5 +1,35 @@
 # engine changelog
 
+## 0.50.0
+
+- Performance (Olex 2026-12-23: "try to make our engine as fast and efficient as possible ... for UIs
+  on phones or laptops ... but also crank it up"): the chip's liquid does 36 to 46 % fewer passes a
+  frame and less than half the work of a frame while ink moves, for the same picture (the ink within
+  1.5 of 255 of one carried four times as fine, the flow within 0.2).
+  - Ink: carried in as many substeps as the most the flow takes out of any cell asks for
+    (`TAKEN_STEP`), not as its fastest flow would: about 2.4 times fewer. What passes each cell's
+    sides is worked out once a frame, and the water has a grid of its own, so a pass reads 2.6 times
+    less. None at all until something is poured, nor once it has all faded.
+  - Friction: as many passes as the flow's real speed needs (`Effects::fastest`), about a quarter.
+  - Sparkles: their flow without squeeze starts from the last step's and takes 6 sweeps, 60 before,
+    and comes out closer. No sparkles, no work on them.
+  - A liquid at rest (still for 2 s, with nothing new asked of it) takes no steps at all until
+    something moves it: `Liquid::rests` says so, so an app needn't redraw it either. Swipely's
+    bridge draws its maps no more then.
+- Two more performance levels, picked by Power only (Follow system never does): Light (30 frames and
+  steps a second, 4 px a cell, no sparkles) for small panels on battery, and Ultra (up to 240, 0.8 px
+  a cell, up to four times the cells and three times the sparkles) for a device that needn't spare
+  anything. Settings `light_*` and `ultra_*`, Power 4 and 5. The other three are as they were.
+- The frame rate climbs back after a load has gone: Swipely stayed at 40 fps after music. The
+  governor no longer learns what a rung costs against the next (a load that came or went between two
+  was taken for the rung's own cost), and keeps the calm time it has gathered over a pause, so
+  swipes shorter than a second add up (`Governor::ratio_up` is gone, `GelGovernor.ratioUp` gives 1).
+- What each app must change:
+  - Oryx, Swipely, Wall: nothing in code; the new settings and Power's two choices show up in the
+    list. An app that reads the liquid's fields itself finds the water in `Liquid::water`, no longer
+    in `Liquid::fields`' last layer (breaking; none does).
+  - Swipely: an app build with the new engine.aar (the settings list is longer).
+
 ## 0.49.0
 
 - Review fixes (the review of 2026-12-22, its numbers in brackets):

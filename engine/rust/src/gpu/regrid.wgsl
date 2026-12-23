@@ -20,9 +20,6 @@ struct Placed {
 @group(0) @binding(6) var t_fields: texture_2d_array<f32>;
 @group(0) @binding(7) var o_fields: texture_storage_2d_array<rgba32float, write>;
 
-// The last field: how much water a cell holds (maps.wgsl's).
-const WATER: i32 = 9;
-
 fn inside(q: vec2<i32>) -> bool {
     return all(q >= vec2<i32>(0)) && all(q < vec2<i32>(u.was.xy));
 }
@@ -163,17 +160,10 @@ fn cs_mass(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(o_mass, vec2<i32>(id.xy), vec4<f32>(max(sum / (u.at.z * u.at.z), -1.0), 0.0, 0.0, 1.0));
 }
 
-// Field `k` of open cell `q` read `off` its middle: the water along its slopes, a liquid as its
-// share of that water, so its share is always one between those round it.
-fn water_along(q: vec2<i32>, off: vec2<f32>) -> f32 {
-    return max(field_along(q, off, WATER).w, 0.0);
-}
+// Field `k` of open cell `q` read `off` its middle, as its share of the water (`t_was`, its
+// amount) along its slopes, so its share is always one between those round it.
 fn share_at(q: vec2<i32>, k: i32) -> vec4<f32> {
-    let f = textureLoad(t_fields, q, k, 0);
-    if (k == WATER) {
-        return f;
-    }
-    return f / max(textureLoad(t_fields, q, WATER, 0).w, 1e-6);
+    return textureLoad(t_fields, q, k, 0) / max(read(q).x, 1e-6);
 }
 fn field_along(q: vec2<i32>, off: vec2<f32>, k: i32) -> vec4<f32> {
     let here = share_at(q, k);
@@ -190,14 +180,15 @@ fn field_along(q: vec2<i32>, off: vec2<f32>, k: i32) -> vec4<f32> {
     if (open(q - ey)) { down = share_at(q - ey, k); }
     return here + off.x * sx + off.y * limited(down, here, up);
 }
-// Every field in use, as maps.wgsl keeps them: each poured liquid's share times the water, and
-// the water, last. Where nothing lay: plain water.
+// Every field in use, as maps.wgsl keeps them: each poured liquid's share times the water; and the
+// water. Where nothing lay: plain water.
 @compute @workgroup_size(8, 8)
 fn cs_fields(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = vec2<i32>(id.xy);
     let s = span(c);
     let poured = i32(u.was.w + 0.5);
-    var sum: array<vec4<f32>, 10>;
+    var sum: array<vec4<f32>, 9>;
+    var water = 0.0;
     var all_of = 0.0;
     for (var y = s.first.y; y <= s.last.y; y++) {
         for (var x = s.first.x; x <= s.last.x; x++) {
@@ -206,20 +197,21 @@ fn cs_fields(@builtin(global_invocation_id) id: vec3<u32>) {
             if (p.z <= 0.0 || !open(q)) {
                 continue;
             }
-            let wet = p.z * water_along(q, p.xy);
+            let wet = p.z * max(along(q, p.xy).x, 0.0);
             for (var k = 0; k < poured; k++) {
                 sum[k] += wet * field_along(q, p.xy, k);
             }
-            sum[WATER] += vec4<f32>(wet);
+            water += wet;
             all_of += p.z;
         }
     }
     if (all_of <= 1e-5) {
         all_of = 1.0;
-        sum = array<vec4<f32>, 10>();
-        sum[WATER] = vec4<f32>(1.0);
+        sum = array<vec4<f32>, 9>();
+        water = 1.0;
     }
-    for (var k = 0; k <= WATER; k++) {
+    textureStore(o_mass, c, vec4<f32>(water / all_of, 0.0, 0.0, 1.0));
+    for (var k = 0; k < 9; k++) {
         textureStore(o_fields, c, k, sum[k] / all_of);
     }
 }

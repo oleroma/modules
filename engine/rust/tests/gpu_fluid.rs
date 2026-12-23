@@ -1757,7 +1757,9 @@ mod liquid {
         layer: u32,
     ) -> Vec<Vec<[f32; 4]>> {
         let (w, h) = (tex.width(), tex.height());
-        let row = (w * 16).div_ceil(256) * 256;
+        // (One to four floats a texel; those it hasn't read as 0.)
+        let bytes = tex.format().block_copy_size(None).unwrap();
+        let row = (w * bytes).div_ceil(256) * 256;
         let buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: u64::from(row * h),
@@ -1799,8 +1801,14 @@ mod liquid {
             .map(|j| {
                 (0..w as usize)
                     .map(|i| {
-                        let k = j * row as usize + i * 16;
-                        [f(k), f(k + 4), f(k + 8), f(k + 12)]
+                        let k = j * row as usize + i * bytes as usize;
+                        std::array::from_fn(|c| {
+                            if c < bytes as usize / 4 {
+                                f(k + 4 * c)
+                            } else {
+                                0.0
+                            }
+                        })
                     })
                     .collect()
             })
@@ -2093,6 +2101,53 @@ mod liquid {
         let anew = speed(&liquid);
         eprintln!("stirred {stirred}, afresh {anew}");
         assert!(stirred > 0.01 && anew < 1e-4 * stirred);
+    }
+
+    #[test]
+    fn a_still_liquid_takes_no_steps_until_something_moves_it() {
+        // Olex 2026-12-23: the engine light enough for a panel on battery: a liquid nothing has
+        // moved for a while costs the graphics chip nothing, and moves at once when something does.
+        let (device, queue, _turn) = device();
+        let (mut liquid, mut i, layer) = swipelys_dot(&device);
+        let mut o = engine::fluid::FluidOutput::default();
+        let mut go = |liquid: &mut Liquid, i: &engine::fluid::FluidInput| {
+            liquid.step_out(&device, &queue, i, &layer, &mut o).unwrap();
+            liquid.rests()
+        };
+        let slept = (0..600).position(|_| go(&mut liquid, &i));
+        eprintln!("at rest after {slept:?} steps");
+        assert!(slept.is_some(), "a liquid nothing moves never rests");
+        assert!(go(&mut liquid, &i), "and stays so");
+        (i.finger_x, i.finger_y, i.finger_vx) = (600.0, 900.0, 600.0);
+        assert!(!go(&mut liquid, &i), "a finger wakes it");
+        for _ in 0..20 {
+            assert!(!go(&mut liquid, &i), "it moves");
+        }
+        let speed = flow_and_ink(&device, &queue, &liquid, (0.0, 0.0, 1.0)).0;
+        assert!(speed > 0.01, "the finger moves it: {speed}");
+        // Let go of, it moves on.
+        (i.finger_x, i.finger_y, i.finger_vx) = (f32::NAN, f32::NAN, 0.0);
+        for _ in 0..20 {
+            assert!(!go(&mut liquid, &i), "it still flows");
+        }
+    }
+
+    #[test]
+    fn a_level_carries_as_many_sparkles_as_its_share_says() {
+        // Olex 2026-12-23: none at Light, up to three times as many at Ultra.
+        let (device, queue, _turn) = device();
+        let counts = [0.0, 1.0, 3.0].map(|share| {
+            let (mut liquid, mut i, layer) = swipelys_dot(&device);
+            i.sparkles = share;
+            for _ in 0..3 {
+                liquid.step(&device, &queue, &i, &layer).unwrap();
+            }
+            liquid.sparkle_count()
+        });
+        eprintln!("sparkles {counts:?}");
+        assert_eq!(counts[0], 0);
+        assert!(counts[1] > 20);
+        assert!(counts[2].abs_diff(3 * counts[1]) <= 3, "{counts:?}");
     }
 
     #[test]
@@ -4345,7 +4400,7 @@ mod liquid {
         run.host.pour(&SHAPE, (0.0, 0.0), 0);
         run.go(&device, &queue, 1.0, sweep);
         let tex = run.liquid.fields().unwrap();
-        let water = layer_texels(&device, &queue, tex, 9);
+        let water = layer_texels(&device, &queue, run.liquid.water().unwrap(), 0);
         let layers: Vec<_> = (0..4)
             .map(|k| layer_texels(&device, &queue, tex, k))
             .collect();
@@ -4362,10 +4417,10 @@ mod liquid {
                     if !a.is_finite() || a < -1e-4 {
                         bad += 1;
                     }
-                    most = most.max(a / w[3].max(1e-6));
+                    most = most.max(a / w[0].max(1e-6));
                     all += a;
                 }
-                all_most = all_most.max(all / w[3].max(1e-6));
+                all_most = all_most.max(all / w[0].max(1e-6));
             }
         }
         eprintln!(
@@ -4431,6 +4486,50 @@ mod liquid {
             left > 0.97 * poured,
             "the pour drained: {poured:.0} -> {left:.0}"
         );
+    }
+
+    #[test]
+    fn once_all_poured_has_faded_none_is_left_and_the_next_pour_shows() {
+        // With nothing poured in the water its ink isn't carried (most of a step's cost): what
+        // is left of a pour must be gone by then, and the next one start from none.
+        let (device, queue, _turn) = device();
+        let mut run = clear_and_bucket(&device, &[("ink_fade", 0.2)]);
+        let all = |run: &Run| -> f64 {
+            opened(run, &device, &queue, 1)
+                .iter()
+                .map(|t| f64::from(t[3]))
+                .sum()
+        };
+        let mut poured = [0.0; 2];
+        for p in &mut poured {
+            for _ in 0..12 {
+                pour_bucket(&mut run, 1, (0.0, 0.0));
+                run.go(&device, &queue, 1.0 / 60.0, |_| None);
+            }
+            *p = all(&run);
+            run.host.pour(&SHAPE, (0.0, 0.0), 0);
+            run.go(&device, &queue, 2.0, |_| None);
+            assert_eq!(all(&run), 0.0, "of {p:.0} poured some is left");
+        }
+        eprintln!("poured {poured:?}");
+        assert!(poured[0] > 100.0);
+        assert!((poured[1] / poured[0] - 1.0).abs() < 0.05, "{poured:?}");
+    }
+
+    #[test]
+    fn ultra_draws_the_same_liquid_on_more_cells() {
+        let (device, queue, _turn) = device();
+        let [smooth, ultra] = [3.0, 5.0].map(|power| {
+            let mut run = run_as(&device, "oryx-win", &[("power", power)]);
+            run.go(&device, &queue, 0.3, sweep);
+            let maps = run.liquid.fields().unwrap();
+            let cells = maps.width() * maps.height();
+            let speed = flow_and_ink(&device, &queue, &run.liquid, (0.0, 0.0, 1.0)).0;
+            (cells, speed)
+        });
+        eprintln!("cells and flow: Smooth {smooth:?}, Ultra {ultra:?}");
+        assert!(ultra.0 > smooth.0);
+        assert!((ultra.1 / smooth.1 - 1.0).abs() < 0.25);
     }
 
     /// The liquid with `app`'s profile (Goo lab's tab of that name), but for `set`.
