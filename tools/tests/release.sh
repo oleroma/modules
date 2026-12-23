@@ -19,7 +19,8 @@ cat >"$root/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 [ ! -e "$ROOT/tests-fail" ]
 SH
-# gh reads an app's files from its throwaway repo, has no open PRs, and fails while $ROOT/gh-fails exists.
+# gh reads an app's files from its throwaway repo, and fails while $ROOT/gh-fails exists. The app's
+# open PR is its title in $ROOT/pr. $ROOT/builds has a line for each CI build started.
 cat >"$root/bin/gh" <<'SH'
 #!/usr/bin/env bash
 [ ! -e "$ROOT/gh-fails" ] || { echo "gh: HTTP 403" >&2; exit 1; }
@@ -29,7 +30,17 @@ case "$call" in
     path="${call##*/contents/}"
     git -C "$ROOT/app.git" show "main:${path%%\?*}"
     ;;
-  *"-f title="*) echo "https://example.com/pr" ;;
+  *"-f title="*)
+    for arg; do case "$arg" in title=*) echo "${arg#title=}" >"$ROOT/pr" ;; esac; done
+    echo "https://example.com/pr"
+    ;;
+  */pulls\?*number*title*) [ ! -e "$ROOT/pr" ] || echo "7 $(cat "$ROOT/pr")" ;;
+  */dispatches*) git -C "$ROOT/app.git" rev-parse engine-sync >>"$ROOT/builds" ;;
+  */runs\?head_sha=*)
+    sha="${call#*head_sha=}"
+    grep -c "^${sha%% *}" "$ROOT/builds" 2>/dev/null || true
+    [ -e "$ROOT/builds" ] || echo 0
+    ;;
 esac
 SH
 chmod +x "$root/bin/cargo" "$root/bin/gh"
@@ -56,7 +67,7 @@ commit_all() {
 # an older engine, in $root/modules and $root/app.
 fresh() {
   name="$1"
-  rm -rf "$root/modules" "$root/app" "$root/modules.git" "$root/app.git" "$root/tests-fail" "$root/gh-fails"
+  rm -rf "$root/modules" "$root/app" "$root/modules.git" "$root/app.git" "$root/tests-fail" "$root/gh-fails" "$root/pr" "$root/builds"
   git init -q --bare "$root/modules.git"
   git init -q --bare "$root/app.git"
   git clone -q "$root/modules.git" "$root/modules" 2>/dev/null
@@ -82,7 +93,21 @@ fresh() {
 }
 send() { bash "$root/modules/engine/send.sh" "$@"; }
 status() { bash "$root/modules/tools/module-status.sh"; }
-merge_pr() { git -C "$root/app.git" update-ref refs/heads/main refs/heads/engine-sync; }
+merge_pr() { git -C "$root/app.git" update-ref refs/heads/main refs/heads/engine-sync; rm -f "$root/pr"; }
+sync_head() { git -C "$root/app.git" rev-parse engine-sync; }
+builds() { cat "$root/builds" 2>/dev/null | wc -l | tr -d ' '; }
+# A branch of modules with engine <version>, whose code says <text>.
+branch() {
+  git -C "$root/modules" checkout -q -b "$1" main
+  echo "$2" >"$root/modules/engine/VERSION"
+  echo "$3" >"$root/modules/engine/rust/src/lib.rs"
+  commit_all "$root/modules" "Engine $2"
+}
+merge_branch() {
+  git -C "$root/modules" checkout -q main
+  git -C "$root/modules" merge -q --no-ff -m "Merge" "$1"
+  git -C "$root/modules" push -q origin main
+}
 
 fresh "a release from main reaches the app"
 passes send --tag app
@@ -158,7 +183,7 @@ passes status
 says "engine v1.0.0: not released yet"
 passes send --tag app
 passes status
-says "app is behind, and no PR brings it"
+says "app is behind"
 merge_pr
 passes status
 says "every app is up to date"
@@ -170,6 +195,66 @@ touch "$root/gh-fails"
 refuses status
 says "couldn't read app"
 if grep -q "up to date" "$root/out"; then bad "said up to date"; fi
+
+fresh "the engine tested before the merge is the one released, and isn't built again"
+branch feature 1.1.0 two
+passes send --test app
+expect "$(cat "$root/pr")" "TEST Engine 1.1.0: don't merge"
+expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" two
+expect "$(released 1.1.0)" ""
+expect "$(builds)" 1
+tested="$(sync_head)"
+merge_branch feature
+echo docs >"$root/modules/engine/README.md"
+commit_all "$root/modules" "Docs"
+git -C "$root/modules" push -q origin main
+passes send --tag app
+expect "$(sync_head)" "$tested"
+expect "$(cat "$root/pr")" "Engine 1.1.0"
+expect "$(builds)" 1
+merge_pr
+passes status
+says "every app is up to date"
+
+fresh "an engine changed after its test is sent and built again"
+branch feature 1.1.0 two
+passes send --test app
+echo three >"$root/modules/engine/rust/src/lib.rs"
+commit_all "$root/modules" "Fix"
+passes send --test app
+expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" three
+expect "$(builds)" 2
+echo four >"$root/modules/engine/rust/src/lib.rs"
+commit_all "$root/modules" "Another fix"
+merge_branch feature
+passes send --tag app
+expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" four
+expect "$(builds)" 3
+
+fresh "a test needs a version of its own"
+passes send --tag app
+merge_pr
+branch feature 1.0.0 two
+refuses send --test app
+says "bump engine/VERSION"
+
+fresh "a test doesn't replace a release that waits"
+passes send --tag app
+branch feature 1.1.0 two
+refuses send --test app
+says "isn't merged yet"
+expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" one
+
+fresh "a test doesn't replace another branch's, nor does a release"
+branch first 1.1.0 two
+passes send --test app
+branch second 1.1.0 three
+refuses send --test app
+says "tests another branch's engine"
+git -C "$root/modules" checkout -q main
+refuses send --tag app
+says "tests another branch's engine"
+expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" two
 
 [ "$failed" = 0 ] || exit 1
 echo "Release tests passed."

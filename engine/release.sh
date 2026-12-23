@@ -3,20 +3,22 @@
 # sync-engine.yml in CI.
 #   engine/release.sh check                  is this commit fit to release? Prints "new", or
 #                                            "released" when engine-v<VERSION> is already on it
-#   engine/release.sh build <folder> [<kind>]
+#   engine/release.sh check --test           is it fit to test in the apps before the merge? Prints "test"
+#   engine/release.sh build [--test] <folder> [<kind>]
 #                                            tests the engine, then makes what the apps take:
 #                                            <folder>/source (the Rust source) and <folder>/aar
 #                                            (engine.aar). With <kind>, only that one, unless the
 #                                            version is new: its tag says that every kind builds
 #   engine/release.sh tag <commit>           marks <commit> as its version's release on GitHub.
 #                                            Only after its build
-# A release is one of main's own commits, with no uncommitted changes in engine/.
+# A release is one of main's own commits, with no uncommitted changes in engine/. A test (--test) can
+# be any branch's commit, with a version that isn't released yet: it is never tagged.
 set -Eeuo pipefail
 # A step that fails says which, rather than the script stopping without a word.
 trap 'echo "release.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
-usage="usage: engine/release.sh check | build <folder> [source|aar] | tag <commit>"
+usage="usage: engine/release.sh check [--test] | build [--test] <folder> [source|aar] | tag <commit>"
 
 fail() {
   echo "$1" >&2
@@ -27,17 +29,23 @@ tag_of() {
   echo "engine-v$(git -C "$repo" show "$1:engine/VERSION" | tr -d ' \r\n')"
 }
 
+# check [--test]
 check() {
   local sha tag tagged
   sha="$(git -C "$repo" rev-parse HEAD)"
   tag="$(tag_of "$sha")"
   [ -z "$(git -C "$repo" status --porcelain -- engine)" ] || fail "engine/ has uncommitted changes: commit them first."
+  # Asked of GitHub, since a tag can also be left over in this clone. An annotated tag has a second line, its commit.
+  tagged="$(git -C "$repo" ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)"
+  if [ "${1:-}" = --test ]; then
+    [ -z "$tagged" ] || fail "$tag is released already: bump engine/VERSION before testing the new engine."
+    echo test
+    return
+  fi
   git -C "$repo" fetch -q origin +refs/heads/main:refs/remotes/origin/main
   # main's own commits only: a branch's commit isn't what main held, even once the branch is merged.
   git -C "$repo" rev-list --first-parent origin/main | grep -x "$sha" >/dev/null ||
     fail "$sha isn't one of main's commits: a release is sent from main, after the merge."
-  # Asked of GitHub, since a tag can also be left over in this clone. An annotated tag has a second line, its commit.
-  tagged="$(git -C "$repo" ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)"
   case "$tagged" in
     "") echo new ;;
     "$sha") echo released ;;
@@ -70,10 +78,11 @@ build_aar() {
     >"$out/README.md"
 }
 
+# build <test: --test or empty> <folder> [<kind>]
 build() {
-  local out="$1" kind="${2:-}" state
-  state="$(check)"
-  [ "$state" = released ] || kind=""
+  local out="$2" kind="${3:-}" state
+  state="$(check "$1")"
+  [ "$state" != new ] || kind=""
   (cd "$here/rust" && cargo test --quiet)
   bash "$here/android/test-host.sh"
   case "$kind" in
@@ -88,8 +97,13 @@ build() {
 }
 
 case "${1:-}" in
-  check) check ;;
-  build) build "${2:?$usage}" "${3:-}" ;;
+  check) check "${2:-}" ;;
+  build)
+    shift
+    test=""
+    if [ "${1:-}" = --test ]; then test=--test; shift; fi
+    build "$test" "${1:?$usage}" "${2:-}"
+    ;;
   tag)
     commit="${2:?$usage}"
     tag="$(tag_of "$commit")"

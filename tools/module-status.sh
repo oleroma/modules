@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints each module's release and which apps don't have it yet: an app has it once the copy on its
 # main (ENGINE_VERSION in the folder the module's apps.json gives) comes from the release's commit
-# or a later one. Run after each merge and when Olex asks how the modules stand.
+# or a later one, or is the same as the release (an engine tested before its merge). Run after each merge and when Olex asks how the modules stand.
 # Usage: tools/module-status.sh   (cloud session or PC; reads GitHub only)
 # Fails when an app can't be read, after printing the rest: gh needs read rights in every app.
 set -euo pipefail
@@ -28,7 +28,8 @@ for f in */VERSION; do
       continue
     fi
     commit="$(grep -oE '[0-9a-f]{40}' <<<"$copy" | head -n 1)"
-    if git merge-base --is-ancestor "refs/tags/$m-$v" "$commit" 2>/dev/null; then continue; fi
+    if git merge-base --is-ancestor "refs/tags/$m-$v" "$commit" 2>/dev/null ||
+      bash tools/same-module.sh "$m" "${commit:-none}" "refs/tags/$m-$v"; then continue; fi
     echo "status: ⏳ $m $v: $app is behind, ${pr:-and no PR brings it: send it again}"
     current=0
   done < <(bash tools/apps.sh "$m")
