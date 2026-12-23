@@ -1561,8 +1561,10 @@ fn small_eddies_outlive_a_stir() {
 /// piles up.
 mod liquid {
     use super::device;
+    use engine::fluid::FluidInput;
     use engine::gpu::liquid::Liquid;
     use engine::host::{Host, Shape};
+    use engine::material::Layer;
     use engine::pushes::Finger;
 
     /// Sets `set` on `host`, "gravity" (a share of Earth's) as the Wave speed a layer as deep as
@@ -1712,6 +1714,8 @@ mod liquid {
         jet: (f32, f32),
         /// Ink of this colour (ARGB) poured where the finger is, as Goo lab's stream pours it.
         ink: Option<i32>,
+        /// The shape it is in ([`SHAPE`]).
+        shape: Shape,
     }
 
     impl Run {
@@ -1728,6 +1732,7 @@ mod liquid {
                 shake: 0.0,
                 jet: (0.0, 0.0),
                 ink: None,
+                shape: SHAPE,
             }
         }
 
@@ -1750,9 +1755,9 @@ mod liquid {
                     let len = self.host.step_len();
                     let f = finger(t + j as f32 * len).map(|f| (f, self.jet));
                     if let (Some(c), Some((f, _))) = (self.ink, f) {
-                        self.host.pour(&SHAPE, (f.x, f.y), c);
+                        self.host.pour(&self.shape, (f.x, f.y), c);
                     }
-                    self.host.step(len, &SHAPE, f);
+                    self.host.step(len, &self.shape, f);
                     let mut layer = self.host.layer();
                     if self.sealed {
                         layer.wave = 0.0;
@@ -1808,6 +1813,168 @@ mod liquid {
             vx: 90.0 * w * (w * t).cos(),
             vy: 0.0,
         })
+    }
+
+    /// How fast the liquid flows (mean speed squared over its open cells), and its poured ink:
+    /// how much there is (cells' worth times a cell's size squared, px²) and the middle of it on
+    /// the screen, px from (`cx`, `cy`), a grid unit `r` px.
+    fn flow_and_ink(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        liquid: &Liquid,
+        (cx, cy, r): (f32, f32, f32),
+    ) -> (f32, f32, (f32, f32)) {
+        let flow = super::cells(device, queue, liquid.read().unwrap());
+        let ink = layer_texels(device, queue, liquid.fields().unwrap(), 0);
+        let [rx, ry, ..] = liquid.grid();
+        let h = liquid.cell();
+        let (mut speed, mut open) = (0.0, 0.0f32);
+        let (mut all, mut x, mut y) = (0.0, 0.0, 0.0);
+        for (j, row) in ink.iter().enumerate() {
+            for (k, c) in row.iter().enumerate() {
+                // (A wall holds no gas, whatever ink the cell had as it closed.)
+                let f = flow[j][k];
+                if f[0] == 0.0 {
+                    continue;
+                }
+                speed += f[1] * f[1] + f[2] * f[2];
+                open += 1.0;
+                all += c[3];
+                x += c[3] * ((k as f32 - 0.5) * h - rx);
+                y += c[3] * ((j as f32 - 0.5) * h - ry);
+            }
+        }
+        let at = (cx + x / all * r, cy + y / all * r);
+        (speed / open, all * h * h * r * r, at)
+    }
+
+    #[test]
+    fn a_shape_that_grows_keeps_its_flow_and_its_ink_where_they_were() {
+        // The review of 2026-12-22: Oryx's input growing a line gave the liquid a grid of another
+        // size, and with it a new liquid: at rest, all plain water.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[("ink_fade", 0.0)]);
+        run.ink = Some(0xFF20_60FFu32 as i32);
+        run.go(&device, &queue, 0.8, sweep);
+        run.ink = None;
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        run.go(&device, &queue, 0.05, |_| None);
+        let r = run.host.input_mut().r;
+        let before = flow_and_ink(&device, &queue, &run.liquid, (200.0, 200.0, r));
+        let made = run.liquid.made();
+        // A line more at the bottom, its middle that much lower.
+        run.shape.hy += 14.0;
+        run.shape.cy += 14.0;
+        run.host.shifted(0.0, 14.0);
+        run.go(&device, &queue, 0.017, |_| None);
+        let r = run.host.input_mut().r;
+        let after = flow_and_ink(&device, &queue, &run.liquid, (200.0, 214.0, r));
+        eprintln!("before {before:?}, after {after:?}");
+        assert!(run.liquid.made() > made, "it got a new grid");
+        assert!(after.0 > 0.5 * before.0, "it flows on");
+        assert!((after.1 / before.1 - 1.0).abs() < 0.03, "its ink is there");
+        let off = (after.2 .0 - before.2 .0).hypot(after.2 .1 - before.2 .1);
+        assert!(off < 2.0, "and where it was: {off} px off");
+    }
+
+    /// Swipely's dot, its radius 70 px, and the layer its settings make.
+    fn swipelys_dot(device: &wgpu::Device) -> (Liquid, FluidInput, Layer) {
+        use engine::fluid::{Bucket, FluidLook};
+        let mut liquid = Liquid::new(device);
+        liquid.set_px_per_dp(3.5);
+        let mut host = Host::default();
+        host.vals = engine::host::profile::values("swipely").unwrap();
+        let i = FluidInput {
+            cx: 600.0,
+            cy: 900.0,
+            r: 70.0,
+            cells: 40,
+            base: Bucket {
+                colour: [1.0, 0.42, 0.96],
+                dye: 0.46,
+                glow: 1.0,
+            },
+            look: FluidLook {
+                ink: 1.0,
+                ink_pour: 1.0,
+                ..FluidLook::default()
+            },
+            dt: 1.0 / 120.0,
+            ..FluidInput::default()
+        };
+        (liquid, i, host.layer())
+    }
+
+    #[test]
+    fn a_tail_that_opens_leaves_the_dots_ink_where_it_is() {
+        // The review of 2026-12-22: the dot's grid reaches as far as its tail, the same cells
+        // over more room, and the liquid stayed by cell: it stretched out with the tail and
+        // shrank back with it.
+        let (device, queue, _turn) = device();
+        // A blob poured right of the middle, then a tail out to the left and in again (or none):
+        // the ink at each, and the grid's reach.
+        let runs = [false, true].map(|tail| {
+            let (mut liquid, mut i, layer) = swipelys_dot(&device);
+            let go = |liquid: &mut Liquid, i: &FluidInput, n: usize| {
+                for _ in 0..n {
+                    liquid.step(&device, &queue, i, &layer).unwrap();
+                }
+                let (_, ink, at) = flow_and_ink(&device, &queue, liquid, (0.0, 0.0, 1.0));
+                (ink, at.0, liquid.grid()[0])
+            };
+            i.pour_x = 0.3;
+            i.ink_color = 0xFF20_60FFu32 as i32;
+            go(&mut liquid, &i, 20);
+            i.ink_color = 0;
+            let start = go(&mut liquid, &i, 1);
+            i.parts[..6].copy_from_slice(&[600.0, 900.0, 40.0, 320.0, 900.0, 30.0]);
+            i.part_n = usize::from(tail);
+            let out = go(&mut liquid, &i, 40);
+            i.part_n = 0;
+            [start, out, go(&mut liquid, &i, 160)]
+        });
+        eprintln!("no tail {:?}\ntail {:?}", runs[0], runs[1]);
+        let [none, tail] = runs;
+        assert!(tail[1].2 > 1.5 * none[1].2, "the grid reaches the tail");
+        assert_eq!(tail[2].2, none[2].2, "and back");
+        for (name, a, b) in [("out", none[1], tail[1]), ("in", none[2], tail[2])] {
+            assert!(
+                (b.1 - a.1).abs() < 0.03,
+                "tail {name}: the ink's middle at {} radii, {} without",
+                b.1,
+                a.1
+            );
+            // (Its cells along the dot's rim are cut anew on each grid: a few hundredths.)
+            assert!(
+                (b.0 / a.0 - 1.0).abs() < 0.08,
+                "tail {name}: {} of ink, {} without",
+                b.0,
+                a.0
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_swipe_starts_with_the_liquid_still() {
+        // The review of 2026-12-22: a swipe that starts afresh (`FluidInput::fresh`) cleared the
+        // ink and left the last swipe's flow and heaps running under it.
+        let (device, queue, _turn) = device();
+        let (mut liquid, mut i, layer) = swipelys_dot(&device);
+        for k in 0..60 {
+            i.finger_x = 600.0 + 40.0 * (k as f32 * 0.2).sin();
+            i.finger_y = 900.0;
+            i.finger_vx = 960.0 * (k as f32 * 0.2).cos();
+            liquid.step(&device, &queue, &i, &layer).unwrap();
+        }
+        let speed = |liquid: &Liquid| flow_and_ink(&device, &queue, liquid, (0.0, 0.0, 1.0)).0;
+        let stirred = speed(&liquid);
+        i.finger_x = f32::NAN;
+        i.finger_y = f32::NAN;
+        i.fresh = true;
+        liquid.step(&device, &queue, &i, &layer).unwrap();
+        let anew = speed(&liquid);
+        eprintln!("stirred {stirred}, afresh {anew}");
+        assert!(stirred > 0.01 && anew < 1e-4 * stirred);
     }
 
     #[test]

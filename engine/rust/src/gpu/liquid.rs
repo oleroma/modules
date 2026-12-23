@@ -11,8 +11,9 @@
 //! Its sparkles and the readings an app's sound and push follow are worked out on the card
 //! too ([`super::sparkles`]): only those few numbers come back.
 
+use super::regrid::{Carried, Move, Place, Regrid};
 use super::{Effects, Fluid, Step};
-use crate::fluid::{Bucket, FluidCore, FluidInput, FluidOutput};
+use crate::fluid::{Bucket, Feed, FluidCore, FluidInput, FluidOutput};
 use crate::material::{Layer, MM_PER_DIP};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -67,6 +68,9 @@ pub struct Liquid {
     feeder: FluidCore,
     passes: Passes,
     grids: Option<Grids>,
+    /// What carries the liquid from one grid onto the next, and where the last step's lay.
+    regrid: Regrid,
+    placed: Option<Place>,
     /// Seconds of steps so far.
     t: f64,
     /// The grid's reach each way (radii) and its open cells across and down: the look's `grid`.
@@ -219,6 +223,7 @@ struct Passes {
 /// The water's liquids' fields and the surface (each twice: the last step's and this one's; each
 /// field's third, carried forward before it's corrected) and the maps, one
 /// cell a texel.
+#[derive(Clone)]
 struct Grids {
     size: [u32; 2],
     dye: [wgpu::Texture; 3],
@@ -335,6 +340,15 @@ pub(super) fn uniform_entry() -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+pub(super) fn uniform_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 pub(super) fn write_entry(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -437,12 +451,7 @@ impl Passes {
             fastest_layout,
             step_layout,
             maps_layout,
-            uniforms: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("liquid maps"),
-                size: MAPS_BYTES,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            uniforms: uniform_buffer(device, "liquid maps", MAPS_BYTES),
         }
     }
 }
@@ -501,6 +510,27 @@ fn ways_back(wall: &impl Fn(usize) -> f32, cols: usize, rows: usize) -> Vec<[f32
     way
 }
 
+/// What the fluid is fed, four floats a cell: whether it's a wall, what pushes it (`pushed`; a
+/// wall's way back, `back`), and how much of it the text's zone covers: the floor there
+/// (`sim_floor`), which narrows the water and holds it back smoothly across the zone's edge, a
+/// wall to the flow only where Depth is 0 and the zone is whole (no cells made walls: their edge
+/// stepped with the grid).
+fn fed_cells(feed: &Feed<'_>, zone: &[f32], back: &[[f32; 2]], pushed: bool) -> Vec<f32> {
+    (0..feed.cols * feed.rows)
+        .flat_map(|k| {
+            let cover = zone.get(k).copied().unwrap_or(0.0);
+            let [u, v] = if feed.solid[k] {
+                back[k]
+            } else if pushed {
+                [feed.push_u[k], feed.push_v[k]]
+            } else {
+                [0.0; 2]
+            };
+            [f32::from(feed.solid[k]), u, v, cover]
+        })
+        .collect()
+}
+
 fn effects(layer: &Layer, mm: f32, h: f32) -> Effects {
     Effects {
         share: layer.swirl_energy,
@@ -526,6 +556,51 @@ fn effects(layer: &Layer, mm: f32, h: f32) -> Effects {
     }
 }
 
+/// The grid the liquid goes onto: its cells, its middle on the one before (design units), and how
+/// many fields hold a poured liquid.
+struct Onto {
+    size: [u32; 2],
+    shift: [f32; 2],
+    poured: usize,
+}
+
+/// The fluid, dyes and surface carried onto grid `onto`, which lies on the one they are on as `m`
+/// says, and sent to the card before anything of this step is (the walls they lay between are
+/// still the ones fed last).
+fn carry_over(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    regrid: &Regrid,
+    (fluid, grids): (&mut Fluid, &mut Option<Grids>),
+    onto: &Onto,
+    m: &Move,
+) {
+    let Some(was) = grids.take() else { return };
+    let Some(fed) = fluid.fed(KEY).cloned() else {
+        *grids = Some(was);
+        return;
+    };
+    regrid.set(queue, m, onto.poured);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let (now, mut g) = if was.size == onto.size {
+        let now = was.now;
+        (now, was.clone())
+    } else {
+        (1, Grids::new(device, onto.size))
+    };
+    let into = 1 - now;
+    for (what, from, to) in [
+        (Carried::Fields, &was.dye[was.now], &g.dye[into]),
+        (Carried::Height, &was.height[was.now], &g.height[into]),
+    ] {
+        regrid.carry(device, &mut encoder, what, [from, &fed, to]);
+    }
+    g.now = into;
+    fluid.regrid(device, &mut encoder, regrid, KEY, onto.size, m);
+    queue.submit([encoder.finish()]);
+    *grids = Some(g);
+}
+
 impl Liquid {
     pub fn new(device: &wgpu::Device) -> Liquid {
         Liquid {
@@ -533,6 +608,8 @@ impl Liquid {
             feeder: FluidCore::new(),
             passes: Passes::new(device),
             grids: None,
+            regrid: Regrid::new(device),
+            placed: None,
             t: 0.0,
             grid: [FluidCore::MIN_R, FluidCore::MIN_R, 1.0, 1.0],
             made: 0,
@@ -579,9 +656,40 @@ impl Liquid {
         self.submit_held(queue);
         // One design unit (a ripple) is `i.r` px on the screen.
         let mm = (i.r / self.px_per_dp).max(1e-3) * MM_PER_DIP;
+        // How the whole liquid flows, as last read back: what its sloshing is held to.
+        self.feeder.flows(self.sparkles.read().flow);
         let feed = self.feeder.feed(i);
         let (cols, rows, h) = (feed.cols, feed.rows, feed.h);
         let (rx, ry, dt, fresh) = (feed.rx, feed.ry, feed.dt, feed.fresh);
+        let place = Place {
+            size: [cols as u32, rows as u32],
+            h,
+            reach: [rx, ry],
+            r: i.r,
+            shape: i.domain.is_some(),
+        };
+        let was = self.placed.replace(place);
+        let moved = place.after(was, feed.shift, fresh);
+        if let Some(m) = moved {
+            let onto = Onto {
+                size: place.size,
+                shift: feed.shift,
+                poured: self.pouring,
+            };
+            carry_over(
+                device,
+                queue,
+                &self.regrid,
+                (&mut self.fluid, &mut self.grids),
+                &onto,
+                &m,
+            );
+            self.sparkles.moved(onto.shift, &m);
+            if was.is_some_and(|was| was.size != place.size) {
+                self.binds = Binds::default();
+                self.made += 1;
+            }
+        }
         // How far the floor rises under the text (of the rest depth), and the text's zone as the
         // host made it (its letters grown and shrunk, its margin, its soft edge: Host::zone).
         let shallow = if feed.cover.is_some() {
@@ -591,23 +699,12 @@ impl Liquid {
         };
         text_zone(&mut self.zone, feed.cover, feed.solid);
         let zone = &self.zone;
-        // Each cell: whether it's a wall, what pushes it, and how much of it the text's zone
-        // covers: the floor there (`sim_floor`), which narrows the water and holds it back
-        // smoothly across the zone's edge, a wall to the flow only where Depth is 0 and the zone
-        // is whole (no cells made walls: their edge stepped with the grid).
-        let cover = |k: usize| zone.get(k).copied().unwrap_or(0.0);
-        let wall = |k: usize| if feed.solid[k] { 1.0 } else { 0.0 };
         // A wall cell's two pushes are the way it gives its liquid back instead (the flow in a
         // wall is the wall's own): a part of the shape that closes hands its liquid back to
         // the liquid that stays.
-        let back = ways_back(&wall, cols, rows);
-        let push = |k: usize, own: [f32; 2]| if wall(k) > 0.5 { back[k] } else { own };
-        let mut cells = Vec::with_capacity(cols * rows * 4);
-        for k in 0..cols * rows {
-            let [u, v] = push(k, [feed.push_u[k], feed.push_v[k]]);
-            cells.extend([wall(k), u, v, cover(k)]);
-        }
-        let size = [cols as u32, rows as u32];
+        let back = ways_back(&|k| f32::from(feed.solid[k]), cols, rows);
+        let cells = fed_cells(&feed, zone, &back, true);
+        let size = place.size;
         self.fluid.feed(KEY, size, cells);
         self.grid = [rx, ry, (cols - 2) as f32, (rows - 2) as f32];
         let step = Step {
@@ -632,12 +729,7 @@ impl Liquid {
         self.fluid.hold(parts == 1);
         for k in 0..parts {
             if k > 0 {
-                let still = (0..cols * rows)
-                    .flat_map(|k| {
-                        let [u, v] = push(k, [0.0, 0.0]);
-                        [wall(k), u, v, cover(k)]
-                    })
-                    .collect();
+                let still = fed_cells(&feed, zone, &back, false);
                 self.fluid.feed(KEY, size, still);
             }
             self.t += f64::from(dt) / parts as f64;
@@ -772,19 +864,8 @@ impl Liquid {
             substeps,
         );
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
-        let groups = [size[0].div_ceil(GROUP), size[1].div_ceil(GROUP)];
         let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("liquid"),
-                timestamp_writes: None,
-            });
-            for (pipeline, group) in &steps {
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, group, &[]);
-                pass.dispatch_workgroups(groups[0], groups[1], 1);
-            }
-        }
+        run(&mut encoder, &steps, size);
         drop(steps);
         // The fields this step left are where the last substep carried them.
         if at != now {
@@ -865,6 +946,12 @@ impl Liquid {
         Some([&g.maps[0], &g.maps[1], &g.maps[2], self.sparkles.glints()])
     }
 
+    /// Its depth over the rest depth and its flow (radii a second), each cell ([`Fluid::read`]).
+    /// `None` until the first step.
+    pub fn read(&self) -> Option<&wgpu::Texture> {
+        self.fluid.read(KEY)
+    }
+
     /// The mass each cell holds past its rest, ρ − 1: the liquid's depth over its rest depth,
     /// less 1 (see [`Fluid::mass`]). `None` until the first step.
     pub fn mass(&self) -> Option<&wgpu::Texture> {
@@ -908,6 +995,23 @@ impl Liquid {
             Some(e) => e.clone(),
             None => self.fluid.status().replacen("Gas", "Liquid", 1),
         }
+    }
+}
+
+/// Passes `steps` recorded into `encoder`, each over a grid `size` cells.
+fn run(
+    encoder: &mut wgpu::CommandEncoder,
+    steps: &[(&wgpu::ComputePipeline, wgpu::BindGroup)],
+    size: [u32; 2],
+) {
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        label: Some("liquid"),
+        timestamp_writes: None,
+    });
+    for (pipeline, group) in steps {
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.dispatch_workgroups(size[0].div_ceil(GROUP), size[1].div_ceil(GROUP), 1);
     }
 }
 
