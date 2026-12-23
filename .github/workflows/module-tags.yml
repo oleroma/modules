@@ -1,16 +1,15 @@
 name: Module releases
 
 # Runs only by hand (Actions -> Module releases -> Run), the CI fallback when the PC is off: the PC
-# releases with engine/send.sh --tag (AGENTS.md "Versions and releases"). Every module whose <module>/VERSION has no tag yet gets one,
-# <module>-v<version> (such as engine-v0.2.0), so only modules whose version was bumped are
-# released. Then, when the module has a .github/workflows/sync-<module>.yml, it starts it on that
-# tag, which opens or updates the release's PR in each app that uses the module. (A tag pushed with
-# this workflow's token can't start workflows itself; a workflow_dispatch can.)
+# releases with engine/send.sh --tag (AGENTS.md "Versions and releases"). For every module whose
+# <module>/VERSION has no <module>-v<version> tag yet (such as engine-v0.2.0), so only modules whose
+# version was bumped, it starts the module's release, .github/workflows/sync-<module>.yml: that one
+# tests and builds the version, then makes its tag and opens or updates its PR in each app.
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write # pushes the tags
+  contents: read
   actions: write # starts the sync workflows
 
 concurrency:
@@ -22,7 +21,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Tag new module versions
+      - name: Start the release of new module versions
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -32,10 +31,7 @@ jobs:
             m="${f%/VERSION}"
             v="$(tr -d ' \r\n' <"$f")"
             [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$f holds \"$v\", not a version like 1.2.0"; exit 1; }
-            tag="$m-v$v"
-            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then continue; fi
-            git tag "$tag" "$GITHUB_SHA"
-            git push origin "refs/tags/$tag"
-            echo "Released $tag"
-            if [ -f ".github/workflows/sync-$m.yml" ]; then gh workflow run "sync-$m.yml" --ref "$tag"; fi
+            if git rev-parse -q --verify "refs/tags/$m-v$v" >/dev/null; then continue; fi
+            gh workflow run "sync-$m.yml" --ref "$GITHUB_REF_NAME"
+            echo "Started the release of $m $v"
           done
