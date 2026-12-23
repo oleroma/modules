@@ -2,9 +2,23 @@
 # Full checks: every module's shared test cases against each of its implementations, with
 # warnings as errors. Run once per feature before the merge by agent-check (on the PC,
 # or the fallback with checks). The build hook builds Goo lab (engine/lab) only; these are the full tests.
+# FULL_CHECK_PART splits them over several machines, as the fallback does, whose software graphics
+# chip is slow: "gpu:2/4" is the second quarter of the graphics chip's tests alone, "rest" is all
+# but those tests. Without it, everything runs.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export CARGO_TARGET_DIR="$PWD/build/target"
+part="${FULL_CHECK_PART:-all}"
+gpu_tests() { cargo test --locked --features gpu-test --test gpu_fluid -- "$@"; }
+if [[ "$part" == gpu:* ]]; then
+  IFS=/ read -r nth of <<<"${part#gpu:}"
+  cd engine/rust
+  listed="$(gpu_tests --list)"
+  mapfile -t names < <(sed -n 's/: test$//p' <<<"$listed" | awk -v nth="$nth" -v of="$of" 'NR % of == nth % of')
+  [ "${#names[@]}" -gt 0 ] || { echo "No graphics chip tests in part $part."; exit 1; }
+  gpu_tests --exact "${names[@]}"
+  exit
+fi
 # VERSION, CHANGELOG.md and MODULES.md agree for every module.
 bash tools/check-versions.sh
 # Releases to the apps, on throwaway repos.
@@ -18,7 +32,8 @@ for m in */; do
     (cd "$m/rust" && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
     # The fluid on the graphics card, on this computer's device (Linux without one: Mesa's lavapipe).
     if grep -q '^gpu-test' "$m/rust/Cargo.toml"; then
-      (cd "$m/rust" && cargo clippy --locked --all-targets --features gpu-test -- -D warnings && cargo test --locked --features gpu-test --test gpu_fluid)
+      (cd "$m/rust" && cargo clippy --locked --all-targets --features gpu-test -- -D warnings)
+      if [ "$part" = all ]; then (cd "$m/rust" && gpu_tests); fi
     fi
   fi
   # The engine as a file of its own (engine.dll): it must build cleanly; engine/rust's tests run its table.
