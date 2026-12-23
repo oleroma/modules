@@ -14,7 +14,8 @@
   - Sparkles: their flow without squeeze starts from the last step's and takes 6 sweeps, 60 before,
     and comes out closer. No sparkles, no work on them.
   - A liquid at rest (still for 2 s, with nothing new asked of it) takes no steps at all until
-    something moves it: `Liquid::rests` says so, so an app needn't redraw it either.
+    something moves it: `Liquid::rests` says so, so an app needn't redraw it either. Swipely's
+    bridge draws its maps no more then.
 - Two more performance levels, picked by Power only (Follow system never does): Light (30 frames and
   steps a second, 4 px a cell, no sparkles) for small panels on battery, and Ultra (up to 240, 0.8 px
   a cell, up to four times the cells and three times the sparkles) for a device that needn't spare
