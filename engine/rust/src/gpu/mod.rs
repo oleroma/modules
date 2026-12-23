@@ -31,6 +31,7 @@ use std::collections::HashMap;
 pub mod liquid;
 /// The liquid carried from one grid onto the next.
 mod regrid;
+mod rest;
 /// The liquid's sparkles and readings on the card.
 pub mod sparkles;
 
@@ -439,6 +440,11 @@ fn plan(last: Option<f64>, t: f64) -> Option<f64> {
 /// [`Effects::share`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Effects {
+    /// How fast the flow runs at most, cells a second, where the app knows it (a liquid's, read
+    /// back): friction is solved as hard as that needs. `None`: as the fastest flow would.
+    pub fastest: Option<f32>,
+    /// Nothing reads how fast the fluid swirls (the read grid's w): it is left at 0.
+    pub unread_swirl: bool,
     /// How much of the energy drag and the carry's smoothing took that swirl may put back, 0 to 1.
     pub share: f32,
     /// How fast the fluid's pressure waves run, design units a second (the material's: a liquid
@@ -525,6 +531,8 @@ pub struct Effects {
 impl Default for Effects {
     fn default() -> Effects {
         Effects {
+            fastest: None,
+            unread_swirl: false,
             share: 1.0,
             wave: 0.0,
             squeeze: 0.0,
@@ -591,11 +599,15 @@ struct Friction {
 /// planned for, a second: about a finger's stir. (How thick each cell is comes from its own
 /// shear, whatever it is; this only sets how many sweeps settle it.)
 const SHEAR_PLANNED: f32 = 100.0;
-/// The fastest flow a friction solve is planned for, cells a step: what the eddies' viscosity
+/// The fastest flow a friction solve is planned for where the app doesn't say
+/// ([`Effects::fastest`]), cells a step: what the eddies' viscosity
 /// ([`Effects::turbulence`] × speed) reaches at most is planned at this.
 const CARRY_MOST_CELLS: f32 = 16.0;
 /// What a friction solve leaves of the error it starts with, at most.
 const FRICTION_LEFT: f32 = 0.01;
+/// The same where the flow's speed is known ([`Effects::fastest`]): a twentieth of what friction
+/// changes in a step is far less than an eighth-bit map shows.
+const FRICTION_LEFT_KNOWN: f32 = 0.05;
 /// A friction solve's multigrid cycles (each leaves about a tenth), and the sweeps on its
 /// coarsest grid.
 const FRICTION_CYCLES: usize = 2;
@@ -621,7 +633,10 @@ fn friction(e: &Effects, drag: f32, cell: f32, dt: f32, coarser: usize) -> Optio
         1.0
     };
     // The eddies' viscosity (length × speed) at the fastest a step carries the flow.
-    let eddies = e.turbulence.max(0.0) * CARRY_MOST_CELLS * cell / dt.max(1e-6);
+    let crossed = e.fastest.map_or(CARRY_MOST_CELLS, |v| {
+        (v.max(0.0) * dt).min(CARRY_MOST_CELLS)
+    });
+    let eddies = e.turbulence.max(0.0) * crossed * cell / dt.max(1e-6);
     let a = (e.viscosity.max(0.0) * thickens + eddies) * dt / (cell * cell).max(1e-12);
     // (A layer on a floor: the forces take its drag, `sim_force`.)
     let solved = if e.depth > 0.0 { 0.0 } else { drag.max(0.0) };
@@ -631,7 +646,12 @@ fn friction(e: &Effects, drag: f32, cell: f32, dt: f32, coarser: usize) -> Optio
     let sweeps = if left < 1e-6 {
         1.0
     } else {
-        (FRICTION_LEFT.ln() / left.ln()).ceil().max(1.0)
+        let most = if e.fastest.is_some() {
+            FRICTION_LEFT_KNOWN
+        } else {
+            FRICTION_LEFT
+        };
+        (most.ln() / left.ln()).ceil().max(1.0)
     };
     if sweeps <= 3.0 || coarser == 0 {
         return Some(Friction {
@@ -827,7 +847,7 @@ impl Step {
             1.0,
             0.0,
             1.0,
-            0.0,
+            if e.unread_swirl { 1.0 } else { 0.0 },
         ]
     }
 }

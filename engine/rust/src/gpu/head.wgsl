@@ -53,7 +53,8 @@ struct FluidSim {
     // lift is a tilt of one liquid's level (1; 0: it pulls each cell by the gas it holds)
     k10: vec4<f32>,
     // a stage of the gas's blur (`sim_spread_stage`): how much of the stage before it and of the
-    // one before that it keeps, and the share of the step it blurs by
+    // one before that it keeps, and the share of the step it blurs by; and whether nothing reads how
+    // fast the gas swirls (1: `sim_out` leaves it at 0)
     k11: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;

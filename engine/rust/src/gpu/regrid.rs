@@ -99,7 +99,6 @@ pub(super) enum Carried {
     Push,
     Height,
     Mass,
-    Fields,
 }
 
 const GROUP: u32 = 8;
@@ -107,7 +106,9 @@ const UNIFORM_BYTES: u64 = 32;
 
 pub(super) struct Regrid {
     /// By [`Carried`].
-    passes: [wgpu::ComputePipeline; 6],
+    passes: [wgpu::ComputePipeline; 5],
+    /// The dyes and the water they are in, together ([`Regrid::fields`]).
+    fields: wgpu::ComputePipeline,
     uniforms: wgpu::Buffer,
 }
 
@@ -117,15 +118,7 @@ impl Regrid {
             label: Some("liquid regrid"),
             source: wgpu::ShaderSource::Wgsl(include_str!("regrid.wgsl").into()),
         });
-        let passes = [
-            "cs_flow",
-            "cs_aux",
-            "cs_push",
-            "cs_height",
-            "cs_mass",
-            "cs_fields",
-        ]
-        .map(|entry| {
+        let pipeline = |entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: None,
@@ -134,9 +127,10 @@ impl Regrid {
                 compilation_options: Default::default(),
                 cache: None,
             })
-        });
+        };
         Regrid {
-            passes,
+            passes: ["cs_flow", "cs_aux", "cs_push", "cs_height", "cs_mass"].map(pipeline),
+            fields: pipeline("cs_fields"),
             uniforms: uniform_buffer(device, "liquid regrid", UNIFORM_BYTES),
         }
     }
@@ -169,10 +163,43 @@ impl Regrid {
             Carried::Flow | Carried::Aux => (1, 3),
             Carried::Push | Carried::Height => (1, 5),
             Carried::Mass => (1, 4),
-            Carried::Fields => (6, 7),
         };
-        let view = |t: &wgpu::Texture| t.create_view(&Default::default());
-        let views = [(read, view(from)), (2, view(fed)), (write, view(to))];
+        let pipeline = &self.passes[what as usize];
+        self.pass(
+            device,
+            encoder,
+            pipeline,
+            &[(read, from), (2, fed), (write, to)],
+        );
+    }
+
+    /// The dyes (a layer each) and the water they are in, `from` the grid before (fed `fed`)
+    /// `to` this one: a liquid is carried as its share of the water.
+    pub fn fields(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        fed: &wgpu::Texture,
+        from: [&wgpu::Texture; 2],
+        to: [&wgpu::Texture; 2],
+    ) {
+        let views = [(6, from[0]), (1, from[1]), (2, fed), (7, to[0]), (4, to[1])];
+        self.pass(device, encoder, &self.fields, &views);
+    }
+
+    /// `pipeline` over the grid the last of `views` (each at its binding) lies on.
+    fn pass(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::ComputePipeline,
+        views: &[(u32, &wgpu::Texture)],
+    ) {
+        let Some((_, to)) = views.last() else { return };
+        let views: Vec<_> = views
+            .iter()
+            .map(|(b, t)| (*b, t.create_view(&Default::default())))
+            .collect();
         let mut entries = vec![wgpu::BindGroupEntry {
             binding: 0,
             resource: self.uniforms.as_entire_binding(),
@@ -181,7 +208,6 @@ impl Regrid {
             binding: *b,
             resource: wgpu::BindingResource::TextureView(v),
         }));
-        let pipeline = &self.passes[what as usize];
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("liquid regrid"),
             layout: &pipeline.get_bind_group_layout(0),

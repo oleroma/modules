@@ -39,17 +39,18 @@ as the governor lives. The look changes at most once a session.
 
 The app passes the frame's work (ms) and the time since the frame before (ms).
 
-- A gap over 250 ms is a pause: ignored, and the averages start again.
+- A gap over 250 ms is a pause: the averages start again, the calm time so far is kept (so many
+  short swipes climb back as one long one does), and the pause counts as time gone by below.
 - The frame is over budget when its work takes more than 85 % of the frame period, or it came over
   1.6 periods after the last one (a missed vsync).
 - Down fast: 3 frames over budget in a row step down a rung; 2 rungs when the fast average (weight
   1/4) is over 1.6 budgets. The next 4 frames are ignored while the new rung takes hold.
-- Up slowly: the next rung up is expected to cost the slow average (weight 1/32) times its ratio to
-  this rung. That ratio is learned 8 frames after each one-rung step (half old, half new, kept
-  within 1 to 8); before that it is 1 for a frame-rate rung and 1.5 for a fidelity rung. The
-  expected cost must stay under 90 % of that rung's budget, and the fast average times the ratio
-  under its whole budget, for the hold time: 1 s at first. A step down within 3 s of a step up
-  doubles the hold (up to 16 s); 20 s with no step down halves it again.
+- Up slowly: a frame's work doesn't grow with the frame rate, so the slow average (weight 1/32) must
+  stay under 90 % of the next rung's budget, and the fast average under its whole budget, for the
+  hold time: 1 s of frames at first, however many pauses lie between them. (What a rung costs
+  against the next is not learned: a load that came or went between the two was taken for the
+  rung's own cost and kept the rate down after the load was gone.) A step down within 3 s of a step
+  up doubles the hold (up to 16 s); 20 s with no step down halves it again.
 - A fixed governor (bit-exact runs, the debug switch) stays at rung 0.
 
 ## Cases

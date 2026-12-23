@@ -62,7 +62,7 @@ public final class GelGovernor implements AutoCloseable {
     public float budgetMs() { return b.getFloat(44); }
     /** The wait before a step up, ms. */
     public float holdMs() { return b.getFloat(48); }
-    /** What the rung above is expected to cost against this one. */
+    /** What the rung above is expected to cost against this one: 1, a frame's work doesn't grow with its rate. */
     public float ratioUp() { return b.getFloat(52); }
     public boolean isFixed() { return b.getInt(56) != 0; }
 
