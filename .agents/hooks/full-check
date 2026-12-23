@@ -42,7 +42,9 @@ for m in */; do
   # Its own test keeps engine/android/API true to the calls, for engine files pushed to a phone.
   if [ -f "$m/android/test-host.sh" ]; then
     env -u CARGO_TARGET_DIR bash "$m/android/test-host.sh"
-    (cd "$m/android" && env -u CARGO_TARGET_DIR cargo test --quiet --locked)
+    # One at a time: each test opens its own graphics device, and Linux's Vulkan loader (1.4) crashes
+    # when one test uses its device while another opens one.
+    (cd "$m/android" && env -u CARGO_TARGET_DIR RUST_TEST_THREADS=1 cargo test --quiet --locked)
   fi
   # A Kotlin implementation, once a module has one.
   if [ -f "$m/kotlin/gradlew" ]; then (cd "$m/kotlin" && ./gradlew --no-daemon check); fi
