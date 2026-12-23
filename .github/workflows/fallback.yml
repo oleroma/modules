@@ -81,8 +81,9 @@ jobs:
   checks:
     if: ${{ inputs.checks }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # The liquid's tests take most of an hour on one machine's software graphics chip.
+    timeout-minutes: 60
+    # The liquid's tests take over an hour on one machine's software graphics chip. One alone
+    # (no_setting_at_either_end_breaks_the_liquid, every setting at both ends) takes over 15 minutes.
     strategy:
       fail-fast: false
       matrix:
