@@ -12,7 +12,8 @@ import java.nio.IntBuffer;
  * over its settings as JSON ({@link #setup}, an item's own with {@link #look}; engine/spec/sound/SETUP.md)
  * and says what happens: a menu moment ({@link #click}, after its place is written with {@link #at}),
  * each frame's signals ({@link #follow}) and events ({@link #event}). The engine plays it on Android's
- * real-time audio stream, which it opens at the first sound and closes after two seconds of silence.
+ * real-time audio stream, which it opens whenever there is something to play and closes after two
+ * seconds of silence, both on a thread of its own: no call waits for it.
  * It also gives a click's shape for the vibration ({@link #pulses}) and the click drawn for the
  * settings ({@link #wave}, {@link #pitch}). Any thread may call; a click's place and a frame's
  * signals are each written by one thread at a time.
@@ -31,7 +32,7 @@ public final class GelSound implements AutoCloseable {
     private static final int INDEX = 0, COUNT = 1, KEY = 2, HAS_KEY = 3, NOTE = 4, HAS_NOTE = 5, GOO = 6, GOO_HZ = 7,
         GOO_SETTLE_MS = 8, GOO_DAMP = 9, KICK = 10, SPEED = 11, X = 12, YS = 13;
     /** The most item ys a click's place holds. */
-    public static final int MOST_YS = 64;
+    public static final int MOST_YS = 256;
     private static final int CLICK_N = YS + 1 + MOST_YS;
     /** The frame's signals ({@code GelFeedback}'s twenty), then the status. */
     private static final int SIGNALS = CLICK_N;
@@ -91,7 +92,7 @@ public final class GelSound implements AutoCloseable {
         s.put(GOO, has ? 2f : 1f); s.put(GOO_HZ, hz); s.put(GOO_SETTLE_MS, settleMs); s.put(GOO_DAMP, modeDamp);
     }
 
-    /** The level's items' screen ys, for pitch that follows the screen: {@code n} of them (at most {@link #MOST_YS}). */
+    /** The level's items' screen ys, for pitch that follows the screen: {@code n} of them (a level longer than {@link #MOST_YS} follows its items' order instead). */
     public void ys(float[] ys, int n) {
         int k = Math.min(n, MOST_YS);
         s.put(YS, k);
@@ -121,7 +122,7 @@ public final class GelSound implements AutoCloseable {
         if (FAST) C.nReleaseHeld(handle.h); else J.nReleaseHeld(handle.h);
     }
 
-    /** A swipe starts: the stream opens now when the sound is on, so the first click isn't late. */
+    /** A swipe starts: the stream is asked for now when the sound is on, so the first click isn't late. */
     public void wake() {
         if (FAST) C.nWake(handle.h); else J.nWake(handle.h);
     }

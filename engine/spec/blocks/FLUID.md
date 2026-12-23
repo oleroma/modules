@@ -32,7 +32,7 @@ where it does.
 | `colour` | the field rides with colours: what each source pours is its own colour, and colours mix where gases meet | – | ✓ (`Effects::colour`: the app's `gas_colour` gives the colour of the gas poured and how much of it is coloured; carried as red, green, blue times the coloured gas and that gas, as the gas is (`sim_tint`), mixing besides the gas's spread by the amount asked; shaders read the colour and the share coloured (`Fluid::colour`). A source can read a picture the app hands over, `sim_picture(uv)` (`Fluid::picture`), such as a record's cover) |
 | `settle` | a field sinks through the air toward a body and gathers against its edge | – | ✓ (`Effects::cling`: a drift toward the body's centre, as 1 / r², moved across cell sides from the side it leaves (never made or lost), at most a fifth of a cell a step; nothing crosses a wall, so the gas piles up against the body's edge) |
 | `fade` | a field drifts to `to` | ✓ | ✓ to 0 (`k.y`) |
-| `spread` | a field blurs | ✓ | ✓ (`Effects::spread`, the gas as carried: blurred where it came from) |
+| `spread` | a field blurs | ✓ | ✓ (`Effects::spread`, after the carry, in stages: as wide as asked on any grid, see "Spread on any grid") |
 | `buoyancy` | a field lifts the flow | ✓ | ✓ along the grid's y, a ring's outward, or the way the app says, such as gravity's (`Effects::lift`, `lift_way`) |
 | depth, shallows, surface, sparkles, ink | the goo's liquid surface and what rides it (`engine::fluid`) | ✓ | – |
 
@@ -276,7 +276,10 @@ want to know when I cheat"). A thin layer's flow is 2D only above the size of it
 that it has small 3D eddies of its own, which take energy from the big swirls (so these break
 up and fade instead of merging into two or three for good) and hand some back, at random, as
 small swirls. On the chip: ν_t is added to the layer's own viscosity in the implicit mix
-(`sim_nu`); the energy it took a cell is kept in the velocity grid's fourth channel, and the
+(`sim_nu`); the energy it took a cell is kept in the velocity grid's fourth channel (where a gas
+has Swirl too, in a grid of its own, `sim_taken`: Swirl puts back what the carry smoothed away,
+and each works from its own energy, test
+`a_touch_of_backscatter_leaves_swirl_as_strong_as_it_was`), and the
 next step adds a swirl-only push of that energy times Backscatter, read over 3 × 3 cells: the
 curl of a quintic value noise at the depth's scale that drifts from one noise to the next over
 SCATTER_TIME (0.2 s), each step's push √(dt / 0.2 s) as strong, so it gives back what was taken
@@ -286,6 +289,20 @@ flow's (test `a_deep_layers_own_eddies_break_its_big_swirls_up`), and Backscatte
 about twice the motion 6 s on, the speed still falling and no cell emptied (test
 `backscatter_keeps_the_layer_lively_and_never_runs_away`). In a thin layer (the default
 1.5 mm) both are small, as they are in nature.
+
+**Spread on any grid.** A gas's blur (`sim_spread`, and `sim_spread_tint` for its colours, mixing
+besides by Colour mixing) crosses each side of a cell from the fuller to the emptier, so gas is
+moved and never made; nothing crosses a wall. One explicit step stays smooth up to a quarter of a
+cell's area, so the step takes `s` stages of the first-order Runge-Kutta-Legendre scheme (Meyer,
+Balsara and Aslam 2012), which together reach (s² + s) / 2 times as far: as many as Spread and
+Colour mixing need on this grid (`spread_stages`), usually two to six. (One step held to a quarter
+made most of the slider do nothing on a fine grid.) What the small eddies mix in stays held to
+0.24 of a cell's area a step. Test `gas_spreads_as_far_as_its_spread_says_on_any_grid`.
+
+**A floor under a side** (text at a Depth) lets as much through it in what the flow packs
+(`sim_div`) as in what the pressure moves (`sim_face`), and a cell with every side shut has no
+pressure: sealed, one asked for a pressure without end (test
+`sealed_the_liquid_goes_round_text_and_settles`).
 
 **The shear remembered** (0.36.0). Flow clear and Flow glow show how stirred the water is. Ink
 shows the stretch it went through on its way, not the shear at one instant, so the chip's
@@ -308,7 +325,7 @@ of one texture array, how much of each poured liquid it holds (its share of the 
 water, with the colour it was poured in, times that); the rest of the water is the base liquid.
 Dye and glow are worked out from the shares where they are used, from what each liquid is now
 (read live), in full floats, so liquids that are the same are the same in the water to the bit.
-A bucket costs one layer more; one taken away (`FluidInput::removed`) turns its liquid back into
+A bucket costs one layer more; each taken away (`FluidInput::removed`, in order) turns its liquid back into
 base liquid and those after it move down a layer. The base liquid poured in a colour of its own
 (`Host::pour`, an app's ink) is a layer too.
 
@@ -319,7 +336,8 @@ goes with that water as its share of it. So a liquid's share in a cell is always
 shares it came from: never below none or past all, however the flow gathers or spreads the
 water, and what's poured stays in the water exactly; only Fade and pours take it out. The water
 levels out across each side as its weight would push it, and liquids spread into each other
-(Spread). Substeps sweep at most a quarter of a cell through a side, so a cell never gives more
+(Spread, as far as it says on any grid: substeps are added so that each spreads at most 0.24 of a
+cell's area; test `inks_spread_as_far_as_spread_says_on_any_grid`). Substeps sweep at most a quarter of a cell through a side, so a cell never gives more
 than half its water in one. History (all 2026-12-14): the ink was traced back in half floats and
 every pour drained; then each liquid was carried on its own, its shares came to more than the
 water in one cell and less in the next (a grain) and, set back to none where they went below,
@@ -338,6 +356,26 @@ liquids"). Tests also `a_pour_of_the_base_liquid_itself_cannot_be_seen`,
 `clear_water_poured_into_ink_dilutes_it_and_keeps_its_colour`,
 `fade_turns_every_pour_back_into_the_base_liquid`,
 `any_two_liquids_meet_without_a_seam_and_come_to_rest`.
+
+### A grid that changes keeps its liquid
+
+When the liquid's shape changes size, its middle moves in it, its ripple or its cells change size,
+or the dot's grid reaches further, the liquid is carried by place onto the new grid
+(`gpu/regrid.wgsl`) before the step: each new cell takes what lay where it lies, every old cell it
+overlaps by how much, each read along its limited slopes. The flow, the pressure, the dyes and the
+surface come from the open cells there; the mass from all of them, so what walls still have to
+give back is kept; where nothing lay the layer is at rest, plain water. A shape's liquid stays its
+size on the screen (a ripple that changes rescales the flow); a dot's is as big as the dot.
+Sparkles stay where they were in the liquid. Only `FluidInput::fresh`, or changing between a dot
+and a shape, starts the liquid at rest, its flow and heaps with its ink.
+
+The dot's grid reaches out in steps, each 1.2 times the last (2.6 to 7 radii): out at once as far
+as the tail needs, back once the tail has been in for a while. Carried every frame, a tail's
+opening and closing would blur the liquid.
+
+A wall that moves pushes the liquid once, by how fast it moved (radii a second), in the step it
+moves (`FluidCore::feed`). Sloshing is held to `SLOSH_RUN` by the chip's own mean flow, read back a
+step late (`FluidCore::flows`).
 
 ## Safety nets removed
 

@@ -317,14 +317,12 @@ impl<St: 'static> Compositor<St> for GooPaint {
             let work = t0.elapsed().as_secs_f32() * 1000.0;
             goo.host.frame_time(work, self.since as f32 * 1000.0);
             self.since = 0.0;
-            let note = goo.host.chip().and_then(|c| c.error()).unwrap_or_default().to_owned();
+            let error = goo.host.chip().and_then(|c| c.error()).map(str::to_owned);
             let mut st = lab.stats.lock().unwrap();
             st.frames += 1;
             st.steps += goo.steps - n;
             st.busy += t0.elapsed().as_secs_f64();
-            if !note.is_empty() {
-                st.note = note;
-            }
+            st.liquid_error = error;
         }
         {
             let mut st = lab.stats.lock().unwrap();

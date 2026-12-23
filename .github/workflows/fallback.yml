@@ -81,7 +81,13 @@ jobs:
   checks:
     if: ${{ inputs.checks }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    # The liquid's tests take over an hour on one machine's software graphics chip. One alone
+    # (no_setting_at_either_end_breaks_the_liquid, every setting at both ends) takes over 15 minutes.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [rest, "gpu:1/4", "gpu:2/4", "gpu:3/4", "gpu:4/4"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -91,8 +97,19 @@ jobs:
         with:
           workspaces: ". -> build/target"
           cache-on-failure: true
+      # The liquid's tests need a graphics chip, which the runner has none of: Mesa's software one.
+      - name: Software graphics chip
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends mesa-vulkan-drivers
       - name: Full checks
+        env:
+          FULL_CHECK_PART: ${{ matrix.part }}
         run: bash .agents/hooks/full-check
+
+  checked:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
       - name: Mark the commit checked
         env:
           GH_TOKEN: ${{ github.token }}

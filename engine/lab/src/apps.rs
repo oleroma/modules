@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use engine::host::profile;
-use engine::host::settings::SETTINGS;
+use engine::host::settings::{S, SETTINGS, lab_only};
+use engine::material::Layer;
 
 /// The tabs: Goo lab's own settings, then one per app.
 pub const TABS: [&str; 3] = ["Lab", "Oryx", "Swipely"];
@@ -89,15 +90,49 @@ fn oryx_config() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Oryx").join("config.json"))
 }
 
-/// Oryx's own settings in its config.json, as profile values (keys made of several, like its
-/// ripple in px, are left out).
+/// Oryx's gel body and skin settings as it saved them before its "engine" object: the old key, the
+/// engine's setting and what the old value is times. Oryx still reads one while "engine" has none.
+const ORYX_OLD: [(&str, S, f32); 7] = [
+    ("gooOvershoot", S::GEL_ELASTICITY, 1.0),
+    ("gooSquash", S::GEL_SOFTNESS, 1.0),
+    ("gooStiffness", S::GEL_STIFFNESS, 1.0),
+    ("gooDamping", S::GEL_DAMPING, 1.0),
+    ("gooTension", S::GEL_TENSION, 1.0),
+    ("gooLiquidPush", S::GEL_LIQUID_RIM, 1.0),
+    ("gooSkinTight", S::SKIN_TIGHT, 0.01),
+];
+
+/// Oryx's own settings in its config.json, as Oryx reads them: those changed in Oryx, by the
+/// engine's names in its "engine" object, else as older versions saved them ([`ORYX_OLD`], and
+/// "gravity" for Wave speed), each held in its range. No file: nothing changed yet.
 fn oryx(path: &Path) -> Option<Vec<(usize, f32)>> {
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    let obj = v.as_object()?;
+    let text = match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        read => read.ok()?,
+    };
+    let file: serde_json::Value = serde_json::from_str(&text).ok()?;
+    file.as_object()?;
+    let num = |v: &serde_json::Value| v.as_f64().map(|x| x as f32);
+    let engine = &file["engine"];
+    let old = |i: usize| {
+        let (key, _, times) = ORYX_OLD.iter().find(|(_, s, _)| *s as usize == i)?;
+        Some(num(&file[*key])? * times)
+    };
+    let wave = |i: usize| {
+        if i != S::WAVE as usize {
+            return None;
+        }
+        let gravity = num(&engine["gravity"])?;
+        let depth = num(&engine["depth"]).or_else(|| Some(profile::values("oryx-win")?[S::DEPTH as usize]))?;
+        Some(Layer::wave_of(gravity, depth))
+    };
+    let set = SETTINGS.iter().enumerate().filter(|(_, d)| !lab_only(d.name));
     Some(
-        obj.iter()
-            .filter_map(|(k, v)| profile::from_app("oryx-win", k, v.as_f64()? as f32))
-            .collect(),
+        set.filter_map(|(i, d)| {
+            let v = num(&engine[d.name]).or_else(|| old(i)).or_else(|| wave(i))?;
+            Some((i, v.clamp(d.min, d.max)))
+        })
+        .collect(),
     )
 }
 
@@ -110,16 +145,27 @@ mod tests {
         let dir = std::env::temp_dir().join("goo-lab-apps-test");
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("config.json");
-        // Its Density is no setting here any more; its Compressibility reads as Wave speed.
-        std::fs::write(
-            &p,
-            r#"{"gooDensity": 150, "gooCompress": 50, "gooRipple": 20, "theme": "dark"}"#,
-        )
-        .unwrap();
-        let got = oryx(&p).unwrap();
-        assert_eq!(got.len(), 1);
-        assert_eq!(SETTINGS[got[0].0].name, "wave");
-        assert!((got[0].1 - 6.64 * 2f32.sqrt()).abs() < 1e-4);
+        let read = |text: &str| -> Vec<(&str, f32)> {
+            std::fs::write(&p, text).unwrap();
+            let mut got: Vec<_> = oryx(&p).unwrap().iter().map(|&(i, v)| (SETTINGS[i].name, v)).collect();
+            got.sort_by_key(|&(name, _)| name);
+            got
+        };
+        // Review 2026-12-22, 32: Oryx keeps them under "engine", each held in its range.
+        let now = r#"{"gooCompress": 50, "engine": {"wave": 12.5, "nu": 0.5, "shallow": 7, "gone": 1, "zoom": 3}, "theme": "dark"}"#;
+        assert_eq!(read(now), [("nu", 0.5), ("shallow", 1.0), ("wave", 12.5)]);
+        assert_eq!(read(r#"{"theme": "dark"}"#), [], "nothing set: it follows its defaults");
+        // Older files, as Oryx still reads them: a new name stands over its old one.
+        let older = r#"{"gooSkinTight": 50, "gooDamping": 90, "gooTension": 10, "engine": {"gel_damping": 120}}"#;
+        assert_eq!(read(older), [("gel_damping", 120.0), ("gel_tension", 10.0), ("skin_tight", 0.5)]);
+        let wave = Layer::wave_of(0.02, 2.0);
+        assert_eq!(read(r#"{"engine": {"gravity": 0.02, "depth": 2}}"#), [("depth", 2.0), ("wave", wave)]);
+        assert_eq!(read(r#"{"engine": {"gravity": 0.02, "wave": 9}}"#), [("wave", 9.0)]);
+        // Depth not set: Oryx's own default.
+        let depth = profile::values("oryx-win").unwrap()[S::DEPTH as usize];
+        assert_eq!(read(r#"{"engine": {"gravity": 0.02}}"#), [("wave", Layer::wave_of(0.02, depth))]);
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(oryx(&p), Some(Vec::new()), "Oryx has saved nothing yet");
     }
 
     #[test]
