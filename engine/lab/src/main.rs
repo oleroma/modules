@@ -56,9 +56,11 @@ pub struct Stats {
     /// The ripple the grid asks for, px: more than `ripple` when the shape caps it.
     pub asked: f32,
     pub grid: (i32, i32),
-    /// The gas's grid and steps (`engine::gpu::Fluid::status`), and why it didn't compile.
+    /// The gas's grid and steps (`engine::gpu::Fluid::status`).
     pub gas: String,
-    pub note: String,
+    /// What went wrong on the graphics chip in each scene, until the scene is reset.
+    pub liquid_error: Option<String>,
+    pub gas_error: Option<String>,
 }
 
 /// Groups open when the lab starts.
@@ -109,8 +111,8 @@ impl State {
         *w = text;
     }
 
-    fn new(lab: Arc<Lab>) -> State {
-        let saved = saved::load();
+    /// The lab as `saved` left it.
+    fn new(lab: Arc<Lab>, saved: saved::Saved) -> State {
         let mut goo = lab.goo.lock().unwrap();
         for (i, d) in SETTINGS.iter().enumerate() {
             if let Some(v) = saved.settings.iter().find(|(n, _)| n == d.name).map(|(_, v)| *v) {
@@ -150,14 +152,14 @@ impl State {
             fields.insert(format!("k-{}-{}", k.part, k.name), boxed(v.unwrap_or(k.default), knob_step(k.max - k.min)));
         }
         for (i, g) in gas::GAS.iter().enumerate() {
-            fields.insert(format!("g-{i}"), boxed(g.default, if g.step > 0.0 { g.step } else { (g.max - g.min) / 1000.0 }));
+            fields.insert(format!("g-{i}"), boxed(g.default, g.fine()));
         }
         {
             let mut g = lab.gas.lock().unwrap();
             for (i, d) in gas::GAS.iter().enumerate() {
                 if let Some((_, v)) = saved.gas.iter().find(|(n, _)| n == d.label) {
                     g.vals[i] = v.clamp(d.min, d.max);
-                    fields.insert(format!("g-{i}"), boxed(g.vals[i], if d.step > 0.0 { d.step } else { (d.max - d.min) / 1000.0 }));
+                    fields.insert(format!("g-{i}"), boxed(g.vals[i], d.fine()));
                 }
             }
         }
@@ -263,6 +265,11 @@ impl State {
 
     fn set(&mut self, i: usize, v: f32) {
         self.vals[i] = v;
+        if one_for_all_tabs(i) {
+            for tab in &mut self.tabs {
+                tab[i] = v;
+            }
+        }
         self.lab.goo.lock().unwrap().vals[i] = v;
         self.dirty = true;
         let d = &SETTINGS[i];
@@ -326,7 +333,7 @@ impl State {
         self.lab.gas.lock().unwrap().vals[i] = v;
         self.dirty = true;
         let g = &gas::GAS[i];
-        self.show(format!("g-{i}"), v, g.step);
+        self.show(format!("g-{i}"), v, g.fine());
     }
 
     fn showing_gas(&self) -> bool {
@@ -357,6 +364,12 @@ impl State {
             self.lab.goo.lock().unwrap().stream_at(None);
         }
     }
+}
+
+/// Whether setting `i` is one of the lab's own controls (zoom, size, text, buckets…), the same on
+/// every tab. (Not Shape: an app's tab has the app's.)
+fn one_for_all_tabs(i: usize) -> bool {
+    i != S::SHAPE as usize && settings::lab_only(SETTINGS[i].name)
 }
 
 /// The finest change a setting's slider and value box show: its step, a thousandth of its range
@@ -949,6 +962,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     root(row().w_full().h_full().fill(t.bg).child(liquids).child(middle).child(panel), layer)
 }
 
+/// A scene's error as the end of its readout.
+fn after(error: &Option<String>) -> String {
+    error.as_ref().map_or_else(String::new, |e| format!(" · {e}"))
+}
+
 /// Twice a second: the readout, the text for the compositor, and the settings saved.
 fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     tx.wake_after(Duration::from_millis(500));
@@ -973,6 +991,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         " · grid {}×{} · detail {:.2} px a cell{coarser} · feature {:.1} px{why}",
         st.grid.0, st.grid.1, st.cell, st.ripple
     );
+    let error = after(&st.liquid_error);
     s.last = (now, st.frames, st.steps, st.busy);
     drop(st);
     if s.dirty {
@@ -983,36 +1002,89 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     }
     if s.lab.showing_gas.load(Ordering::Relaxed) {
         let st = s.lab.stats.lock().unwrap();
-        let note = if st.note.is_empty() { String::new() } else { format!(" · {}", st.note) };
-        s.readout = format!("{:.0} fps · {}{note}", frames as f64 / secs, st.gas);
+        s.readout = format!("{:.0} fps · {}{}", frames as f64 / secs, st.gas, after(&st.gas_error));
         return true;
     }
     let per = if steps > 0 { format!(" · {:.2} ms a step", busy * 1000.0 / steps as f64) } else { String::new() };
-    s.readout = format!("{:.0} fps · {:.0} steps/s{per}", frames as f64 / secs, steps as f64 / secs) + &grid;
+    s.readout = format!("{:.0} fps · {:.0} steps/s{per}", frames as f64 / secs, steps as f64 / secs) + &grid + &error;
     true
 }
 
-/// The one liquid, shared by the window's state and the compositor.
-fn lab() -> Arc<Lab> {
-    static LAB: OnceLock<Arc<Lab>> = OnceLock::new();
-    LAB.get_or_init(|| {
-        Arc::new(Lab {
+impl Lab {
+    fn new() -> Lab {
+        Lab {
             goo: Mutex::new(Goo::default()),
             gas: Mutex::new(gas::GasScene::default()),
             showing_gas: AtomicBool::new(false),
             words: Mutex::new(String::new()),
             paused: AtomicBool::new(false),
             stats: Mutex::new(Stats::default()),
-        })
-    })
-    .clone()
+        }
+    }
+}
+
+/// The one liquid, shared by the window's state and the compositor.
+fn lab() -> Arc<Lab> {
+    static LAB: OnceLock<Arc<Lab>> = OnceLock::new();
+    LAB.get_or_init(|| Arc::new(Lab::new())).clone()
 }
 
 fn main() {
     // The window and taskbar show the exe's own icon (resource 1, embedded by build.rs).
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
-    let mut spec = AppSpec::new("Goo lab", (1200.0, 720.0), || State::new(lab()), view);
+    let mut spec = AppSpec::new("Goo lab", (1200.0, 720.0), || State::new(lab(), saved::load()), view);
     spec.poll = Some(poll);
     App::new(spec).compositor(gfx::GooPaint::new(lab())).run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(saved: saved::Saved) -> State {
+        State::new(Arc::new(Lab::new()), saved)
+    }
+
+    #[test]
+    fn the_labs_own_controls_stay_as_set_on_every_tab() {
+        // Review 2026-12-22, 34: changed on an app's tab, they jumped back on the Lab tab and
+        // after a restart.
+        let mut s = state(saved::Saved::default());
+        let lab_wave = s.vals[S::WAVE as usize];
+        s.pick(1);
+        let own = [(S::ZOOM, 3.0), (S::POOL, 0.5), (S::TEXT_SIZE, 30.0), (S::BUCKETS, 2.0)];
+        for (k, v) in own {
+            s.set(k as usize, v);
+        }
+        s.set(S::WAVE as usize, 50.0);
+        let saved = s.saved();
+        for t in [2, 0, 1] {
+            s.pick(t);
+            for (k, v) in own {
+                assert_eq!(s.vals[k as usize], v, "{} on tab {t}", SETTINGS[k as usize].name);
+            }
+        }
+        let mut again = state(saved);
+        again.pick(0);
+        for (k, v) in own {
+            assert_eq!(again.vals[k as usize], v, "{} after a restart", SETTINGS[k as usize].name);
+        }
+        assert_eq!(again.vals[S::WAVE as usize], lab_wave, "an app's own setting stays on its tab");
+        assert_eq!(again.vals[S::SHAPE as usize], SETTINGS[S::SHAPE as usize].default);
+    }
+
+    #[test]
+    fn a_gas_settings_box_shows_its_value_at_start() {
+        // Review 2026-12-22, 37: Viscosity 0.005 showed as 0 until it was changed.
+        let nu = gas::GAS.iter().position(|g| g.name == Some("nu")).unwrap();
+        for saved in [Vec::new(), vec![(gas::GAS[nu].label.to_string(), 0.02)]] {
+            let mut s = state(saved::Saved { gas: saved, ..Default::default() });
+            let v = s.lab.gas.lock().unwrap().vals[nu];
+            let at_start = s.fields[&format!("g-{nu}")].text().to_string();
+            assert_eq!(at_start.parse::<f32>().unwrap(), v);
+            s.set_gas(nu, v);
+            assert_eq!(s.fields[&format!("g-{nu}")].text(), at_start, "as when it is set");
+        }
+    }
 }

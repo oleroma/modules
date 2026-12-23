@@ -718,8 +718,7 @@ impl Liquid {
         // takes its liquid out of the water (it's the base liquid again), and those after it move
         // down a field; a new one starts from none.
         let pouring = 1 + i.bucket_count.min(FluidInput::BUCKETS);
-        let poured = |k: usize, pouring: usize| (1..pouring).contains(&k);
-        let gone = !fresh && i.removed.iter().any(|&k| poured(k, self.pouring));
+        let gone = !fresh && i.removed.iter().any(|k| (1..self.pouring).contains(k));
         if gone {
             // A bucket taken out after this step's flow, as it always went.
             let fluid: Vec<_> = self.fluid.take_held().collect();
@@ -735,14 +734,9 @@ impl Liquid {
             return;
         };
         if gone {
-            // One at a time, each leaving a field fewer: a bucket added after them takes a field
-            // past those left, which starts from none (`fresh_from`).
-            for &k in &i.removed {
-                if poured(k, self.pouring) {
-                    remove(device, queue, g, k, self.pouring);
-                    self.pouring -= 1;
-                }
-            }
+            // A bucket added after them takes a field past those left, which starts from none
+            // (`fresh_from`).
+            self.pouring = remove_all(device, queue, g, &i.removed, self.pouring);
         }
         // The ink carried in substeps, each sweeping at most SWEPT_STEP cells through a side (the
         // fastest flow read a frame late, so with room to spare).
@@ -1100,6 +1094,24 @@ struct Fields {
     fresh_from: usize,
     substeps: usize,
     down_first: bool,
+}
+
+/// The fields of the buckets `removed` (in that order) taken out of the fields `g` last stepped
+/// (of `pouring` liquids): how many are left. A bucket that never reached the water has none.
+fn remove_all(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    g: &mut Grids,
+    removed: &[usize],
+    mut pouring: usize,
+) -> usize {
+    for &k in removed {
+        if (1..pouring).contains(&k) {
+            remove(device, queue, g, k, pouring);
+            pouring -= 1;
+        }
+    }
+    pouring
 }
 
 /// Bucket `k`'s field taken out of the fields `g` last stepped (of `pouring` liquids), those

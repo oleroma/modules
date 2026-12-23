@@ -33,6 +33,14 @@ pub struct GasSetting {
     pub name: Option<&'static str>,
 }
 
+impl GasSetting {
+    /// The finest change its slider and value box show: its step (below 0 on a log slider), a
+    /// thousandth of its range when it has none.
+    pub fn fine(&self) -> f32 {
+        if self.step == 0.0 { (self.max - self.min) / 1000.0 } else { self.step }
+    }
+}
+
 /// The groups the panel shows, in order, as Vinyl's sections: the jets, then the engine's gas
 /// settings in the engine's groups, then the disc and the look.
 pub const GROUPS: [&str; 8] = [
@@ -444,6 +452,7 @@ impl GasPaint {
         let (device, queue) = (f.device, f.queue);
         if scene.reset || self.card.as_ref().is_none_or(|c| c.key != f.device_key()) {
             self.card = Some(Card::new(device, f.device_key()));
+            lab.stats.lock().unwrap().gas_error = None;
             scene.reset = false;
             scene.t = 0.0;
         }
@@ -459,7 +468,7 @@ impl GasPaint {
             .fluid
             .step_with(device, queue, KEY, JETS, &step, &effects, scene.t)
         {
-            lab.stats.lock().unwrap().note = e;
+            lab.stats.lock().unwrap().gas_error = Some(e);
         }
         {
             let mut st = lab.stats.lock().unwrap();

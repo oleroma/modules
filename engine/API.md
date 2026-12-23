@@ -134,7 +134,7 @@ The liquid steps on a fixed clock so it looks and moves the same at any frame ra
 
 | Call | What it does |
 |---|---|
-| `host.due(dt)` | `dt` seconds went by: how many steps to take now. On the chip, one step a frame as long as the frame (split in two or three past 1/50 s); on the processor, 120 a second, at most 4 at once. |
+| `host.due(dt)` | `dt` seconds went by: how many steps to take now. On the chip, one step a frame as long as the frame (split in equal parts past 1/50 s), or, with fewer Liquid steps than frames, one on the frame nearest to when it falls due; on the processor, 120 a second, at most 4 at once. |
 | `host.step_len()` | Each step's length, s. |
 | `host.step(dt, &shape, finger)` | One step: works out everything that pushes the liquid and its input. |
 | `host.advance(dt, &shape)` | `due` and `step` together, no finger. True when it stepped. |

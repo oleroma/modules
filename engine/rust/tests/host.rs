@@ -946,26 +946,33 @@ fn the_rings_ring_under_the_pours_stream_where_no_finger_presses() {
     host.set("surface", 1.0);
     host.set("surface_strength", 0.5);
     let b = pill();
-    assert_eq!(host.stream(&b), None, "nothing pours yet");
+    assert_eq!(host.stream(&b, (b.cx, b.cy)), None, "nothing pours yet");
     host.pour(&b, (40.0, -10.0), 0xFF_FF_00_00u32 as i32);
-    let s = host.stream(&b).expect("a stream");
+    // Measured in the picture, from where the shape is shown (review 2026-12-22, 26: it was
+    // measured from the shape's middle, so the rings rang at the picture's corner).
+    let shown = (400.0, 300.0);
+    let s = host.stream(&b, shown).expect("a stream");
     assert!(
-        (s.0 - 40.0).abs() < 1e-3 && (s.1 + 10.0).abs() < 1e-3,
+        (s.0 - 440.0).abs() < 1e-3 && (s.1 - 290.0).abs() < 1e-3,
         "{s:?}"
     );
+    host.dpr = 2.0;
     let mut ring = |on: f32| {
         host.set("surface_finger", on);
         let at = Shown {
-            x: b.cx,
-            y: b.cy,
-            pointer: host.stream(&b),
+            x: shown.0,
+            y: shown.1,
+            pointer: host.stream(&b, shown),
         };
         let mut v = Vec::new();
         host.uniforms(&["surfF"], &b, &at, &mut v);
         (v[0], v[1])
     };
     let (x, y) = ring(1.0);
-    assert!(x > 0.0 && y < 0.0, "rings where it pours: {x} {y}");
+    assert!(
+        (x - 880.0).abs() < 1e-2 && (y - 580.0).abs() < 1e-2,
+        "rings where it pours: {x} {y}"
+    );
     assert!(ring(0.0).0 < -1e4, "off: no rings");
 }
 
@@ -982,4 +989,86 @@ fn finger_grip_is_how_hard_the_finger_drives_the_liquid() {
         (twice - 2.0 * made).abs() < 1e-5 * made.max(1.0),
         "{made} {twice}"
     );
+}
+
+/// `secs` seconds of frames `frame(k)` s long on the graphics chip: the liquid's time, s, and
+/// how many frames it stepped on.
+fn played(host: &mut Host, secs: f32, frame: impl Fn(usize) -> f32) -> (f32, usize) {
+    let (mut t, mut moved, mut on, mut k) = (0.0, 0.0, 0, 0);
+    while t < secs {
+        let dt = frame(k);
+        let n = host.due(dt);
+        assert!(
+            n == 0 || host.step_len() <= 1.0 / 50.0 + 1e-5,
+            "steps too long"
+        );
+        moved += n as f32 * host.step_len();
+        on += usize::from(n > 0);
+        t += dt;
+        k += 1;
+    }
+    (moved, on)
+}
+
+#[test]
+fn few_liquid_steps_move_the_liquid_at_full_speed() {
+    // Review 2026-12-22, 23: under 20 liquid steps a second the time past 1/20 s was thrown
+    // away: at 10, the slider's least, the liquid ran at half speed.
+    for steps in [10.0, 15.0, 20.0, 30.0, 45.0] {
+        for hz in [60, 144] {
+            let mut host = Host::default();
+            host.gpu = true;
+            host.set("balanced_steps", steps);
+            host.set_power(engine::host::Mode::Normal, hz);
+            let (moved, on) = played(&mut host, 10.0, |_| 1.0 / hz as f32);
+            assert!((moved - 10.0).abs() < 0.15, "{steps} at {hz}: {moved} s");
+            assert!(
+                (on as f32 - 10.0 * steps).abs() <= 2.0,
+                "{steps} a second at {hz}: {on} in 10 s"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_frame_a_little_early_still_steps_the_liquid() {
+    // Review 2026-12-22, 36: Battery saver picked by hand draws 30 frames and steps 30 times a
+    // second; a frame a hair early took no step and the next lost time.
+    let early = |k: usize| (1.0 / 30.0) + if k.is_multiple_of(2) { -0.001 } else { 0.001 };
+    // A 165 Hz screen shows its frames every 5 redraws, 33 a second.
+    let redraws = |_: usize| 5.0 / 165.0;
+    let frames: [(&dyn Fn(usize) -> f32, f32); 2] = [(&early, 1.0 / 30.0), (&redraws, 5.0 / 165.0)];
+    for (frame, len) in frames {
+        let mut host = Host::default();
+        host.gpu = true;
+        host.set("power", 1.0);
+        host.set_power(engine::host::Mode::Normal, 165);
+        assert_eq!(host.fps(), 30);
+        let (moved, on) = played(&mut host, 10.0, frame);
+        assert!((on as f32 - 10.0 / len).abs() <= 2.0, "every frame: {on}");
+        assert!((moved - 10.0).abs() < 0.05, "no time lost: {moved} s");
+    }
+    // Fewer steps than frames: the frames' jitter moves no step to another frame.
+    let mut host = Host::default();
+    host.gpu = true;
+    host.set("balanced_steps", 30.0);
+    let jitter = |k: usize| (1.0 / 60.0) + if k.is_multiple_of(3) { -0.001 } else { 0.0005 };
+    let due: Vec<usize> = (0..600).map(|k| host.due(jitter(k)).min(1)).collect();
+    assert!(due.chunks(2).all(|c| c == [0, 1]), "every other frame");
+}
+
+#[test]
+fn a_reset_keeps_the_screens_rate_and_the_power_mode() {
+    // Review 2026-12-22, 33: Goo lab's Reset liquid capped it at 60 frames a second on a faster
+    // screen, the engine having forgotten the screen's rate.
+    use engine::host::perf::Level;
+    let mut host = Host::default();
+    host.set_power(engine::host::Mode::Normal, 144);
+    assert_eq!(host.fps(), 144);
+    host.reset();
+    host.frame_time(1.0, 7.0);
+    assert_eq!(host.fps(), 144);
+    host.set_power(engine::host::Mode::Battery, 144);
+    host.reset();
+    assert_eq!((host.level(), host.fps()), (Level::Saver, 30));
 }

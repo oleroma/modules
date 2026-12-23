@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use engine::host::profile;
-use engine::host::settings::SETTINGS;
+use engine::host::settings::{SETTINGS, lab_only};
 
 /// The tabs: Goo lab's own settings, then one per app.
 pub const TABS: [&str; 3] = ["Lab", "Oryx", "Swipely"];
@@ -89,14 +89,20 @@ fn oryx_config() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Oryx").join("config.json"))
 }
 
-/// Oryx's own settings in its config.json, as profile values (keys made of several, like its
-/// ripple in px, are left out).
+/// Oryx's own settings in its config.json: the engine's settings by name, those set in Oryx, in
+/// its "engine" object. (The older goo… keys beside it are left over: Oryx reads them no more.)
 fn oryx(path: &Path) -> Option<Vec<(usize, f32)>> {
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    let obj = v.as_object()?;
+    v.as_object()?;
+    let Some(own) = v["engine"].as_object() else {
+        return Some(Vec::new());
+    };
     Some(
-        obj.iter()
-            .filter_map(|(k, v)| profile::from_app("oryx-win", k, v.as_f64()? as f32))
+        SETTINGS
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| !lab_only(d.name))
+            .filter_map(|(i, d)| Some((i, own.get(d.name)?.as_f64()? as f32)))
             .collect(),
     )
 }
@@ -110,16 +116,17 @@ mod tests {
         let dir = std::env::temp_dir().join("goo-lab-apps-test");
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("config.json");
-        // Its Density is no setting here any more; its Compressibility reads as Wave speed.
+        // Review 2026-12-22, 32: Oryx keeps them under "engine", and its older keys stay behind.
         std::fs::write(
             &p,
-            r#"{"gooDensity": 150, "gooCompress": 50, "gooRipple": 20, "theme": "dark"}"#,
+            r#"{"gooCompress": 50, "engine": {"wave": 12.5, "nu": 0.5, "gone": 1, "zoom": 3}, "theme": "dark"}"#,
         )
         .unwrap();
-        let got = oryx(&p).unwrap();
-        assert_eq!(got.len(), 1);
-        assert_eq!(SETTINGS[got[0].0].name, "wave");
-        assert!((got[0].1 - 6.64 * 2f32.sqrt()).abs() < 1e-4);
+        let mut got: Vec<(&str, f32)> = oryx(&p).unwrap().iter().map(|&(i, v)| (SETTINGS[i].name, v)).collect();
+        got.sort_by_key(|&(name, _)| name);
+        assert_eq!(got, [("nu", 0.5), ("wave", 12.5)]);
+        std::fs::write(&p, r#"{"theme": "dark"}"#).unwrap();
+        assert_eq!(oryx(&p), Some(Vec::new()), "nothing set: it follows its defaults");
     }
 
     #[test]
