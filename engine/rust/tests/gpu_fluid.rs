@@ -710,6 +710,124 @@ fn blurred_gas_only_spreads_and_never_grows() {
     );
 }
 
+/// The app's part for the next test: a puff poured at the middle of a 100 × 100 box while its
+/// uniform's x is on, half of it coloured red.
+const COLOURED_PUFF: &str = r#"
+struct App { on: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let q = p - vec2<f32>(50.0, 50.0);
+    return vec4<f32>(u_app.on.x * exp(-dot(q, q) / 50.0), 0.0, 0.0, 0.0);
+}
+fn gas_colour(p: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(1.0, 0.0, 0.0, 0.5);
+}
+"#;
+
+#[test]
+fn gas_spreads_as_far_as_its_spread_says_on_any_grid() {
+    // The review of 2026-12-22: the blur was one step of its own, held to a quarter of a cell's
+    // area, so on a fine grid most of the Spread slider did nothing (Vinyl's own 1.7 mm² a second
+    // among it), and how far a gas spread went by Detail. A puff blurred at D for a time t is
+    // wider by 4 D t (its mean squared distance from its middle), whatever the cells.
+    let (device, queue, _turn) = device();
+    // How much wider half a second makes a puff, and how much gas it keeps.
+    let widened = |spread: f32, cells: u32| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            spread,
+            colour: Some(0.0),
+            ..Effects::default()
+        };
+        let read = |fluid: &Fluid| {
+            let grid = densities(&device, &queue, fluid.read("puff").unwrap());
+            let n = grid.len() as f32;
+            let (mut all, mut far) = (0f32, 0f32);
+            for (j, row) in grid.iter().enumerate() {
+                for (i, d) in row.iter().enumerate() {
+                    let at = |k: usize| (k as f32 + 0.5) * 100.0 / n - 50.0;
+                    all += d;
+                    far += d * (at(i) * at(i) + at(j) * at(j));
+                }
+            }
+            (all, far / all)
+        };
+        let mut first = (0.0, 0.0);
+        for k in 0..40 {
+            let s = Step {
+                cells,
+                ..boxed(app(f32::from(u8::from(k < 10)), 0.0, 0.0), 0.0)
+            };
+            fluid
+                .step_with(
+                    &device,
+                    &queue,
+                    "puff",
+                    COLOURED_PUFF,
+                    &s,
+                    &e,
+                    f64::from(k) / 60.0,
+                )
+                .unwrap();
+            if k == 9 {
+                first = read(&fluid);
+            }
+        }
+        let last = read(&fluid);
+        (last.1 - first.1, last.0 / first.0)
+    };
+    for (spread, cells) in [(4.0, 64), (40.0, 64), (40.0, 192), (100.0, 192)] {
+        let (wider, kept) = widened(spread, cells);
+        let due = 4.0 * spread * 0.5;
+        eprintln!("spread {spread} on {cells} cells: {wider} wider of {due}, {kept} kept");
+        assert!(
+            (wider / due - 1.0).abs() < 0.1,
+            "spread {spread} on {cells} cells: {wider} wider, {due} due"
+        );
+        assert!((kept - 1.0).abs() < 0.02, "{kept} of the gas kept");
+    }
+}
+
+#[test]
+fn a_touch_of_backscatter_leaves_swirl_as_strong_as_it_was() {
+    // The review of 2026-12-22: Backscatter kept what the small eddies took where Swirl reads
+    // what the carry smoothed away, so any Backscatter at all changed how hard Swirl spins the
+    // eddies up, and with no Turbulence Swirl could put nothing back at all.
+    let (device, queue, _turn) = device();
+    let film = |swirl: f32, turbulence: f32, backscatter: f32| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            turbulence,
+            backscatter,
+            viscosity: 0.01,
+            ..Effects::default()
+        };
+        let s = Step {
+            cells: 96,
+            swirl,
+            ..record(1.0)
+        };
+        for i in 0..60 {
+            fluid
+                .step_with(&device, &queue, "touch", JETS, &s, &e, f64::from(i) / 60.0)
+                .unwrap();
+        }
+        energy(&cells(&device, &queue, fluid.read("touch").unwrap()))
+    };
+    for turbulence in [0.0, 0.05] {
+        let none = film(0.0, turbulence, 0.0);
+        let swirl = film(20.0, turbulence, 0.0);
+        let touched = film(20.0, turbulence, 1e-6);
+        eprintln!("turbulence {turbulence}: {none} without swirl, {swirl} with, {touched} touched");
+        let does = (swirl - none).abs();
+        assert!(does > 0.02 * none, "swirl does something: {does}");
+        assert!(
+            (touched - swirl).abs() < 0.1 * does,
+            "turbulence {turbulence}: {touched} with a touch of backscatter, {swirl} without"
+        );
+    }
+}
+
 #[test]
 fn gas_squeezed_or_not_survives_frames_that_come_unevenly() {
     // Build 50 stepped every frame, each step as long as the frame. On the phone frames come
@@ -3429,6 +3547,85 @@ mod liquid {
             zero_top <= plain_top + 8.0,
             "no water piled round the text: {zero_top} against {plain_top}"
         );
+    }
+
+    #[test]
+    fn sealed_the_liquid_goes_round_text_and_settles() {
+        // The review of 2026-12-22: Wave speed at its end (sealed) with text at Depth 0. What a
+        // cell's flow packed was counted through every side whole, while the pressure moves
+        // nothing through a side the text's floor shuts: a cell with all four shut asked for a
+        // pressure without end, and the liquid round the text broke.
+        let (device, queue, _turn) = device();
+        // The mean speed squared, stirred and 1.5 s on.
+        let settles = |depth: f32| {
+            let mut run = Run::new(&device, &[("wave", 5000.0), ("shallow", depth)]);
+            text_bar(&mut run, 100, 30);
+            [1.0, 1.5].map(|secs| {
+                run.go(&device, &queue, secs, |t| {
+                    let f = Finger {
+                        y: 38.0,
+                        ..sweep(t)?
+                    };
+                    (secs < 1.2).then_some(f)
+                });
+                let all = super::cells(&device, &queue, run.liquid.read().unwrap());
+                assert!(all.iter().flatten().flatten().all(|v| v.is_finite()));
+                super::energy(&all)
+            })
+        };
+        let [plain, round, over] = [1.0, 0.0, 0.3].map(settles);
+        eprintln!("no text {plain:?}, depth 0 {round:?}, depth 0.3 {over:?}");
+        for [stirred, later] in [round, over] {
+            assert!(stirred > 0.1 * plain[0], "it was stirred");
+            assert!(stirred < 2.0 * plain[0], "no harder than without the text");
+            assert!(later < 0.9 * stirred, "it settles: {stirred}, then {later}");
+        }
+    }
+
+    #[test]
+    fn inks_spread_as_far_as_spread_says_on_any_grid() {
+        // The review of 2026-12-22: a substep's spread was held to a quarter of a cell's area
+        // and no substeps were added for it, so Spread's upper end did nothing on a fine grid,
+        // nor at a small Feature size (`Host::settled` held it there).
+        let (device, queue, _turn) = device();
+        // How much wider (mean squared distance from its middle, px²) 0.25 s makes a drop.
+        let widened = |detail: f32, feature: f32| {
+            let set = [
+                ("ink_spread", 5.0),
+                ("detail", detail),
+                ("feature", feature),
+                ("ink_fade", 0.0),
+            ];
+            let mut run = Run::new(&device, &set);
+            run.host.pour(&SHAPE, (0.0, 0.0), 0xFF20_60FFu32 as i32);
+            run.go(&device, &queue, 0.05, |_| None);
+            run.host.pour(&SHAPE, (0.0, 0.0), 0);
+            run.go(&device, &queue, 0.05, |_| None);
+            let wide = |run: &mut Run| {
+                let ink = layer_texels(&device, &queue, run.liquid.fields().unwrap(), 0);
+                let [rx, ry, ..] = run.liquid.grid();
+                let px = run.host.input_mut().r;
+                let h = run.liquid.cell();
+                let (mut all, mut far) = (0.0, 0.0);
+                for (j, row) in ink.iter().enumerate() {
+                    for (k, c) in row.iter().enumerate() {
+                        let x = ((k as f32 - 0.5) * h - rx) * px;
+                        let y = ((j as f32 - 0.5) * h - ry) * px;
+                        all += c[3];
+                        far += c[3] * (x * x + y * y);
+                    }
+                }
+                far / all
+            };
+            let before = wide(&mut run);
+            run.go(&device, &queue, 0.25, |_| None);
+            wide(&mut run) - before
+        };
+        let runs = [(3.0, 30.0), (0.75, 30.0), (0.75, 8.0)].map(|(d, f)| widened(d, f));
+        eprintln!("wider by {runs:?} px²");
+        for w in &runs[1..] {
+            assert!((w / runs[0] - 1.0).abs() < 0.15, "{runs:?}");
+        }
     }
 
     #[test]

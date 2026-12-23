@@ -1318,7 +1318,7 @@ impl Host {
             ink_pour: (0.5 * v(S::INK_POUR)).clamp(0.0, 1.0),
             // Spread (mm² a second) in grid units (ripples) of `mm`: blur = ink_diffusion² ×
             // DIFFUSION (1).
-            ink_diffusion: (v(S::INK_SPREAD).max(0.0).sqrt() / mm.max(1e-3)).clamp(0.0, 1.0),
+            ink_diffusion: v(S::INK_SPREAD).max(0.0).sqrt() / mm.max(1e-3),
             // The liquid heaps where pushed, as softly as the processor's lets it; how fast its
             // waves run, how the glass holds it and how thick it is are the layer's, as on the
             // graphics chip (which reads them from `layer` itself).

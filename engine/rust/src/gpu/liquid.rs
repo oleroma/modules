@@ -46,6 +46,9 @@ const WATER: usize = POURED;
 const SWEPT_STEP: f32 = 0.25;
 const CARRY_SPARE: f32 = 1.5;
 const MOST_SUBSTEPS: usize = 64;
+/// The most the inks spread across a side in one substep, cells² (about a quarter: past it a cell
+/// would pass on more than it holds of a liquid).
+const SPREAD_STEP: f32 = 0.24;
 
 const DYE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
@@ -833,7 +836,11 @@ impl Liquid {
         // The ink carried in substeps, each sweeping at most SWEPT_STEP cells through a side (the
         // fastest flow read a frame late, so with room to spare).
         let sweeps = self.fastest.read() * dt * CARRY_SPARE / SWEPT_STEP;
-        let substeps = (sweeps.ceil() as usize).clamp(1, MOST_SUBSTEPS);
+        // As many as Spread takes too, each spreading at most SPREAD_STEP.
+        let spreads = (blur_of(i, h, dt) / SPREAD_STEP).ceil() as usize;
+        let substeps = (sweeps.ceil() as usize)
+            .clamp(1, MOST_SUBSTEPS)
+            .max(spreads);
         self.carries += 1;
         let k = Fields {
             pouring,
@@ -1265,6 +1272,12 @@ fn looks(b: &Bucket) -> [f32; 4] {
     [dye, dye * b.glow.max(0.0), 0.0, 0.0]
 }
 
+/// How far the inks spread in a step of `dt` seconds on cells of `h` radii, cells².
+fn blur_of(i: &FluidInput, h: f32, dt: f32) -> f32 {
+    let d = i.look.ink_diffusion;
+    FluidCore::DIFFUSION * d * d * dt / (h * h)
+}
+
 /// The maps' uniforms (maps.wgsl's `Maps`) for step `i` on a grid `size` cells of `h` radii, of
 /// a layer `depth` radii deep at rest, its floor risen `shallow` of that under the text, for
 /// field `k`.
@@ -1296,7 +1309,7 @@ fn uniforms(
     } else {
         0.0
     };
-    let blur = FluidCore::DIFFUSION * f.ink_diffusion * f.ink_diffusion * dt / (h * h);
+    let blur = blur_of(i, h, dt);
     let (rx, ry) = (
         (size[0] as f32 - 2.0) * h / 2.0,
         (size[1] as f32 - 2.0) * h / 2.0,
