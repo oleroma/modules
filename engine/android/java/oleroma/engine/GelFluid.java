@@ -73,7 +73,7 @@ public final class GelFluid implements AutoCloseable {
     public static final int SURFACE = IN + 48, SURFACE_N = 14;
     /**
      * Ints: the newest finished picture of those given to {@link #maps}, its place in them (-1
-     * none yet), and how many were finished (it changes when a newer one is).
+     * none yet of the liquid as it last started, {@link #FRESH}: show none), and how many were finished (it changes when a newer one is).
      */
     public static final int PIC = IN + 62, PIC_N = IN + 63;
     /** The most pictures {@link #maps} takes. */
@@ -136,10 +136,11 @@ public final class GelFluid implements AutoCloseable {
         J.nRegion(handle.h, mask);
     }
 
-    /** One step: reads the input slots and writes what it gives. */
-    public void step() {
-        if (FAST) C.nStep(handle.h); else J.nStep(handle.h);
-    }
+    /**
+     * One step: reads the input slots and writes what it gives. On the graphics chip it may take a
+     * few ms at a liquid's start (its first picture: {@link #PIC}): step off the main thread.
+     */
+    public void step() { J.nStep(handle.h); }
 
     public float out(int slot) { return f.get(slot); }
     public int outInt(int slot) { return i.get(slot); }
@@ -159,8 +160,8 @@ public final class GelFluid implements AutoCloseable {
 
     /**
      * The liquid moved on the graphics chip from now on (the engine's, Goo lab's): the same input
-     * in, the same maps and readings out. Its device is made on a thread of its own; a step waits
-     * for it, so step off the main thread.
+     * in, the same maps and readings out. Its device is made on a thread of its own, and anew when
+     * the phone takes it away; until it is ready a step gives an empty liquid (no picture).
      */
     public void chip() { J.nChip(handle.h); }
 
@@ -213,7 +214,6 @@ public final class GelFluid implements AutoCloseable {
 
     static final class C {
         private C() {}
-        @CriticalNative static native void nStep(long h);
         @CriticalNative static native int nSparkles(long h);
     }
 

@@ -1,8 +1,10 @@
 //! `oleroma.engine.GelSound`: the app's whole sound in one object. The app hands over its settings
 //! as JSON ([`engine::play::json`]) and says what happens (an item picked, a level opened, an action
-//! run, each frame's signals and events); the engine plays it: it opens Android's real-time audio
-//! stream ([`crate::out`]) at the first sound, mixes there, and closes the stream after
-//! [`IDLE_MS`] of silence, keeping the last seconds it played as a WAV when asked ("Record sound").
+//! run, each frame's signals and events); the engine plays it: whenever there is something to play
+//! it opens Android's real-time audio stream ([`crate::out`]), mixes there, and closes the stream
+//! after [`IDLE_MS`] of silence, keeping the last seconds it played as a WAV when asked ("Record
+//! sound"). Opening and closing take the phone a while, so a thread of the player's own does both
+//! (the keeper): the app's calls only ask for it and never wait.
 //!
 //! The direct buffer holds what isn't a single number: a click's place ([`click`] slots, then the
 //! level's item ys), the frame's signals, and the stream's status, which [`sound_status`] writes.
@@ -17,7 +19,7 @@ use jni::objects::{JByteBuffer, JClass, JString};
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong, jshortArray};
 use jni::JNIEnv;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -43,7 +45,8 @@ pub mod click {
     pub const X: usize = 12;
     /// How many item ys follow (0: pitch doesn't follow the screen), then the ys.
     pub const YS: usize = 13;
-    pub const MOST_YS: usize = 64;
+    /// Room for the longest level an app opens (Swipely's file folders list up to 200).
+    pub const MOST_YS: usize = 256;
     pub const N: usize = YS + 1 + MOST_YS;
 }
 
@@ -77,23 +80,36 @@ const KEEP_MS: u64 = 50;
 const BLOCK: usize = 192;
 const NS_PER_MS: i64 = 1_000_000;
 
+/// What the app's calls ask of the keeper.
+#[derive(Clone, Copy, Debug, Default)]
+struct Asked {
+    /// Something is about to sound: a stream open, for [`IDLE_MS`] more at least.
+    play: bool,
+    /// The player goes: the stream closed, the keeper done.
+    quit: bool,
+}
+
 pub struct GelSound {
     mixer: GelMixer,
     player: Mutex<Player>,
     /// What a moment makes the mixer do: the player's scratch.
     todo: Mutex<Vec<Do>>,
     ptr: *mut f32,
-    /// The open stream's handle ([`crate::out`]); 0 none.
+    /// The open stream's handle ([`crate::out`]); 0 none. Held only to look at it or change it,
+    /// never while a stream opens or closes.
     stream: Mutex<jlong>,
-    /// When anything last happened or sounded, and the last frame's signals came, ms.
-    last: AtomicI64,
+    /// How a stream opens.
+    open: out::Open,
+    asked: Mutex<Asked>,
+    /// Told each time something is asked.
+    ask: Condvar,
+    /// When the last frame's signals came, ms.
     last_frame: AtomicI64,
     /// The liquid was told it is calm since the last frame.
     calm: AtomicBool,
     /// Where "Record sound" keeps what played, when on.
     capture_dir: Mutex<Option<String>>,
     keeper: Mutex<Option<JoinHandle<()>>>,
-    quit: AtomicBool,
 }
 
 // SAFETY: `ptr` is the Java object's direct buffer: each region is written by the one Java thread
@@ -115,19 +131,20 @@ fn int(x: f32) -> i32 {
 }
 
 impl GelSound {
-    fn new() -> Self {
+    fn new(open: out::Open) -> Self {
         Self {
             mixer: GelMixer::new(BLOCK),
             player: Mutex::new(Player::new()),
             todo: Mutex::new(Vec::with_capacity(64)),
             ptr: std::ptr::null_mut(),
             stream: Mutex::new(0),
-            last: AtomicI64::new(0),
+            open,
+            asked: Mutex::new(Asked::default()),
+            ask: Condvar::new(),
             last_frame: AtomicI64::new(0),
             calm: AtomicBool::new(true),
             capture_dir: Mutex::new(None),
             keeper: Mutex::new(None),
-            quit: AtomicBool::new(false),
         }
     }
 
@@ -137,79 +154,121 @@ impl GelSound {
         (!self.ptr.is_null()).then(|| unsafe { std::slice::from_raw_parts(self.ptr.add(from), n) })
     }
 
-    /// Something is about to sound: the stream opens if it is shut, and the keeper watches it.
+    /// Something is about to sound: the keeper opens a stream if none is, and keeps it.
     fn wake(&self) {
-        self.last.store(now_ms(), Ordering::Relaxed);
-        let mut s = lock(&self.stream);
-        if *s != 0 {
-            return;
-        }
-        let capture = lock(&self.player).setup().capture;
-        *s = out::open_for(&self.mixer, capture);
-        if *s == 0 {
-            return;
-        }
-        let mut k = lock(&self.keeper);
-        if let Some(old) = k.take() {
-            let _ = old.join();
-        }
-        let me = self as *const GelSound as usize;
-        // SAFETY: `sound_free` stops and joins the keeper before the object goes.
-        *k = Some(std::thread::spawn(move || {
-            unsafe { &*(me as *const GelSound) }.keep()
-        }));
+        lock(&self.asked).play = true;
+        self.ask.notify_one();
     }
 
-    /// The keeper: closes the stream after [`IDLE_MS`] of silence or once it died, and tells the
-    /// liquid it is calm when no frame comes.
+    /// Does `c` on the mixer; if that gives it something to play, a stream opens for it.
+    fn send(&self, c: Cmd) {
+        if self.mixer.send(c) {
+            self.wake();
+        }
+    }
+
+    /// Starts the keeper of the player behind handle `h`.
+    fn start_keeper(h: jlong) {
+        let Some(t) = shared::<GelSound>(h) else {
+            return;
+        };
+        let keeper = std::thread::Builder::new()
+            .name("gel-sound".into())
+            .spawn(move || {
+                // `stop_keeper` joins this thread before the object goes.
+                if let Some(t) = shared::<GelSound>(h) {
+                    t.keep();
+                }
+            });
+        *lock(&t.keeper) = keeper.ok();
+    }
+
+    /// Ends the keeper, which closes the stream it keeps.
+    fn stop_keeper(&self) {
+        lock(&self.asked).quit = true;
+        self.ask.notify_one();
+        if let Some(k) = lock(&self.keeper).take() {
+            let _ = k.join();
+        }
+    }
+
+    /// The keeper: opens a stream whenever one is asked for, and closes it once it is quiet or
+    /// died, until the player goes.
     fn keep(&self) {
+        while self.wait_for_ask() {
+            let capture = lock(&self.player).setup().capture;
+            let s = out::open_for(&self.mixer, capture, self.open);
+            if s == 0 {
+                // The phone gives none now: at most one try each look.
+                std::thread::sleep(Duration::from_millis(KEEP_MS));
+                continue;
+            }
+            *lock(&self.stream) = s;
+            self.watch(s);
+            if self.close() {
+                self.wake();
+            }
+        }
+    }
+
+    /// Sleeps until a stream is asked for; false when the player goes.
+    fn wait_for_ask(&self) -> bool {
+        let mut a = lock(&self.asked);
+        while !a.play && !a.quit {
+            a = self.ask.wait(a).unwrap_or_else(|e| e.into_inner());
+        }
+        a.play = false;
+        !a.quit
+    }
+
+    /// Stays while stream `s` is needed: until [`IDLE_MS`] of silence, its death, or the player's
+    /// end. Tells the liquid it is calm when no frame comes.
+    fn watch(&self, s: jlong) {
+        let mut last = now_ms();
         loop {
             std::thread::sleep(Duration::from_millis(KEEP_MS));
             let now = now_ms();
             if now - self.last_frame.load(Ordering::Relaxed) > STALE_MS
                 && !self.calm.swap(true, Ordering::Relaxed)
             {
-                self.mixer.send(Cmd::Liquid(0.0, 0.0, 0.0));
+                self.send(Cmd::Liquid(0.0, 0.0, 0.0));
             }
-            let mut s = lock(&self.stream);
-            let st = out::state(*s);
-            if st & 1 != 0 {
-                self.last.store(now, Ordering::Relaxed);
+            let st = out::state(s);
+            let mut a = lock(&self.asked);
+            if st & 1 != 0 || a.play {
+                last = now;
             }
-            let idle = now - self.last.load(Ordering::Relaxed) > IDLE_MS;
-            if !(self.quit.load(Ordering::Relaxed) || st & 2 != 0 || idle) {
-                continue;
+            if a.quit || st & 2 != 0 || now - last > IDLE_MS {
+                return;
             }
-            self.close(&mut s);
-            return;
+            a.play = false;
         }
     }
 
-    /// Closes the open stream, saving what it played when "Record sound" is on.
-    fn close(&self, s: &mut jlong) {
-        if *s == 0 {
-            return;
-        }
-        let played = out::captured(*s);
-        out::close(*s);
-        *s = 0;
+    /// Closes the open stream, saving what it played when "Record sound" is on. True when the
+    /// mixer has something to play again.
+    fn close(&self) -> bool {
+        let s = std::mem::take(&mut *lock(&self.stream));
+        let played = out::captured(s);
+        let again = out::close(s);
         if let (Some(dir), Some(pcm)) = (lock(&self.capture_dir).clone(), played) {
             if !pcm.is_empty() {
                 let _ = std::fs::write(format!("{dir}/click-capture.wav"), wav(&pcm));
             }
         }
+        again
     }
 
     fn apply(&self, todo: &mut Vec<Do>) {
         let at = now_ns();
         for d in todo.drain(..) {
-            self.mixer.send(Cmd::of(d, at));
+            self.send(Cmd::of(d, at));
         }
     }
 
     fn settings(&self, p: &Player) {
         for c in p.settings() {
-            self.mixer.send(c);
+            self.send(c);
         }
     }
 }
@@ -282,9 +341,6 @@ pub fn sound_click(h: jlong, kind: jint, look: jint) {
         m,
         &mut todo,
     );
-    if todo.iter().any(|d| matches!(d, Do::Start(_))) {
-        t.wake();
-    }
     t.apply(&mut todo);
 }
 
@@ -300,24 +356,24 @@ pub fn sound_follow(h: jlong, age_s: jfloat) {
     s.copy_from_slice(i);
     t.last_frame.store(now_ms(), Ordering::Relaxed);
     t.calm.store(false, Ordering::Relaxed);
-    t.mixer.send(Cmd::Follow(s, age_s));
+    t.send(Cmd::Follow(s, age_s));
 }
 
 /// One of the engine's events, due in `delay_ms`.
 pub fn sound_event(h: jlong, kind: jint, delay_ms: jfloat, size: jfloat, way: jfloat) {
     if let Some(t) = shared::<GelSound>(h) {
-        t.mixer.send(Cmd::Event(kind, delay_ms, size, way));
+        t.send(Cmd::Event(kind, delay_ms, size, way));
     }
 }
 
 /// The finger left its item or lifted: every held note lets go.
 pub fn sound_release_held(h: jlong) {
     if let Some(t) = shared::<GelSound>(h) {
-        t.mixer.send(Cmd::ReleaseHeld);
+        t.send(Cmd::ReleaseHeld);
     }
 }
 
-/// A swipe starts (or a sound is coming): the stream opens now, so the first click isn't late.
+/// A swipe starts (or a sound is coming): the stream is asked for now, so the first click isn't late.
 pub fn sound_wake(h: jlong) {
     if let Some(t) = shared::<GelSound>(h) {
         if lock(&t.player).setup().click.on {
@@ -339,7 +395,9 @@ pub fn sound_status(h: jlong) {
     if t.ptr.is_null() {
         return;
     }
-    let s = *lock(&t.stream);
+    // Held, so the keeper doesn't close the stream while it is read.
+    let open = lock(&t.stream);
+    let s = *open;
     // SAFETY: as in `slots`.
     let o = unsafe { std::slice::from_raw_parts_mut(t.ptr.add(IN), status::N) };
     o[status::OPEN] = (s != 0) as i32 as f32;
@@ -360,16 +418,14 @@ pub fn sound_status(h: jlong) {
 // ---- Slow calls ----
 
 pub extern "system" fn sound_new(_env: JNIEnv, _c: JClass) -> jlong {
-    new(GelSound::new())
+    let h = new(GelSound::new(out::open));
+    GelSound::start_keeper(h);
+    h
 }
 
 pub extern "system" fn sound_free(_env: JNIEnv, _c: JClass, h: jlong) {
     if let Some(t) = shared::<GelSound>(h) {
-        t.quit.store(true, Ordering::Relaxed);
-        if let Some(k) = lock(&t.keeper).take() {
-            let _ = k.join();
-        }
-        t.close(&mut lock(&t.stream));
+        t.stop_keeper();
     }
     free::<GelSound>(h)
 }
@@ -509,9 +565,6 @@ pub extern "system" fn sound_preview(_env: JNIEnv, _c: JClass, h: jlong, kind: j
     };
     let mut todo = lock(&t.todo);
     lock(&t.player).preview(kind, look, &mut todo);
-    if !todo.is_empty() {
-        t.wake();
-    }
     t.apply(&mut todo);
 }
 
@@ -537,18 +590,18 @@ pub extern "system" fn sound_audition(
     let Some(p) = lock(&t.player).audition(&j, source, size, kick, held != 0) else {
         return 0;
     };
-    t.wake();
-    t.mixer.send(Cmd::Start(p, now_ns()));
+    t.send(Cmd::Start(p, now_ns()));
     1
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine::feedback::event;
 
     #[test]
     fn a_click_reaches_the_mixer_and_sounds() {
-        let mut t = GelSound::new();
+        let mut t = GelSound::new(out::open);
         let mut buf = vec![0f32; IN + status::N];
         t.ptr = buf.as_mut_ptr();
         {
@@ -564,6 +617,178 @@ mod tests {
         let mut m = t.mixer.mixer();
         assert!(m.render(1.0));
         assert!(m.out.iter().any(|v| v.abs() > 1e-3), "the click is heard");
+    }
+
+    /// A player as the app has it: its keeper running, its streams opened by `open`, its settings
+    /// `setup`. It goes when dropped.
+    struct Playing {
+        h: jlong,
+        buf: Vec<f32>,
+    }
+
+    impl Playing {
+        fn new(open: out::Open, setup: &str) -> Playing {
+            let mut buf = vec![0f32; IN + status::N];
+            let mut t = GelSound::new(open);
+            t.ptr = buf.as_mut_ptr();
+            {
+                let mut p = lock(&t.player);
+                p.set(json::setup(setup).unwrap());
+                t.settings(&p);
+            }
+            let h = new(t);
+            GelSound::start_keeper(h);
+            Playing { h, buf }
+        }
+
+        fn sound(&self) -> &GelSound {
+            shared(self.h).unwrap()
+        }
+
+        /// The app writes `v` into slot `i` of the buffer.
+        fn put(&mut self, i: usize, v: f32) {
+            self.buf[i] = v;
+        }
+
+        /// The stream once one is open (`open`), or 0 once none is; within a few seconds.
+        fn stream(&self, open: bool) -> jlong {
+            for _ in 0..400 {
+                let s = *lock(&self.sound().stream);
+                if (s != 0) == open {
+                    return s;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("no stream {}", if open { "opened" } else { "closed" });
+        }
+
+        /// Plays the open stream until it is silent, then waits for it to close.
+        fn quiet(&self) {
+            let s = self.stream(true);
+            while out::fake::play(s, 100, BLOCK) > 0.0 {}
+            self.stream(false);
+        }
+
+        /// A frame with the liquid stirred this much, 0..1.
+        fn stir(&mut self, energy: f32) {
+            self.put(SIGNALS + signal::ENERGY, energy);
+            sound_follow(self.h, 0.0);
+        }
+
+        fn sounding(&self) -> usize {
+            let m = self.sound().mixer.mixer();
+            m.voices.iter().filter(|v| v.active).count()
+        }
+    }
+
+    impl Drop for Playing {
+        fn drop(&mut self) {
+            self.sound().stop_keeper();
+            free::<GelSound>(self.h);
+        }
+    }
+
+    /// A chime at each sparkle's flash.
+    const CHIME: &str = r#"{"on":true,"volume":100,"bank":{"sounds":[
+        {"trigger":"flash","instrument":"glass","hz":2000,"level":100}]}}"#;
+    /// A tone while the liquid is stirred past 30 %.
+    const STIR: &str = r#"{"on":true,"volume":100,"bank":{"sounds":[
+        {"trigger":"stir","instrument":"sine","hz":600,"level":100,"gate":30}]}}"#;
+
+    #[test]
+    fn a_swipe_never_waits_for_the_stream_to_open() {
+        // Review 2026-12-23, number 4: a stream that takes the phone long to open held the app's
+        // main thread up.
+        fn slow(live: Box<out::Live>) -> jlong {
+            std::thread::sleep(Duration::from_millis(800));
+            out::fake::open(live)
+        }
+        let mut p = Playing::new(slow, r#"{"on":true,"volume":100}"#);
+        let t0 = std::time::Instant::now();
+        sound_wake(p.h);
+        std::thread::sleep(Duration::from_millis(100));
+        // The stream is opening now: a click, a frame and the status don't wait for it either.
+        p.put(click::KICK, 1.0);
+        sound_click(p.h, engine::click::kind::TICK, -1);
+        p.stir(0.0);
+        sound_status(p.h);
+        let took = t0.elapsed().as_millis();
+        assert!(took < 500, "{took} ms");
+        assert!(
+            out::fake::play(p.stream(true), 20, BLOCK) > 1e-3,
+            "the click is heard"
+        );
+    }
+
+    #[test]
+    fn a_goo_sound_after_a_quiet_while_is_heard_at_once_and_once() {
+        // Number 16: with the stream closed after its quiet seconds, goo sounds went unheard and
+        // piled up until the next click.
+        let p = Playing::new(out::fake::open, CHIME);
+        sound_event(p.h, event::GLINT, 0.0, 1.0, 0.0);
+        p.quiet();
+        sound_event(p.h, event::GLINT, 0.0, 1.0, 0.0);
+        assert!(
+            out::fake::play(p.stream(true), 20, BLOCK) > 1e-3,
+            "the chime is heard"
+        );
+        assert_eq!(p.sounding(), 1);
+    }
+
+    #[test]
+    fn a_sound_on_a_state_opens_the_stream_as_the_liquid_gets_there() {
+        let mut p = Playing::new(out::fake::open, STIR);
+        p.stir(0.1);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            *lock(&p.sound().stream),
+            0,
+            "under its gate there is nothing to play"
+        );
+        p.stir(0.9);
+        assert!(
+            out::fake::play(p.stream(true), 100, BLOCK) > 1e-3,
+            "it is heard"
+        );
+    }
+
+    #[test]
+    fn a_stream_that_dies_takes_the_rest_of_its_sounds_with_it() {
+        // Number 28: headphones gone mid-sound left the rest of it for the next swipe.
+        let p = Playing::new(out::fake::open, CHIME);
+        sound_event(p.h, event::GLINT, 0.0, 1.0, 0.0);
+        let s = p.stream(true);
+        assert!(out::fake::play(s, 5, BLOCK) > 1e-3);
+        assert_eq!(p.sounding(), 1);
+        out::fake::die(s);
+        p.stream(false);
+        sound_wake(p.h);
+        assert_eq!(out::fake::play(p.stream(true), 50, BLOCK), 0.0);
+    }
+
+    #[test]
+    fn sounds_the_phone_gave_no_stream_for_never_pile_up() {
+        let p = Playing::new(out::open, CHIME);
+        for _ in 0..5 {
+            sound_event(p.h, event::GLINT, 0.0, 1.0, 0.0);
+            std::thread::sleep(Duration::from_millis(120));
+        }
+        assert_eq!(p.sounding(), 0);
+    }
+
+    #[test]
+    fn a_pick_far_down_a_long_list_plays() {
+        // Number 1: the 65th item closed the app.
+        let mut p = Playing::new(out::fake::open, r#"{"on":true,"volume":100}"#);
+        p.put(click::X, f32::NAN);
+        p.put(click::KICK, 1.0);
+        for (count, index) in [(200, 64), (200, 199), (300, 299)] {
+            p.put(click::COUNT, count as f32);
+            p.put(click::INDEX, index as f32);
+            p.put(click::YS, count.min(click::MOST_YS) as f32);
+            sound_click(p.h, engine::click::kind::TICK, -1);
+        }
+        assert!(out::fake::play(p.stream(true), 20, BLOCK) > 1e-3);
     }
 
     #[test]

@@ -244,6 +244,12 @@ fn substep() -> f32 {
     return u.grid.w / max(u.k5.y, 1.0);
 }
 
+// How far the inks spread in a substep, cells² (the step has as many as keep it within what a
+// cell can pass on).
+fn spread() -> f32 {
+    return u.k.y / max(u.k5.y, 1.0);
+}
+
 // The water cell `c` holds (none past the liquid).
 fn water(c: vec2<i32>) -> f32 {
     if (!open(c)) {
@@ -343,7 +349,7 @@ fn through(c: vec2<i32>, w: vec2<i32>, k: i32) -> vec4<f32> {
     // The spread across the side, each liquid's share from the fuller to the emptier.
     if (u.k.y > 0.0 && k != WATER) {
         let wet = 0.5 * (water(c) + water(n));
-        f -= min(u.k.y, 0.24) / max(u.k5.y, 1.0) * wet * (share(n, k) - share(c, k));
+        f -= spread() * wet * (share(n, k) - share(c, k));
     }
     // A floor under the side (the text's or an icon's, `k3.z` of the rest depth where whole)
     // passes only as much as the water's depth across it, as the flow's own sides do
@@ -472,7 +478,7 @@ fn side_of(c: vec2<i32>, w: vec2<i32>, lo: Cell, a: Cell, b: Cell, hi: Cell) -> 
     let slope = limited(vec4<f32>(down), vec4<f32>(here), vec4<f32>(up)).x;
     s.wet = max(here + s.half * slope, 0.0);
     s.level = LEVEL * (a.water - b.water);
-    s.spread = min(u.k.y, 0.24) / max(u.k5.y, 1.0) * (0.5 * (a.water + b.water));
+    s.spread = spread() * (0.5 * (a.water + b.water));
     s.floor = 1.0 - 0.5 * (a.cover + b.cover) * u.k3.z;
     return s;
 }

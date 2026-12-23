@@ -76,7 +76,8 @@ and the app's repo in the token's repository list.
   `@CriticalNative`: a plain C call, tens of ns instead of the ~0.3 µs of a JNI transition. Each class
   has its natives twice (`C` marked critical, `J` plain), the library binds both in `JNI_OnLoad`, and
   `Engine.fastCalls()` probes once which works (critical on ART; plain on a desktop JVM, or if an app
-  build dropped the marks). `stubs/` holds compile-time stand-ins for Android's annotations (not in
+  build dropped the marks). `GelFluid.step` is plain only: it hands the graphics chip its work and may
+  wait for it, and the app's garbage collector waits with a critical call. `stubs/` holds compile-time stand-ins for Android's annotations (not in
   the jar); `proguard.txt` in the `.aar` keeps the classes and marks through R8.
 - `java/oleroma/engine/`: `Engine` (loads the library lazily; `available()`, so an app can fall back;
   `fastCalls()`), `GelBody` (swipely's `GooBody`: same methods and values, plus `step(now, hz, settleMs,

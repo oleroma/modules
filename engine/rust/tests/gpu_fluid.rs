@@ -710,6 +710,124 @@ fn blurred_gas_only_spreads_and_never_grows() {
     );
 }
 
+/// The app's part for the next test: a puff poured at the middle of a 100 × 100 box while its
+/// uniform's x is on, half of it coloured red.
+const COLOURED_PUFF: &str = r#"
+struct App { on: vec4<f32> };
+@group(0) @binding(0) var<uniform> u_app: App;
+fn gas_source(p: vec2<f32>) -> vec4<f32> {
+    let q = p - vec2<f32>(50.0, 50.0);
+    return vec4<f32>(u_app.on.x * exp(-dot(q, q) / 50.0), 0.0, 0.0, 0.0);
+}
+fn gas_colour(p: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(1.0, 0.0, 0.0, 0.5);
+}
+"#;
+
+#[test]
+fn gas_spreads_as_far_as_its_spread_says_on_any_grid() {
+    // The review of 2026-12-22: the blur was one step of its own, held to a quarter of a cell's
+    // area, so on a fine grid most of the Spread slider did nothing (Vinyl's own 1.7 mm² a second
+    // among it), and how far a gas spread went by Detail. A puff blurred at D for a time t is
+    // wider by 4 D t (its mean squared distance from its middle), whatever the cells.
+    let (device, queue, _turn) = device();
+    // How much wider half a second makes a puff, and how much gas it keeps.
+    let widened = |spread: f32, cells: u32| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            spread,
+            colour: Some(0.0),
+            ..Effects::default()
+        };
+        let read = |fluid: &Fluid| {
+            let grid = densities(&device, &queue, fluid.read("puff").unwrap());
+            let n = grid.len() as f32;
+            let (mut all, mut far) = (0f32, 0f32);
+            for (j, row) in grid.iter().enumerate() {
+                for (i, d) in row.iter().enumerate() {
+                    let at = |k: usize| (k as f32 + 0.5) * 100.0 / n - 50.0;
+                    all += d;
+                    far += d * (at(i) * at(i) + at(j) * at(j));
+                }
+            }
+            (all, far / all)
+        };
+        let mut first = (0.0, 0.0);
+        for k in 0..40 {
+            let s = Step {
+                cells,
+                ..boxed(app(f32::from(u8::from(k < 10)), 0.0, 0.0), 0.0)
+            };
+            fluid
+                .step_with(
+                    &device,
+                    &queue,
+                    "puff",
+                    COLOURED_PUFF,
+                    &s,
+                    &e,
+                    f64::from(k) / 60.0,
+                )
+                .unwrap();
+            if k == 9 {
+                first = read(&fluid);
+            }
+        }
+        let last = read(&fluid);
+        (last.1 - first.1, last.0 / first.0)
+    };
+    for (spread, cells) in [(4.0, 64), (40.0, 64), (40.0, 192), (100.0, 192)] {
+        let (wider, kept) = widened(spread, cells);
+        let due = 4.0 * spread * 0.5;
+        eprintln!("spread {spread} on {cells} cells: {wider} wider of {due}, {kept} kept");
+        assert!(
+            (wider / due - 1.0).abs() < 0.1,
+            "spread {spread} on {cells} cells: {wider} wider, {due} due"
+        );
+        assert!((kept - 1.0).abs() < 0.02, "{kept} of the gas kept");
+    }
+}
+
+#[test]
+fn a_touch_of_backscatter_leaves_swirl_as_strong_as_it_was() {
+    // The review of 2026-12-22: Backscatter kept what the small eddies took where Swirl reads
+    // what the carry smoothed away, so any Backscatter at all changed how hard Swirl spins the
+    // eddies up, and with no Turbulence Swirl could put nothing back at all.
+    let (device, queue, _turn) = device();
+    let film = |swirl: f32, turbulence: f32, backscatter: f32| {
+        let mut fluid = Fluid::new(&device);
+        let e = Effects {
+            turbulence,
+            backscatter,
+            viscosity: 0.01,
+            ..Effects::default()
+        };
+        let s = Step {
+            cells: 96,
+            swirl,
+            ..record(1.0)
+        };
+        for i in 0..60 {
+            fluid
+                .step_with(&device, &queue, "touch", JETS, &s, &e, f64::from(i) / 60.0)
+                .unwrap();
+        }
+        energy(&cells(&device, &queue, fluid.read("touch").unwrap()))
+    };
+    for turbulence in [0.0, 0.05] {
+        let none = film(0.0, turbulence, 0.0);
+        let swirl = film(20.0, turbulence, 0.0);
+        let touched = film(20.0, turbulence, 1e-6);
+        eprintln!("turbulence {turbulence}: {none} without swirl, {swirl} with, {touched} touched");
+        let does = (swirl - none).abs();
+        assert!(does > 0.02 * none, "swirl does something: {does}");
+        assert!(
+            (touched - swirl).abs() < 0.1 * does,
+            "turbulence {turbulence}: {touched} with a touch of backscatter, {swirl} without"
+        );
+    }
+}
+
 #[test]
 fn gas_squeezed_or_not_survives_frames_that_come_unevenly() {
     // Build 50 stepped every frame, each step as long as the frame. On the phone frames come
@@ -1561,8 +1679,10 @@ fn small_eddies_outlive_a_stir() {
 /// piles up.
 mod liquid {
     use super::device;
+    use engine::fluid::FluidInput;
     use engine::gpu::liquid::Liquid;
     use engine::host::{Host, Shape};
+    use engine::material::Layer;
     use engine::pushes::Finger;
 
     /// Sets `set` on `host`, "gravity" (a share of Earth's) as the Wave speed a layer as deep as
@@ -1712,6 +1832,8 @@ mod liquid {
         jet: (f32, f32),
         /// Ink of this colour (ARGB) poured where the finger is, as Goo lab's stream pours it.
         ink: Option<i32>,
+        /// The shape it is in ([`SHAPE`]).
+        shape: Shape,
     }
 
     impl Run {
@@ -1728,6 +1850,7 @@ mod liquid {
                 shake: 0.0,
                 jet: (0.0, 0.0),
                 ink: None,
+                shape: SHAPE,
             }
         }
 
@@ -1750,9 +1873,9 @@ mod liquid {
                     let len = self.host.step_len();
                     let f = finger(t + j as f32 * len).map(|f| (f, self.jet));
                     if let (Some(c), Some((f, _))) = (self.ink, f) {
-                        self.host.pour(&SHAPE, (f.x, f.y), c);
+                        self.host.pour(&self.shape, (f.x, f.y), c);
                     }
-                    self.host.step(len, &SHAPE, f);
+                    self.host.step(len, &self.shape, f);
                     let mut layer = self.host.layer();
                     if self.sealed {
                         layer.wave = 0.0;
@@ -1808,6 +1931,168 @@ mod liquid {
             vx: 90.0 * w * (w * t).cos(),
             vy: 0.0,
         })
+    }
+
+    /// How fast the liquid flows (mean speed squared over its open cells), and its poured ink:
+    /// how much there is (cells' worth times a cell's size squared, px²) and the middle of it on
+    /// the screen, px from (`cx`, `cy`), a grid unit `r` px.
+    fn flow_and_ink(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        liquid: &Liquid,
+        (cx, cy, r): (f32, f32, f32),
+    ) -> (f32, f32, (f32, f32)) {
+        let flow = super::cells(device, queue, liquid.read().unwrap());
+        let ink = layer_texels(device, queue, liquid.fields().unwrap(), 0);
+        let [rx, ry, ..] = liquid.grid();
+        let h = liquid.cell();
+        let (mut speed, mut open) = (0.0, 0.0f32);
+        let (mut all, mut x, mut y) = (0.0, 0.0, 0.0);
+        for (j, row) in ink.iter().enumerate() {
+            for (k, c) in row.iter().enumerate() {
+                // (A wall holds no gas, whatever ink the cell had as it closed.)
+                let f = flow[j][k];
+                if f[0] == 0.0 {
+                    continue;
+                }
+                speed += f[1] * f[1] + f[2] * f[2];
+                open += 1.0;
+                all += c[3];
+                x += c[3] * ((k as f32 - 0.5) * h - rx);
+                y += c[3] * ((j as f32 - 0.5) * h - ry);
+            }
+        }
+        let at = (cx + x / all * r, cy + y / all * r);
+        (speed / open, all * h * h * r * r, at)
+    }
+
+    #[test]
+    fn a_shape_that_grows_keeps_its_flow_and_its_ink_where_they_were() {
+        // The review of 2026-12-22: Oryx's input growing a line gave the liquid a grid of another
+        // size, and with it a new liquid: at rest, all plain water.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[("ink_fade", 0.0)]);
+        run.ink = Some(0xFF20_60FFu32 as i32);
+        run.go(&device, &queue, 0.8, sweep);
+        run.ink = None;
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        run.go(&device, &queue, 0.05, |_| None);
+        let r = run.host.input_mut().r;
+        let before = flow_and_ink(&device, &queue, &run.liquid, (200.0, 200.0, r));
+        let made = run.liquid.made();
+        // A line more at the bottom, its middle that much lower.
+        run.shape.hy += 14.0;
+        run.shape.cy += 14.0;
+        run.host.shifted(0.0, 14.0);
+        run.go(&device, &queue, 0.017, |_| None);
+        let r = run.host.input_mut().r;
+        let after = flow_and_ink(&device, &queue, &run.liquid, (200.0, 214.0, r));
+        eprintln!("before {before:?}, after {after:?}");
+        assert!(run.liquid.made() > made, "it got a new grid");
+        assert!(after.0 > 0.5 * before.0, "it flows on");
+        assert!((after.1 / before.1 - 1.0).abs() < 0.03, "its ink is there");
+        let off = (after.2 .0 - before.2 .0).hypot(after.2 .1 - before.2 .1);
+        assert!(off < 2.0, "and where it was: {off} px off");
+    }
+
+    /// Swipely's dot, its radius 70 px, and the layer its settings make.
+    fn swipelys_dot(device: &wgpu::Device) -> (Liquid, FluidInput, Layer) {
+        use engine::fluid::{Bucket, FluidLook};
+        let mut liquid = Liquid::new(device);
+        liquid.set_px_per_dp(3.5);
+        let mut host = Host::default();
+        host.vals = engine::host::profile::values("swipely").unwrap();
+        let i = FluidInput {
+            cx: 600.0,
+            cy: 900.0,
+            r: 70.0,
+            cells: 40,
+            base: Bucket {
+                colour: [1.0, 0.42, 0.96],
+                dye: 0.46,
+                glow: 1.0,
+            },
+            look: FluidLook {
+                ink: 1.0,
+                ink_pour: 1.0,
+                ..FluidLook::default()
+            },
+            dt: 1.0 / 120.0,
+            ..FluidInput::default()
+        };
+        (liquid, i, host.layer())
+    }
+
+    #[test]
+    fn a_tail_that_opens_leaves_the_dots_ink_where_it_is() {
+        // The review of 2026-12-22: the dot's grid reaches as far as its tail, the same cells
+        // over more room, and the liquid stayed by cell: it stretched out with the tail and
+        // shrank back with it.
+        let (device, queue, _turn) = device();
+        // A blob poured right of the middle, then a tail out to the left and in again (or none):
+        // the ink at each, and the grid's reach.
+        let runs = [false, true].map(|tail| {
+            let (mut liquid, mut i, layer) = swipelys_dot(&device);
+            let go = |liquid: &mut Liquid, i: &FluidInput, n: usize| {
+                for _ in 0..n {
+                    liquid.step(&device, &queue, i, &layer).unwrap();
+                }
+                let (_, ink, at) = flow_and_ink(&device, &queue, liquid, (0.0, 0.0, 1.0));
+                (ink, at.0, liquid.grid()[0])
+            };
+            i.pour_x = 0.3;
+            i.ink_color = 0xFF20_60FFu32 as i32;
+            go(&mut liquid, &i, 20);
+            i.ink_color = 0;
+            let start = go(&mut liquid, &i, 1);
+            i.parts[..6].copy_from_slice(&[600.0, 900.0, 40.0, 320.0, 900.0, 30.0]);
+            i.part_n = usize::from(tail);
+            let out = go(&mut liquid, &i, 40);
+            i.part_n = 0;
+            [start, out, go(&mut liquid, &i, 160)]
+        });
+        eprintln!("no tail {:?}\ntail {:?}", runs[0], runs[1]);
+        let [none, tail] = runs;
+        assert!(tail[1].2 > 1.5 * none[1].2, "the grid reaches the tail");
+        assert_eq!(tail[2].2, none[2].2, "and back");
+        for (name, a, b) in [("out", none[1], tail[1]), ("in", none[2], tail[2])] {
+            assert!(
+                (b.1 - a.1).abs() < 0.03,
+                "tail {name}: the ink's middle at {} radii, {} without",
+                b.1,
+                a.1
+            );
+            // (Its cells along the dot's rim are cut anew on each grid: a few hundredths.)
+            assert!(
+                (b.0 / a.0 - 1.0).abs() < 0.08,
+                "tail {name}: {} of ink, {} without",
+                b.0,
+                a.0
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_swipe_starts_with_the_liquid_still() {
+        // The review of 2026-12-22: a swipe that starts afresh (`FluidInput::fresh`) cleared the
+        // ink and left the last swipe's flow and heaps running under it.
+        let (device, queue, _turn) = device();
+        let (mut liquid, mut i, layer) = swipelys_dot(&device);
+        for k in 0..60 {
+            i.finger_x = 600.0 + 40.0 * (k as f32 * 0.2).sin();
+            i.finger_y = 900.0;
+            i.finger_vx = 960.0 * (k as f32 * 0.2).cos();
+            liquid.step(&device, &queue, &i, &layer).unwrap();
+        }
+        let speed = |liquid: &Liquid| flow_and_ink(&device, &queue, liquid, (0.0, 0.0, 1.0)).0;
+        let stirred = speed(&liquid);
+        i.finger_x = f32::NAN;
+        i.finger_y = f32::NAN;
+        i.fresh = true;
+        liquid.step(&device, &queue, &i, &layer).unwrap();
+        let anew = speed(&liquid);
+        eprintln!("stirred {stirred}, afresh {anew}");
+        assert!(stirred > 0.01 && anew < 1e-4 * stirred);
     }
 
     #[test]
@@ -3265,6 +3550,85 @@ mod liquid {
     }
 
     #[test]
+    fn sealed_the_liquid_goes_round_text_and_settles() {
+        // The review of 2026-12-22: Wave speed at its end (sealed) with text at Depth 0. What a
+        // cell's flow packed was counted through every side whole, while the pressure moves
+        // nothing through a side the text's floor shuts: a cell with all four shut asked for a
+        // pressure without end, and the liquid round the text broke.
+        let (device, queue, _turn) = device();
+        // The mean speed squared, stirred and 1.5 s on.
+        let settles = |depth: f32| {
+            let mut run = Run::new(&device, &[("wave", 5000.0), ("shallow", depth)]);
+            text_bar(&mut run, 100, 30);
+            [1.0, 1.5].map(|secs| {
+                run.go(&device, &queue, secs, |t| {
+                    let f = Finger {
+                        y: 38.0,
+                        ..sweep(t)?
+                    };
+                    (secs < 1.2).then_some(f)
+                });
+                let all = super::cells(&device, &queue, run.liquid.read().unwrap());
+                assert!(all.iter().flatten().flatten().all(|v| v.is_finite()));
+                super::energy(&all)
+            })
+        };
+        let [plain, round, over] = [1.0, 0.0, 0.3].map(settles);
+        eprintln!("no text {plain:?}, depth 0 {round:?}, depth 0.3 {over:?}");
+        for [stirred, later] in [round, over] {
+            assert!(stirred > 0.1 * plain[0], "it was stirred");
+            assert!(stirred < 2.0 * plain[0], "no harder than without the text");
+            assert!(later < 0.9 * stirred, "it settles: {stirred}, then {later}");
+        }
+    }
+
+    #[test]
+    fn inks_spread_as_far_as_spread_says_on_any_grid() {
+        // The review of 2026-12-22: a substep's spread was held to a quarter of a cell's area
+        // and no substeps were added for it, so Spread's upper end did nothing on a fine grid,
+        // nor at a small Feature size (`Host::settled` held it there).
+        let (device, queue, _turn) = device();
+        // How much wider (mean squared distance from its middle, px²) 0.25 s makes a drop.
+        let widened = |detail: f32, feature: f32| {
+            let set = [
+                ("ink_spread", 5.0),
+                ("detail", detail),
+                ("feature", feature),
+                ("ink_fade", 0.0),
+            ];
+            let mut run = Run::new(&device, &set);
+            run.host.pour(&SHAPE, (0.0, 0.0), 0xFF20_60FFu32 as i32);
+            run.go(&device, &queue, 0.05, |_| None);
+            run.host.pour(&SHAPE, (0.0, 0.0), 0);
+            run.go(&device, &queue, 0.05, |_| None);
+            let wide = |run: &mut Run| {
+                let ink = layer_texels(&device, &queue, run.liquid.fields().unwrap(), 0);
+                let [rx, ry, ..] = run.liquid.grid();
+                let px = run.host.input_mut().r;
+                let h = run.liquid.cell();
+                let (mut all, mut far) = (0.0, 0.0);
+                for (j, row) in ink.iter().enumerate() {
+                    for (k, c) in row.iter().enumerate() {
+                        let x = ((k as f32 - 0.5) * h - rx) * px;
+                        let y = ((j as f32 - 0.5) * h - ry) * px;
+                        all += c[3];
+                        far += c[3] * (x * x + y * y);
+                    }
+                }
+                far / all
+            };
+            let before = wide(&mut run);
+            run.go(&device, &queue, 0.25, |_| None);
+            wide(&mut run) - before
+        };
+        let runs = [(3.0, 30.0), (0.75, 30.0), (0.75, 8.0)].map(|(d, f)| widened(d, f));
+        eprintln!("wider by {runs:?} px²");
+        for w in &runs[1..] {
+            assert!((w / runs[0] - 1.0).abs() < 0.15, "{runs:?}");
+        }
+    }
+
+    #[test]
     fn letters_grown_and_shrunk_merge_into_one_zone_that_follows_them() {
         // Olex 2026-12-16: "grow it and then shrink merged, so our mask can follow our letters
         // precisely if we want". Two letters (bars 10 px apart) at Text depth 0 with a hard edge
@@ -3571,6 +3935,68 @@ mod liquid {
             .iter()
             .filter(|t| t[3] > least)
             .count()
+    }
+
+    #[test]
+    fn buckets_taken_away_and_added_between_two_steps_keep_their_own_liquids() {
+        // Review 2026-12-22, 35: changed while Goo lab is paused, no step comes between the
+        // changes, and only the last bucket taken away left the water.
+        let (device, queue, _turn) = device();
+        let own = [
+            ("buckets", 3.0),
+            ("ink_spread", 0.0),
+            ("b1_hue", 0.0),
+            ("b1_vivid", 1.0),
+            ("b2_hue", 120.0),
+            ("b2_vivid", 1.0),
+            ("b2_dye", 100.0),
+            ("b2_glow", 0.0),
+            ("b3_hue", 240.0),
+            ("b3_vivid", 1.0),
+            ("b3_dye", 100.0),
+            ("b3_glow", 0.0),
+        ];
+        let mut run = clear_and_bucket(&device, &own);
+        run.go(&device, &queue, 0.1, |_| None);
+        for (k, x) in [(1, -60.0), (2, 0.0), (3, 60.0)] {
+            pour_bucket(&mut run, k, (x, 0.0));
+            run.go(&device, &queue, 0.3, |_| None);
+        }
+        run.host.pour(&SHAPE, (0.0, 0.0), 0);
+        // How much red, green and blue dye the water shows.
+        let shown = |run: &Run| {
+            opened(run, &device, &queue, 1)
+                .iter()
+                .fold([0u32; 3], |s, t| {
+                    std::array::from_fn(|c| s[c] + u32::from(t[c]))
+                })
+        };
+        run.go(&device, &queue, 1.0 / 60.0, |_| None);
+        let [r, g, b] = shown(&run);
+        assert!(r > 1000 && g > 1000 && b > 1000, "all poured: {r} {g} {b}");
+
+        // Red and green taken away, one after the other: only blue is left, as bucket 1.
+        assert!(run.host.remove_bucket(1) && run.host.remove_bucket(1));
+        run.go(&device, &queue, 1.0 / 60.0, |_| None);
+        let [r, g, b2] = shown(&run);
+        assert!(
+            r < 100 && g < 100 && 10 * b2 > 9 * b,
+            "blue alone, as it was ({b}): {r} {g} {b2}"
+        );
+
+        // Blue moved to the end behind a new bucket, taken away, and a green one added in its
+        // place: none of the new one's liquid is in the water.
+        assert_eq!(run.host.add_bucket(), Some(2));
+        assert!(run.host.remove_bucket(1));
+        assert_eq!(run.host.add_bucket(), Some(2));
+        for k in ["b1", "b2"] {
+            run.host.set(&format!("{k}_hue"), 120.0);
+            run.host.set(&format!("{k}_vivid"), 1.0);
+            run.host.set(&format!("{k}_dye"), 100.0);
+        }
+        run.go(&device, &queue, 1.0 / 60.0, |_| None);
+        let left = shown(&run);
+        assert!(left.iter().all(|&c| c < 100), "clear water: {left:?}");
     }
 
     #[test]

@@ -186,8 +186,6 @@ fast_calls! {
         fn nFrame(h: jlong) -> jlong, "(J)J" => { feedback::drive_frame(h) }
     }
     "oleroma/engine/GelFluid" as gel_fluid {
-        // Reads the step's input from the buffer and writes what it gives (and its maps) after it.
-        fn nStep(h: jlong), "(J)V" => { fluid::fluid_step(h) }
         fn nSparkles(h: jlong) -> jint, "(J)I" => { fluid::fluid_sparkles(h) }
     }
     "oleroma/engine/GelSlosh" as gel_slosh {
@@ -419,6 +417,8 @@ fn fluid_calls() -> Vec<(&'static str, Vec<Native>)> {
                 f(fluid::fluid_bind as *const ()),
             ),
             ("nRegion", "(J[Z)V", f(fluid::fluid_region as *const ())),
+            // Reads the step's input from the buffer and writes what it gives (and its maps) after it.
+            ("nStep", "(J)V", f(fluid::fluid_step as *const ())),
             ("nChip", "(J)V", f(fluid::fluid_chip as *const ())),
             (
                 "nMaps",

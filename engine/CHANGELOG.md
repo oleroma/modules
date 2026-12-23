@@ -1,5 +1,67 @@
 # engine changelog
 
+## 0.49.0
+
+- Review fixes (the review of 2026-12-22, its numbers in brackets):
+  - A liquid keeps going when its grid changes: a shape that grows, shrinks or gets a tail carries
+    its flow, mass, inks and sparkles over by place (`gpu::regrid`), where a new size made a new
+    liquid, at rest and all plain water (2), and Swipely's tail stretched the dot's liquid out
+    with it (7). A wall that moves in pushes the liquid once, wherever the grid is made anew: the
+    push never arrived when the shape grew, and was left over as sloshing otherwise (11, 12).
+  - A new swipe (`FluidInput::fresh`) starts with the liquid still, not in the last one's flow (8).
+  - The slosh a move gives is held to its limit as the chip's liquid runs, not as the processor's
+    did, which stood still (10): hard drags may slosh less than before at the same settings.
+  - The liquid heeds the shallows under a newly chosen tab at once, not only after the text or
+    the box changes (13).
+  - Spread goes as far as it says on any grid and at any Feature size, for liquids (more substeps)
+    and gases (a blur of its own in stages, `sim_spread`); it was held to a quarter of a cell's area
+    a step, so its upper end did nothing on a fine grid (22).
+  - Wave speed at its end (sealed) with text or icons at a Depth above 0 no longer blows the flow
+    up: the pressure and the flow count the same open share of each side (24).
+  - Backscatter no longer changes how hard Swirl spins the eddies up (25).
+  - Liquid steps below 20 a second no longer run the liquid in slow motion: the time between steps
+    counts whole (23).
+  - `Host::stream` gives the pour's place in the picture, so Surface › Rings under the stream can
+    ring there (26).
+  - `Host::reset` keeps the screen's rate, the power mode, what the governor learnt and
+    `read_back` (33).
+  - Buckets removed or added between two steps, as while paused, keep their own liquids:
+    `FluidInput::removed` is a list (35).
+  - A frame that comes a little early still steps the liquid: Battery saver no longer stutters (36).
+  - Goo lab: "Take Oryx's own settings" reads them where Oryx saves them (32). Zoom, size, text size
+    and buckets stay as set on every tab and after a restart (34). The Gas scene's Viscosity box
+    shows its value at the start (37). Each scene shows its own graphics error until it is reset (38).
+  - Android bridge (API 24):
+    - A click on the 65th or later item of a level no longer crashes (`MOST_YS` 256; a longer level
+      counts by list order) (1).
+    - No call waits for the sound stream to open or for the liquid's graphics device: a thread of
+      the sound's own opens and closes it, and steps give an empty liquid until the chip is ready.
+      `GelFluid.step` is a plain native, no longer `@CriticalNative` (4).
+    - A new swipe never shows the last one's liquid: `PIC` is -1 until its own first picture, waited
+      for up to 4 ms (9).
+    - A graphics chip the phone resets is made anew; one that couldn't be made is tried again at the
+      next swipe (27).
+  - Sound:
+    - Goo sounds open the stream themselves after quiet seconds, and never pile up (16).
+    - A held state sound fades with its state instead of swelling as it lets go (17).
+    - Every rim hit and landing of quick swipes plays; a new snap calls off only what hasn't
+      happened yet (18).
+    - Repeated clicks keep all their notes (256 voices, 20 sounding at most) (19).
+    - Goo sounds on pick, open and run take the thickness and settling of the goo they land in (20).
+    - A new sound bank lets the old one's notes end as they were (21). Ten reference blocks (sound
+      "edges" 74 to 83) differ on purpose; their test names them.
+    - Sounds cut off by a lost headset don't play at the next swipe (28).
+  - What each app must change:
+    - Oryx: `Host::stream(shape)` is `Host::stream(shape, shown)` (breaking), `shown` the shape's
+      middle in the picture (`Shown::x`, `Shown::y`), CSS px; the result goes straight into
+      `Shown::pointer`. `FluidInput::removed` is a `Vec<usize>`, an `Option<usize>` before
+      (breaking; only for an app that sets or reads it itself).
+    - Swipely: an app build with the new engine.aar (bridge API 24); no code of its own changes.
+      `PIC` is -1 at each swipe's start too.
+    - Wall: nothing in code. Vinyl's Spread (1.7 mm² a second) now holds at a fine Detail too, where
+      it was cut short (at Detail 1 and 60 steps a second, to about 0.36): a fine grid's gas is as
+      soft as a coarse one's.
+
 ## 0.48.0
 
 - Parity (Olex 2026-12-18: "we want parity in how our effects work in all apps, that means we don't
