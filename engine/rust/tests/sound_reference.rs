@@ -314,6 +314,11 @@ fn expected(file: &str, floats_from: usize) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// The blocks that differ from Swipely's Kotlin on purpose: a new bank lets the old one's sounds
+/// go, and one held on a state fades from as loud as it was. The Kotlin lifted it to its full
+/// level first (Olex's review list 2026-12-23, number 17).
+const MOVED: (&str, std::ops::RangeInclusive<i32>) = ("edges", 74..=83);
+
 #[test]
 fn sound_matches_swipely() {
     let (blocks, notes) = run();
@@ -322,18 +327,22 @@ fn sound_matches_swipely() {
     assert_eq!(blocks.len(), want_blocks.len(), "blocks");
     assert_eq!(notes.len(), want_notes.len(), "offline notes");
     let mut bad = Vec::new();
+    let mut moved = Vec::new();
     for (got, want) in blocks
         .iter()
         .zip(&want_blocks)
         .chain(notes.iter().zip(&want_notes))
     {
-        if got != want {
+        if got != want && want[0] == MOVED.0 && MOVED.1.contains(&want[1].parse().unwrap()) {
+            moved.push(want[1].clone());
+        } else if got != want {
             bad.push(format!(
                 "{}#{}: got {:?}\n  want {:?}",
                 want[0], want[1], got, want
             ));
         }
     }
+    assert_eq!(moved.len(), MOVED.1.count(), "blocks that moved: {moved:?}");
     let values = (want_blocks.len() + want_notes.len()) * 18;
     assert!(
         bad.is_empty(),

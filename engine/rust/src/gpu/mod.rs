@@ -29,6 +29,8 @@ use std::collections::HashMap;
 
 /// The grid's uniforms, bindings and full-grid triangle; the app's WGSL comes after it.
 pub mod liquid;
+/// The liquid carried from one grid onto the next.
+mod regrid;
 /// The liquid's sparkles and readings on the card.
 pub mod sparkles;
 
@@ -1269,6 +1271,79 @@ impl Fluid {
             queue.submit([run.finish()]);
         }
         Ok(())
+    }
+
+    /// Fluid `key` carried by place from the grid it lies on onto one of `size` cells that lies on
+    /// it as `m` says (`with` set to it): its flow, mass and pressure go on where they were, or
+    /// all come to rest ([`regrid::Move::still`]). Recorded into `encoder`, which goes to the card
+    /// before the fluid's next feed. Nothing to do before its first step.
+    fn regrid(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        with: &regrid::Regrid,
+        key: &str,
+        size: [u32; 2],
+        m: &regrid::Move,
+    ) {
+        use regrid::Carried;
+        let Some(Ok(was)) = self.sims.get(key) else {
+            return;
+        };
+        let mut new = if was.size == size {
+            None
+        } else {
+            match self.make(
+                device,
+                was.pipelines.clone(),
+                size,
+                was.ring,
+                was.app_bytes as usize,
+            ) {
+                Ok(sim) => Some(sim),
+                Err(_) => return,
+            }
+        };
+        // On a grid of the same size, into the other grid of each pair (and by way of a spare).
+        let to = new.as_ref().unwrap_or(was);
+        let (v, p, mass) = match &new {
+            Some(_) => (0, 0, 0),
+            None => (1 - was.v, 1 - was.p, 1 - was.m),
+        };
+        for (what, from, into) in [
+            (Carried::Flow, V[was.v], V[v]),
+            (Carried::Push, P[was.p], P[p]),
+            (Carried::Mass, MASS[was.m], MASS[mass]),
+            (Carried::Aux, AUX, REACH),
+        ] {
+            let grids = [&was.grids[from], &was.feed, &to.grids[into]];
+            with.carry(device, encoder, what, grids);
+        }
+        encoder.copy_texture_to_texture(
+            to.grids[REACH].as_image_copy(),
+            to.grids[AUX].as_image_copy(),
+            to.grids[AUX].size(),
+        );
+        if let Some(sim) = &mut new {
+            sim.last = was.last;
+            sim.dt = was.dt;
+            sim.squeezable = was.squeezable;
+            sim.soft_dt = was.soft_dt;
+            sim.steps = was.steps;
+            sim.scatter = was.scatter;
+        }
+        if let Some(sim) = new {
+            self.sims.insert(key.to_owned(), Ok(sim));
+        }
+        let Some(Ok(sim)) = self.sims.get_mut(key) else {
+            return;
+        };
+        (sim.v, sim.p, sim.m) = (v, p, mass);
+        // The softness goes by a cell's size: the same fluid's on this grid.
+        sim.soft_dt *= m.ratio * m.ratio;
+        if m.still {
+            sim.dt = None;
+        }
     }
 
     /// How many times a fluid's passes were compiled: once a fluid, whatever sizes it runs at.

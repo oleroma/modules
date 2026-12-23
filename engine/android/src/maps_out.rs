@@ -4,13 +4,15 @@
 //! sparkles) side by side into the ring's next buffer, in the step's own submission. Once that
 //! submission is done it says which buffer is the newest finished ([`MapsOut::done`]); the app
 //! draws its goo from that one, wrapped once as a hardware bitmap. Nothing of the liquid passes
-//! through the processor, and nothing is presented.
+//! through the processor, and nothing is presented. A liquid that starts anew leaves the pictures
+//! of the last one behind ([`MapsOut::anew`]).
 //!
 //! The picture is [`WIDTH`] × [`HEIGHT`] texels: each map in its own column of the picture from
 //! its top left corner, at [`AT`] across, its own size (the grid's cells, or the glints map's),
 //! nothing past it.
 
 use engine::fluid::FluidCore;
+use std::time::Duration;
 
 /// Where each map starts across the picture (GelFluid's order: glints, height, flow, dye).
 pub const AT: [u32; 4] = [3 * COLUMN, 2 * COLUMN, 0, COLUMN];
@@ -74,6 +76,11 @@ pub struct Atlas {
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub const RING: usize = 8;
 
+/// How long the first picture of a liquid that starts anew is waited for: half a frame at 120 Hz.
+/// The app has no older one to show meanwhile, and the liquid's thread has the rest of the frame.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub const FIRST_WAIT: Duration = Duration::from_millis(4);
+
 /// The ring of pictures the maps go to, and the pass that copies them there.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct MapsOut {
@@ -82,6 +89,10 @@ pub struct MapsOut {
     /// Pictures drawn, the ring's next, and the newest finished: its place in the ring and
     /// how many were finished, (count << 8) | place (none yet: 0).
     pub shown: u64,
+    /// The liquid shown now started with this picture (they count from 1).
+    from: u64,
+    /// The liquids whose first picture was waited for, and how many of them had it in time.
+    pub firsts: (u64, u64),
     next: usize,
     done: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub trouble: Option<String>,
@@ -255,6 +266,8 @@ impl MapsOut {
                 .collect(),
             atlas: Atlas::new(device),
             shown: 0,
+            from: 1,
+            firsts: (0, 0),
             next: 0,
             done: Default::default(),
             trouble: None,
@@ -262,15 +275,23 @@ impl MapsOut {
         }
     }
 
-    /// The newest finished picture: its place in the ring and how many were finished, or none.
+    /// The liquid starts anew: the pictures drawn so far are of one that is gone.
+    pub fn anew(&mut self) {
+        self.from = self.shown + 1;
+    }
+
+    /// The newest finished picture of the liquid shown now: its place in the ring and how many
+    /// were finished, or none.
     pub fn done(&self) -> Option<(usize, u64)> {
         let d = self.done.load(std::sync::atomic::Ordering::Acquire);
-        (d > 0).then_some(((d & 0xFF) as usize, d >> 8))
+        let (place, count) = ((d & 0xFF) as usize, d >> 8);
+        (count >= self.from).then_some((place, count))
     }
 
     /// The last step of `liquid` submitted ([`Liquid::submit_held`]), with its maps drawn into
-    /// the ring's next picture in the same submission when `show` (the frame's last step).
-    /// False when no picture was drawn.
+    /// the ring's next picture in the same submission when `show` (the frame's last step). The
+    /// first picture of a liquid is waited for up to `first_wait` ([`FIRST_WAIT`]). False when no
+    /// picture was drawn.
     ///
     /// [`Liquid::submit_held`]: engine::gpu::liquid::Liquid::submit_held
     pub fn show(
@@ -279,6 +300,7 @@ impl MapsOut {
         queue: &wgpu::Queue,
         liquid: &mut engine::gpu::liquid::Liquid,
         show: bool,
+        first_wait: Duration,
     ) -> bool {
         if !show || self.pictures.is_empty() || liquid.maps().is_none() {
             liquid.submit_held(queue);
@@ -306,6 +328,15 @@ impl MapsOut {
         queue.on_submitted_work_done(move || {
             done.store(mark, std::sync::atomic::Ordering::Release);
         });
+        if self.shown == self.from {
+            // Out of time: the app has none yet, and gets it with the next step.
+            let _ = device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(first_wait),
+            });
+            self.firsts.0 += 1;
+            self.firsts.1 += u64::from(self.done().is_some());
+        }
         self.spent += t0.elapsed().as_nanos() as u64;
         self.trouble = None;
         true
@@ -515,16 +546,97 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn each_map_lands_in_its_own_column_of_the_picture_as_it_is() {
+    /// A device to draw with; none where there is no Vulkan.
+    fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
             eprintln!("no Vulkan device here: nothing to draw");
+            return None;
+        };
+        Some(pollster::block_on(adapter.request_device(&Default::default())).expect("a device"))
+    }
+
+    fn picture(device: &wgpu::Device) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: WIDTH,
+                height: HEIGHT,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    }
+
+    #[test]
+    fn a_swipe_never_shows_the_last_ones_liquid() {
+        // Review 2026-12-23, number 9: a swipe's first frames showed the liquid of the one before.
+        let Some((device, queue)) = device() else {
             return;
         };
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).expect("a device");
+        let long = Duration::from_secs(20);
+        let mut host = Host::default();
+        host.gpu = true;
+        let mut liquid = engine::gpu::liquid::Liquid::new(&device);
+        liquid.hold(true);
+        let shape = Shape {
+            cx: 0.0,
+            cy: 0.0,
+            hx: 45.0,
+            hy: 45.0,
+            rc: 45.0,
+        };
+        let mut out = MapsOut::new(&device, (0..RING).map(|_| picture(&device)).collect());
+        let mut step = |out: &mut MapsOut, show: bool, wait: Duration| {
+            let len = host.step_len();
+            host.step(len, &shape, None);
+            let layer = host.layer();
+            for i in host.take_fed() {
+                liquid.step(&device, &queue, &i, &layer).unwrap();
+            }
+            out.show(&device, &queue, &mut liquid, show, wait);
+        };
+        assert_eq!(out.done(), None);
+        step(&mut out, true, long);
+        assert_eq!(
+            out.done(),
+            Some((0, 1)),
+            "a liquid's first is there at once"
+        );
+        for _ in 0..3 {
+            step(&mut out, true, long);
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_eq!(out.done(), Some((3, 4)));
+
+        // The next swipe: its first step's maps aren't the frame's last.
+        out.anew();
+        assert_eq!(out.done(), None, "the last swipe's are gone");
+        step(&mut out, false, long);
+        assert_eq!(out.done(), None);
+        step(&mut out, true, long);
+        assert_eq!(out.done(), Some((4, 5)), "its own first");
+        assert_eq!(out.firsts, (2, 2));
+
+        // One the chip has no time for: none, never an old one, until it is done.
+        out.anew();
+        step(&mut out, true, Duration::ZERO);
+        assert!(matches!(out.done(), None | Some((5, 6))));
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_eq!(out.done(), Some((5, 6)));
+    }
+
+    #[test]
+    fn each_map_lands_in_its_own_column_of_the_picture_as_it_is() {
+        let Some((device, queue)) = device() else {
+            return;
+        };
         // A stirred dot with sparkles, as Swipely's.
         let mut host = Host::default();
         host.gpu = true;
@@ -551,20 +663,7 @@ mod tests {
                 liquid.step(&device, &queue, &i, &layer).unwrap();
             }
         }
-        let picture = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: WIDTH,
-                height: HEIGHT,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+        let picture = picture(&device);
         let mut atlas = Atlas::new(&device);
         let mut encoder = device.create_command_encoder(&Default::default());
         atlas.record(

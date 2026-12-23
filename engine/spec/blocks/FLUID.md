@@ -339,6 +339,26 @@ liquids"). Tests also `a_pour_of_the_base_liquid_itself_cannot_be_seen`,
 `fade_turns_every_pour_back_into_the_base_liquid`,
 `any_two_liquids_meet_without_a_seam_and_come_to_rest`.
 
+### A grid that changes keeps its liquid
+
+When the liquid's shape changes size, its middle moves in it, its ripple or its cells change size,
+or the dot's grid reaches further, the liquid is carried by place onto the new grid
+(`gpu/regrid.wgsl`) before the step: each new cell takes what lay where it lies, every old cell it
+overlaps by how much, each read along its limited slopes. The flow, the pressure, the dyes and the
+surface come from the open cells there; the mass from all of them, so what walls still have to
+give back is kept; where nothing lay the layer is at rest, plain water. A shape's liquid stays its
+size on the screen (a ripple that changes rescales the flow); a dot's is as big as the dot.
+Sparkles stay where they were in the liquid. Only `FluidInput::fresh`, or changing between a dot
+and a shape, starts the liquid at rest, its flow and heaps with its ink.
+
+The dot's grid reaches out in steps, each 1.2 times the last (2.6 to 7 radii): out at once as far
+as the tail needs, back once the tail has been in for a while. Carried every frame, a tail's
+opening and closing would blur the liquid.
+
+A wall that moves pushes the liquid once, by how fast it moved (radii a second), in the step it
+moves (`FluidCore::feed`). Sloshing is held to `SLOSH_RUN` by the chip's own mean flow, read back a
+step late (`FluidCore::flows`).
+
 ## Safety nets removed
 
 The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)

@@ -22,6 +22,9 @@ struct Spark {
     // the sound's pan's half width (radii), a shape's (1) or the dot's (0), the shallows' cover a
     // flake can't pass (above 1: none), the grid was made anew (1)
     pan: vec4<f32>,
+    // how the grid moved over the liquid since the last step: its middle (radii), a radius's size
+    // before over now
+    moved: vec4<f32>,
 };
 struct Flake {
     at: vec2<f32>,
@@ -406,6 +409,9 @@ fn cs_sparkle(@builtin(global_invocation_id) id: vec3<u32>) {
         flakes[k].b = 2.0;
         flakes[k].wall = -1e3;
         flakes[k].at = vec2<f32>(1e3);
+    }
+    if (flakes[k].at.x <= 100.0) {
+        flakes[k].at = flakes[k].at * u.moved.z - u.moved.xy;
     }
     if (flakes[k].at.x > 100.0 && !spawn(k)) {
         return;

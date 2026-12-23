@@ -15,7 +15,7 @@
 #![cfg_attr(not(target_os = "android"), allow(dead_code, clippy::boxed_local))]
 
 use crate::io::{free, shared};
-use crate::sound::{Cmd, GelMixer};
+use crate::sound::{Cmd, GelMixer, Stopped};
 use jni::sys::{jfloat, jint, jlong};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -63,13 +63,13 @@ pub fn now_ns() -> i64 {
 }
 
 /// What the callback and the app's thread share. Boxed, so its place never moves.
-struct Live {
+pub(crate) struct Live {
     /// The mixer, kept alive by the Java object for as long as the stream is open.
     mixer: *const GelMixer,
     /// Touched by the callback only (one callback at a time): the last mixed block's frames
     /// not yet handed out, and where the next one starts.
     pending: Mutex<Pending>,
-    /// Anything sounded in the last block mixed.
+    /// Anything sounded in the last block mixed, or a sound listens to a state past its gate.
     busy: AtomicBool,
     /// The stream died (its device went away, the audio server restarted): the app opens a new one.
     dead: AtomicBool,
@@ -120,7 +120,7 @@ impl Live {
                 for c in p.cmds.drain(..) {
                     struck = c.apply(&mut m).or(struck);
                 }
-                let any = m.render(FILTER_K);
+                let any = m.render(FILTER_K) | m.listens();
                 p.left.clear();
                 p.left.extend_from_slice(&m.out);
                 drop(m);
@@ -235,9 +235,14 @@ unsafe extern "C" fn on_error(_s: *mut c_void, user: *mut c_void, _err: i32) {
     live.dead.store(true, Ordering::Release);
 }
 
-/// A stream playing `m` (which must outlive it), keeping what it plays when `capture`; 0 when the
-/// phone gives none.
-pub(crate) fn open_for(m: &GelMixer, capture: bool) -> jlong {
+/// Opens a stream for what it shares with the app: its handle, or 0 when the phone gives none
+/// ([`open`]; the tests have their own).
+pub(crate) type Open = fn(Box<Live>) -> jlong;
+
+/// A stream playing `m` (which must outlive it), opened by `open`, keeping what it plays when
+/// `capture`; 0 when the phone gives none. It takes the phone a while (tens of ms): never on the
+/// app's main thread.
+pub(crate) fn open_for(m: &GelMixer, capture: bool, open: Open) -> jlong {
     let block = m.mixer().out.len();
     let live = Box::new(Live {
         mixer: m as *const GelMixer,
@@ -261,16 +266,16 @@ pub(crate) fn open_for(m: &GelMixer, capture: bool) -> jlong {
         cost_ns: AtomicU64::new(0),
     });
     // From the first callback on, the app's calls queue for it.
-    m.stream(true);
+    m.started();
     let h = open(live);
     if h == 0 {
-        m.stream(false);
+        m.stopped(Stopped::Refused);
     }
     h
 }
 
 #[cfg(target_os = "android")]
-fn open(live: Box<Live>) -> jlong {
+pub(crate) fn open(live: Box<Live>) -> jlong {
     use sys::*;
     // SAFETY: AAudio's builder and stream calls, each on the pointer it gave; the builder is
     // deleted on every path, the stream closed on every path that doesn't keep it.
@@ -323,12 +328,14 @@ fn buffer_frames(block: usize, burst: usize) -> usize {
 }
 
 #[cfg(not(target_os = "android"))]
-fn open(_live: Box<Live>) -> jlong {
+pub(crate) fn open(_live: Box<Live>) -> jlong {
     0
 }
 
-/// Stops and closes stream `h`; what was queued for it is done on the mixer.
-pub(crate) fn close(h: jlong) {
+/// Stops and closes stream `h`; what was queued for it is done on the mixer. True when the mixer
+/// has something to play again ([`GelMixer::stopped`]).
+pub(crate) fn close(h: jlong) -> bool {
+    let mut again = false;
     if let Some(o) = shared::<GelOut>(h) {
         #[cfg(target_os = "android")]
         // SAFETY: the stream this object opened, closed once here.
@@ -336,13 +343,19 @@ pub(crate) fn close(h: jlong) {
             sys::AAudioStream_requestStop(o.stream);
             sys::AAudioStream_close(o.stream);
         }
+        let how = if o.live.dead.load(Ordering::Acquire) {
+            Stopped::Died
+        } else {
+            Stopped::Quiet
+        };
         // SAFETY: as in `Live::mixer`.
-        unsafe { &*o.live.mixer }.stream(false);
+        again = unsafe { &*o.live.mixer }.stopped(how);
     }
-    free::<GelOut>(h)
+    free::<GelOut>(h);
+    again
 }
 
-/// 1 while anything sounds, plus 2 once the stream died.
+/// 1 while anything sounds or a sound listens to a state past its gate, plus 2 once the stream died.
 pub(crate) fn state(h: jlong) -> jint {
     let Some(o) = shared::<GelOut>(h) else {
         return 2;
@@ -427,6 +440,35 @@ impl GelOut {
     }
 }
 
+/// A stream with no phone behind it, for the tests: they play it ([`fake::play`]).
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::*;
+
+    pub fn open(live: Box<Live>) -> jlong {
+        crate::io::new(GelOut {
+            stream: std::ptr::null_mut(),
+            live,
+        })
+    }
+
+    /// The loudest stream `h` gets over `blocks` blocks of `frames`.
+    pub fn play(h: jlong, blocks: usize, frames: usize) -> f32 {
+        let o = shared::<GelOut>(h).expect("an open stream");
+        let mut out = vec![0.0; frames * 2];
+        (0..blocks).fold(0.0, |p, _| {
+            o.live.fill(&mut out);
+            out.iter().fold(p, |p, v| p.max(v.abs()))
+        })
+    }
+
+    /// Its device goes away.
+    pub fn die(h: jlong) {
+        let o = shared::<GelOut>(h).expect("an open stream");
+        o.live.dead.store(true, Ordering::Release);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,7 +478,7 @@ mod tests {
 
     /// A stream's shared part playing `mixer`, as `out_open` makes it.
     fn live(mixer: &GelMixer) -> Live {
-        mixer.stream(true);
+        mixer.started();
         Live {
             mixer: mixer as *const GelMixer,
             pending: Mutex::new(Pending {
@@ -559,7 +601,7 @@ mod tests {
         let g = GelMixer::new(BLOCK);
         let _l = live(&g);
         strike(&g);
-        g.stream(false);
+        assert!(g.stopped(Stopped::Quiet), "there is something to play");
         assert!(g.mixer().render(FILTER_K), "the note sounds");
     }
 }
