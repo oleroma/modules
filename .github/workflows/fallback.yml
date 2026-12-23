@@ -91,6 +91,9 @@ jobs:
         with:
           workspaces: ". -> build/target"
           cache-on-failure: true
+      # The liquid's tests need a graphics chip, which the runner has none of: Mesa's software one.
+      - name: Software graphics chip
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends mesa-vulkan-drivers
       - name: Full checks
         run: bash .agents/hooks/full-check
       - name: Mark the commit checked
