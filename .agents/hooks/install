@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs a built goo-lab.exe with engine/lab/install.sh (%LOCALAPPDATA%\Programs\Goo lab, Start
-# menu entry "Goo lab"), closing a running Goo lab first so its exe can be replaced, then starts
-# the new one (Olex: after an install, restart the app yourself).
+# menu entry "Goo lab"), closing a running Goo lab first so its exe can be replaced. Restarts it only
+# if it was running (Olex: an install never opens a closed Goo lab).
 # Usage: install <version>-<commit> <build file>
 set -euo pipefail
 build_id="$1"
@@ -11,16 +11,20 @@ exe="$2"
   { echo "note: Not installed: not on Windows."; exit 0; }
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 # Closed as a window is (its settings are saved as it goes), then made to stop if it still runs.
-powershell.exe -NoProfile -NonInteractive -Command '$p = @(Get-Process -Name goo-lab -ErrorAction SilentlyContinue); if ($p.Count -gt 0) { $p | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Start-Sleep -Milliseconds 1500; Get-Process -Name goo-lab -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500 }' </dev/null
+was_running="$(powershell.exe -NoProfile -NonInteractive -Command '$p = @(Get-Process -Name goo-lab -ErrorAction SilentlyContinue); if ($p.Count -gt 0) { Write-Output running; $p | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Start-Sleep -Milliseconds 1500; Get-Process -Name goo-lab -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500 }' </dev/null)"
 out="$(bash "$here/engine/lab/install.sh" "$exe")"
 echo "$out" | grep -v '^result:' || true
 echo "$out" | grep -q '^result: installed' || { echo "install: $out" >&2; exit 1; }
+if [[ "$was_running" != *running* ]]; then
+  echo "note: Goo lab $build_id installed; it wasn't running, so it stays closed. Path: $LOCALAPPDATA\\Programs\\Goo lab."
+  exit 0
+fi
 # Started by Explorer through its Start menu entry, as Olex starts it: a process started from this
 # shell inherits the Claude desktop app's package redirect, and would read stale copies of
 # %APPDATA% and %LOCALAPPDATA% (old settings).
 lnk="$(cygpath -w "$APPDATA")\\Microsoft\\Windows\\Start Menu\\Programs\\Goo lab.lnk"
 if explorer.exe "$lnk" </dev/null || [ $? -eq 1 ]; then
-  note="installed and started"
+  note="installed and restarted"
 else
   note="installed; start it from the Start menu (Goo lab)"
 fi
