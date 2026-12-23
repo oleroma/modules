@@ -1,14 +1,16 @@
 name: Sync engine to apps
 
-# On each engine release (an engine-v<version> tag, which module-tags.yml makes and starts this
-# workflow on), send it to the apps with engine/send.sh as a PR in each, named "Engine <version>" on branch
-# engine-sync (opened, or updated while one is open):
-#   - oryx-win (Rust): the engine's source in engine/, built with the app as a path dependency;
-#   - swipely (Android): engine.aar (the engine, its JNI bridge and the Java classes) in app/libs/engine/;
-#   - Wall (Android, Rune): the engine's source in core/engine/, with feature gpu for its gas.
+# A release of the engine in CI, with the steps the PC runs (engine/release.sh, engine/send.sh):
+# test and build this commit, tag it engine-v<version> once that passed, then send it to each app in
+# engine/apps.json as a PR named "Engine <version>" on branch engine-sync (opened, or updated while
+# one is open). module-tags.yml starts it on main for a new version. To send a released version
+# again, start it by hand on its tag. On anything but a commit of main, it stops at the build.
 # The apps never fetch this repo, so their builds and CI need no access to it. Their main
 # changes only when Olex merges that PR, after the app's thread has built and he has tested it.
 # Like sync-to-grip.yml in the Blender add-ons, but a PR instead of a push to main.
+#
+# Each job has only the rights it needs. The build runs tools from outside (Rust crates, cargo-ndk),
+# so it gets no key; the send job has the key to the apps, and runs only git, gh and this repo's scripts.
 on:
   workflow_dispatch:
 
@@ -20,40 +22,65 @@ permissions:
   contents: read
 
 jobs:
-  sync:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      apps: ${{ steps.apps.outputs.apps }}
+    steps:
+      # All of main's history: a release is checked to be one of its commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: List the apps
+        id: apps
+        run: echo "apps=$(jq -c 'map(.repo)' engine/apps.json)" >> "$GITHUB_OUTPUT"
+      - name: Tools for the .aar
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install --locked cargo-ndk@4.1.2
+      - name: Test and build
+        run: bash engine/release.sh build "$RUNNER_TEMP/engine"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: engine
+          path: ${{ runner.temp }}/engine
+          if-no-files-found: error
+
+  tag:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # pushes the tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: bash engine/release.sh tag "$GITHUB_SHA"
+
+  send:
+    needs: [build, tag]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - repo: oleroma/oryx-win
-            kind: source
-            dest: engine
-          - repo: oleroma/swipely
-            kind: aar
-            dest: app/libs/engine
-          - repo: oleroma/Wall
-            kind: source
-            dest: core/engine
+        repo: ${{ fromJSON(needs.build.outputs.apps) }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ matrix.repo }}
           ref: main
           path: app
           token: ${{ secrets.ENGINE_SYNC_TOKEN }}
           lfs: false
-
-      - name: Tools for the .aar
-        if: matrix.kind == 'aar'
-        run: |
-          rustup target add aarch64-linux-android
-          cargo install --locked cargo-ndk
-
-      # The same script the PC runs while CI is off: test, build, put it in the app, push
-      # engine-sync, open or update its PR.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: engine
+          path: ${{ runner.temp }}/engine
       - name: Send the engine
         env:
           GH_TOKEN: ${{ secrets.ENGINE_SYNC_TOKEN }}
@@ -61,4 +88,4 @@ jobs:
         run: |
           git -C app config user.name "github-actions[bot]"
           git -C app config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          bash engine/send.sh "${MATRIX_REPO#*/}" app
+          bash engine/send.sh --built "$RUNNER_TEMP/engine" "${MATRIX_REPO#*/}" app
