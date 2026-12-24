@@ -278,11 +278,14 @@ fn engine_calls() -> Vec<(&'static str, Vec<Native>)> {
     vec![
         (
             "oleroma/engine/Engine",
-            vec![(
-                "nLookAgsl",
-                "()Ljava/lang/String;",
-                f(tune::look_agsl as *const ()),
-            )],
+            vec![
+                (
+                    "nLookAgsl",
+                    "()Ljava/lang/String;",
+                    f(tune::look_agsl as *const ()),
+                ),
+                ("nLookDome", "([FII)[I", f(tune::look_dome as *const ())),
+            ],
         ),
         (
             "oleroma/engine/Tune",

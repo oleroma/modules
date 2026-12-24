@@ -51,9 +51,10 @@ for _ in 0..host.due(frame_seconds) {
     host.step(host.step_len(), &shape, finger);
 }
 host.run_chip(&queue);               // the chip runs every step taken
+host.shape_dome(&shape);             // the dome over the shape, made anew when its proportions change
 host.uniforms(&names, &shape, &Shown { x, y, pointer }, &mut uniforms);
 // Draw: bind the chip's maps (`host.chip().unwrap().liquid().maps()`) and the text map
-// (`host.maps[4]`), set `uniforms`, run the look's shader.
+// (`host.maps[4]`) and the dome's (`host.maps[5]`), set `uniforms`, run the look's shader.
 ```
 
 Swipely does the same through one call a frame: `GelChip.frame(nowNs, x, y, r, fx, fy, pressed,
@@ -161,7 +162,8 @@ The liquid steps on a fixed clock so it looks and moves the same at any frame ra
 | Call | What it does |
 |---|---|
 | `host.uniforms(&names, &shape, &shown, &mut out)` | The look's uniforms, four floats each, in the order of `names` (any shader's: `look::wgsl_uniforms` for WGSL), then the dot's block, its grid the chip's own once it has drawn. `Shown` is where the shape is drawn and the pointer, if any. |
-| `host.maps` | On the processor: flow, dye, surface, sparkles (`make_maps` makes them); on both: the text map, `maps[4]`. |
+| `host.maps` | On the processor: flow, dye, surface, sparkles (`make_maps` makes them); on both: the text map, `maps[4]`, and the shape's dome, `maps[5]`. |
+| `host.shape_dome(&shape)`, `look::dome` | The dome over a shape, which the look lights (its `domeHeight` and `domeDepth` read the map): a membrane held at the outline, smooth over any shape. `shape_dome` for the host's rounded box, `dome::map` for any outline from its distances; made once a shape, a few milliseconds. |
 | `host.out()`, `host.slosh()` | What the liquid measured last step (for sound and the app's own reactions); the surface motion. |
 | `host.skin_glow()`, `host.body()`, `host.dye()` | The skin's glow, the water's colour and dye, as the settings make them. |
 | `look::WGSL` (and `goo.agsl`, `goo.hlsl`) | The look's shader, one source (`shader/goo.look`) for every app. |

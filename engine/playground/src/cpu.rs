@@ -7,11 +7,11 @@ use crate::goo::Map;
 use engine::look::goo::Goo as Look;
 use engine::look::rt::{V2, V3, V4};
 
-/// The uniforms (the look's block, then the shape's) and the five maps (the fifth the text).
+/// The uniforms (the look's block, then the shape's) and the maps (the fifth the text, the sixth the shape's dome).
 pub struct Cpu {
     pub u: Vec<f32>,
     pub names: Vec<&'static str>,
-    pub maps: [Map; 5],
+    pub maps: [Map; 6],
 }
 
 impl Cpu {
@@ -59,6 +59,16 @@ impl Cpu {
         let qy = (p.y - d[1]).abs() - (b[1] - d[2]);
         qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - d[2]
     }
+    /// How deep p is under the shape's dome (host.wgsl's `depth`).
+    pub fn depth(&self, p: V2) -> f32 {
+        let (d, half, m) = (self.dot(0), self.dot(7)[2], &self.maps[5]);
+        let k = engine::look::dome::CELLS / half;
+        let g = V2::new(
+            (p.x - d[0]) * k + 0.5 * m.w as f32,
+            (p.y - d[1]) * k + 0.5 * m.h as f32,
+        );
+        self.domeDepth(self.field(p), self.domeHeight(self.eval(5, g)), half)
+    }
 
     /// The pixel at p as host.wgsl's `fs` gives it (over the background), 0..1.
     pub fn pixel(&self, p: V2) -> [f32; 3] {
@@ -82,7 +92,7 @@ impl Cpu {
             o = self.look(
                 p,
                 V4::default(),
-                da,
+                self.depth(p),
                 V4::new(accent[0], accent[1], accent[2], accent[3]),
                 skin[2],
                 1.0,
@@ -174,7 +184,7 @@ impl Look for Cpu {
         self.map(3, c.x as i64, c.y as i64)
     }
     fn accentTaps(&self, p: V2, e: f32, _r: f32) -> V4 {
-        let f = |x: f32, y: f32| self.field(p + V2::new(x, y));
+        let f = |x: f32, y: f32| self.depth(p + V2::new(x, y));
         V4::new(f(e, 0.0), f(-e, 0.0), f(0.0, e), f(0.0, -e))
     }
     fn mapsOn(&self) -> bool {

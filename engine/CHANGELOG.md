@@ -27,6 +27,22 @@
     for the px Feature size was.
   - Wall: Vinyl's `feature` (8.4 px) is `feature_cells` 3.6, at its 2.35 px cells.
 
+## 0.51.0
+
+- No faint cross in square goo (Olex 2026-12-24, Swipely's small goo: "in corners light is a bit
+  darker than on straight edges and it creates cross"). The dome the look lights stood as high as
+  the nearest edge is far, which folds along a square's diagonals. Now it is a real membrane's, held
+  at the shape's outline and pushed up evenly from below (`engine::look::dome`): smooth over any
+  shape, and over a circle the round drop it was. The engine makes it once a shape, as a map; the
+  look's `domeHeight` and `domeDepth` read it. New: `Host::shape_dome` (`host.maps[5]`),
+  `dome::of_box`, `dome::map`, `GooLook.dome` (API 25).
+- What each app must change:
+  - Swipely: an app build with the new engine.aar, its shader reading the domes of its icon shape,
+    rounded square and squircle.
+  - Oryx: the frame's dome made with its distance field, and read in its shader. Without it the
+    frame is lit as before.
+  - Wall: nothing (its gas has no dome).
+
 ## 0.50.0
 
 - Performance (Olex 2026-12-23: "try to make our engine as fast and efficient as possible ... for UIs

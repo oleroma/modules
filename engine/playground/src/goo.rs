@@ -324,13 +324,15 @@ impl Goo {
 
     /// The look's uniforms, four floats each in `names`' order (`engine::look::wgsl_uniforms`),
     /// then the dot's own block (host.wgsl's `Dot`).
-    pub fn uniforms(&self, names: &[&str], out: &mut Vec<f32>) {
+    pub fn uniforms(&mut self, names: &[&str], out: &mut Vec<f32>) {
         let (x, y) = self.shown();
         let at = Shown {
             x,
             y,
             pointer: self.stream.map(|st| (st.x, st.y)),
         };
-        self.host.uniforms(names, &self.shape(), &at, out);
+        let b = self.shape();
+        self.host.shape_dome(&b);
+        self.host.uniforms(names, &b, &at, out);
     }
 }
