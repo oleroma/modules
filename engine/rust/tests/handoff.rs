@@ -64,9 +64,10 @@ fn outline(w: f32, h: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// `t` read back: RGBA rows.
+/// `t` read back: its rows, texel after texel.
 fn read(device: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Vec<u8> {
-    let row = (4 * t.width()).next_multiple_of(256);
+    let texel = t.format().block_copy_size(None).unwrap();
+    let row = (texel * t.width()).next_multiple_of(256);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: u64::from(row * t.height()),
@@ -92,7 +93,7 @@ fn read(device: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Vec<u8
     let bytes = buffer.slice(..).get_mapped_range().unwrap();
     bytes
         .chunks(row as usize)
-        .flat_map(|r| &r[..4 * t.width() as usize])
+        .flat_map(|r| &r[..(texel * t.width()) as usize])
         .copied()
         .collect()
 }
@@ -337,8 +338,42 @@ fn the_app_reads_the_maps_the_engine_draws() {
     assert_eq!(graphics.error(), None);
 }
 
-/// The liquid is the same on a device of the engine's own as on the app's. The card is waited for
-/// after each step: the liquid heeds what it last read back, and that comes when it comes.
+/// What a step left: its maps, and in words how its flow stands and what the host read back.
+struct Left {
+    maps: Vec<Vec<u8>>,
+    flow: String,
+}
+
+fn left(d: &Direct, device: &wgpu::Device, queue: &wgpu::Queue) -> Left {
+    let t = d.host.chip().unwrap().liquid().read().unwrap();
+    let raw = read(device, queue, t);
+    let cells: Vec<[f32; 3]> = raw
+        .chunks(16)
+        .map(|c| std::array::from_fn(|k| f32::from_le_bytes(c[4 * k..][..4].try_into().unwrap())))
+        .collect();
+    let speed = |c: &[f32; 3]| c[1].hypot(c[2]);
+    let fastest = (0..cells.len()).max_by(|&a, &b| speed(&cells[a]).total_cmp(&speed(&cells[b])));
+    let at = fastest.unwrap();
+    let broken = cells.iter().flatten().filter(|v| !v.is_finite()).count();
+    let w = t.width() as usize;
+    let o = d.host.out();
+    let flow = format!(
+        "fastest {:?} at {}, {} of {w}; {broken} not finite; read back flow {} {}, top {}, kinetic {}",
+        cells[at],
+        at % w,
+        at / w,
+        o.flow_x,
+        o.flow_y,
+        o.top,
+        o.kinetic
+    );
+    let maps = drawn(d, device, queue);
+    Left { maps, flow }
+}
+
+/// The liquid is the same each time it runs, and on a device of the engine's own as on the app's.
+/// The card is waited for after each step: the liquid heeds what it last read back, and that comes
+/// when it comes.
 #[test]
 fn the_liquid_is_the_same_on_the_engines_own_device() {
     let (device, queue, _turn) = app();
@@ -354,26 +389,24 @@ fn the_liquid_is_the_same_on_the_engines_own_device() {
                 }
                 d.advance(queue);
                 assert_eq!(d.host.chip().unwrap().error(), None);
-                drawn(&d, device, queue)
+                left(&d, device, queue)
             })
             .collect::<Vec<_>>()
     };
-    let theirs = run(&device, &queue);
+    let first = run(&device, &queue);
     let mut wrong = String::new();
-    for (way, g) in [("shared", &graphics), ("bytes", &bytes)] {
-        let ours = run(g.device(), g.queue());
-        for (k, (a, b)) in ours.iter().zip(&theirs).enumerate() {
-            for n in 0..3 {
-                let off = Apart::of(&a[n], &b[n]);
+    for (way, device, queue) in [
+        ("again", &device, &queue),
+        ("shared", graphics.device(), graphics.queue()),
+        ("shared again", graphics.device(), graphics.queue()),
+        ("bytes", bytes.device(), bytes.queue()),
+    ] {
+        for (k, (a, b)) in run(device, queue).iter().zip(&first).enumerate() {
+            for (n, map) in MAPS.iter().enumerate().take(3) {
+                let off = Apart::of(&a.maps[n], &b.maps[n]);
                 if off.most > 1 {
-                    let at = a[n].iter().zip(&b[n]).position(|(a, b)| a.abs_diff(*b) > 1);
-                    let at = at.unwrap();
-                    wrong += &format!(
-                        "{way}: {} at step {k}: {off:?}, from byte {at}: {:?} not {:?}\n",
-                        MAPS[n],
-                        &a[n][at / 4 * 4..][..4],
-                        &b[n][at / 4 * 4..][..4],
-                    );
+                    wrong += &format!("{way}: {map} at step {k}: {off:?}\n");
+                    wrong += &format!("    {}\n    not {}\n", a.flow, b.flow);
                 }
             }
         }
