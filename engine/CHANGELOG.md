@@ -1,6 +1,6 @@
 # engine changelog
 
-## 0.51.0
+## 0.52.0
 
 - The whole engine an app uses can be swapped while it runs (Olex 2026-12-24: "we don't want to
   rebuild whole app when we adjust engine"): `engine::link` now gives an app the settings list, the
@@ -11,11 +11,31 @@
   - Feature `share`: the liquid runs on a graphics device of the engine's own and an app reads its
     maps on the card (Direct3D 12), or as bytes elsewhere (`gpu::handoff`).
   - `look::MAPS_WGSL`: the maps and how the look reads them, as the app's shader's second group.
-- `pack::API` is 2: an engine file and an app must both be from 0.51.0 on.
+- `pack::API` is 2: an engine file and an app must both be from 0.52.0 on.
+- A chip readied ahead of its first shape (`Chip::warm`) starts over for the real one: its sparkles
+  were left bunched up in the middle.
+- The engine's own device compiles its shaders with the `dxcompiler.dll` beside the app, else with
+  Windows' own, never with one it finds on the PATH.
 - What each app must change:
   - Swipely, Wall: nothing. (`Host::slosh` gives the surface liquid itself, no longer the link's.)
   - Oryx: moves onto `link` whole (breaking: `link::{Fluid, LinkedPushes, LinkedSlosh, profile,
     look_hlsl}` are gone). An app's defaults alone are `host::profile::values`.
+
+## 0.51.0
+
+- No faint cross in square goo (Olex 2026-12-24, Swipely's small goo: "in corners light is a bit
+  darker than on straight edges and it creates cross"). The dome the look lights stood as high as
+  the nearest edge is far, which folds along a square's diagonals. Now it is a real membrane's, held
+  at the shape's outline and pushed up evenly from below (`engine::look::dome`): smooth over any
+  shape, and over a circle the round drop it was. The engine makes it once a shape, as a map; the
+  look's `domeHeight` and `domeDepth` read it. New: `Host::shape_dome` (`host.maps[5]`),
+  `dome::of_box`, `dome::map`, `GooLook.dome` (API 25).
+- What each app must change:
+  - Swipely: an app build with the new engine.aar, its shader reading the domes of its icon shape,
+    rounded square and squircle.
+  - Oryx: the frame's dome made with its distance field, and read in its shader. Without it the
+    frame is lit as before.
+  - Wall: nothing (its gas has no dome).
 
 ## 0.50.0
 

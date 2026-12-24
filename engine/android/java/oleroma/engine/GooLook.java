@@ -33,6 +33,20 @@ public final class GooLook {
     }
 
     /**
+     * The dome over a shape (engine::look::dome), which the look lights: a membrane held at the
+     * shape's outline, smooth over any shape. {@code sd} is the shape's signed distance (negative
+     * inside) at each of {@code w} by {@code h} cells, in cells, with the whole shape inside. A
+     * bitmap's pixels, read smoothly by the look's {@code domeHeight}. Make it once a shape: it
+     * takes a few milliseconds.
+     */
+    public static int[] dome(float[] sd, int w, int h) {
+        Engine.require();
+        int[] argb = Engine.J.nLookDome(sd, w, h);
+        if (argb == null) throw new IllegalArgumentException(sd.length + " distances for " + w + " by " + h + " cells");
+        return argb;
+    }
+
+    /**
      * The app's shader with the look put in where it says "// @look" (alone on its line), as
      * engine::look::splice does: what the look lets an app leave out (an optional uniform, or a
      * function standing in with nothing) is left out of it where the app gives its own.

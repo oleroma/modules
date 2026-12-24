@@ -75,15 +75,15 @@ fn scene(i: Option<usize>, v: f32) -> (Vec<u8>, f64) {
         // The picture while the stream stirs and while the shape is dragged too (AUDIT_TIMES=1):
         // what changes only while it moves shows there.
         if std::env::var("AUDIT_TIMES").is_ok() && (k == 30 || k == 60) {
-            pics.extend(draw(&g));
+            pics.extend(draw(&mut g));
         }
     }
-    pics.extend(draw(&g));
+    pics.extend(draw(&mut g));
     (pics, moved / 150.0)
 }
 
 /// The picture now, drawn by the look on the processor.
-fn draw(g: &Goo) -> Vec<u8> {
+fn draw(g: &mut Goo) -> Vec<u8> {
     let names = engine::look::wgsl_uniforms();
     let mut u = Vec::new();
     g.uniforms(&names, &mut u);

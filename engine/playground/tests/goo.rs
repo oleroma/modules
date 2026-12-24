@@ -88,7 +88,7 @@ fn every_shape_fills_with_liquid() {
 fn the_stream_stirs_the_liquid_and_the_maps_follow() {
     let g = stirred();
     assert!(g.steps >= 100, "{} steps", g.steps);
-    let [liq, ink, hgt, glints, _] = &g.maps;
+    let [liq, ink, hgt, glints, _, _] = &g.maps;
     for m in [liq, ink, hgt, glints] {
         assert_eq!(m.rgba.len(), (m.w * m.h * 4) as usize);
     }
@@ -105,7 +105,7 @@ fn the_stream_stirs_the_liquid_and_the_maps_follow() {
 
 #[test]
 fn the_uniforms_fill_every_slot_of_the_look_and_the_dot() {
-    let g = stirred();
+    let mut g = stirred();
     let names = engine::look::wgsl_uniforms();
     let mut u = Vec::new();
     g.uniforms(&names, &mut u);
@@ -123,7 +123,7 @@ fn the_uniforms_fill_every_slot_of_the_look_and_the_dot() {
 
 #[test]
 fn the_stirred_shape_draws_inked_and_lit() {
-    let g = stirred();
+    let mut g = stirred();
     let names = engine::look::wgsl_uniforms();
     let mut u = Vec::new();
     g.uniforms(&names, &mut u);

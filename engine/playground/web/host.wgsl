@@ -26,6 +26,7 @@ struct Dot {
 @group(0) @binding(5) var glintMap: texture_2d<f32>;
 @group(0) @binding(6) var linearClamp: sampler;
 @group(0) @binding(7) var textMap: texture_2d<f32>;
+@group(0) @binding(8) var domeMap: texture_2d<f32>;
 
 fn evalMap(m: texture_2d<f32>, g: vec2f) -> vec4f {
     let s = vec2f(textureDimensions(m));
@@ -60,8 +61,13 @@ fn field(p: vec2f) -> f32 {
     let q = abs(p - D.dot.xy) - (D.box.xy - D.dot.z);
     return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - D.dot.z;
 }
+// How deep p is under the shape's dome (the engine's map of it, in the shape's middle).
+fn depth(p: vec2f) -> f32 {
+    let g = (p - D.dot.xy) * (DOME_CELLS / D.box.z) + 0.5 * vec2f(textureDimensions(domeMap));
+    return domeDepth(field(p), domeHeight(evalMap(domeMap, g)), D.box.z);
+}
 fn accentTaps(p: vec2f, e: f32, r: f32) -> vec4f {
-    return vec4f(field(p + vec2f(e, 0.0)), field(p - vec2f(e, 0.0)), field(p + vec2f(0.0, e)), field(p - vec2f(0.0, e)));
+    return vec4f(depth(p + vec2f(e, 0.0)), depth(p - vec2f(e, 0.0)), depth(p + vec2f(0.0, e)), depth(p - vec2f(0.0, e)));
 }
 
 // @look
@@ -84,7 +90,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     if (da < 0.25 * half) {
         let s = D.box.xy - half;
         let ce = clamp(p, D.dot.xy - s, D.dot.xy + s);
-        o = look(p, vec4f(0.0), da, D.accent, D.skin.z, 1.0, D.skin.y, D.skin.x, D.glowCol, ce, half, half, 1.0, ac, max(D.skin.w, 0.001), D.dot.xy, false);
+        o = look(p, vec4f(0.0), depth(p), D.accent, D.skin.z, 1.0, D.skin.y, D.skin.x, D.glowCol, ce, half, half, 1.0, ac, max(D.skin.w, 0.001), D.dot.xy, false);
     }
     // The look's colour is premultiplied: over the background.
     return vec4f(o.rgb + D.back.rgb * (1.0 - clamp(o.a, 0.0, 1.0)), 1.0);

@@ -1,8 +1,8 @@
 //! `oleroma.engine.Tune`: live tuning (engine `tune`). The app names its tune file once; the engine
 //! watches it on a thread of its own, and the app polls the generation once a frame.
 
-use jni::objects::{JClass, JString};
-use jni::sys::{jint, jstring};
+use jni::objects::{JClass, JFloatArray, JString};
+use jni::sys::{jint, jintArray, jstring};
 use jni::JNIEnv;
 use std::path::PathBuf;
 
@@ -30,6 +30,36 @@ pub extern "system" fn look_agsl<'a>(env: JNIEnv<'a>, _c: JClass) -> jstring {
     match env.new_string(engine::look::AGSL) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// The dome over a shape (`engine::look::dome::map`) from its signed distance at each of `w` by `h`
+/// cells, in cells: a bitmap's pixels (ARGB), or null when the sizes don't agree.
+pub extern "system" fn look_dome(
+    env: JNIEnv,
+    _c: JClass,
+    sd: JFloatArray,
+    w: jint,
+    h: jint,
+) -> jintArray {
+    let none = std::ptr::null_mut();
+    let (w, h) = (w.max(0) as usize, h.max(0) as usize);
+    let mut d = vec![0.0; w * h];
+    if env.get_array_length(&sd).ok() != Some((w * h) as jint)
+        || env.get_float_array_region(&sd, 0, &mut d).is_err()
+    {
+        return none;
+    }
+    let argb: Vec<jint> = engine::look::dome::map(&d, w, h)
+        .chunks(4)
+        .map(|p| jint::from_be_bytes([p[3], p[0], p[1], p[2]]))
+        .collect();
+    let Ok(out) = env.new_int_array(argb.len() as jint) else {
+        return none;
+    };
+    match env.set_int_array_region(&out, 0, &argb) {
+        Ok(()) => out.into_raw(),
+        Err(_) => none,
     }
 }
 

@@ -265,6 +265,7 @@ async function main() {
       ...[2, 3, 4, 5].map((b) => ({ binding: b, visibility: F, texture: {} })),
       { binding: 6, visibility: F, sampler: {} },
       { binding: 7, visibility: F, texture: {} },
+      { binding: 8, visibility: F, texture: {} },
     ] });
     const pipeline = device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
@@ -275,13 +276,13 @@ async function main() {
     const lookBuf = device.createBuffer({ size: lookFloats * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const dotBuf = device.createBuffer({ size: (allFloats - lookFloats) * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-    const tex = [null, null, null, null, null];
+    const tex = [null, null, null, null, null, null];
     let group = null;
     const c = {
       // The engine's maps, onto the card.
       upload() {
         let fresh = false;
-        for (let k = 0; k < 5; k++) {
+        for (let k = 0; k < 6; k++) {
           const w = X.pg_map_w(k), h = X.pg_map_h(k);
           const remake = !tex[k] || tex[k].width !== w || tex[k].height !== h;
           // The text's picture changes only as the text does.
@@ -301,6 +302,7 @@ async function main() {
             ...tex.slice(0, 4).map((t, i) => ({ binding: 2 + i, resource: t.createView() })),
             { binding: 6, resource: sampler },
             { binding: 7, resource: tex[4].createView() },
+            { binding: 8, resource: tex[5].createView() },
           ] });
         }
       },
