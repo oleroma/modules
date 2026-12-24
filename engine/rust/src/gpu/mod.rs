@@ -1498,18 +1498,26 @@ impl Fluid {
         );
         #[cfg(all(test, feature = "gpu-test"))]
         let code = probe::vary(code);
+        let checked = |make: &dyn Fn() -> wgpu::ComputePipeline| {
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let made = make();
+            match pollster_block_on(scope.pop()) {
+                Some(e) => Err(format!("fluid {key} didn't compile: {e}")),
+                None => Ok(made),
+            }
+        };
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(key),
             source: wgpu::ShaderSource::Wgsl(code.into()),
         });
-        let pipelines: Vec<wgpu::ComputePipeline> = Pass::ALL
-            .iter()
-            .map(|&pass| self.pipeline(device, &module, pass))
-            .collect();
         if let Some(e) = pollster_block_on(scope.pop()) {
             return Err(format!("fluid {key} didn't compile: {e}"));
         }
+        let pipelines = side_by_side(&Pass::ALL, |&pass| {
+            checked(&|| self.pipeline(device, &module, pass))
+        });
+        let pipelines = pipelines.into_iter().collect::<Result<Vec<_>, _>>()?;
         self.compiled += 1;
         self.programs
             .insert(key.to_owned(), (wgsl.to_owned(), pipelines.clone()));
@@ -1658,6 +1666,47 @@ fn picture_texture(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
 /// Floats as their bytes, little-endian as the card reads them.
 fn f32_bytes(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+/// What `make` makes of each of `items`, in their order, made on as many threads as there are
+/// cores: a pass takes Windows' shader compilers a tenth of a second and more, and the liquid has
+/// some fifty (one after another they took 7 s of every start of Oryx's goo).
+fn side_by_side<T: Sync, M: Send>(items: &[T], make: impl Fn(&T) -> M + Sync) -> Vec<M> {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut made = Vec::new();
+        loop {
+            let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(item) = items.get(k) else {
+                return made;
+            };
+            made.push((k, make(item)));
+        }
+    };
+    let mut made = std::thread::scope(|s| {
+        let others: Vec<_> = (1..cores.min(items.len())).map(|_| s.spawn(work)).collect();
+        let mut made = work();
+        for o in others {
+            match o.join() {
+                Ok(m) => made.extend(m),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        made
+    });
+    made.sort_by_key(|m| m.0);
+    made.into_iter().map(|m| m.1).collect()
+}
+
+/// `side_by_side`, for as many as the array holds.
+fn all_of<T: Sync, M: Send, const N: usize>(
+    items: [T; N],
+    make: impl Fn(&T) -> M + Sync,
+) -> [M; N] {
+    let made = side_by_side(&items, make);
+    made.try_into()
+        .unwrap_or_else(|_| unreachable!("one for each"))
 }
 
 /// Waits for a future that is ready at once (wgpu's error scopes on native).
