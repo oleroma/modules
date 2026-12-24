@@ -283,6 +283,7 @@ fields!(FluidInput {
     f cx, f cy, f r, i shape, f squash, f angle, fa parts, u part_n, i base_color, i ink_color,
     f sparkles, f finger_x, f finger_y, f finger_vx, f finger_vy, f body_vx, f body_vy,
     fa tick_ax, fa tick_ay, u tick_n, f drift_x, f drift_y, f drift_way, f dt, f slow, i cells, f cell, f feature,
+    f push_unit,
     b fresh, b forget, fa rim, b want_push, f pour_x, f pour_y, f shift_x, f shift_y, i most_cells,
     f move_swirls, f move_slosh, f swirl_burst, f shallow, f shallow_drag, f shallow_soft,
     f shallow_rise,

@@ -46,6 +46,9 @@ public final class GelGovernor implements AutoCloseable {
     /** Fixed: stays at the settings as they are (bit-exact runs, the debug switch). */
     public void fixed(boolean fixed) { if (FAST) C.nFixed(handle.h, fixed); else J.nFixed(handle.h, fixed); }
 
+    /** Whether it may make the liquid's cells bigger when even 24 frames a second can't be held (Performance › Bigger cells when slow, {@link GelChip#budget}'s ninth number). */
+    public void mayBrake(boolean on) { if (FAST) C.nMayBrake(handle.h, on); else J.nMayBrake(handle.h, on); }
+
     public int fps() { return b.getInt(0); }
     public int liquidCells() { return b.getInt(4); }
     public int liquidHz() { return b.getInt(8); }
@@ -77,6 +80,7 @@ public final class GelGovernor implements AutoCloseable {
         @CriticalNative static native void nSet(long h, int mode, int fpsCap, int screenHz, int cells, int liquidHz, int sparklePct, int rimLobes);
         @CriticalNative static native int nFrame(long h, float workMs, float intervalMs);
         @CriticalNative static native void nFixed(long h, boolean fixed);
+        @CriticalNative static native void nMayBrake(long h, boolean on);
     }
 
     static final class J {
@@ -87,5 +91,6 @@ public final class GelGovernor implements AutoCloseable {
         static native void nSet(long h, int mode, int fpsCap, int screenHz, int cells, int liquidHz, int sparklePct, int rimLobes);
         static native int nFrame(long h, float workMs, float intervalMs);
         static native void nFixed(long h, boolean fixed);
+        static native void nMayBrake(long h, boolean on);
     }
 }

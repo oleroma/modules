@@ -200,6 +200,7 @@ fast_calls! {
             governor::with(h, |t| governor::frame(t, work_ms, interval_ms))
         }
         fn nFixed(h: jlong, fixed: jboolean), "(JZ)V" => { governor::with(h, |t| t.g.fixed = fixed != 0) }
+        fn nMayBrake(h: jlong, on: jboolean), "(JZ)V" => { governor::with(h, |t| t.g.may_brake(on != 0)) }
     }
     "oleroma/engine/GelFrame" as gel_frame {
         fn nGlowFrame(h: jlong, now: jlong, fx: jfloat, fy: jfloat, hovered: jlong), "(JJFFJ)V" => {

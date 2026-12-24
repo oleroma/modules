@@ -126,7 +126,7 @@ fn oryx(path: &Path) -> Option<Vec<(usize, f32)>> {
         let depth = num(&engine["depth"]).or_else(|| Some(profile::values("oryx-win")?[S::DEPTH as usize]))?;
         Some(Layer::wave_of(gravity, depth))
     };
-    // Feature size saved in px (before engine 0.52), at the level Oryx runs at.
+    // Feature size saved in px (before engine 0.53), at the level Oryx runs at.
     let feature = |i: usize| {
         if i != S::FEATURE_CELLS as usize {
             return None;

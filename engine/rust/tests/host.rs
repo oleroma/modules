@@ -490,7 +490,7 @@ fn a_profile_from_an_older_engine_still_reads() {
 
 #[test]
 fn a_feature_size_saved_in_px_is_as_big_in_cells() {
-    // Until engine 0.52 it was px ("feature"); in cells it is the same size on the screen.
+    // Until engine 0.53 it was px ("feature"); in cells it is the same size on the screen.
     use engine::host::profile;
     let feature = |text: &str| {
         let vals = profile::read(text).unwrap();
@@ -1174,4 +1174,114 @@ fn a_reset_keeps_the_screens_rate_and_the_power_mode() {
     host.set_power(engine::host::Mode::Battery, 144);
     host.reset();
     assert_eq!((host.level(), host.fps()), (Level::Saver, 30));
+}
+
+/// A square goo `half` px each way.
+fn square(half: f32) -> Shape {
+    Shape {
+        cx: 0.0,
+        cy: 0.0,
+        hx: half,
+        hy: half,
+        rc: 30.0,
+    }
+}
+
+#[test]
+fn most_cells_is_a_setting_and_the_cell_in_use_is_said_beside_cell_size() {
+    // Olex 2026-12-24, "Yes, all of them": a hidden limit made the cells of a big shape bigger.
+    let b = square(130.0);
+    let mut h = Host::default();
+    h.gpu = true;
+    assert_eq!((h.cell_in_use(&b), h.note(S::DETAIL, &b)), (1.82, None));
+    assert!(h.set("balanced_most_cells", 20000.0));
+    assert_eq!(h.most_cells(), 20000);
+    let cell = h.cell_in_use(&b);
+    assert!(cell > 1.82);
+    let note = h.note(S::DETAIL, &b).unwrap();
+    assert!(note.contains("most cells"), "{note}");
+    assert_eq!(
+        h.note(S::ULTRA_DETAIL, &b),
+        None,
+        "not the level it runs at"
+    );
+    // The grid is really fitted so.
+    let mut p = Host::default();
+    assert!(p.set("balanced_most_cells", 20000.0));
+    p.step(p.step_len(), &b, None);
+    assert!(p.out().cells_x * p.out().cells_y <= 20000);
+    let real = p.ripple(&b) * 2.0 * p.out().reach_x / p.out().cells_x as f32;
+    assert!((real - cell).abs() < 0.02, "{real} {cell}");
+}
+
+#[test]
+fn the_cells_stay_as_set_on_a_slow_device_when_its_switch_is_off() {
+    let b = square(130.0);
+    let slow = |on: f32| {
+        let mut h = Host::default();
+        h.set("brake", on);
+        h.set_power(engine::governor::Mode::Performance, 120);
+        for _ in 0..4000 {
+            h.frame_time(60.0, 60.0);
+        }
+        h
+    };
+    let mut h = slow(1.0);
+    assert!(h.braked() && h.cell(&b) > h.budget().detail);
+    assert!(h.note(h.level().cell_size(), &b).unwrap().contains("slow"));
+    // Switched off, it comes back at once.
+    h.set("brake", 0.0);
+    h.frame_time(60.0, 60.0);
+    assert!(!h.braked() && h.cell(&b) == h.budget().detail);
+    let h = slow(0.0);
+    assert!(!h.braked() && h.cell(&b) == h.budget().detail);
+    assert_eq!(h.fps(), 24);
+}
+
+#[test]
+fn feature_size_changes_no_push() {
+    // A switch, a typed character and the surface's waves are as strong whatever it is.
+    let b = square(130.0);
+    let fed = |feature: f32| {
+        let mut h = Host::default();
+        h.gpu = true;
+        assert!(h.set("feature_cells", feature));
+        h.kick((1.0, 0.0));
+        h.typed((10.0, 0.0), true);
+        h.step(h.step_len(), &b, None);
+        let i = h.take_fed().pop().unwrap();
+        let mut surf = Vec::new();
+        h.uniforms(
+            &["surf"],
+            &b,
+            &Shown {
+                x: 0.0,
+                y: 0.0,
+                pointer: None,
+            },
+            &mut surf,
+        );
+        let size = surf[2] * h.ripple(&b);
+        (i.tick_ax[0], i.finger_vx, i.push_unit * i.r, size)
+    };
+    let made = fed(7.7);
+    assert!(made.0 != 0.0 && made.1 != 0.0);
+    for feature in [3.0, 20.0, 40.0] {
+        let f = fed(feature);
+        assert_eq!((f.0, f.1), (made.0, made.1), "{feature}");
+        assert!(
+            (f.2 - 14.0).abs() < 1e-3 && (f.3 - 14.0).abs() < 1e-3,
+            "{f:?}"
+        );
+    }
+}
+
+#[test]
+fn how_many_sparkles_a_level_carries_is_said() {
+    let b = square(130.0);
+    let mut h = Host::default();
+    assert_eq!(h.note(S::SPARKLE_COUNT, &b), None, "all of them");
+    h.set("sparkle_count", 1000.0);
+    h.set("balanced_sparkles", 0.4);
+    assert_eq!(h.note(S::SPARKLE_COUNT, &b).unwrap(), "400 at this level");
 }

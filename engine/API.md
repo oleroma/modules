@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.52.0. Each part names the code it describes; the code's own comments
+As of engine 0.53.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
@@ -93,7 +93,7 @@ Skin, Light, Shape, Gel body, Moving, Surface, Text, Shallows, Performance.
 | `settings::json_with(&defaults)` | The whole list as JSON with the app's defaults: what an app builds its settings page from (`GelChip.settings(app)` on Android). |
 | `settings::shown(i, &vals)` | Whether setting `i` is shown now (a bucket past the count, a part switched off). |
 | `settings::lab_only(name)` | Goo lab's own controls, not shown in apps. |
-| `settings::feature_cells_of(px, cell)` | Feature size in cells for one an app saved in px (`feature`, before 0.52.0), at the Cell size it was used with. |
+| `settings::feature_cells_of(px, cell)` | Feature size in cells for one an app saved in px (`feature`, before 0.53.0), at the Cell size it was used with. |
 | `settings::log_scale(name)` | Its slider runs over the logarithm (Viscosity, Wave speed). |
 | `host.buckets()`, `add_bucket()`, `remove_bucket(k)` | How many liquids there are, one more, one taken away (its liquid turns back into base liquid). |
 
@@ -178,12 +178,13 @@ The engine keeps the frame rate up itself. The app hands in what only the operat
 | `host.set_power(mode, screen_hz)` | `Mode::Battery` (battery saver: 30 fps), `Normal` (60 up to the screen's rate), `Performance` (120), `Custom(cap)`; never below 24. |
 | `host.frame_time(work_ms, interval_ms)` | A frame ended: its work and the time since the last one. The governor drops the frame rate when frames run late and raises it again when there's room. |
 | `host.fps()` | The frame rate to draw at now. |
-| `host.braked()` | Only when even 24 fps can't be held: the liquid's grid is one level coarser for the session (Feature size and the liquid's settings unchanged). |
+| `host.braked()` | Only when even 24 fps can't be held: the liquid's grid is one level coarser for the session, and never with Bigger cells when slow (`brake`) off (Feature size and the liquid's settings unchanged). |
 | `host.pace()`, `host.hold_pace(true)` | The governor's state for a readout; holding it at its first rung (reference runs, a debug switch). |
-| The Performance group | Power (Follow system, Battery saver, Balanced, Smooth, Light, Ultra; Follow system never picks the last two), then each level's frame rate, liquid steps, Cell size (px; finer costs more) and sparkles; and Feature size, in cells, one for every level. Every app shows this one group; the values differ per app (its profile), the names and order never. |
+| The Performance group | Power (Follow system, Battery saver, Balanced, Smooth, Light, Ultra; Follow system never picks the last two), then each level's frame rate, liquid steps, Cell size (px; finer costs more), most cells and sparkles; and for every level Feature size, in cells, and Bigger cells when slow. Every app shows this one group; the values differ per app (its profile), the names and order never. |
 | `host.level()`, `host.budget()` | The level the engine runs at (Power's, or with Follow system the mode `set_power` gave) and what it may spend: `fps`, `steps`, `detail`, `sparkles`. The governor starts from the level's frame rate; the chip steps at most `steps` a second; the grid follows `detail`. |
 | `engine::host::perf::{Level::of, budget}` | The same, from settings values alone, with no host (the Android bridge; Swipely's own frame governor). `Budget::quality(cells)` gives it as Swipely's `AnimQuality`. |
-| `host.most_cells()` | The cost limit: 250,000 cells on the chip (1,000,000 at Ultra), 40,000 on the processor; past it, cells get coarser. |
+| `host.most_cells()` | The cost limit, the level's Most cells (on the processor at most 40,000); past it, cells get coarser. |
+| `host.cell_in_use(&shape)`, `host.note(setting, &shape)` | The cell with that limit counted, px; and what a setting comes to now where that isn't the number set (cells in use, Feature size in px, sparkles carried), to show beside it. |
 
 Android: `GelChip.power(mode, cap, screenHz)` (`BATTERY`, `NORMAL`, `PERFORMANCE`, `CUSTOM`),
 `GelChip.pace(workMs, intervalMs)` (gives the frame rate), `getFps()`, `isBraked()`, `GelChip.budget(vals, mode, out)` (the level and what it spends, from the settings alone).

@@ -93,9 +93,9 @@ public final class GelChip implements AutoCloseable {
     /**
      * What the performance level spends, from the settings {@code vals} alone: the level Power
      * picks, or with Follow system the one the system's power {@code mode} ({@link #BATTERY}..)
-     * means. {@code out}, 8 numbers: the level as AnimQuality numbers it, frame cap, liquid steps
+     * means. {@code out}, 8 numbers or 9: the level as AnimQuality numbers it, frame cap, liquid steps
      * a second, sparkles share, the liquid's cells across a dot, rim lobes, liquid rim (1 or 0),
-     * idle frame rate. False if the count is wrong.
+     * idle frame rate, whether the governor may brake (1 or 0, {@link GelGovernor#mayBrake}). False if the count is wrong.
      */
     public static boolean budget(float[] vals, int mode, float[] out) { return J.nBudget(vals, mode, out); }
 

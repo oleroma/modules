@@ -247,6 +247,9 @@ pub struct FluidInput {
     /// How big what touches the liquid is, radii (Feature size): how far a finger and a pour reach.
     /// 1 where a radius is one (a [`Domain`]); the dot's radius is its own size.
     pub feature: f32,
+    /// The length the pushes are measured in ([`crate::pushes::UNIT`]) in radii: how hard and how
+    /// fast a [`Domain`]'s liquid may slosh goes by it, not by the radius (1: the radius).
+    pub push_unit: f32,
     pub fresh: bool,
     pub forget: bool,
     pub rim: [f32; 4],
@@ -342,6 +345,7 @@ impl Default for FluidInput {
             cells: FluidCore::CELLS as i32,
             cell: 0.0,
             feature: 1.0,
+            push_unit: 1.0,
             fresh: false,
             forget: false,
             rim: [0.0; 4],
@@ -543,8 +547,10 @@ impl Default for FluidCore {
 
 impl FluidCore {
     pub const CELLS: usize = grid::CELLS;
-    pub const MIN_N: usize = 16;
-    pub const MAX_N: usize = 80;
+    /// The fewest and the most cells across the dot's grid (the most: what a map in the phone's
+    /// picture of them holds beside the others, [`FluidCore::G`] high).
+    pub const MIN_N: usize = 8;
+    pub const MAX_N: usize = 124;
     /// The most cells across the dot's span a shape's grid takes (40 a ripple): a shape's
     /// fields grow to its grid, so it isn't held to the dot's own [`MAX_N`](Self::MAX_N).
     pub const MAX_N_SHAPE: usize = 208;
@@ -805,7 +811,7 @@ impl FluidCore {
         self.domain = Some(d.clone());
         self.most = most_cells;
         self.cell = i.cell;
-        let most = jm::max(most_cells as f32, (Self::MIN_N * Self::MIN_N) as f32);
+        let most = jm::max(most_cells as f32, 256.0);
         // A shape's cells are as fine as Cell size asks (the dot's own at the same size,
         // any size: the grid is the one scale), and coarser, a little at a time, only as far as
         // keeps under Most cells.

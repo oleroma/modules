@@ -203,6 +203,13 @@ impl Run {
             let r = &self.maps[self.mr];
             self.mr += 1;
             assert_eq!((r[0].as_str(), r[2].as_str()), (scene.as_str(), name));
+            // Swipely's own maps were 82 cells wide at most; past them nothing is drawn.
+            let (px, past) =
+                px.split_at(
+                    px.len()
+                        .min(if name == "glints" { px.len() } else { 82 * 82 }),
+                );
+            assert!(past.iter().all(|&p| p == 0), "{scene} {name}");
             let bytes: Vec<u8> = px.iter().flat_map(|p| p.to_le_bytes()).collect();
             let crc = crc32(&bytes) as u64;
             let mut sums = [0u64; 4];

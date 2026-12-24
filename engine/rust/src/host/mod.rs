@@ -59,14 +59,7 @@ const CHIP_STEP: (f32, f32) = (1.0 / 500.0, 1.0 / 20.0);
 /// too far at once: stirred with a wide reach at 20 steps a second the layer emptied patches of
 /// cells and ran away, at 60 it stayed whole.
 const CHIP_LONGEST_STEP: f32 = 1.0 / 50.0;
-/// The graphics chip's cost limit: the grid never has more cells than this. A shape that at
-/// Cell size would need more gets coarser cells (the liquid and Feature size stay as they are).
-/// (Half a million cells step in a few milliseconds on a desktop chip; the limit keeps the
-/// processor's part, a wall and a push for every cell each frame, under a millisecond or two.)
-pub const CHIP_MOST_CELLS: i32 = 250_000;
-/// The same at Ultra, the level that spares nothing.
-pub const CHIP_MOST_CELLS_ULTRA: i32 = 1_000_000;
-/// The processor's cost limit, as the chip's: a shape that at Cell size would need more cells gets
+/// The processor's own cost limit, under the level's Most cells: a shape that at Cell size would need more cells gets
 /// coarser ones. (The processor steps every cell itself: a 240 × 120 px pill at Cell size 0.9 is
 /// 37,000 cells; Oryx's input, 680 × 56 px, would be 51,000 there and is drawn at about 1 px.)
 pub const PROCESSOR_MOST_CELLS: i32 = 40_000;
@@ -781,13 +774,14 @@ impl Host {
         self.get(S::FEATURE_CELLS) * self.budget().detail
     }
 
-    /// The cost limit: the grid never has more cells than this, on the graphics chip
-    /// ([`Level::chip_most_cells`](perf::Level::chip_most_cells)) or the processor ([`PROCESSOR_MOST_CELLS`]).
+    /// The cost limit: the grid never has more cells than this, the level's Most cells (on the
+    /// processor at most [`PROCESSOR_MOST_CELLS`]).
     pub fn most_cells(&self) -> i32 {
+        let most = self.budget().most_cells;
         if self.gpu {
-            self.level().chip_most_cells()
+            most
         } else {
-            PROCESSOR_MOST_CELLS
+            most.min(PROCESSOR_MOST_CELLS)
         }
     }
 
@@ -800,14 +794,47 @@ impl Host {
         self.budget().detail * self.brake_ratio()
     }
 
-    /// One of the processor's grid's cells as its last step had them, CSS px, the cost limit
-    /// counted; as asked before the first step.
+    /// One grid cell in shape `b`, CSS px, with the cost limit counted, as the grid is fitted
+    /// (`FluidCore::fit`): bigger than [`Host::cell`] only where Most cells says so.
     pub fn cell_in_use(&self, b: &Shape) -> f32 {
-        let o = &self.out;
-        if self.gpu || self.steps == 0 || o.cells_x <= 0 || o.reach_x <= 0.0 {
-            return self.cell(b);
+        let most = self.most_cells() as f32;
+        let mut h = self.cell(b);
+        while Self::cells_for(b.hx, b.hy, h) > most && h < 1e4 {
+            h *= 1.01;
         }
-        self.ripple(b) * 2.0 * o.reach_x / o.cells_x as f32
+        h
+    }
+
+    /// What setting `s` comes to in shape `b` where that isn't the number set, for the app to
+    /// show beside it: the running level's Cell size when the cells in use are bigger, Feature
+    /// size in px, and How many sparkles the level carries.
+    pub fn note(&self, s: S, b: &Shape) -> Option<String> {
+        let budget = self.budget();
+        if s == self.level().cell_size() {
+            let cell = self.cell_in_use(b);
+            let why = if cell > self.cell(b) * 1.001 {
+                "most cells"
+            } else {
+                "slow device"
+            };
+            return (cell > budget.detail * 1.001).then(|| format!("{cell:.2} px now: {why}"));
+        }
+        match s {
+            S::FEATURE_CELLS => {
+                let (r, asked) = (self.ripple(b), self.ripple_asked());
+                let held = if r < asked * 0.999 {
+                    ": half the shape"
+                } else {
+                    ""
+                };
+                Some(format!("{r:.1} px{held}"))
+            }
+            S::SPARKLE_COUNT => {
+                let n = self.get(s) * budget.sparkles;
+                (budget.sparkles != 1.0).then(|| format!("{n:.0} at this level"))
+            }
+            _ => None,
+        }
     }
 
     /// The cells the engine's grid has for a shape this many ripples across (half width, half
@@ -1187,7 +1214,7 @@ impl Host {
         self.input.cy = b.cy;
         self.input.r = r;
         let mut i = std::mem::take(&mut self.input);
-        self.push(dt, r, None, finger.map(|f| f.0), &mut i);
+        self.push(dt, crate::pushes::UNIT, None, finger.map(|f| f.0), &mut i);
         self.input = i;
         let (dot_cells, cell) = (self.dot_cells(b), self.cell(b) / r);
         let most_cells = self.most_cells();
@@ -1207,6 +1234,7 @@ impl Host {
         i.cells = dot_cells;
         i.cell = cell;
         i.most_cells = most_cells;
+        i.push_unit = crate::pushes::UNIT / r;
         // The text's floor (Shallows › Depth): the water over its zone is that deep, so it
         // passes there only as much as that depth lets it (none at 0: it goes round) and rubs
         // on the floor as thin water does; its dip is drawn at every pixel from the same zone
@@ -1240,7 +1268,8 @@ impl Host {
     /// What moves the liquid this step of `dt` s, into its input `i` (`i.cx`, `i.cy` set first):
     /// the shape's moving (or `body`'s, a body that moves by itself, as swipely's dot), `finger`
     /// (px from the shape's middle), a switch, typing, a burst and being kept stirred, as the
-    /// settings say; and the liquid's surface motion (`i.look.motion`). `r`: one ripple, px.
+    /// settings say; and the liquid's surface motion (`i.look.motion`). `r`: one
+    /// [`UNIT`](crate::pushes::UNIT) on the screen, px (`i.r`, a ripple, set first).
     /// [`Host::step`] runs it; an app that steps its liquid itself runs it too, then hands
     /// [`Host::measured`] what the step gave, so its liquid is pushed as every app's is.
     pub fn push(
@@ -1280,8 +1309,16 @@ impl Host {
             }
             None => None,
         };
+        // What the liquid measured, ripples a second, in the pushes' own unit.
+        let k = i.r / r.max(1e-3);
+        let grid = Grid {
+            flow_x: self.grid.flow_x * k,
+            flow_y: self.grid.flow_y * k,
+            kinetic: self.grid.kinetic * k * k,
+            ..self.grid
+        };
         self.pushes
-            .step(dt, &feel, body, finger, &mut motion, &self.grid, i);
+            .step(dt, &feel, body, finger, &mut motion, &grid, i);
         i.look.motion = motion;
     }
 
@@ -1531,7 +1568,8 @@ impl Host {
             "surf" => [
                 k.kind,
                 v(S::SURFACE_STRENGTH),
-                v(S::SURFACE_SIZE).clamp(0.25, 3.0),
+                // The look takes it in ripples.
+                v(S::SURFACE_SIZE).clamp(0.25, 3.0) * crate::pushes::UNIT / k.r.max(1e-3),
                 k.st.time,
             ],
             "surfF" => [k.ring.0, k.ring.1, 0.0, 0.0],

@@ -31,7 +31,8 @@ below changes one thing:
 
 The liquid's rate, sparkles and rim lobes stay at the base.
 
-The brake sticks. Once on, the ladder is made again from the coarser grid with no brake left, at
+The brake can be switched off (Performance › Bigger cells when slow, `Governor::may_brake`): then the
+ladder ends at 24 fps. The brake sticks. Once on, the ladder is made again from the coarser grid with no brake left, at
 the same frame rate, so the frame rate climbs back as before but the grid stays coarser for as long
 as the governor lives. The look changes at most once a session.
 

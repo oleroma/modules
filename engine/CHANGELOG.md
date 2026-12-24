@@ -1,6 +1,6 @@
 # engine changelog
 
-## 0.52.0
+## 0.53.0
 
 - One setting never silently changes another's value (Olex 2026-12-24: the "engine should not change one
   parameter silently depending on other"). The grid held 3.1 to 40 cells a Feature size, so a small
@@ -18,11 +18,32 @@
     it, which it didn't. As made, both are as they were.
   - A shape's outline is sampled as finely as its grid needs, not always 20 times a ripple: a small
     Feature size in a big shape made millions of samples.
+- The other hidden links between settings are gone or said (Olex 2026-12-24, on the list of them: "Yes,
+  all of them"):
+  - The cost limit is a setting of each level, `light_most_cells`… (250,000 cells, Ultra a million, as
+    the constants were). `CHIP_MOST_CELLS`, `CHIP_MOST_CELLS_ULTRA` and `Level::chip_most_cells` are gone.
+  - The governor's brake has a switch: `brake`, "Bigger cells when slow" (on, as it was);
+    `Governor::may_brake`.
+  - Pushes go by a length of their own (`pushes::UNIT`, 14 px), not by Feature size: a tab switch, a
+    snap, typing, the stream, how far the liquid sloshes, and the surface's waves and Surface size.
+  - Swirl size has no hidden "one cell" at 0: at least and by default 0.29 mm (one cell at 1.82 px).
+    It stays in mm, not cells: whirls counted in cells got finer with a finer grid (Wall build 80).
+  - Swipely's dot: its cells are as big as Cell size says whatever the dot's size (they were counted
+    for a dot of 14 dp), from 8 to 124 across (16 to 80); made anew once it is a tenth bigger or
+    smaller. `FluidCore::MAX_N` is 124, `GelFluid.MAX_W` 126, bridge API 26.
+  - How many sparkles at 0 is none on the graphics chip (it was 20).
+  - `Host::note(setting, shape)`: what a setting comes to now, to show beside it (the cells in use when
+    they are bigger than Cell size, Feature size in px, the sparkles the level carries).
+  - Said in their descriptions, as they stay: Feature size is at most half the shape, Backscatter's
+    swirls are as wide as the layer is deep, Tightness adds to Surface tension.
 - What each app must change (a saved Feature size is in px under the old name `feature`; unread, it
   goes back to 7.7 cells):
   - All: a saved `feature` becomes `feature_cells`, once: px over the Cell size of the level the app
     runs at (`settings::feature_cells_of`), so it stays as big. `S::FEATURE` is `S::FEATURE_CELLS`.
-  - Swipely: no "Grid" card in Animation › Liquid.
+  - All: `Host::note` beside the settings it speaks of.
+  - Swipely: no "Grid" card in Animation › Liquid. `LiquidGrid.MAX_N` is 124 (its maps' bitmaps and
+    the picture's columns). `GelChip.budget` given 9 numbers says whether the governor may brake: hand
+    it to `GelGovernor.mayBrake`, or the switch does nothing there.
   - Oryx: its own reckoning of the grid (`liquid.rs`, `launcher/glow.rs`) takes `Host::ripple_asked`
     for the px Feature size was.
   - Wall: Vinyl's `feature` (8.4 px) is `feature_cells` 3.6, at its 2.35 px cells.

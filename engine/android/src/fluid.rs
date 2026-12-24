@@ -91,6 +91,9 @@ pub struct Fluid {
     given: bool,
     /// The graphics chips lost ([`OnChip::lost`]) and made anew, and why the last was.
     lost: (u32, String),
+    /// The dot's grid now: its cells across, the app's count for a dot of
+    /// [`engine::host::perf::DOT_R`] they were made from ([`Fluid::dot_grid`]).
+    grid: (i32, i32),
 }
 
 /// The graphics chip: being made, made, or why it couldn't be.
@@ -197,6 +200,7 @@ impl Fluid {
             spent: [0; 5],
             given: false,
             lost: (0, String::new()),
+            grid: (0, 0),
         }
     }
 
@@ -259,6 +263,22 @@ impl Fluid {
         self.host.gpu = true;
         self.given = true;
     }
+}
+
+/// How far a dot may grow or shrink before its grid is made anew for its size, a share of it: a
+/// new grid blurs the liquid a little, so a dot that swells as it moves keeps its own.
+const GRID_SLACK: f32 = 0.1;
+
+/// The cells across the grid of a dot `dp` round, for cells as big as Cell size says: `asked` is
+/// the app's count for a dot of [`engine::host::perf::DOT_R`] (its level's, braked or not).
+/// `was`: the grid it has and the count that was made from, kept while the dot is about as big.
+fn dot_grid(was: &mut (i32, i32), asked: i32, dp: f32, fresh: bool) -> i32 {
+    let want = (asked as f32 * dp / engine::host::perf::DOT_R)
+        .clamp(FluidCore::MIN_N as f32, FluidCore::MAX_N as f32);
+    if fresh || was.1 != asked || (want / was.0.max(1) as f32 - 1.0).abs() > GRID_SLACK {
+        *was = (want.round() as i32, asked);
+    }
+    was.0
 }
 
 /// What the chip's liquid takes besides the app's input. With the app's settings given: its
@@ -805,6 +825,7 @@ impl Fluid {
         let mm = dp.max(1e-3) * engine::material::MM_PER_DIP;
         // The app's own share of the sparkles (its frame budget) is kept.
         let sparkles = self.input.sparkles;
+        self.input.cells = dot_grid(&mut self.grid, self.input.cells, dp, self.input.fresh);
         host.settled(&mut self.input, 1.0, mm);
         // The dot's radius is the grid's unit, and Feature size so many of the grid's cells.
         self.input.feature = host.get(engine::host::settings::S::FEATURE_CELLS)
@@ -868,7 +889,7 @@ impl Fluid {
         }
         let host = &mut self.host;
         let p = &mut self.input;
-        let r = (host.ripple_asked() * px_per_dp.max(1e-3)).clamp(0.5, p.r.max(0.5));
+        let r = engine::pushes::UNIT * px_per_dp.max(1e-3);
         let ticks: Vec<(f32, f32)> = (0..p.tick_n.min(FluidInput::TICKS))
             .map(|k| (p.tick_ax[k], p.tick_ay[k]))
             .collect();
@@ -1222,6 +1243,33 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("the graphics chip took too long");
+    }
+
+    #[test]
+    fn a_dots_cells_are_as_big_as_cell_size_says_whatever_its_size() {
+        // Olex 2026-12-24: a dot bigger than 14 dp got bigger cells, and Cell size above 4.5 px
+        // did nothing.
+        let grid = |cell: f32, dp: f32| {
+            let asked = engine::host::perf::Budget {
+                level: engine::host::perf::Level::Balanced,
+                fps: 60,
+                steps: 60,
+                detail: cell,
+                most_cells: 250_000,
+                sparkles: 1.0,
+            }
+            .dot_cells(engine::host::perf::DOT_R);
+            super::dot_grid(&mut (0, 0), asked, dp, true)
+        };
+        for (cell, dp) in [(1.82, 14.0), (1.82, 28.0), (1.82, 40.0), (0.8, 14.0), (6.0, 14.0)] {
+            let real = 5.2 * dp / grid(cell, dp) as f32;
+            assert!((real / cell - 1.0).abs() < 0.05, "{cell} px, {dp} dp: {real}");
+        }
+        // One that swells a little keeps its grid; much bigger, it gets one of its own.
+        let mut was = (0, 0);
+        assert_eq!(super::dot_grid(&mut was, 40, 14.0, true), 40);
+        assert_eq!(super::dot_grid(&mut was, 40, 15.0, false), 40);
+        assert_eq!(super::dot_grid(&mut was, 40, 21.0, false), 60);
     }
 
     /// A plain dot of 24 cells in `words`.

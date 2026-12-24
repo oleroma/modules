@@ -1024,9 +1024,10 @@ pub fn chip_pace(h: jlong, work: jfloat, interval: jfloat) -> jint {
 
 /// What the performance level spends, from the settings `vals` alone (no host, nothing
 /// allocated): the level Power picks, or with Follow system the one the system's power mode
-/// `mode` (`GelChip.BATTERY`..) means. `out` (8 floats): the level as `frame::quality` numbers
+/// `mode` (`GelChip.BATTERY`..) means. `out` (8 floats, or 9): the level as `frame::quality` numbers
 /// it, frame cap, liquid steps a second, sparkles share, the liquid's cells across a dot at the
-/// level's cell size, rim lobes, liquid rim (1/0), idle frame rate. False if the count is wrong.
+/// level's cell size, rim lobes, liquid rim (1/0), idle frame rate, whether the
+/// governor may brake (1/0). False if the count is wrong.
 pub extern "system" fn chip_budget(
     mut env: JNIEnv,
     _c: JClass,
@@ -1045,6 +1046,7 @@ pub extern "system" fn chip_budget(
     let level = engine::host::perf::Level::of(&v, engine::governor::Mode::of(mode, 60));
     let b = engine::host::perf::budget(&v, level);
     let cells = b.dot_cells(engine::host::perf::DOT_R);
+    let brake = v[settings::S::BRAKE as usize];
     drop(v);
     let q = b.quality(cells);
     let o = [
@@ -1056,8 +1058,10 @@ pub extern "system" fn chip_budget(
         q.rim_lobes as f32,
         q.liquid_rim as i32 as f32,
         q.idle_fps as f32,
+        (brake > 0.5) as i32 as f32,
     ];
-    env.set_float_array_region(&out, 0, &o).is_ok() as jboolean
+    let n = env.get_array_length(&out).unwrap_or(0).clamp(8, 9) as usize;
+    env.set_float_array_region(&out, 0, &o[..n]).is_ok() as jboolean
 }
 
 #[cfg(test)]
