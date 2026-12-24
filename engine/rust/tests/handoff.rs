@@ -262,6 +262,26 @@ impl Painter {
     }
 }
 
+/// How far apart two pictures are: the most at any byte, and how many bytes are more than 1 off.
+#[derive(Debug)]
+#[allow(dead_code)]
+struct Apart {
+    most: u8,
+    bytes: usize,
+    of: usize,
+}
+
+impl Apart {
+    fn of(a: &[u8], b: &[u8]) -> Apart {
+        let off = || a.iter().zip(b).map(|(a, b)| a.abs_diff(*b));
+        Apart {
+            most: off().max().unwrap_or(0),
+            bytes: off().filter(|&x| x > 1).count(),
+            of: b.len(),
+        }
+    }
+}
+
 #[test]
 fn the_app_reads_the_maps_the_engine_draws() {
     let (device, queue, _turn) = app();
@@ -272,20 +292,26 @@ fn the_app_reads_the_maps_the_engine_draws() {
     l.set(&Values::of(APP));
     l.on(Some(On::of(&device)));
     let mut d = Direct::new(&device, &queue);
+    // Another just like it: how far two runs of the same steps are apart on this card.
+    let mut twin = Direct::new(&device, &queue);
     // Each size its own grid: the sets of maps are made anew, those before still being drawn.
     for (w, h) in [(300.0, 40.0), (420.0, 56.0)] {
         l.set_shape((w, h), &outline(w, h));
         d.set_shape(w, h);
+        twin.set_shape(w, h);
         for k in 0..12 {
             if k == 3 {
                 l.burst();
-                d.host.burst();
                 l.pour((60.0, 0.0), [0.1, 0.5, 0.9]);
                 let ink = engine::host::argb([0.1, 0.5, 0.9], 1.0);
-                d.host.pour(&d.shape, (60.0, 0.0), ink);
+                for d in [&mut d, &mut twin] {
+                    d.host.burst();
+                    d.host.pour(&d.shape, (60.0, 0.0), ink);
+                }
             }
             l.advance(Some(DT));
             d.advance(&queue);
+            twin.advance(&queue);
             assert_eq!(l.shot().error, None);
             assert!(link::in_file(), "{}", link::status());
             let chip = d.host.chip().unwrap();
@@ -304,10 +330,12 @@ fn the_app_reads_the_maps_the_engine_draws() {
                     );
                     continue;
                 }
-                let off = a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b)).max();
+                let own = twin.host.chip().unwrap().liquid().maps().unwrap()[n];
+                let own = Apart::of(&read(&device, &queue, own), &b);
+                let off = Apart::of(a, &b);
                 assert!(
-                    off <= Some(1),
-                    "{} at step {k} of {w}: off by {off:?}",
+                    off.most <= 1,
+                    "{} at step {k} of {w}: {off:?}, the host's own twin {own:?}",
                     MAPS[n]
                 );
             }

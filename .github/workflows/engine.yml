@@ -52,9 +52,11 @@ jobs:
           WGPU_FORCE_FALLBACK_ADAPTER: 1
         run: cargo test --locked --features share,gpu-test --test handoff --test link
       - name: Build engine.dll
+        if: ${{ !cancelled() }}
         working-directory: engine/dll
         run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: engine-dll
           path: engine/dll/target/release/engine_dll.dll
