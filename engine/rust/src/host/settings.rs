@@ -53,7 +53,7 @@ settings! {
     SWIRL = "Liquid" "swirl" "Swirl" 0.0, 0.0, 8.0, 0.01,
         "How hard the flow's own whirls are kept spinning (vorticity confinement: a cheat that puts back the curl the grid smears out), so it rolls into lasting curls; 0 none.";
     SWIRL_SIZE = "Liquid" "swirl_size" "Swirl size" 0.0, 0.0, 20.0, 0.05,
-        "How wide the whirls Swirl keeps spinning are, mm (0: a grid cell, the finest it holds): a size, so a finer Detail draws the same whirls sharper.";
+        "How wide the whirls Swirl keeps spinning are, mm (0: a grid cell, the finest it holds): a size, so a smaller Cell size draws the same whirls sharper.";
     SWIRL_ENERGY = "Liquid" "swirl_energy" "Swirl energy" 1.0, 0.0, 1.0, 0.01,
         "How much of the energy the flow's drag and viscosity take Swirl may put back, 0 to 1.";
     RISE = "Rise" "rise" "Rise" 0.0, -250.0, 250.0, 1.0,

@@ -140,7 +140,7 @@ pub enum G {
     Flicker,
     Stir,
     Amount,
-    Detail,
+    CellSize,
     MostCells,
     Size,
     Brightness,
@@ -219,7 +219,7 @@ impl GasScene {
             cells: engine::gpu::cells_across(
                 size.0,
                 size.1,
-                engine::host::gas::cell_of(self.get(G::Detail), MM),
+                engine::host::gas::cell_of(self.get(G::CellSize), MM),
                 self.get(G::MostCells),
             ),
             swirl: self.named("swirl"),
@@ -249,7 +249,7 @@ impl GasScene {
     /// The effects, as Wall's gas takes them (`engine::host::gas::effects_of`), on the lab's
     /// px.
     fn effects(&self, _size: (f32, f32)) -> Effects {
-        engine::host::gas::effects_of(&self.engine_vals(), MM, engine::host::gas::cell_of(self.get(G::Detail), MM), false)
+        engine::host::gas::effects_of(&self.engine_vals(), MM, engine::host::gas::cell_of(self.get(G::CellSize), MM), false)
     }
 }
 
