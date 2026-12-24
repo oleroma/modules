@@ -1496,6 +1496,8 @@ impl Fluid {
             "{HEAD}\n{wgsl}\n{no_colour}\n{no_thickness}\n{SOLVER}\n{}",
             entry_points()
         );
+        #[cfg(all(test, feature = "gpu-test"))]
+        let code = probe::vary(code);
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(key),

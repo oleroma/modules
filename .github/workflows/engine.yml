@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3]
+        variant: [base, base2, safe, safe2, safe3, carried, place, pushed, moved, solid]
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
@@ -77,4 +77,5 @@ jobs:
         env:
           WGPU_BACKEND: dx12
           WGPU_FORCE_FALLBACK_ADAPTER: 1
+          PROBE_VARIANT: ${{ matrix.variant == 'safe2' && 'safe' || matrix.variant == 'safe3' && 'safe' || matrix.variant }}
         run: cargo test --locked --features share,gpu-test --lib gpu::probe -- --nocapture

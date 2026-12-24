@@ -86,9 +86,43 @@ fn name(i: usize) -> String {
     known.unwrap_or_else(|| format!("grid {i}"))
 }
 
+/// The solver with its pressure push changed as `PROBE_VARIANT` says.
+pub(super) fn vary(code: String) -> String {
+    let variant = std::env::var("PROBE_VARIANT").unwrap_or_default();
+    let push = "select(vec2<f32>(0.0), crossed / carried, carried > vec2<f32>(0.0))";
+    let safe = "crossed / max(carried, vec2<f32>(1e-6))";
+    let v = "    var v = here.xy + pushed.x * at.ex + pushed.y * at.ey;";
+    let (from, to) = match variant.as_str() {
+        "safe" => (push, safe.to_string()),
+        "carried" => (v, format!("    return vec4<f32>(carried, crossed);\n{v}")),
+        "place" => (
+            v,
+            format!("    return vec4<f32>(at.size, u_sim.grid.z, at.ex.x, at.ey.y);\n{v}"),
+        ),
+        "pushed" => (v, format!("    return vec4<f32>(here.xy, pushed);\n{v}")),
+        "moved" => (v, format!("    return moved;\n{v}")),
+        "solid" => (
+            v,
+            format!("    return vec4<f32>(sim_solid_v(pos.xy), here.z, here.w);\n{v}"),
+        ),
+        _ => return code,
+    };
+    assert!(code.contains(from));
+    code.replacen(from, &to, 1)
+}
+
 fn say(device: &wgpu::Device, queue: &wgpu::Queue, sim: &Sim) {
     for (i, t) in sim.grids.iter().enumerate() {
+        if i > 6 {
+            continue;
+        }
         let (channels, v) = read(device, queue, t);
+        if i < 2 {
+            let w = t.width() as usize;
+            for c in [0, 5 * w + 60, 12 * w + 90] {
+                println!("    cell {c}: {:?}", &v[c * channels..(c + 1) * channels]);
+            }
+        }
         let w = t.width() as usize;
         let bad: Vec<usize> = (0..v.len()).filter(|&k| !v[k].is_finite()).collect();
         let sum: f64 = v
@@ -129,7 +163,7 @@ fn probe() {
     let adapter = super::pollster_block_on(instance.request_adapter(&options)).unwrap();
     let (device, queue) =
         super::pollster_block_on(adapter.request_device(&Default::default())).unwrap();
-    for run in 0..6 {
+    for run in 0..10 {
         let mut host = Host::default();
         host.set_vals(&profile::values("oryx-win").unwrap());
         host.read_back(true);
@@ -143,7 +177,7 @@ fn probe() {
             hy: 20.0,
             rc: 18.0,
         };
-        for k in 0..3 {
+        for k in 0..1 {
             for _ in 0..host.due(1.0 / 60.0) {
                 host.step(host.step_len(), &shape, None);
             }
