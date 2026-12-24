@@ -30,8 +30,6 @@ use std::collections::HashMap;
 pub mod handoff;
 pub mod liquid;
 /// The grid's uniforms, bindings and full-grid triangle; the app's WGSL comes after it.
-#[cfg(all(test, feature = "gpu-test"))]
-mod probe;
 /// The liquid carried from one grid onto the next.
 mod regrid;
 mod rest;
@@ -1496,8 +1494,6 @@ impl Fluid {
             "{HEAD}\n{wgsl}\n{no_colour}\n{no_thickness}\n{SOLVER}\n{}",
             entry_points()
         );
-        #[cfg(all(test, feature = "gpu-test"))]
-        let code = probe::vary(code);
         let checked = |make: &dyn Fn() -> wgpu::ComputePipeline| {
             let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
             let made = make();
@@ -2189,6 +2185,19 @@ impl<'a> Run<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_by_side_keeps_the_order_and_makes_each_once() {
+        let made = std::sync::atomic::AtomicUsize::new(0);
+        let items: Vec<usize> = (0..100).collect();
+        let doubled = side_by_side(&items, |&k| {
+            made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            2 * k
+        });
+        assert_eq!(doubled, (0..100).map(|k| 2 * k).collect::<Vec<_>>());
+        assert_eq!(made.into_inner(), 100);
+        assert_eq!(side_by_side(&[] as &[usize], |&k| k), Vec::<usize>::new());
+    }
 
     #[test]
     fn the_grid_is_cells_of_the_size_asked_unless_too_many() {

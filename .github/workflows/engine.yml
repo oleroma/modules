@@ -5,16 +5,12 @@ name: Engine
 # Runs only by hand (Actions -> Engine -> Run): the full checks run the same tests on the PC.
 on:
   workflow_dispatch:
-    inputs:
-      timing:
-        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   test:
-    if: ${{ !inputs.timing }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,7 +24,6 @@ jobs:
         run: bash engine/android/test-host.sh
 
   aar:
-    if: ${{ !inputs.timing }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +37,6 @@ jobs:
   # engine.dll for Oryx (engine/dev.sh oryx-win <file>), its liquid's maps shared on a Direct3D 12
   # device as in the app: on the runner, Microsoft's software one.
   dll:
-    if: ${{ !inputs.timing }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +56,7 @@ jobs:
           # own, whose old one gives the liquid's shaders numbers that are none, and crashes.
           cargo test --locked --features share,gpu-test --test handoff --test link --no-run
           curl -sSfL -o warp.zip https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg
-          unzip -q -o warp.zip 'build/native/bin/x64/*' -d warp
+          7z x -y -bd -owarp warp.zip build/native/bin/x64/d3d10warp.dll >/dev/null
           find target/debug -name '*.exe' -printf '%h\n' | sort -u | while read -r d; do
             cp warp/build/native/bin/x64/d3d10warp.dll "$d/"
           done
@@ -76,50 +70,3 @@ jobs:
         with:
           name: engine-dll
           path: engine/dll/target/release/engine_dll.dll
-
-  # (Temporary, on this branch only: the liquid's start, timed, to run on a real card.)
-  timing:
-    if: inputs.timing
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - working-directory: engine/rust
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64
-          rustup target add x86_64-pc-windows-gnu
-          cargo test --locked --release --target x86_64-pc-windows-gnu --features share,gpu-test --lib --no-run
-          mkdir -p out && x86_64-w64-mingw32-strip -o out/engine-timing.exe "$(find target/x86_64-pc-windows-gnu/release -name 'engine-*.exe' | head -1)"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: engine-timing
-          path: engine/rust/out/engine-timing.exe
-
-  # (Temporary, on this branch only: which of the flow's grids breaks first on Windows.)
-  probe:
-    if: ${{ !inputs.timing }}
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [base, base2, base3]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: engine/rust
-      - working-directory: engine/rust
-        env:
-          WGPU_BACKEND: dx12
-          WGPU_FORCE_FALLBACK_ADAPTER: 1
-          PROBE_VARIANT: ${{ matrix.variant == 'safe2' && 'safe' || matrix.variant == 'safe3' && 'safe' || matrix.variant }}
-        shell: bash
-        run: |
-          # Microsoft's current software card, beside the tests' programs: Windows takes it over its
-          # own, whose old one gives the liquid's shaders numbers that are none, and crashes.
-          cargo test --locked --features share,gpu-test --lib --no-run
-          curl -sSfL -o warp.zip https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg
-          unzip -q -o warp.zip 'build/native/bin/x64/*' -d warp
-          find target/debug -name '*.exe' -printf '%h\n' | sort -u | while read -r d; do
-            cp warp/build/native/bin/x64/d3d10warp.dll "$d/"
-          done
-          cargo test --locked --features share,gpu-test --lib gpu::probe -- --nocapture

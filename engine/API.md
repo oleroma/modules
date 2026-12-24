@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.53.0. Each part names the code it describes; the code's own comments
+As of engine 0.53.1. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it

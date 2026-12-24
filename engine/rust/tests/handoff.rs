@@ -338,6 +338,22 @@ fn the_app_reads_the_maps_the_engine_draws() {
     assert_eq!(graphics.error(), None);
 }
 
+/// A half float's number.
+fn half(h: u16) -> f32 {
+    let (e, m) = (i32::from((h >> 10) & 31), f32::from(h & 1023) / 1024.0);
+    let v = match e {
+        0 => m * 2f32.powi(-14),
+        31 if m > 0.0 => f32::NAN,
+        31 => f32::INFINITY,
+        _ => (1.0 + m) * 2f32.powi(e - 15),
+    };
+    if h >> 15 == 1 {
+        -v
+    } else {
+        v
+    }
+}
+
 /// What a step left: its maps, and in words how its flow stands and what the host read back.
 struct Left {
     maps: Vec<Vec<u8>>,
@@ -348,8 +364,8 @@ fn left(d: &Direct, device: &wgpu::Device, queue: &wgpu::Queue) -> Left {
     let t = d.host.chip().unwrap().liquid().read().unwrap();
     let raw = read(device, queue, t);
     let cells: Vec<[f32; 3]> = raw
-        .chunks(16)
-        .map(|c| std::array::from_fn(|k| f32::from_le_bytes(c[4 * k..][..4].try_into().unwrap())))
+        .chunks(8)
+        .map(|c| std::array::from_fn(|k| half(u16::from_le_bytes([c[2 * k], c[2 * k + 1]]))))
         .collect();
     let speed = |c: &[f32; 3]| c[1].hypot(c[2]);
     let fastest = (0..cells.len()).max_by(|&a, &b| speed(&cells[a]).total_cmp(&speed(&cells[b])));
