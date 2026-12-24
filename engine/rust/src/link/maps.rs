@@ -199,7 +199,7 @@ pub mod shared {
 }
 
 #[cfg(feature = "gpu")]
-pub use bound::Bound;
+pub use bound::{layout, Bound};
 
 #[cfg(feature = "gpu")]
 mod bound {
@@ -275,33 +275,39 @@ mod bound {
         }
     }
 
+    /// The layout of `look`'s group of maps, for an app that compiles its shader before it has a
+    /// [`Bound`]: theirs is the same.
+    pub fn layout(device: &wgpu::Device, look: &Look) -> wgpu::BindGroupLayout {
+        let mut entries = vec![
+            entry(
+                0,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
+            entry(
+                1,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+        ];
+        let picture = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        entries.extend((0..look.empty.len()).map(|k| entry(2 + k as u32, picture)));
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("maps"),
+            entries: &entries,
+        })
+    }
+
     impl Bound {
         /// The group for `look`, its maps empty until the first are shown.
         pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, look: &Look) -> Bound {
-            let mut entries = vec![
-                entry(
-                    0,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
-                entry(
-                    1,
-                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                ),
-            ];
-            let picture = wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            };
-            entries.extend((0..look.empty.len()).map(|k| entry(2 + k as u32, picture)));
-            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("maps"),
-                entries: &entries,
-            });
+            let layout = layout(device, look);
             let uniform = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("maps"),
                 size: (4 * look.maps_uniform.len()) as u64,

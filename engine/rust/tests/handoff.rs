@@ -8,7 +8,7 @@
 use engine::gpu::handoff::On;
 use engine::host::{profile, Chip, Host, Shape};
 use engine::link::liquid::Liquid;
-use engine::link::maps::Bound;
+use engine::link::maps::{Bound, Pictures};
 use engine::link::tools::{self, Values};
 use engine::link::{self, Link};
 use std::future::Future;
@@ -294,15 +294,23 @@ fn the_app_reads_the_maps_the_engine_draws() {
     let mut d = Direct::new(&device, &queue);
     // Another just like it: how far two runs of the same steps are apart on this card.
     let mut twin = Direct::new(&device, &queue);
+    // And its maps handed over as bytes: what the engine draws on a device of its own.
+    let mut told = Liquid::default();
+    told.set(&Values::of(APP));
+    told.on(Some(On::Other));
+    let mut wrong = String::new();
     // Each size its own grid: the sets of maps are made anew, those before still being drawn.
     for (w, h) in [(300.0, 40.0), (420.0, 56.0)] {
         l.set_shape((w, h), &outline(w, h));
+        told.set_shape((w, h), &outline(w, h));
         d.set_shape(w, h);
         twin.set_shape(w, h);
         for k in 0..12 {
             if k == 3 {
-                l.burst();
-                l.pour((60.0, 0.0), [0.1, 0.5, 0.9]);
+                for l in [&mut l, &mut told] {
+                    l.burst();
+                    l.pour((60.0, 0.0), [0.1, 0.5, 0.9]);
+                }
                 let ink = engine::host::argb([0.1, 0.5, 0.9], 1.0);
                 for d in [&mut d, &mut twin] {
                     d.host.burst();
@@ -310,6 +318,7 @@ fn the_app_reads_the_maps_the_engine_draws() {
                 }
             }
             l.advance(Some(DT));
+            told.advance(Some(DT));
             d.advance(&queue);
             twin.advance(&queue);
             assert_eq!(l.shot().error, None);
@@ -318,6 +327,13 @@ fn the_app_reads_the_maps_the_engine_draws() {
             assert_eq!(chip.error(), None);
             let maps = chip.liquid().maps().unwrap();
             let theirs = painter.paint(&device, &queue, &l, maps.map(|t| t.size()));
+            let again = painter.paint(&device, &queue, &l, maps.map(|t| t.size()));
+            let bytes = &told.shot().maps.as_ref().unwrap().pictures;
+            #[allow(irrefutable_let_patterns)]
+            let Pictures::Bytes(bytes) = bytes
+            else {
+                panic!("not bytes");
+            };
             for (n, (a, t)) in theirs.iter().zip(maps).enumerate() {
                 let b = read(&device, &queue, t);
                 if n == 3 {
@@ -333,14 +349,26 @@ fn the_app_reads_the_maps_the_engine_draws() {
                 let own = twin.host.chip().unwrap().liquid().maps().unwrap()[n];
                 let own = Apart::of(&read(&device, &queue, own), &b);
                 let off = Apart::of(a, &b);
-                assert!(
-                    off.most <= 1,
-                    "{} at step {k} of {w}: {off:?}, the host's own twin {own:?}",
-                    MAPS[n]
-                );
+                if off.most > 1 {
+                    let at = a
+                        .iter()
+                        .zip(&b)
+                        .position(|(a, b)| a.abs_diff(*b) > 1)
+                        .unwrap();
+                    wrong += &format!(
+                        "{} at step {k} of {w}: {off:?} from byte {at} ({} not {}), read again {:?}, \
+                         as bytes {:?}, the host's own twin {own:?}\n",
+                        MAPS[n],
+                        a[at],
+                        b[at],
+                        Apart::of(&again[n], &b),
+                        Apart::of(&bytes[n].rgba, &b),
+                    );
+                }
             }
         }
     }
+    assert!(wrong.is_empty(), "{wrong}");
     #[cfg(all(feature = "share", windows))]
     assert!(
         matches!(
