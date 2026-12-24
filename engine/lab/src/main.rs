@@ -46,8 +46,7 @@ pub struct Stats {
     pub steps: u64,
     /// Time spent moving the liquid on, seconds.
     pub busy: f64,
-    /// The ripple in use (px) and the liquid's grid, cells across and down.
-    pub ripple: f32,
+    /// The liquid's grid, cells across and down.
     /// The most cells the grid may have now.
     pub most: i32,
     pub cell: f32,
@@ -55,8 +54,6 @@ pub struct Stats {
     /// coarser when the chip's most cells cap it).
     pub chip: bool,
     pub cell_asked: f32,
-    /// The ripple the grid asks for, px: more than `ripple` when the shape caps it.
-    pub asked: f32,
     /// What some settings come to now ([`engine::host::Host::note`]).
     pub notes: Vec<(usize, String)>,
     pub grid: (i32, i32),
@@ -125,7 +122,7 @@ impl State {
                 goo.vals[i] = v.clamp(d.min, d.max);
             }
         }
-        feature_in_cells(&saved.settings, &mut goo.vals);
+        carry_feature(&saved.settings, true, &mut goo.vals);
         let lab_vals = goo.vals.clone();
         drop(goo);
         // Each app tab: its profile as saved, with the changes not saved yet.
@@ -140,7 +137,7 @@ impl State {
                         vals[i] = v.clamp(d.min, d.max);
                     }
                 }
-                feature_in_cells(edits, vals);
+                carry_feature(edits, app != "swipely", vals);
             }
         }
         let current = (0..apps::TABS.len()).map(|t| apps::app(t).and_then(apps::current)).collect();
@@ -527,14 +524,14 @@ fn scene_picker(kit: &Kit, s: &State) -> El {
         .build(kit)
 }
 
-/// Feature size as `saved` has it in px (before engine 0.53), into `vals` in cells of the level
-/// they run at.
-fn feature_in_cells(saved: &[(String, f32)], vals: &mut [f32]) {
-    use engine::host::{Mode, perf};
+/// Feature size as `saved` has it (before engine 0.54), into the settings of `vals` that do its work
+/// now, for a liquid in a `shape` (not Swipely's dot).
+fn carry_feature(saved: &[(String, f32)], shape: bool, vals: &mut [f32]) {
+    use engine::host::{Mode, perf, settings::FeatureSize};
     let has = |name: &str| saved.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
-    if let (Some(px), None) = (has("feature"), has("feature_cells")) {
+    if let Some(size) = FeatureSize::saved(has) {
         let cell = perf::budget(vals, perf::Level::of(vals, Mode::Normal)).detail;
-        vals[S::FEATURE_CELLS as usize] = settings::feature_cells_of(px, cell);
+        size.carry(has, cell, shape, vals);
     }
 }
 
@@ -1004,13 +1001,12 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     }
     let st = s.lab.stats.lock().unwrap();
     let (frames, steps, busy) = (st.frames - s.last.1, st.steps - s.last.2, st.busy - s.last.3);
-    let why = if st.ripple < st.asked * 0.99 { " (capped: half the shape)" } else { "" };
     // The cell as drawn, and why it isn't the Cell size asked for: Most cells where the liquid runs.
     let most = st.most;
     let coarser = if st.cell > st.cell_asked * 1.01 { format!(" (asked {:.2}: at most {most} cells)", st.cell_asked) } else { String::new() };
     let grid = format!(
-        " · grid {}×{} · cells {:.2} px{coarser} · feature {:.1} px{why}",
-        st.grid.0, st.grid.1, st.cell, st.ripple
+        " · grid {}×{} · cells {:.2} px{coarser}",
+        st.grid.0, st.grid.1, st.cell
     );
     let error = after(&st.liquid_error);
     // What some settings come to now, shown beside them ([`engine::host::Host::note`]).

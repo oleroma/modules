@@ -192,14 +192,13 @@ equations with different materials; the plan is the doc "Physically based fluid 
 
 ### The liquid's settings
 
-Eight, each a physical quantity or a named model, none overlapping another (`host::settings`,
-`material::Layer`), the same eight on the graphics chip and on the processor: Feature size and
+Seven, each a physical quantity or a named model, none overlapping another (`host::settings`,
+`material::Layer`), the same seven on the graphics chip and on the processor:
 Cell size (one a level) in the Performance group, the other six in Liquid. The processor's liquid reads neither
 Turbulence nor Backscatter (it is to go).
 
 | Setting | Unit | Range | Default | What it is |
 |---|---|---|---|---|
-| Feature size (`feature_cells`) | cells of the grid | 3–40 | 7.7 (14 px of 1.82 px cells) | the length everything is measured in, the ripple: the finger's and the pour's reach, the sparkle's and shine's scale (at most half the shape). One for every level, so many times the level's Cell size on the screen (1 px = 0.159 mm). Never changes the grid |
 | Cell size (`detail`, `light_detail`, `saver_detail`, `smooth_detail`, `ultra_detail`: a level's own) | px a cell | 0.5–8 | 1.82 | one cell of the grid, and nothing else sets it: how finely the liquid is drawn; a grid over 250,000 cells (40,000 on the processor) is drawn coarser (Goo lab's readout says so) |
 | Viscosity (`nu`) | mm²/s, log | 0.005–5000 | 0.012 (Oryx's own step, so its profile reads unchanged; with no Calm the chip's liquid settles only slowly there: 0.3–1 settles in seconds) | ν at rest: water 1, oil 50–100, honey 2000–10000 |
 | Flow index (`flow`) | – | 0.5–2 | 2 | n: below 1 thins when stirred (paint), above thickens (starch) |
@@ -207,6 +206,19 @@ Turbulence nor Backscatter (it is to go).
 | Wave speed (`wave`) | mm/s, log | 0.1–5000 | 6.64 | how fast waves run: a layer's √(9810 G d) for gravity G (a real 1.5 mm layer 121, nearly level; 6.64 is the old Gravity 0.003, heaping up softly); at 5000, the slider's end, sealed: it never piles up (gas and liquid alike). It replaced Gravity in 0.48.0: one setting for both fluids |
 | Turbulence (`turbulence`) | share of the textbook amount | 0–5 | 1 | the layer's own small 3D eddies, which a 2D flow cannot carry, mixing it as a viscosity ν_t = T · 0.067 · √0.003 · d · \|v\| (Elder's, for a layer over a bed): 1 is real physics, 0 a purely 2D flow, **above 1 a cheat** |
 | Backscatter (`backscatter`) | share of the energy taken | 0–2 | 0.3 | how much of the energy those eddies took they give back to the flow as swirls the size of the layer's depth (at least 3 cells), at random, drifting smoothly over 0.2 s: a model (stochastic backscatter), 0 none, **above 1 a cheat** (more back than was taken) |
+
+How wide what stirs it is has a setting for each effect, in cells of the grid (one for every level,
+so many times the level's Cell size on the screen; 0.54.0, Olex 2026-12-24: "those settings must be
+separate": until then one Feature size set the finger, the pour and the sparkles, and no throw's swirls):
+
+| Setting | Range | Default | What it is |
+|---|---|---|---|
+| Finger width (`finger_width`) | 3–40 | 7.7 (14 px of 1.82 px cells) | a push at one spot (a finger's, a typed character's, the stream's), across at half its strength; its strength at its middle is the same at any width |
+| Pour width (`pour_width`) | 3–40 | 7.7 | how wide ink pours in (gone at 0.6 of it from its middle) |
+| Snap swirl size (`snap_swirl`) | 3–40 | 3.85 (7 px) | the random swirls a throw leaves (a snap, a tab switch, a burst, Swirls when moved), on average, each a third narrower to a third wider; narrower ones are as many more as stir the same share of the liquid. Test `a_throws_swirls_are_as_wide_as_their_setting_says_in_a_dot_and_in_a_shape` |
+
+The length the engine reckons in, the ripple, is no setting: 14 px (`pushes::UNIT`, at most half the
+shape), or a dot's radius. The sparkles' Size and the shine go by it.
 
 Sealed (no waves at all) is Wave speed at its slider's end (`settings::wave_of` gives
 `Effects::wave` 0), for a liquid as for Wall's gas.
@@ -219,7 +231,7 @@ grips are Oryx's liquid as it was set (the chip's liquid has the grip only) (`ho
 `viscosity`, `flow_index`, `shear`, `shear_time`; all 0 for the apps' own liquid, which is then
 bit for bit what it was):
 
-- Its ripple is Feature size, its cell Cell size (as many cells a ripple as Feature size).
+- Its ripple is 14 px, its cell Cell size.
 - The glass's drag, 3 ν / d², and the viscosity, both by the chip's law (thicker or thinner by
   (1 + λ² (3 |v| / d)²)^((n − 1) / 2); `blocks::push::friction`, after Calm, taken for the end
   of the step). The viscosity's shear is the layer's through its depth only, not the flow's
@@ -239,9 +251,9 @@ Measured, a 2 s stir on a 240 × 120 px pill read at 2, 4, 6 and 8 s, processor 
 | Viscosity × 10 (0.12) | 0.75–1.03 | 0.63–1.15 | 1.1–1.4 (both nearly smooth: 0.01–0.03) |
 | Gravity × 10 (0.03) | 1.02–1.30 | 0.84–1.0 | 0.74–1.13 |
 | Detail 0.9 | 0.80–1.04 | 0.75–1.21 | 1.4–1.9 |
-| Feature size 28 | 0.76–0.84 | 0.81–0.99 | 1.3–1.5 |
+| A 28 px ripple | 0.76–0.84 | 0.81–0.99 | 1.3–1.5 |
 
-Not the same yet: on finer cells (Detail 0.9, Feature size 28) the processor shows more small
+Not the same yet: on finer cells (Detail 0.9, a 28 px ripple) the processor shows more small
 eddies, since its carry keeps cell-sized eddies the chip's wears down; and its heaps fall away
 more slowly after a stir (0.75 of the chip's at 2 s, 1.3 at 6 to 8 s).
 
@@ -264,7 +276,7 @@ liquid beside that wall ran away); eddies die as fast as the viscosity says (Tay
 vortices, e^(−2 ν (π / L)² t), within a tenth for ν 3 on 8-cell eddies and ν 1200 on 64-cell
 ones; the old capped mix failed the thick one); 6-cell eddies outlive a stir; three Details
 (1.3, 1.82, 2.6 px) give the same liquid (speed within a tenth, heaps within 15 %); a screen at
-20 frames a second with Feature size 60 never runs away (it did, in single steps of 1/20 s);
+20 frames a second with a 60 px wide push never runs away (it did, in single steps of 1/20 s);
 the stiffest layer on the finest grid levels and calms; a liquid stirred 2 s shows, as the stir
 ends and 1 and 2 s after, at least 0.6 of the processor's surface tilt (its small eddies,
 what the flow differs by from its mean 0.13 radii away, about two thirds of the processor's,
