@@ -1,311 +1,269 @@
 //! The engine run as a separate file ([`engine::link`]), here in-process through the same table an
-//! engine file exports: it must give exactly what the built-in engine gives, follow a swap from
-//! calm, and fall back to the built-in engine when the file can't do a call.
-//! One test, since the installed engine is shared by the whole run.
+//! engine file exports: it must give exactly what the engine gives called directly, start again
+//! from calm after a swap with everything it was told to keep, and fall back to the built-in
+//! engine when the file can't do a call.
 
-use engine::blocks::push::shallows::{Floor, Marks, Placed};
-use engine::blocks::shape::Shape;
-use engine::fluid::{Domain, FluidCore, FluidInput, FluidOutput, SurfaceMotion};
-use engine::link::{self, Api, Fluid, Link, LinkedPushes, LinkedSlosh};
-use engine::material::LiquidPhysics;
+use engine::governor::{Mode, Step};
+use engine::host::{argb, profile, Host, Part, Shape, Shown};
+use engine::link::liquid::{Liquid, Shot};
+use engine::link::maps::{Maps, Picture, Pictures};
+use engine::link::motion::{Pace, Pose, Stride, Trail, RIM_LOBES};
+use engine::link::sound::{Mixer, Pick, Sounds};
+use engine::link::tools::{self, Values};
+use engine::link::{self, Api, Link};
 use engine::pack;
-use engine::pushes::{Feel, Finger, Pushes};
-use engine::slosh::{Grid, Slosh, SloshStep};
 use std::ffi::c_void;
-use std::sync::Arc;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-fn rounded(hx: f32, hy: f32, round: f32) -> Vec<(f32, f32)> {
-    let mut p = Vec::new();
-    for (cx, cy, a0) in [
-        (hx - round, hy - round, 0.0f32),
-        (-hx + round, hy - round, 90.0),
-        (-hx + round, -hy + round, 180.0),
-        (hx - round, -hy + round, 270.0),
-    ] {
-        for k in 0..=8 {
-            let a = (a0 + 90.0 * k as f32 / 8.0).to_radians();
-            p.push((cx + round * a.cos(), cy + round * a.sin()));
-        }
-    }
-    p
+const APP: &str = "oryx-win";
+const SIZE: (f32, f32) = (300.0, 40.0);
+const DT: f32 = 1.0 / 60.0;
+
+/// The installed engine is the whole run's: one test at a time, each starting on the built-in one.
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    link::install(None, "");
+    turn
 }
 
-fn input() -> FluidInput {
-    let mut i = FluidInput {
-        domain: Some(Arc::new(Domain::polygon(&rounded(6.0, 1.0, 0.9), 0.05))),
-        r: 20.0,
-        dt: 1.0 / 60.0,
-        fresh: true,
-        want_push: true,
-        sparkles: 1.0,
-        ..FluidInput::default()
-    };
-    i.look.ink = 0.9;
-    i.look.compress = 1.0;
-    i.look.surface_from_liquid = 1.0;
-    i.look.motion.slosh = 1.0;
-    i.base_color = 0xFF3050A0u32 as i32;
-    i.ink_color = 0xFFFF6AF7u32 as i32;
-    i
-}
-
-/// Frame `s` of a shaken, typed-at, shallowed scene; the shapes change once along the way.
-fn frame(i: &mut FluidInput, s: usize) {
-    i.tick_n = 0;
-    if s % 40 < 6 {
-        i.tick_ax[0] = if s % 40 < 3 { 9000.0 } else { -9000.0 };
-        i.tick_n = 1;
-    }
-    i.finger_x = if s % 25 == 3 { 40.0 } else { f32::NAN };
-    i.finger_y = if s % 25 == 3 { 0.0 } else { f32::NAN };
-    i.finger_vx = 300.0;
-    i.shallow = 0.6;
-    if s == 30 {
-        i.floor = Some(Arc::new(Floor {
-            x0: -2.0,
-            y0: -0.5,
-            step: 0.1,
-            cols: 10,
-            rows: 5,
-            cover: vec![0.5; 50],
-        }));
-        i.marks = Some(Arc::new(Marks {
-            shapes: vec![
-                Placed {
-                    x: 1.0,
-                    y: 0.0,
-                    shape: Shape::Circle { r: 0.4 },
-                },
-                Placed {
-                    x: -1.0,
-                    y: 0.2,
-                    shape: Shape::Box {
-                        hx: 0.5,
-                        hy: 0.2,
-                        round: 0.1,
-                    },
-                },
-            ],
-            blend: 0.1,
-        }));
-    }
-    if s == 60 {
-        i.domain = Some(Arc::new(Domain::polygon(&rounded(5.0, 1.2, 0.8), 0.05)));
-        i.marks = None;
-    }
-}
-
-/// The same output; the event lists only as far as they're filled (the rest is left from before).
-fn same(a: &FluidOutput, b: &FluidOutput, s: usize) {
-    let tidy = |o: &FluidOutput| {
-        let mut o = o.clone();
-        o.glint_ev[2 * o.glint_n..].fill(0.0);
-        o.wall_ev[2 * o.wall_n..].fill(0.0);
-        pack::pack(&o)
-    };
-    assert!(
-        tidy(a).bytes() == tidy(b).bytes(),
-        "outputs differ at step {s}"
-    );
-}
-
-/// What the built-in liquid and slosh give each of 90 frames: the output, the sparkles' places,
-/// the slosh's energy and the motion.
-type Frames = Vec<(FluidOutput, Vec<f32>, f32, SurfaceMotion)>;
-
-fn built_in(lp: &LiquidPhysics) -> Frames {
-    let mut core = FluidCore::new();
-    let mut slosh = Slosh::new(11);
-    let (mut i, mut o) = (input(), FluidOutput::default());
-    let mut want = Vec::new();
-    for s in 0..90 {
-        frame(&mut i, s);
-        let m = lp.motion(0.4, 0.0);
-        slosh.step(&slosh_step(m, s));
-        i.drift_x = slosh.drift_x;
-        core.step(&i, &mut o);
-        i.fresh = false;
-        let flakes: Vec<f32> = (0..core.sparkle_count())
-            .map(|k| core.sparkle_x(k))
-            .collect();
-        want.push((o.clone(), flakes, slosh.energy, m));
-    }
-
-    want
-}
-
-/// The same frames through the link, as an app with an engine file runs it: bit for bit.
-fn through_the_link(lp: &LiquidPhysics, want: &Frames) -> (Fluid, FluidInput, FluidOutput) {
+fn install_file() {
     let l = unsafe { Link::new(link::api(), "test") }.expect("the table is accepted");
-    assert!(l.name.starts_with(link::VERSION.trim()));
+    assert!(l.name.starts_with(link::VERSION));
     link::install(Some(l), "");
     assert!(link::status().starts_with("engine file"));
-    let mut fluid = Fluid::new();
-    let mut ls = LinkedSlosh::new(11);
-    let (mut i, mut o) = (input(), FluidOutput::default());
-    for (s, (wo, wf, we, wm)) in want.iter().enumerate() {
-        frame(&mut i, s);
-        let m = fluid.motion(lp, 0.4, 0.0);
-        assert_eq!(m, *wm);
-        ls.step(&slosh_step(m, s));
-        i.drift_x = ls.drift_x;
-        fluid.step(&i, &mut o);
-        i.fresh = false;
-        assert!(fluid.in_file());
-        same(&o, wo, s);
-        let flakes: Vec<f32> = (0..fluid.sparkle_count())
-            .map(|k| fluid.sparkle_x(k))
-            .collect();
-        assert_eq!(flakes.len(), wf.len());
-        assert!(
-            flakes
-                .iter()
-                .zip(wf)
-                .all(|(a, b)| a.to_bits() == b.to_bits()),
-            "sparkles differ at {s}"
-        );
-        assert_eq!(ls.energy, *we);
-    }
-
-    (fluid, i, o)
 }
 
-/// The pushes through the file give what the built-in ones give.
-fn pushes_through_the_link(lp: &LiquidPhysics) {
-    let feel = Feel::default();
-    let script = |k: usize, p: &mut dyn FnMut(u8)| match k {
-        2 => p(0),
-        10 => p(1),
-        20 => p(2),
-        30 => p(3),
-        _ => {}
-    };
-    let finger = |k: usize| {
-        (40..50).contains(&k).then_some(Finger {
-            x: 5.0,
-            y: -3.0,
-            vx: 200.0,
-            vy: 0.0,
+/// A rounded frame round its middle.
+fn outline() -> Vec<(f32, f32)> {
+    let (hx, hy, round) = (SIZE.0 / 2.0, SIZE.1 / 2.0, 18.0);
+    let corners = [
+        (1.0, 1.0, 0.0),
+        (-1.0, 1.0, 90.0),
+        (-1.0, -1.0, 180.0),
+        (1.0, -1.0, 270.0f32),
+    ];
+    corners
+        .iter()
+        .flat_map(|&(sx, sy, from)| {
+            (0..=6).map(move |k| {
+                let a = (from + 15.0 * k as f32).to_radians();
+                (
+                    sx * (hx - round) + round * a.cos(),
+                    sy * (hy - round) + round * a.sin(),
+                )
+            })
         })
-    };
-    let grid = Grid {
-        on: true,
-        flow_x: 0.2,
-        ..Grid::default()
-    };
-    let mut pushes = Pushes::default();
-    let mut slosh = Slosh::new(11);
-    let mut want = Vec::new();
-    for k in 0..60 {
-        script(k, &mut |e| match e {
-            0 => pushes.moved(30.0, -10.0),
-            1 => pushes.switched(true, 1.0),
-            2 => pushes.typed((12.0, 0.0), true, 120.0),
-            _ => pushes.burst(),
-        });
-        let mut i = FluidInput {
-            cx: 100.0,
-            cy: 50.0,
-            ..FluidInput::default()
-        };
-        let mut m = lp.motion(0.4, 0.0);
-        pushes.step(
-            1.0 / 120.0,
-            &feel,
-            None,
-            finger(k),
-            &mut m,
-            &mut slosh,
-            &grid,
-            &mut i,
-        );
-        want.push((i, m.drift, slosh.energy, slosh.offset_x));
+        .collect()
+}
+
+/// Some text: a block 80 px wide at the left.
+fn cover() -> Vec<u8> {
+    let (w, h) = (SIZE.0 as usize, SIZE.1 as usize);
+    let lies = |k: usize| (40..120).contains(&(k % w)) && (12..28).contains(&(k / w));
+    (0..w * h).map(|k| if lies(k) { 255 } else { 0 }).collect()
+}
+
+const PART: Part = Part {
+    x0: 40.0,
+    y0: 10.0,
+    x1: 60.0,
+    y1: 30.0,
+    circle: true,
+};
+
+/// The liquid run directly, as the engine's own host.
+struct Direct {
+    host: Host,
+    shape: Shape,
+}
+
+impl Direct {
+    fn new() -> Direct {
+        let mut host = Host::default();
+        host.set_vals(&profile::values(APP).unwrap());
+        host.set_power(Mode::Performance, 60);
+        host.set_outline(Some(&outline()));
+        host.set_text(SIZE.0 as u32, SIZE.1 as u32, &cover());
+        host.set_text_parts(&[PART]);
+        let (hx, hy) = (SIZE.0 / 2.0, SIZE.1 / 2.0);
+        Direct {
+            host,
+            shape: Shape {
+                cx: hx,
+                cy: hy,
+                hx,
+                hy,
+                rc: 0.0,
+            },
+        }
     }
-    let mut lpush = LinkedPushes::new(11);
-    for (k, (wi, wd, we, wo)) in want.iter().enumerate() {
-        script(k, &mut |e| match e {
-            0 => lpush.moved(30.0, -10.0),
-            1 => lpush.switched(true, 1.0),
-            2 => lpush.typed((12.0, 0.0), true, 120.0),
-            _ => lpush.burst(),
-        });
-        let mut i = FluidInput {
-            cx: 100.0,
-            cy: 50.0,
-            ..FluidInput::default()
-        };
-        let mut m = lp.motion(0.4, 0.0);
-        lpush.step(1.0 / 120.0, &feel, None, finger(k), &mut m, &grid, &mut i);
-        let bits = |a: f32, b: f32| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
-        assert!(
-            bits(i.body_vx, wi.body_vx)
-                && bits(i.finger_x, wi.finger_x)
-                && bits(i.finger_vy, wi.finger_vy)
-                && i.tick_n == wi.tick_n
-                && bits(i.tick_ax[0], wi.tick_ax[0])
-                && bits(i.drift_x, wi.drift_x)
-                && bits(i.move_swirls, wi.move_swirls)
-                && bits(i.swirl_burst, wi.swirl_burst),
-            "pushes differ at {k}"
-        );
-        assert!(bits(m.drift, *wd) && bits(lpush.energy, *we) && bits(lpush.offset_x, *wo));
+
+    fn frame(&mut self, k: usize) {
+        let h = &mut self.host;
+        match k {
+            2 => h.moved(30.0, -10.0),
+            4 => h.shifted(3.0, 0.0),
+            6 => h.typed((-20.0, 2.0), true),
+            8 => {
+                h.pour(&self.shape, (60.0, 0.0), argb([0.1, 0.5, 0.9], 1.0));
+                h.switched(true);
+            }
+            12 => h.burst(),
+            _ => h.stir(0.2),
+        }
+        for _ in 0..h.due(DT) {
+            h.step(h.step_len(), &self.shape, None);
+        }
     }
-    assert_eq!(lpush.switches(), pushes.switches);
-    assert_eq!(lpush.lag(), pushes.lag());
+
+    fn look(&self) -> Vec<f32> {
+        let names = engine::look::wgsl_uniforms();
+        let (x, y) = (self.shape.cx, self.shape.cy);
+        let at = Shown {
+            x,
+            y,
+            pointer: self.host.stream(&self.shape, (x, y)),
+        };
+        let mut out = Vec::new();
+        self.host.uniforms(&names, &self.shape, &at, &mut out);
+        out.truncate(4 * names.len());
+        out
+    }
+}
+
+fn linked() -> Liquid {
+    let mut l = Liquid::default();
+    l.set(&Values::of(APP));
+    l.set_power(Mode::Performance, 60);
+    l.set_shape(SIZE, &outline());
+    l.set_text(SIZE.0 as u32, SIZE.1 as u32, &cover(), 1.0, &[PART]);
+    l
+}
+
+fn frame(l: &mut Liquid, k: usize) {
+    match k {
+        2 => l.moved((30.0, -10.0)),
+        4 => l.shifted((3.0, 0.0)),
+        6 => l.typed((-20.0, 2.0), true),
+        8 => {
+            l.pour((60.0, 0.0), [0.1, 0.5, 0.9]);
+            l.switched(true);
+        }
+        12 => l.burst(),
+        _ => l.stir(0.2),
+    }
+    l.advance(Some(DT));
+}
+
+fn pictures(m: &Maps) -> &[Picture] {
+    match &m.pictures {
+        Pictures::Bytes(all) => all,
+        #[cfg(all(feature = "share", windows))]
+        Pictures::Shared(_) => panic!("not bytes"),
+    }
+}
+
+/// `shot` is just what `d` gives, its maps too.
+fn same(shot: &Shot, d: &mut Direct, k: usize) {
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&shot.look), bits(&d.look()), "the look at frame {k}");
+    let (o, st) = (d.host.out(), d.host.slosh());
+    let s = &shot.seen;
+    assert_eq!([s.top, s.core_x, s.flat], [o.top, o.core_x, o.push[5]]);
+    assert_eq!([s.energy, s.curl, s.shear], [st.energy, o.curl, o.shear]);
+    assert_eq!(s.ripple, d.host.ripple(&d.shape));
+    let u = &shot.maps.as_ref().expect("maps").uniform;
+    assert_eq!(u[2..4], [o.cells_x as f32, o.cells_y as f32]);
+    d.host.make_maps();
+    let maps = pictures(shot.maps.as_ref().unwrap());
+    for (n, (a, b)) in maps.iter().zip(&d.host.maps[..4]).enumerate() {
+        assert_eq!((a.w, a.h), (b.w, b.h), "map {n}'s size at frame {k}");
+        assert!(a.rgba == b.rgba, "map {n} at frame {k}");
+    }
+    let zone = shot.zone.as_ref().expect("the text's zone");
+    let theirs: Vec<u8> = d.host.maps[4].rgba.chunks(4).map(|p| p[3]).collect();
+    assert!(zone.cover == theirs, "the text's zone at frame {k}");
 }
 
 #[test]
-fn a_linked_engine_matches_the_built_in_one() {
-    let lp = LiquidPhysics::default();
-    let want = built_in(&lp);
-    let (mut fluid, mut i, mut o) = through_the_link(&lp, &want);
-    pushes_through_the_link(&lp);
+fn the_liquid_through_a_file_is_the_engines_own() {
+    let _turn = alone();
+    install_file();
+    let (mut d, mut l) = (Direct::new(), linked());
+    for k in 0..30 {
+        d.frame(k);
+        frame(&mut l, k);
+        same(l.shot(), &mut d, k);
+    }
+    assert!(link::in_file() && l.shot().error.is_none());
+    assert!(l.shot().grid.starts_with("grid "), "{}", l.shot().grid);
+    let note = |name: &str| l.shot().notes.iter().find(|n| n.0 == name);
+    assert!(note("feature_cells").is_some_and(|n| n.1.contains(" px")));
+    assert!(note("nu").is_none(), "Viscosity is what it says");
+}
 
+#[test]
+fn a_swap_starts_the_liquid_from_calm_with_all_it_was_told() {
+    let _turn = alone();
+    let mut l = linked();
+    for k in 0..20 {
+        frame(&mut l, k);
+    }
     // Saying why the built-in engine stays isn't a swap.
-    let (g, _) = link::current();
-    link::install(None, "first");
+    let before = link::current().0;
     link::install(None, "still");
-    assert_eq!(link::current().0, g + 1, "only leaving the file is a swap");
-    link::install(Some(unsafe { Link::new(link::api(), "test") }.unwrap()), "");
-    fluid.step(&i, &mut o);
-    assert!(fluid.in_file());
+    assert!(link::current().0 == before && !l.stale());
+    let (was, zone) = (l.shot().generation, l.shot().zone.clone());
+    install_file();
+    assert!(l.stale());
+    let mut d = Direct::new();
+    for k in 20..30 {
+        d.frame(k);
+        frame(&mut l, k);
+        same(l.shot(), &mut d, k);
+    }
+    assert!(l.shot().generation != was && !l.stale());
+    assert_eq!(l.shot().zone, zone, "the same text on it");
+}
 
-    // A swap (here back to the built-in engine): the liquid starts again from calm, as a fresh one.
-    link::install(None, "test swap");
-    assert!(link::status().contains("test swap"));
-    let mut core = FluidCore::new();
-    let mut o2 = FluidOutput::default();
-    let mut j = FluidInput {
-        fresh: true,
-        ..i.clone()
-    };
-    frame(&mut i, 0);
-    frame(&mut j, 0);
-    let mut o1 = FluidOutput::default();
-    fluid.step(&i, &mut o1);
-    core.step(&j, &mut o2);
-    assert!(!fluid.in_file());
-    same(&o1, &o2, 0);
-
-    // A file whose calls fail: back to the built-in engine, and the liquid keeps going.
+#[test]
+fn a_file_whose_calls_fail_is_left_for_the_built_in_engine() {
+    let _turn = alone();
     static BROKEN: Api = Api {
         api: pack::API,
         make: fake_make,
         free: fake_free,
         call: fake_call,
     };
-    link::install(Some(unsafe { Link::new(&BROKEN, "broken") }.unwrap()), "");
-    let mut f2 = Fluid::new();
-    let mut o3 = FluidOutput::default();
-    f2.step(&input(), &mut o3);
-    assert!(!f2.in_file());
+    let broken = || link::install(Some(unsafe { Link::new(&BROKEN, "broken") }.unwrap()), "");
+    broken();
+    let mut l = linked();
+    let mut d = Direct::new();
+    d.frame(0);
+    frame(&mut l, 0);
+    same(l.shot(), &mut d, 0);
+    assert!(!link::in_file());
+    let why = link::status();
+    assert!(why.contains("failed: no luck"), "{why}");
+    broken();
     assert!(
-        link::status().contains("failed: no luck"),
-        "{}",
-        link::status()
+        tools::look().wgsl.contains("struct Goo"),
+        "the built-in look"
     );
-    assert!(o3.cells_x > 0, "the built-in engine took the step");
-    assert!(link::look_hlsl().contains("// @"), "the built-in look");
+    broken();
+    assert!(
+        !Values::of(APP).settings().is_empty(),
+        "the built-in settings"
+    );
+    // Another format isn't taken at all.
+    static OTHER: Api = Api {
+        api: pack::API + 1,
+        make: fake_make,
+        free: fake_free,
+        call: fake_call,
+    };
+    assert!(unsafe { Link::new(&OTHER, "") }.is_err());
 }
 
 unsafe extern "C" fn fake_make(_: *const u8, _: usize) -> *mut c_void {
@@ -321,17 +279,140 @@ unsafe extern "C" fn fake_call(
     out: *mut *const u8,
     out_len: *mut usize,
 ) -> i32 {
-    let verb = unsafe { std::slice::from_raw_parts(verb, verb_len) };
-    let msg: &'static [u8] = if verb == b"info" { b"" } else { b"no luck" };
+    let info = unsafe { std::slice::from_raw_parts(verb, verb_len) } == b"info";
+    let msg: &'static [u8] = if info { b"" } else { b"no luck" };
     unsafe {
         *out = msg.as_ptr();
         *out_len = msg.len();
     }
-    if verb == b"info" {
-        0
-    } else {
-        1
+    i32::from(!info)
+}
+
+#[test]
+fn the_settings_are_the_engines_with_the_apps_defaults() {
+    let _turn = alone();
+    install_file();
+    let mut v = Values::of(APP);
+    let own = profile::values(APP).unwrap();
+    let all = engine::host::settings::SETTINGS;
+    assert_eq!(v.settings().len(), all.len());
+    for ((s, d), x) in v.settings().iter().zip(all).zip(own) {
+        assert_eq!((s.name.as_str(), s.label.as_str()), (d.name, d.label));
+        assert_eq!(
+            (s.default, s.min, s.max, v.get(d.name)),
+            (x, d.min, d.max, Some(x))
+        );
     }
+    assert!(v.set("shallow", 9.0));
+    assert_eq!(v.get("shallow"), Some(1.0), "held to its range");
+    assert!(!v.set("no_such_setting", 1.0));
+    let shown = v.shown();
+    assert_eq!(shown.len(), all.len());
+    assert!(shown.contains(&true));
+    // Values that go by the engine before's list still read, and set the new one's by name.
+    link::install(None, "");
+    let mut l = Liquid::default();
+    l.set(&v);
+    l.set_shape(SIZE, &outline());
+    l.advance(Some(DT));
+    assert!(l.shot().steps > 0);
+}
+
+#[test]
+fn the_look_through_a_file_has_its_maps() {
+    let _turn = alone();
+    install_file();
+    let look = tools::look();
+    assert_eq!(look.wgsl, engine::look::WGSL);
+    assert_eq!(look.uniforms, engine::look::wgsl_uniforms());
+    let bound = look.maps.matches("texture_2d<f32>;").count();
+    assert_eq!(look.empty.len(), bound, "one empty texel a map");
+    let whole = look.splice("before\n// @look\nafter\n");
+    assert!(whole.contains("struct Goo") && whole.contains("fn gridAt"));
+}
+
+/// The gel body `vals` make, moved as the trail behind the table moves it.
+fn trail_poses(l: &mut Trail) -> Vec<Pose> {
+    (0..60)
+        .map(|k| {
+            l.step(&Stride {
+                to: if k < 5 { 0 } else { 2 },
+                now: 1000 + 16 * k,
+                speed: f32::NAN,
+                lobes: RIM_LOBES,
+                pushed: k > 0,
+                along: 0.5,
+                flat: 0.2,
+                per_item: 5.0,
+                dt: 0.016,
+            });
+            l.pose
+        })
+        .collect()
+}
+
+#[test]
+fn the_trail_through_a_file_moves_as_the_built_in_one() {
+    let _turn = alone();
+    let mut vals = Values::of(APP);
+    vals.set("gel_softness", 60.0);
+    let run = || {
+        let mut t = Trail::default();
+        t.set(&vals);
+        trail_poses(&mut t)
+    };
+    let own = run();
+    install_file();
+    assert_eq!(run(), own);
+    let last = own[own.len() - 1];
+    assert!(
+        own.iter().any(|p| p.pinch != 0.0) && last.head > 1.5,
+        "it went: {last:?}"
+    );
+}
+
+#[test]
+fn the_governor_steps_down_when_frames_run_late() {
+    let _turn = alone();
+    install_file();
+    let mut p = Pace::default();
+    p.set(&Values::of(APP), Mode::Performance, 120);
+    let first = p.plan();
+    assert!(first.fps > 0 && first.cells > 0 && !p.level.is_empty());
+    let steps: Vec<Step> = (0..600).map(|_| p.frame(30.0, 33.0)).collect();
+    assert!(steps.contains(&Step::Down));
+    assert!(p.plan().rung > first.rung);
+}
+
+const SETUP: &str = r#"{"on":true,"volume":100,"voices":16}"#;
+
+#[test]
+fn a_pick_sounds_through_a_file_and_across_a_swap() {
+    let _turn = alone();
+    install_file();
+    let mut s = Sounds::new(SETUP);
+    s.set(&Values::of(APP));
+    let mut m = Mixer::new(192);
+    let mut heard = |s: &mut Sounds, at: i64| {
+        let pick = Pick {
+            index: 1,
+            count: 5,
+            kick: 1.0,
+            x: 0.5,
+            now_ms: at,
+            at_ns: 0,
+        };
+        let mail = s.pick(&pick).expect("mail");
+        assert_eq!(mail.notes.len(), 1, "one note");
+        m.take(&mail);
+        (0..100).fold(0.0f32, |loud, _| {
+            m.render();
+            m.out.iter().fold(loud, |l, x| l.max(x.abs()))
+        })
+    };
+    assert!(heard(&mut s, 1000) > 0.01);
+    link::install(None, "test swap");
+    assert!(heard(&mut s, 3000) > 0.01, "after a swap, set up as before");
 }
 
 #[test]
@@ -344,32 +425,5 @@ fn the_version_is_engine_version() {
             v.trim(),
             "set link::VERSION to engine/VERSION"
         );
-    }
-}
-
-#[test]
-fn a_profile_comes_from_the_engine_in_use() {
-    let built_in = engine::host::profile::values("oryx-win").unwrap();
-    assert_eq!(engine::link::profile("oryx-win").unwrap(), built_in);
-    assert!(engine::link::profile("nothing").is_none());
-}
-
-/// The slosh step both runs take at step `s`.
-fn slosh_step(m: SurfaceMotion, s: usize) -> SloshStep {
-    SloshStep {
-        motion: m,
-        body_vx: 0.1,
-        body_vy: 0.0,
-        finger_vx: 0.0,
-        finger_vy: 0.0,
-        switches: (s / 30) as i64,
-        dt_ms: 16.7,
-        with_noise: true,
-        grid: Some(Grid {
-            on: true,
-            ..Grid::default()
-        }),
-        flat: 0.0,
-        angle: 0.0,
     }
 }

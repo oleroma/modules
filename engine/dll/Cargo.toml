@@ -11,7 +11,8 @@ name = "engine_dll"
 crate-type = ["cdylib"]
 
 [dependencies]
-engine = { path = "../rust" }
+# Its liquid on the graphics chip, the maps shared with the app (engine::gpu::handoff).
+engine = { path = "../rust", features = ["share"] }
 
 # Panics stay unwinding: the table catches them and the app falls back to its built-in engine.
 [profile.release]

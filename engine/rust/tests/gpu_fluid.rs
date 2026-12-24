@@ -2169,6 +2169,40 @@ mod liquid {
     }
 
     #[test]
+    fn a_warmed_chip_scatters_its_sparkles_over_all_its_liquid() {
+        // Warming the passes up steps a small round liquid, and its sparkles stayed in the middle
+        // of the first real one: Oryx's wide input had them all in one spot.
+        let (device, queue, _turn) = device();
+        let mut host = Host::default();
+        host.vals = engine::host::profile::values("oryx-win").unwrap();
+        let mut chip = engine::host::Chip::new(&device);
+        chip.warm(&queue).unwrap();
+        host.attach_chip(chip);
+        let shape = Shape {
+            cx: 0.0,
+            cy: 0.0,
+            hx: 280.0,
+            hy: 20.0,
+            rc: 9.0,
+        };
+        for _ in 0..3 {
+            host.step(host.step_len(), &shape, None);
+        }
+        host.run_chip(&queue);
+        let glints = host.chip().unwrap().liquid().maps().unwrap()[3];
+        let mut lit = [0usize; 5];
+        for row in texels(&device, &queue, glints) {
+            let fifth = row.len().div_ceil(lit.len());
+            for (part, cells) in lit.iter_mut().zip(row.chunks(fifth)) {
+                *part += cells.iter().filter(|c| c[0] > 0).count();
+            }
+        }
+        eprintln!("lit cells along the liquid, a fifth each: {lit:?}");
+        let (most, least) = (lit.iter().max().unwrap(), lit.iter().min().unwrap());
+        assert!(*least > 0 && *most < 3 * least, "{lit:?}");
+    }
+
+    #[test]
     fn a_tail_that_opens_and_closes_swipe_after_swipe_never_drains_the_dot() {
         // Olex 2026-12-15 (Swipely build 601): "i see swirls only on first couple swipes, then
         // water becomes completely clear". Each swipe Swipely's dot grows a tail (a part of the
