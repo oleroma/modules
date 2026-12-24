@@ -1693,12 +1693,15 @@ mod liquid {
             .iter()
             .find(|(n, _)| *n == "depth")
             .map_or(host.layer().depth, |&(_, d)| d);
+        // Finer or coarser cells alone, and another level's: the ripple stays as big.
+        let ripple = host.ripple_asked();
+        if let Some(&(name, power)) = set.iter().find(|(n, _)| *n == "power") {
+            assert!(host.set(name, power));
+        }
         let cell = set
             .iter()
             .find(|(n, _)| *n == "detail")
             .map_or(host.budget().detail, |&(_, d)| d);
-        // Finer or coarser cells alone: the ripple stays as big.
-        let ripple = host.ripple_asked();
         assert!(host.set("feature_cells", ripple / cell));
         for &(name, v) in set {
             if name == "gravity" {
@@ -4703,6 +4706,8 @@ mod liquid {
         }) {
             for v in [s.min, s.max] {
                 let mut run = run_as(&device, "oryx-win", &[(s.name, v)]);
+                // Its speed by its own size: at 40 cells a sweep is five times as wide.
+                run.in_ripples = true;
                 run.ink = Some(0xFF20_C0E0_u32 as i32);
                 run.go(&device, &queue, 1.0, sweep);
                 run.ink = None;
