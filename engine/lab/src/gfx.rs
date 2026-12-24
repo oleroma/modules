@@ -63,7 +63,7 @@ struct Card {
     dot_buf: wgpu::Buffer,
     linear: wgpu::Sampler,
     nearest: wgpu::Sampler,
-    maps: [Option<wgpu::Texture>; 5],
+    maps: [Option<wgpu::Texture>; 6],
     goo_group: Option<wgpu::BindGroup>,
     /// The picture at real size, and the group that paints it (with the text's cover).
     picture: Option<(wgpu::Texture, wgpu::TextureView, wgpu::BindGroup)>,
@@ -100,7 +100,7 @@ impl Card {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("goo"), source: wgpu::ShaderSource::Wgsl(code.into()) });
         let goo_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("goo"), entries: &[
             uniform_entry(0), uniform_entry(1), tex_entry(2), tex_entry(3), tex_entry(4), tex_entry(5),
-            entry(6, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), tex_entry(7),
+            entry(6, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), tex_entry(7), tex_entry(8),
         ] });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&goo_layout)], immediate_size: 0 });
         let goo = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -167,7 +167,7 @@ impl Card {
         if fresh {
             self.repaint = true;
             let view = |k: usize| self.maps[k].as_ref().unwrap().create_view(&Default::default());
-            let views: Vec<wgpu::TextureView> = (0..5).map(view).collect();
+            let views: Vec<wgpu::TextureView> = (0..6).map(view).collect();
             self.goo_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("goo"), layout: &self.goo_layout, entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: self.look_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: self.dot_buf.as_entire_binding() },
@@ -177,6 +177,7 @@ impl Card {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&views[3]) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.linear) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&views[4]) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&views[5]) },
             ] }));
         }
     }
@@ -185,6 +186,7 @@ impl Card {
     fn gpu_group(&self, device: &wgpu::Device, maps: [&wgpu::Texture; 4]) -> wgpu::BindGroup {
         let views: Vec<wgpu::TextureView> = maps.iter().map(|t| t.create_view(&Default::default())).collect();
         let cover = self.maps[4].as_ref().unwrap().create_view(&Default::default());
+        let dome = self.maps[5].as_ref().unwrap().create_view(&Default::default());
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("goo gpu"), layout: &self.goo_layout, entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: self.look_buf.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: self.dot_buf.as_entire_binding() },
@@ -194,6 +196,7 @@ impl Card {
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&views[3]) },
             wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.linear) },
             wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&cover) },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&dome) },
         ] })
     }
 
