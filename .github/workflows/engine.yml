@@ -60,3 +60,21 @@ jobs:
         with:
           name: engine-dll
           path: engine/dll/target/release/engine_dll.dll
+
+  # (Temporary, on this branch only: which of the flow's grids breaks first on Windows.)
+  probe:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine/rust
+      - working-directory: engine/rust
+        env:
+          WGPU_BACKEND: dx12
+          WGPU_FORCE_FALLBACK_ADAPTER: 1
+        run: cargo test --locked --features share,gpu-test --lib gpu::probe -- --nocapture

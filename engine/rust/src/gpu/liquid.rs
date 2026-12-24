@@ -77,7 +77,7 @@ const FASTER: f32 = 1.5;
 const MOST_PARTS: usize = 8;
 /// The liquid, its card's parts and what it was last stepped with.
 pub struct Liquid {
-    fluid: Fluid,
+    pub(super) fluid: Fluid,
     feeder: FluidCore,
     passes: Passes,
     grids: Option<Grids>,

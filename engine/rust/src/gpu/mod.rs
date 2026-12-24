@@ -27,9 +27,11 @@
 
 use std::collections::HashMap;
 
-/// The grid's uniforms, bindings and full-grid triangle; the app's WGSL comes after it.
 pub mod handoff;
 pub mod liquid;
+/// The grid's uniforms, bindings and full-grid triangle; the app's WGSL comes after it.
+#[cfg(all(test, feature = "gpu-test"))]
+mod probe;
 /// The liquid carried from one grid onto the next.
 mod regrid;
 mod rest;
