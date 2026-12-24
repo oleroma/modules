@@ -1755,25 +1755,20 @@ fn sim_giving(c: vec2<i32>) -> f32 {
 // several times what the pressure asked, the next step's pressure pulled it back as hard, and it
 // rang, cell against cell, without bound.) a: mass carried (ρ − 1), b: velocity (walls),
 // c: pressure.
-//
-// (Side by side, not in a loop writing `moved[k]`: Windows' software card gave such a vector
-// numbers that were none, in some starts and not in others.)
 fn sim_moved(c: vec2<i32>) -> vec4<f32> {
     let pushed = sim_pushed(c);
+    let sides = array<vec2<i32>, 4>(SIM_X, -SIM_X, SIM_Y, -SIM_Y);
     let own = sim_giving(c);
-    return vec4<f32>(sim_across(pushed.x, own, c + SIM_X), sim_across(pushed.y, own, c - SIM_X),
-        sim_across(pushed.z, own, c + SIM_Y), sim_across(pushed.w, own, c - SIM_Y));
-}
-// What a push `a` out of a cell moves across the side to cell `n`: the cell gives the share `own`
-// of what's asked, `n` its own share.
-fn sim_across(a: f32, own: f32, n: vec2<i32>) -> f32 {
-    if (a > 0.0) {
-        return a * own;
+    var moved = vec4<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        let a = pushed[k];
+        if (a > 0.0) {
+            moved[k] = a * own;
+        } else if (a < 0.0 && (!sim_squeezable() || sim_mass_of(c + sides[k]).y > 0.5)) {
+            moved[k] = a * sim_giving(c + sides[k]);
+        }
     }
-    if (a < 0.0 && (!sim_squeezable() || sim_mass_of(n).y > 0.5)) {
-        return a * sim_giving(n);
-    }
-    return 0.0;
+    return moved;
 }
 // The mass after the pressure's push: across each side, the pressure difference there moves
 // fluid at rest mass, as the sweeps solved it (the sweeps' own sides: a wall's passes nothing, an
