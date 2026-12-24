@@ -1,5 +1,16 @@
 # engine changelog
 
+## 0.54.1
+
+- The liquid on the graphics chip starts three to four times faster on Windows: its fifty or so passes
+  compile side by side, on every core (`gpu::side_by_side`), not one after another. On the PC's Radeon
+  780M a start of Oryx's goo, and each swap of engine.dll, took 7.4 s of compiling, and now 2.1 s.
+- On a device of its own ([`gpu::handoff`]) the engine opens only the graphics card the app draws on:
+  asking `wgpu` for its list made a device on every card, which wakes a laptop's second one. It needs
+  Rune's copy of wgpu-hal, which engine.dll is now built with, as Oryx is.
+- Its Windows tests in CI run on Microsoft's current software card: the one in Windows gave the solver
+  numbers that are none now and then, and crashed.
+
 ## 0.54.0
 
 - One setting for one effect (Olex 2026-12-24, on Feature size: "those settings must be separate").
