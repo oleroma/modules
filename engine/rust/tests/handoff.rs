@@ -34,8 +34,11 @@ fn app() -> (wgpu::Device, wgpu::Queue, MutexGuard<'static, ()>) {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     link::install(None, "");
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    // (Its shaders compiled as the engine's: `wgpu` left to itself takes any compiler on the PATH,
+    // and with GitHub's the software card draws another liquid.)
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    let instance = wgpu::Instance::new(desc);
     let options = wgpu::RequestAdapterOptions {
         force_fallback_adapter: std::env::var_os("WGPU_FORCE_FALLBACK_ADAPTER").is_some(),
         ..Default::default()

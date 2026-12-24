@@ -131,14 +131,29 @@ impl Graphics {
 fn adapter(on: &On) -> Result<wgpu::Adapter, String> {
     match on {
         On::Other => {
-            let instance = wgpu::Instance::new(
-                wgpu::InstanceDescriptor::new_without_display_handle_from_env(),
-            );
+            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+            desc.backend_options.dx12.shader_compiler = compiler();
+            let instance = wgpu::Instance::new(desc);
             pollster_block_on(instance.request_adapter(&Default::default()))
                 .map_err(|e| e.to_string())
         }
         #[cfg(all(feature = "share", windows))]
         On::Shared(d) => d3d12::adapter_of(d),
+    }
+}
+
+/// Microsoft's newer shader compiler when the app has it beside its program (named in full, so
+/// no other program's is taken: `wgpu` left to itself takes any on the PATH), else the system's.
+fn compiler() -> wgpu::Dx12Compiler {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("dxcompiler.dll")))
+        .filter(|dll| dll.is_absolute() && dll.is_file());
+    match beside {
+        Some(dll) => wgpu::Dx12Compiler::DynamicDxc {
+            dxc_path: dll.to_string_lossy().into_owned(),
+        },
+        None => wgpu::Dx12Compiler::Fxc,
     }
 }
 
@@ -203,7 +218,7 @@ fn read(
 
 #[cfg(all(feature = "share", windows))]
 mod d3d12 {
-    use super::{pollster_block_on, On};
+    use super::{compiler, pollster_block_on, On};
     use std::sync::atomic::{AtomicI64, Ordering};
     use wgpu::hal::{api::Dx12, dx12};
     use windows::Win32::Graphics::Direct3D12::{
@@ -443,20 +458,5 @@ mod d3d12 {
                     .is_some_and(|d| d.AdapterLuid == luid)
             })
             .ok_or_else(|| "the app's graphics card isn't there".into())
-    }
-
-    /// Microsoft's newer shader compiler when the app has it beside its program (named in full, so
-    /// no other program's is taken), else the system's.
-    fn compiler() -> wgpu::Dx12Compiler {
-        let beside = std::env::current_exe()
-            .ok()
-            .and_then(|exe| Some(exe.parent()?.join("dxcompiler.dll")))
-            .filter(|dll| dll.is_absolute() && dll.is_file());
-        match beside {
-            Some(dll) => wgpu::Dx12Compiler::DynamicDxc {
-                dxc_path: dll.to_string_lossy().into_owned(),
-            },
-            None => wgpu::Dx12Compiler::Fxc,
-        }
     }
 }
