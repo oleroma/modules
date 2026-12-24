@@ -44,7 +44,7 @@ impl GasSetting {
 /// The groups the panel shows, in order, as Vinyl's sections: the jets, then the engine's gas
 /// settings in the engine's groups, then the disc and the look.
 pub const GROUPS: [&str; 8] = [
-    "Jets", "Grid", "Liquid", "Rise", "Solid", "Pouring", "Disc", "Look",
+    "Jets", "Performance", "Liquid", "Rise", "Solid", "Pouring", "Disc", "Look",
 ];
 
 const fn s(
@@ -80,11 +80,11 @@ const OWN: [GasSetting; 10] = [
     s("Jets", "Jet wobble", 0.0, 100.0, 1.0, 40.0),
     // How much gas they carry, %.
     s("Jets", "Gas amount", 0.0, 100.0, 1.0, 50.0),
-    // One cell's size, px, as a Performance level's Detail (Wall's Balanced: 2.35).
-    s("Grid", "Detail", 0.5, 8.0, 0.01, 2.35),
+    // One cell's size, px, as a Performance level's Cell size (Wall's Balanced: 2.35).
+    s("Performance", "Cell size", 0.5, 8.0, 0.01, 2.35),
     // The cost limit, as the liquid's: the grid never has more cells (a bigger stage gets bigger
     // cells).
-    s("Grid", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
+    s("Performance", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
     // The disc's diameter, % of the stage's smaller side.
     s("Disc", "Disc size", 10.0, 90.0, 1.0, 45.0),
     // How bright the gas glows, %.
@@ -94,7 +94,7 @@ const OWN: [GasSetting; 10] = [
 /// Vinyl's own defaults for the engine's settings a gas runs on (`engine::host::gas::USES`);
 /// the rest at the engine's.
 const VINYL: [(&str, f32); 10] = [
-    ("feature", 8.4),
+    ("feature_cells", 3.6),
     ("nu", 0.005),
     ("flow", 1.0),
     ("wave", 5000.0),
@@ -140,7 +140,7 @@ pub enum G {
     Flicker,
     Stir,
     Amount,
-    Detail,
+    CellSize,
     MostCells,
     Size,
     Brightness,
@@ -219,7 +219,7 @@ impl GasScene {
             cells: engine::gpu::cells_across(
                 size.0,
                 size.1,
-                engine::host::gas::cell_of(self.get(G::Detail), MM),
+                engine::host::gas::cell_of(self.get(G::CellSize), MM),
                 self.get(G::MostCells),
             ),
             swirl: self.named("swirl"),
@@ -249,7 +249,7 @@ impl GasScene {
     /// The effects, as Wall's gas takes them (`engine::host::gas::effects_of`), on the lab's
     /// px.
     fn effects(&self, _size: (f32, f32)) -> Effects {
-        engine::host::gas::effects_of(&self.engine_vals(), MM, false)
+        engine::host::gas::effects_of(&self.engine_vals(), MM, engine::host::gas::cell_of(self.get(G::CellSize), MM), false)
     }
 }
 

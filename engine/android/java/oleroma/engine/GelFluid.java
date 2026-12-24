@@ -82,7 +82,7 @@ public final class GelFluid implements AutoCloseable {
 
     /** The maps, as {@link #DRAWN}'s bits. */
     public static final int GLINTS = 0, HEIGHT = 1, LIQUID = 2, INK = 3;
-    public static final int G = 128, MAX_W = 82, MASK_N = 256;
+    public static final int G = 128, MAX_W = 126, MASK_N = 256;
     private static final int[] MAP_AT = {MAPS, MAPS + G * G, MAPS + G * G + MAX_W * MAX_W, MAPS + G * G + 2 * MAX_W * MAX_W};
     /**
      * The icons' dip, for the look to draw at every pixel (its {@code shoal}): {@link #DIP} its

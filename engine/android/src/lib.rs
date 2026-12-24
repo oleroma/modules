@@ -200,6 +200,7 @@ fast_calls! {
             governor::with(h, |t| governor::frame(t, work_ms, interval_ms))
         }
         fn nFixed(h: jlong, fixed: jboolean), "(JZ)V" => { governor::with(h, |t| t.g.fixed = fixed != 0) }
+        fn nMayBrake(h: jlong, on: jboolean), "(JZ)V" => { governor::with(h, |t| t.g.may_brake(on != 0)) }
     }
     "oleroma/engine/GelFrame" as gel_frame {
         fn nGlowFrame(h: jlong, now: jlong, fx: jfloat, fy: jfloat, hovered: jlong), "(JJFFJ)V" => {
@@ -489,6 +490,11 @@ fn chip_calls() -> Vec<(&'static str, Vec<Native>)> {
             ("nShown", "([F)[Z", f(chip::chip_shown as *const ())),
             ("nValues", "(J[F)Z", f(chip::chip_values as *const ())),
             ("nPrepare", "(J)V", f(chip::chip_prepare as *const ())),
+            (
+                "nNotes",
+                "([FIF)Ljava/lang/String;",
+                f(chip::chip_notes as *const ()),
+            ),
             ("nBudget", "([FI[F)Z", f(chip::chip_budget as *const ())),
             (
                 "nAppValues",

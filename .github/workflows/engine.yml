@@ -33,3 +33,30 @@ jobs:
           cargo install --locked cargo-ndk
       - name: Build engine.aar
         run: bash engine/android/build-aar.sh "$RUNNER_TEMP/engine.aar"
+
+  # engine.dll for Oryx (engine/dev.sh oryx-win <file>), its liquid's maps shared on a Direct3D 12
+  # device as in the app: on the runner, Microsoft's software one.
+  dll:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            engine/rust
+            engine/dll
+      - name: The maps shared with an app's own device
+        working-directory: engine/rust
+        env:
+          WGPU_BACKEND: dx12
+          WGPU_FORCE_FALLBACK_ADAPTER: 1
+        run: cargo test --locked --features share,gpu-test --test handoff --test link
+      - name: Build engine.dll
+        if: ${{ !cancelled() }}
+        working-directory: engine/dll
+        run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: engine-dll
+          path: engine/dll/target/release/engine_dll.dll

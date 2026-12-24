@@ -9,7 +9,7 @@ use playground::settings::S;
 fn stirred() -> Goo {
     let mut g = Goo::default();
     g.vals[S::SHAPE as usize] = 0.0;
-    g.vals[S::FEATURE as usize] = 24.0;
+    g.vals[S::FEATURE_CELLS as usize] = 1.0 / FluidCore::H_REF;
     g.vals[S::DETAIL as usize] = 24.0 * FluidCore::H_REF;
     g.size = (400.0, 300.0);
     g.dpr = 2.0;
@@ -254,7 +254,7 @@ fn typing_and_a_burst_stir_the_still_liquid() {
     );
 }
 
-/// One grid: cells of Detail, and a shape too big for the processor's cost limit gets coarser
+/// One grid: cells of Cell size, and a shape too big for the processor's cost limit gets coarser
 /// cells, the ripple (Feature size) as it was.
 #[test]
 fn a_shape_too_big_for_the_cost_limit_gets_coarser_cells_and_keeps_its_ripple() {
@@ -263,12 +263,9 @@ fn a_shape_too_big_for_the_cost_limit_gets_coarser_cells_and_keeps_its_ripple() 
     g.size = (1200.0, 800.0);
     g.vals[S::SHAPE as usize] = 0.0;
     g.vals[S::DETAIL as usize] = 0.8;
+    g.vals[S::FEATURE_CELLS as usize] = 17.5;
     assert!((g.ripple() - 14.0).abs() < 1e-3);
-    assert!(
-        (g.cell() - 14.0 * 5.2 / 91.0).abs() < 1e-3,
-        "cell {}",
-        g.cell()
-    );
+    assert_eq!(g.cell(), 0.8);
     g.advance(1.0 / 60.0);
     let o = g.out();
     assert!(
@@ -282,7 +279,7 @@ fn a_shape_too_big_for_the_cost_limit_gets_coarser_cells_and_keeps_its_ripple() 
     // A small shape keeps the cells asked for.
     g.size = (300.0, 300.0);
     g.vals[S::DETAIL as usize] = 5.0;
-    g.vals[S::FEATURE as usize] = 28.0;
+    g.vals[S::FEATURE_CELLS as usize] = 5.6;
     g.advance(1.0 / 60.0);
     assert!((g.cell() - 5.0).abs() < 0.2, "cell {}", g.cell());
     assert!((g.cell_in_use() - g.cell()).abs() < 1e-3);
@@ -296,7 +293,7 @@ fn a_shape_takes_many_cells_a_ripple() {
     g.size = (300.0, 300.0);
     g.vals[S::SHAPE as usize] = 0.0;
     g.vals[S::DETAIL as usize] = 1.0;
-    g.vals[S::FEATURE as usize] = 30.0;
+    g.vals[S::FEATURE_CELLS as usize] = 30.0;
     assert!((g.ripple() - 30.0).abs() < 0.3, "ripple {}", g.ripple());
     g.pour(150.0, 150.0);
     for _ in 0..30 {

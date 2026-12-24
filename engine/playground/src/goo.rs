@@ -308,7 +308,7 @@ impl Goo {
             }
             let (k, hue) = (self.bucket(), self.random_hue());
             self.host.pour_from(&b, (x - cx, y - cy), k, hue);
-            let jet = JET * self.get(S::STREAM) * self.host.ripple(&b);
+            let jet = JET * self.get(S::STREAM) * engine::pushes::UNIT;
             (
                 Finger {
                     x: x - cx,

@@ -1,5 +1,79 @@
 # engine changelog
 
+## 0.53.0
+
+- One setting never silently changes another's value (Olex 2026-12-24: the "engine should not change one
+  parameter silently depending on other"). The grid held 3.1 to 40 cells a Feature size, so a small
+  Feature size forced finer cells than Detail asked for, and a big one coarser. Now Cell size alone
+  sets the grid, exactly, and Feature size is counted in its cells.
+  - Detail is called what it is: **Cell size**, px, each level's own. Its names (`detail`,
+    `light_detail`…), values and ranges are as they were.
+  - **Feature size** is in cells: `feature_cells`, 3 to 40 in steps of 0.1, 7.7 as made (14 px of
+    Balanced's 1.82 px cells, as before). One for every level, so its size on the screen follows the
+    level's Cell size. It moved to the Performance group, under Power; the Grid group is gone.
+  - For a gas (Wall's) it is so many of the gas's own cells. `gas::effects_of` and `Gases::effects`
+    take a cell's size.
+  - Swipely's dot: its grid no longer changes with Feature size (it had as many cells across as
+    Feature size held of Detail's), and Feature size now sets how far the finger and the pour reach in
+    it, which it didn't. As made, both are as they were.
+  - A shape's outline is sampled as finely as its grid needs, not always 20 times a ripple: a small
+    Feature size in a big shape made millions of samples.
+- The other hidden links between settings are gone or said (Olex 2026-12-24, on the list of them: "Yes,
+  all of them"):
+  - The cost limit is a setting of each level, `light_most_cells`… (250,000 cells, Ultra a million, as
+    the constants were). `CHIP_MOST_CELLS`, `CHIP_MOST_CELLS_ULTRA` and `Level::chip_most_cells` are gone.
+  - The governor's brake has a switch: `brake`, "Bigger cells when slow" (on, as it was);
+    `Governor::may_brake`.
+  - Pushes go by a length of their own (`pushes::UNIT`, 14 px), not by Feature size: a tab switch, a
+    snap, typing, the stream, how far the liquid sloshes, and the surface's waves and Surface size.
+  - Glow from speed and from stirring too: the chip's flow map holds `pushes::UNIT`s a second, not
+    ripples, so the same flow glows alike at any Feature size (`FluidInput::push_unit`; a dot an app
+    steps itself: its radii, as it was). The processor's liquid still reads ripples there.
+  - Swirl size has no hidden "one cell" at 0: at least and by default 0.29 mm (one cell at 1.82 px).
+    It stays in mm, not cells: whirls counted in cells got finer with a finer grid (Wall build 80).
+  - Swipely's dot: its cells are as big as Cell size says whatever the dot's size (they were counted
+    for a dot of 14 dp), from 8 to 124 across (16 to 80); made anew once it is a tenth bigger or
+    smaller. `FluidCore::MAX_N` is 124, `GelFluid.MAX_W` 126, bridge API 26.
+  - How many sparkles at 0 is none on the graphics chip (it was 20).
+  - `Host::note(setting, shape)`: what a setting comes to now, to show beside it (the cells in use when
+    they are bigger than Cell size, Feature size in px, the sparkles the level carries). Through
+    `engine::link`: `Values::notes`; for Swipely's dot, `GelChip.notes`.
+  - Said in their descriptions, as they stay: Feature size is at most half the shape, Backscatter's
+    swirls are as wide as the layer is deep, Tightness adds to Surface tension.
+- What each app must change (a saved Feature size is in px under the old name `feature`; unread, it
+  goes back to 7.7 cells):
+  - All: a saved `feature` becomes `feature_cells`, once: px over the Cell size of the level the app
+    runs at (`settings::feature_cells_of`), so it stays as big. `S::FEATURE` is `S::FEATURE_CELLS`.
+  - All: `Host::note` beside the settings it speaks of.
+  - Swipely: no "Grid" card in Animation › Liquid. `LiquidGrid.MAX_N` is 124 (its maps' bitmaps and
+    the picture's columns). `GelChip.budget` given 9 numbers says whether the governor may brake: hand
+    it to `GelGovernor.mayBrake`, or the switch does nothing there.
+  - Oryx: its own reckoning of the grid (`src/liquid.rs`) takes `Host::ripple_asked` for the px
+    Feature size was. Oryx (Rune) takes the settings by name through `engine::link`: only the group
+    its settings open on.
+  - Wall: Vinyl's `feature` (8.4 px) is `feature_cells` 3.6, at its 2.35 px cells.
+
+## 0.52.0
+
+- The whole engine an app uses can be swapped while it runs (Olex 2026-12-24: "we don't want to
+  rebuild whole app when we adjust engine"): `engine::link` now gives an app the settings list, the
+  liquid, the look's shader, the tab's trail, the frame-rate governor and the sound, each from the
+  engine file in use (`engine.dll`), told again what it was told when another is installed.
+  - `link::liquid::Liquid`, `link::tools` (`Values`, `Setting`, `look`), `link::motion` (`Trail`,
+    `Pace`), `link::sound` (`Sounds`, `Mixer`), `link::maps` (`Maps`, `Bound`).
+  - Feature `share`: the liquid runs on a graphics device of the engine's own and an app reads its
+    maps on the card (Direct3D 12), or as bytes elsewhere (`gpu::handoff`).
+  - `look::MAPS_WGSL`: the maps and how the look reads them, as the app's shader's second group.
+- `pack::API` is 2: an engine file and an app must both be from 0.52.0 on.
+- A chip readied ahead of its first shape (`Chip::warm`) starts over for the real one: its sparkles
+  were left bunched up in the middle.
+- The engine's own device compiles its shaders with the `dxcompiler.dll` beside the app, else with
+  Windows' own, never with one it finds on the PATH.
+- What each app must change:
+  - Swipely, Wall: nothing. (`Host::slosh` gives the surface liquid itself, no longer the link's.)
+  - Oryx: moves onto `link` whole (breaking: `link::{Fluid, LinkedPushes, LinkedSlosh, profile,
+    look_hlsl}` are gone). An app's defaults alone are `host::profile::values`.
+
 ## 0.51.0
 
 - No faint cross in square goo (Olex 2026-12-24, Swipely's small goo: "in corners light is a bit

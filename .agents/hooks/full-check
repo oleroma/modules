@@ -34,7 +34,9 @@ for m in */; do
     (cd "$m/rust" && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
     # The fluid on the graphics card, on this computer's device (Linux without one: Mesa's lavapipe).
     if grep -q '^gpu-test' "$m/rust/Cargo.toml"; then
-      (cd "$m/rust" && cargo clippy --locked --all-targets --features gpu-test -- -D warnings)
+      (cd "$m/rust" && cargo clippy --locked --all-targets --features share,gpu-test -- -D warnings)
+      # The maps handed to an app that draws on another device.
+      (cd "$m/rust" && cargo test --locked --features share,gpu-test --test handoff)
       if [ "$part" = all ]; then (cd "$m/rust" && gpu_tests); fi
     fi
   fi

@@ -1686,15 +1686,29 @@ mod liquid {
     use engine::pushes::Finger;
 
     /// Sets `set` on `host`, "gravity" (a share of Earth's) as the Wave speed a layer as deep as
-    /// the set's Layer depth (else the host's) has under it, √(g × gravity × depth).
+    /// the set's Layer depth (else the host's) has under it, √(g × gravity × depth), and "feature"
+    /// (px) as so many of the set's cells ("detail", else the host's).
     fn set_all(host: &mut Host, set: &[(&str, f32)]) {
         let depth = set
             .iter()
             .find(|(n, _)| *n == "depth")
             .map_or(host.layer().depth, |&(_, d)| d);
+        // Finer or coarser cells alone, and another level's: the ripple stays as big.
+        let ripple = host.ripple_asked();
+        if let Some(&(name, power)) = set.iter().find(|(n, _)| *n == "power") {
+            assert!(host.set(name, power));
+        }
+        let cell = set
+            .iter()
+            .find(|(n, _)| *n == "detail")
+            .map_or(host.budget().detail, |&(_, d)| d);
+        assert!(host.set("feature_cells", ripple / cell));
         for &(name, v) in set {
             if name == "gravity" {
                 set_gravity(host, v, depth);
+            } else if name == "feature" {
+                let cells = v / cell;
+                assert!(host.set("feature_cells", cells));
             } else {
                 assert!(host.set(name, v), "no setting {name}");
             }
@@ -1842,6 +1856,9 @@ mod liquid {
         ink: Option<i32>,
         /// The shape it is in ([`SHAPE`]).
         shape: Shape,
+        /// The flow map holds ripples a second, not a size on the screen a second: at a big
+        /// Feature size it would be full (so flat) long before the flow has run away.
+        in_ripples: bool,
     }
 
     impl Run {
@@ -1859,6 +1876,7 @@ mod liquid {
                 jet: (0.0, 0.0),
                 ink: None,
                 shape: SHAPE,
+                in_ripples: false,
             }
         }
 
@@ -1888,7 +1906,10 @@ mod liquid {
                     if self.sealed {
                         layer.wave = 0.0;
                     }
-                    for i in self.host.take_fed() {
+                    for mut i in self.host.take_fed() {
+                        if self.in_ripples {
+                            i.push_unit = 1.0;
+                        }
                         self.liquid.step(device, queue, &i, &layer).unwrap();
                     }
                 }
@@ -2148,6 +2169,40 @@ mod liquid {
         assert_eq!(counts[0], 0);
         assert!(counts[1] > 20);
         assert!(counts[2].abs_diff(3 * counts[1]) <= 3, "{counts:?}");
+    }
+
+    #[test]
+    fn a_warmed_chip_scatters_its_sparkles_over_all_its_liquid() {
+        // Warming the passes up steps a small round liquid, and its sparkles stayed in the middle
+        // of the first real one: Oryx's wide input had them all in one spot.
+        let (device, queue, _turn) = device();
+        let mut host = Host::default();
+        host.vals = engine::host::profile::values("oryx-win").unwrap();
+        let mut chip = engine::host::Chip::new(&device);
+        chip.warm(&queue).unwrap();
+        host.attach_chip(chip);
+        let shape = Shape {
+            cx: 0.0,
+            cy: 0.0,
+            hx: 280.0,
+            hy: 20.0,
+            rc: 9.0,
+        };
+        for _ in 0..3 {
+            host.step(host.step_len(), &shape, None);
+        }
+        host.run_chip(&queue);
+        let glints = host.chip().unwrap().liquid().maps().unwrap()[3];
+        let mut lit = [0usize; 5];
+        for row in texels(&device, &queue, glints) {
+            let fifth = row.len().div_ceil(lit.len());
+            for (part, cells) in lit.iter_mut().zip(row.chunks(fifth)) {
+                *part += cells.iter().filter(|c| c[0] > 0).count();
+            }
+        }
+        eprintln!("lit cells along the liquid, a fifth each: {lit:?}");
+        let (most, least) = (lit.iter().max().unwrap(), lit.iter().min().unwrap());
+        assert!(*least > 0 && *most < 3 * least, "{lit:?}");
     }
 
     #[test]
@@ -3020,6 +3075,7 @@ mod liquid {
                 ("detail", 3.67),
             ],
         );
+        run.in_ripples = true;
         // Goo lab's stream at Olex's strength (0.26), held still, its nozzle pointing right.
         run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);
         run.go(&device, &queue, 2.5, |_| {
@@ -3289,6 +3345,29 @@ mod liquid {
         }
     }
 
+    #[test]
+    fn the_flow_the_glow_reads_is_as_fast_whatever_feature_size_is() {
+        // Olex 2026-12-24: the "engine should not change one parameter silently depending on
+        // other". The flow map (Glow › From speed and From stirring) held ripples a second, so the
+        // same slosh glowed more at a small Feature size: it holds a size on the screen a second.
+        let (device, queue, _turn) = device();
+        let read = |feature: f32| {
+            let mut run = Run::new(&device, &[("feature", feature), ("drift", 0.0)]);
+            run.shake = 6.0;
+            run.go(&device, &queue, 1.0, |_| None);
+            speed(&run.map(&device, &queue, 0), &run.open(&device, &queue))
+        };
+        let usual = read(14.0);
+        for feature in [7.0, 28.0] {
+            let other = read(feature);
+            eprintln!("feature {feature}: {other:.1}, 14: {usual:.1}");
+            assert!(
+                (other / usual - 1.0).abs() < 0.2,
+                "{other:.1} against {usual:.1}"
+            );
+        }
+    }
+
     /// How far apart two Details' flows may be (a share of the usual Detail's).
     const DETAIL_APART: f64 = 0.1;
     /// How far apart two Details' heaps may be.
@@ -3304,6 +3383,7 @@ mod liquid {
         let (device, queue, _turn) = device();
         for gravity in [0.01, 1.0] {
             let mut run = Run::new(&device, &[("feature", 60.0), ("gravity", gravity)]);
+            run.in_ripples = true;
             run.frames = 20.0;
             run.go(&device, &queue, 3.0, sweep);
             let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
@@ -4617,16 +4697,17 @@ mod liquid {
         // the shape). (Rise at either end ran it at full speed forever:
         // `a_liquid_pulled_along_the_screen_comes_to_rest`.)
         use engine::host::settings::{liquid_uses, SETTINGS};
-        let groups = ["Grid", "Liquid", "Rise", "Solid", "Moving", "Pouring"];
+        let groups = ["Liquid", "Rise", "Solid", "Moving", "Pouring"];
         let moving = ["drift", "stirred", "spin"];
         let (device, queue, _turn) = device();
         let mut broken = Vec::new();
-        for s in SETTINGS
-            .iter()
-            .filter(|s| groups.contains(&s.group) && liquid_uses(s.name))
-        {
+        for s in SETTINGS.iter().filter(|s| {
+            (groups.contains(&s.group) || s.name == "feature_cells") && liquid_uses(s.name)
+        }) {
             for v in [s.min, s.max] {
                 let mut run = run_as(&device, "oryx-win", &[(s.name, v)]);
+                // Its speed by its own size: at 40 cells a sweep is five times as wide.
+                run.in_ripples = true;
                 run.ink = Some(0xFF20_C0E0_u32 as i32);
                 run.go(&device, &queue, 1.0, sweep);
                 run.ink = None;

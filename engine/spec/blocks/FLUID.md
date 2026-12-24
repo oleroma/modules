@@ -194,13 +194,13 @@ equations with different materials; the plan is the doc "Physically based fluid 
 
 Eight, each a physical quantity or a named model, none overlapping another (`host::settings`,
 `material::Layer`), the same eight on the graphics chip and on the processor: Feature size and
-Detail in Goo lab's Grid group, the other six in Liquid. The processor's liquid reads neither
+Cell size (one a level) in the Performance group, the other six in Liquid. The processor's liquid reads neither
 Turbulence nor Backscatter (it is to go).
 
 | Setting | Unit | Range | Default | What it is |
 |---|---|---|---|---|
-| Feature size (`feature`) | px (1 px = 0.159 mm) | 4–60 | 14 | the length everything is measured in: the finger's and the pour's reach, the sparkle's and shine's scale (at most half the shape). Never changes the grid |
-| Detail (`detail`) | px a cell | 0.5–8 | 1.82 | how finely the liquid is drawn, not what it is: kept between 3.1 and 40 cells a Feature size; a grid over 250,000 cells (40,000 on the processor) is drawn coarser (Goo lab's readout says so) |
+| Feature size (`feature_cells`) | cells of the grid | 3–40 | 7.7 (14 px of 1.82 px cells) | the length everything is measured in, the ripple: the finger's and the pour's reach, the sparkle's and shine's scale (at most half the shape). One for every level, so many times the level's Cell size on the screen (1 px = 0.159 mm). Never changes the grid |
+| Cell size (`detail`, `light_detail`, `saver_detail`, `smooth_detail`, `ultra_detail`: a level's own) | px a cell | 0.5–8 | 1.82 | one cell of the grid, and nothing else sets it: how finely the liquid is drawn; a grid over 250,000 cells (40,000 on the processor) is drawn coarser (Goo lab's readout says so) |
 | Viscosity (`nu`) | mm²/s, log | 0.005–5000 | 0.012 (Oryx's own step, so its profile reads unchanged; with no Calm the chip's liquid settles only slowly there: 0.3–1 settles in seconds) | ν at rest: water 1, oil 50–100, honey 2000–10000 |
 | Flow index (`flow`) | – | 0.5–2 | 2 | n: below 1 thins when stirred (paint), above thickens (starch) |
 | Layer depth (`depth`) | mm | 0.2–30 | 1.5 | d: the drag on the glass 3 ν / d², the shear through the layer 3 \|v\| / d that thickens or thins it, and the waves' speed |
@@ -219,7 +219,7 @@ grips are Oryx's liquid as it was set (the chip's liquid has the grip only) (`ho
 `viscosity`, `flow_index`, `shear`, `shear_time`; all 0 for the apps' own liquid, which is then
 bit for bit what it was):
 
-- Its ripple is Feature size, its cell Detail (as many cells a ripple as Feature size / Detail).
+- Its ripple is Feature size, its cell Cell size (as many cells a ripple as Feature size).
 - The glass's drag, 3 ν / d², and the viscosity, both by the chip's law (thicker or thinner by
   (1 + λ² (3 |v| / d)²)^((n − 1) / 2); `blocks::push::friction`, after Calm, taken for the end
   of the step). The viscosity's shear is the layer's through its depth only, not the flow's
@@ -228,7 +228,7 @@ bit for bit what it was):
   holds the liquid up (squeezed, it takes 0.1 s to push back), which the chip has none of: at
   the full speed it heaped two thirds as high as the chip's. Waves faster than half a cell a
   step are stepped in parts (6 at most: past that they run as fast as the grid carries, about
-  Gravity 0.1 at the default Detail and depth).
+  Gravity 0.1 at the default Cell size and depth).
 - It steps 120 times a second (its flow 60 times, as ever).
 
 Measured, a 2 s stir on a 240 × 120 px pill read at 2, 4, 6 and 8 s, processor over chip:

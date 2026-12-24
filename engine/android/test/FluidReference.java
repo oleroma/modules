@@ -174,8 +174,11 @@ public final class FluidReference {
             String[] e = mapRows.get(mr++);
             String at = scene + " " + names[m] + " map at step " + n;
             if (!e[0].equals(scene) || !e[2].equals(names[m])) throw new AssertionError(at + " is swipely's " + e[0] + " " + e[2]);
-            ByteBuffer b = ByteBuffer.allocate(4 * px[m].length).order(ByteOrder.LITTLE_ENDIAN);
-            b.asIntBuffer().put(px[m]);
+            // Swipely's own maps were 82 cells wide at most; past them nothing is drawn.
+            int size = m == 0 ? px[m].length : 82 * 82;
+            for (int k = size; k < px[m].length; k++) if (px[m][k] != 0) throw new AssertionError(at + ": drawn past its grid");
+            ByteBuffer b = ByteBuffer.allocate(4 * size).order(ByteOrder.LITTLE_ENDIAN);
+            b.asIntBuffer().put(px[m], 0, size);
             CRC32 crc = new CRC32();
             crc.update(b.array());
             long[] sums = new long[4];

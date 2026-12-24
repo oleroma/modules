@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use playground::goo::{Goo, Stream};
-use playground::settings::S;
+use playground::settings::{S, SETTINGS};
 use rune::compose::{Compositor, DeviceKey, Frame};
 
 /// The effect slot's mark.
@@ -330,6 +330,9 @@ impl<St: 'static> Compositor<St> for GooPaint {
         {
             let mut st = lab.stats.lock().unwrap();
             st.ripple = goo.ripple();
+            st.most = goo.host.most_cells();
+            let shape = goo.shape();
+            st.notes = (0..SETTINGS.len()).filter_map(|k| Some((k, goo.host.note(S::of(k)?, &shape)?))).collect();
             st.cell_asked = goo.cell();
             st.cell = goo.cell_in_use();
             st.asked = goo.ripple_asked();

@@ -48,13 +48,17 @@ pub struct Stats {
     pub busy: f64,
     /// The ripple in use (px) and the liquid's grid, cells across and down.
     pub ripple: f32,
+    /// The most cells the grid may have now.
+    pub most: i32,
     pub cell: f32,
-    /// The liquid is on the graphics chip, and the cell its Detail asks for, px (`cell` is
+    /// The liquid is on the graphics chip, and the cell its Cell size asks for, px (`cell` is
     /// coarser when the chip's most cells cap it).
     pub chip: bool,
     pub cell_asked: f32,
     /// The ripple the grid asks for, px: more than `ripple` when the shape caps it.
     pub asked: f32,
+    /// What some settings come to now ([`engine::host::Host::note`]).
+    pub notes: Vec<(usize, String)>,
     pub grid: (i32, i32),
     /// The gas's grid and steps (`engine::gpu::Fluid::status`).
     pub gas: String,
@@ -89,6 +93,8 @@ pub struct State {
     ink: Option<(f32, f32, f32, f32, Instant)>,
     /// The surface pattern's list is open.
     picking: Option<usize>,
+    /// What some settings come to now (a setting's place, the words).
+    notes: Vec<(usize, String)>,
     /// The settings' category shown on the right (its tab in the top row).
     category: String,
     readout: String,
@@ -119,6 +125,7 @@ impl State {
                 goo.vals[i] = v.clamp(d.min, d.max);
             }
         }
+        feature_in_cells(&saved.settings, &mut goo.vals);
         let lab_vals = goo.vals.clone();
         drop(goo);
         // Each app tab: its profile as saved, with the changes not saved yet.
@@ -133,6 +140,7 @@ impl State {
                         vals[i] = v.clamp(d.min, d.max);
                     }
                 }
+                feature_in_cells(edits, vals);
             }
         }
         let current = (0..apps::TABS.len()).map(|t| apps::app(t).and_then(apps::current)).collect();
@@ -157,7 +165,7 @@ impl State {
         {
             let mut g = lab.gas.lock().unwrap();
             for (i, d) in gas::GAS.iter().enumerate() {
-                if let Some((_, v)) = saved.gas.iter().find(|(n, _)| n == d.label) {
+                if let Some((_, v)) = saved.gas.iter().find(|(n, _)| n == d.label || (n == "Detail" && d.label == "Cell size")) {
                     g.vals[i] = v.clamp(d.min, d.max);
                     fields.insert(format!("g-{i}"), boxed(g.vals[i], d.fine()));
                 }
@@ -180,6 +188,7 @@ impl State {
             dragged: (0.0, 0.0),
             ink: None,
             picking: None,
+            notes: Vec::new(),
             category: SETTINGS[0].group.to_string(),
             readout: String::new(),
             status: String::new(),
@@ -518,6 +527,17 @@ fn scene_picker(kit: &Kit, s: &State) -> El {
         .build(kit)
 }
 
+/// Feature size as `saved` has it in px (before engine 0.53), into `vals` in cells of the level
+/// they run at.
+fn feature_in_cells(saved: &[(String, f32)], vals: &mut [f32]) {
+    use engine::host::{Mode, perf};
+    let has = |name: &str| saved.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
+    if let (Some(px), None) = (has("feature"), has("feature_cells")) {
+        let cell = perf::budget(vals, perf::Level::of(vals, Mode::Normal)).detail;
+        vals[S::FEATURE_CELLS as usize] = settings::feature_cells_of(px, cell);
+    }
+}
+
 /// The Gas scene's panel: Vinyl's sliders.
 fn gas_panel(kit: &Kit, s: &State, t: &tok::Theme) -> El {
     let vals = s.lab.gas.lock().unwrap().vals.clone();
@@ -633,9 +653,10 @@ fn setting_row(kit: &Kit, s: &State, i: usize, layer: &mut Vec<El>) -> El {
     }
     let base = if s.tab == 0 { d.default } else { s.profiles[s.tab][i] };
     let own = s.current[s.tab].as_ref().and_then(|c| c.iter().find(|(k, _)| *k == i)).map(|(_, v)| *v);
+    let note = s.notes.iter().find(|(k, _)| *k == i).map_or(String::new(), |(_, n)| format!(" ({n})"));
     let label = match own {
         Some(o) => format!("{} (app: {})", d.label, shown(o, if settings::log_scale(d.name) { LOG } else if d.step > 0.0 { d.step } else { 0.001 })),
-        None => d.label.to_string(),
+        None => format!("{}{note}", d.label),
     };
     // An on/off setting (0 or 1, step 1): a checkbox.
     if d.min == 0.0 && d.max == 1.0 && d.step == 1.0 {
@@ -984,14 +1005,16 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let st = s.lab.stats.lock().unwrap();
     let (frames, steps, busy) = (st.frames - s.last.1, st.steps - s.last.2, st.busy - s.last.3);
     let why = if st.ripple < st.asked * 0.99 { " (capped: half the shape)" } else { "" };
-    // Detail as drawn, and why it isn't the Detail asked for: the cost limit where the liquid runs.
-    let most = if st.chip { engine::host::CHIP_MOST_CELLS_ULTRA } else { engine::host::PROCESSOR_MOST_CELLS };
+    // The cell as drawn, and why it isn't the Cell size asked for: Most cells where the liquid runs.
+    let most = st.most;
     let coarser = if st.cell > st.cell_asked * 1.01 { format!(" (asked {:.2}: at most {most} cells)", st.cell_asked) } else { String::new() };
     let grid = format!(
-        " · grid {}×{} · detail {:.2} px a cell{coarser} · feature {:.1} px{why}",
+        " · grid {}×{} · cells {:.2} px{coarser} · feature {:.1} px{why}",
         st.grid.0, st.grid.1, st.cell, st.ripple
     );
     let error = after(&st.liquid_error);
+    // What some settings come to now, shown beside them ([`engine::host::Host::note`]).
+    s.notes = st.notes.clone();
     s.last = (now, st.frames, st.steps, st.busy);
     drop(st);
     if s.dirty {
