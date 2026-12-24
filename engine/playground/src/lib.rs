@@ -219,15 +219,15 @@ pub extern "C" fn pg_look_floats() -> usize {
 /// Map `k` (0 flow, 1 dye, 2 surface, 3 sparkles, 4 text): its RGBA bytes, width and height.
 #[no_mangle]
 pub extern "C" fn pg_map(k: usize) -> *const u8 {
-    pg().goo.maps[k.min(4)].rgba.as_ptr()
+    pg().goo.maps[k.min(5)].rgba.as_ptr()
 }
 
 #[no_mangle]
 pub extern "C" fn pg_map_w(k: usize) -> u32 {
-    pg().goo.maps[k.min(4)].w
+    pg().goo.maps[k.min(5)].w
 }
 
 #[no_mangle]
 pub extern "C" fn pg_map_h(k: usize) -> u32 {
-    pg().goo.maps[k.min(4)].h
+    pg().goo.maps[k.min(5)].h
 }

@@ -5,6 +5,8 @@
 //! `LOOK_BLESS=1 cargo test --test look_golden` draws the pictures anew (after a change to the look
 //! that is meant to change them).
 
+use engine::blocks::shape::Shape;
+use engine::look::dome;
 use engine::look::golden::{self, png, Map, Scene, SIZE};
 use engine::look::goo::Goo;
 use engine::look::rt::{V2, V3, V4};
@@ -14,11 +16,16 @@ fn spec() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec/look")
 }
 
-/// A round dot: the scene's values, its maps, and its shape (a circle, shape.r px, in the middle).
+/// A round dot: the scene's values, its maps, and its shape (a circle, shape.r px, in the middle),
+/// or a rounded square as wide with its dome.
 struct Dot {
     v: Scene,
     maps: [Map; 4],
+    square: Option<Map>,
 }
+
+/// A rounded square's corners, of its half width (Swipely's Rounded square).
+const CORNER: f32 = 0.6;
 
 impl Dot {
     fn f(&self, k: &str) -> f32 {
@@ -41,18 +48,36 @@ impl Dot {
     }
     fn field(&self, p: V2) -> f32 {
         let d = p - self.middle();
-        (d.x * d.x + d.y * d.y).sqrt() - self.f("shape.r")
+        let r = self.f("shape.r");
+        if self.square.is_none() {
+            return (d.x * d.x + d.y * d.y).sqrt() - r;
+        }
+        Shape::Box {
+            hx: r,
+            hy: r,
+            round: CORNER * r,
+        }
+        .sd(d.x, d.y)
+    }
+    /// How deep p is under its dome: a circle's distance, and the square's from its map.
+    fn depth(&self, p: V2) -> f32 {
+        let Some(map) = &self.square else {
+            return self.field(p);
+        };
+        let r = self.f("shape.r");
+        let half = V2::new(map.w as f32 / 2.0, map.h as f32 / 2.0);
+        let g = (p - self.middle()) * (dome::CELLS / r) + half;
+        self.domeDepth(self.field(p), self.domeHeight(map.eval(g)), r)
     }
     /// The pixel at p, as the dot's main hands it to look: straight colour, 0..1.
     fn pixel(&self, p: V2) -> V4 {
-        let da = self.field(p);
-        let ac = self.cover(da, 0.0);
+        let ac = self.cover(self.field(p), 0.0);
         let r = self.f("shape.r");
         let ce = self.middle();
         let o = self.look(
             p,
             V4::default(),
-            da,
+            self.depth(p),
             self.f4("shape.ca"),
             self.f("shape.pa"),
             1.0,
@@ -123,7 +148,7 @@ impl Goo for Dot {
         self.maps[3].texel(c.x as i64, c.y as i64)
     }
     fn accentTaps(&self, p: V2, e: f32, _r: f32) -> V4 {
-        let f = |x: f32, y: f32| self.field(p + V2::new(x, y));
+        let f = |x: f32, y: f32| self.depth(p + V2::new(x, y));
         V4::new(f(e, 0.0), f(-e, 0.0), f(0.0, e), f(0.0, -e))
     }
     fn mapsOn(&self) -> bool {
@@ -137,7 +162,11 @@ impl Goo for Dot {
 
 fn draw(v: Scene) -> Vec<u8> {
     let maps = golden::maps(v.f("cells") as usize, v.f("maps.seed") as u32);
-    let dot = Dot { v, maps };
+    let dot = Dot {
+        v,
+        maps,
+        square: None,
+    };
     let mut out = Vec::with_capacity(SIZE * SIZE * 4);
     for y in 0..SIZE {
         for x in 0..SIZE {
@@ -330,7 +359,48 @@ fn dot_over(flow: impl Fn(f32, f32) -> (f32, f32)) -> Dot {
             };
         }
     }
-    Dot { v, maps }
+    Dot {
+        v,
+        maps,
+        square: None,
+    }
+}
+
+#[test]
+fn a_squares_light_has_no_crease_along_its_diagonals() {
+    // Olex 2026-12-24, Swipely's small goo: "in corners light is a bit darker than on straight
+    // edges and it creates cross". The dome stood as high as the nearest edge is far, which folds
+    // along a square's diagonals: on this ring the brightness turned by 4.8 of 255 within 3 degrees.
+    const RING: f32 = 0.6;
+    const TURN: f32 = 1.5;
+    let mut dot = dot_over(|_, _| (0.0, 0.0));
+    for (k, v) in [
+        ("lightCol", vec![1.0, 1.0, 1.0, 1.0]),
+        ("lamp", vec![-0.45043, -0.60057, 0.66063, 1.0]),
+        ("gelM", vec![0.5, 0.1]),
+        ("lqG", vec![0.0, 0.005, 1.0, 0.0]),
+        ("clr", vec![0.0]),
+        ("skinK", vec![0.0, 0.0]),
+        ("flowS", vec![0.0, 1.21, 2.6]),
+        ("shape.ia", vec![0.0]),
+        ("shape.sa", vec![0.0]),
+    ] {
+        dot.v.vals.insert(k.to_string(), v);
+    }
+    let (w, h, bytes) = dome::of_box(1.0, 1.0, CORNER);
+    let px = bytes.chunks(4).map(|p| p.try_into().unwrap()).collect();
+    dot.square = Some(Map { w, h, px });
+    let r = RING * dot.f("shape.r");
+    let light = |degrees: f32| {
+        let a = degrees.to_radians();
+        let c = dot.pixel(dot.middle() + V2::new(a.cos() * r, a.sin() * r));
+        255.0 * c.w * (c.x + c.y + c.z) / 3.0
+    };
+    let crease = (0..360)
+        .map(|a| a as f32)
+        .map(|a| (light(a - TURN) + light(a + TURN) - 2.0 * light(a)).abs())
+        .fold(0.0, f32::max);
+    assert!(crease < 1.0, "a crease of {crease} of 255");
 }
 
 /// A swirl about the middle: its core, `SWIRL_CORE` radii wide, turning as one piece, `SWIRL_FAST`
