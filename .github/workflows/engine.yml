@@ -5,12 +5,16 @@ name: Engine
 # Runs only by hand (Actions -> Engine -> Run): the full checks run the same tests on the PC.
 on:
   workflow_dispatch:
+    inputs:
+      timing:
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   test:
+    if: ${{ !inputs.timing }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +28,7 @@ jobs:
         run: bash engine/android/test-host.sh
 
   aar:
+    if: ${{ !inputs.timing }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +42,7 @@ jobs:
   # engine.dll for Oryx (engine/dev.sh oryx-win <file>), its liquid's maps shared on a Direct3D 12
   # device as in the app: on the runner, Microsoft's software one.
   dll:
+    if: ${{ !inputs.timing }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -61,8 +67,26 @@ jobs:
           name: engine-dll
           path: engine/dll/target/release/engine_dll.dll
 
+  # (Temporary, on this branch only: the liquid's start, timed, to run on a real card.)
+  timing:
+    if: inputs.timing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: engine/rust
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+          cargo test --locked --release --target x86_64-pc-windows-gnu --features share,gpu-test --lib --no-run
+          mkdir -p out && x86_64-w64-mingw32-strip -o out/engine-timing.exe target/x86_64-pc-windows-gnu/release/deps/engine-*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-timing
+          path: engine/rust/out/engine-timing.exe
+
   # (Temporary, on this branch only: which of the flow's grids breaks first on Windows.)
   probe:
+    if: ${{ !inputs.timing }}
     runs-on: windows-latest
     strategy:
       fail-fast: false

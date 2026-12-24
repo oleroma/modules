@@ -202,3 +202,77 @@ fn probe() {
         }
     }
 }
+
+/// How long each part of the liquid's start on a real card takes (run by hand, on the PC).
+#[test]
+#[ignore = "run by hand on a real card"]
+fn timing() {
+    use super::handoff::{Graphics, On};
+    use std::time::Instant;
+    let desc = || {
+        let mut d = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        d.backends = wgpu::Backends::DX12;
+        d
+    };
+    let t = Instant::now();
+    let said =
+        |what: &str, t: Instant| println!("{:8.0} ms  {what}", t.elapsed().as_secs_f64() * 1e3);
+    let list = super::pollster_block_on(
+        wgpu::Instance::new(desc()).enumerate_adapters(wgpu::Backends::DX12),
+    );
+    said("every graphics card listed", t);
+    let mut apps = Vec::new();
+    for a in list {
+        let i = a.get_info();
+        println!("card {} {:?} {}", i.name, i.device_type, i.driver_info);
+        if i.device_type == wgpu::DeviceType::Cpu {
+            continue;
+        }
+        apps.push((
+            i.name,
+            super::pollster_block_on(a.request_device(&Default::default())).unwrap(),
+        ));
+    }
+    let t = Instant::now();
+    drop(super::pollster_block_on(
+        wgpu::Instance::new(desc()).enumerate_adapters(wgpu::Backends::DX12),
+    ));
+    said("listed again", t);
+    for (name, (device, _)) in &apps {
+        for round in 0..2 {
+            println!("{name}, round {round}");
+            let t = Instant::now();
+            let g = Graphics::new(&On::of(device)).unwrap();
+            said("the engine's device", t);
+            let t = Instant::now();
+            let mut chip = Chip::new(g.device());
+            said("its chip", t);
+            let t = Instant::now();
+            chip.warm(g.queue()).unwrap();
+            said("every pass compiled, and a step", t);
+        }
+        let t = Instant::now();
+        let mut liquid = crate::link::liquid::Liquid::default();
+        liquid.on(Some(On::of(device)));
+        liquid.set_shape(
+            (600.0, 60.0),
+            &[
+                (-300.0, -30.0),
+                (300.0, -30.0),
+                (300.0, 30.0),
+                (-300.0, 30.0),
+            ],
+        );
+        liquid.advance(None);
+        said("the app's way: up to the first answer", t);
+        let steps = liquid.advance(Some(0.05));
+        said(
+            &format!(
+                "and the first {steps} steps, maps {}",
+                liquid.shot().maps.is_some()
+            ),
+            t,
+        );
+        println!("trouble: {:?}", liquid.shot().error);
+    }
+}
