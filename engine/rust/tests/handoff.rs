@@ -5,12 +5,12 @@
 //! Windows without a card, Microsoft's software one: `WGPU_FORCE_FALLBACK_ADAPTER=1`).
 #![cfg(feature = "gpu-test")]
 
-use engine::gpu::handoff::On;
+use engine::gpu::handoff::{Graphics, On};
 use engine::host::{profile, Chip, Host, Shape};
+use engine::link;
 use engine::link::liquid::Liquid;
-use engine::link::maps::{Bound, Pictures};
+use engine::link::maps::{Bound, Freed, Maps};
 use engine::link::tools::{self, Values};
-use engine::link::{self, Link};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -216,18 +216,16 @@ impl Painter {
         }
     }
 
-    /// The maps `liquid` last gave, drawn as big as `like`, and read back.
+    /// `maps` drawn as big as `like`, and read back.
     fn paint(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        liquid: &Liquid,
+        maps: &Arc<Maps>,
         like: [wgpu::Extent3d; 4],
     ) -> Vec<Vec<u8>> {
         let mut encoder = device.create_command_encoder(&Default::default());
-        if let Some(m) = &liquid.shot().maps {
-            self.bound.show(queue, &encoder, m).expect("shown");
-        }
+        self.bound.show(queue, &encoder, maps).expect("shown");
         let targets: Vec<_> = like
             .iter()
             .zip(&self.draws)
@@ -285,101 +283,102 @@ impl Apart {
     }
 }
 
+/// The maps `d` drew last, read back on its own device once the card is done with them.
+fn drawn(d: &Direct, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<Vec<u8>> {
+    let maps = d.host.chip().unwrap().liquid().maps().unwrap();
+    maps.iter().map(|t| read(device, queue, t)).collect()
+}
+
+/// What the app reads of the maps handed to it is, to the bit, what that very liquid drew on the
+/// engine's own device, each step's and at each size.
 #[test]
 fn the_app_reads_the_maps_the_engine_draws() {
     let (device, queue, _turn) = app();
-    let file = unsafe { Link::new(link::api(), "test") }.unwrap();
-    link::install(Some(file), "");
     let mut painter = Painter::new(&device, &queue);
-    let mut l = Liquid::default();
-    l.set(&Values::of(APP));
-    l.on(Some(On::of(&device)));
-    let mut d = Direct::new(&device, &queue);
-    // Another just like it: how far two runs of the same steps are apart on this card.
-    let mut twin = Direct::new(&device, &queue);
-    // And its maps handed over as bytes: what the engine draws on a device of its own.
-    let mut told = Liquid::default();
-    told.set(&Values::of(APP));
-    told.on(Some(On::Other));
-    let mut wrong = String::new();
+    let mut graphics = Graphics::new(&On::of(&device)).unwrap();
+    let (own, own_queue) = (graphics.device().clone(), graphics.queue().clone());
+    let mut d = Direct::new(&own, &own_queue);
+    let freed: Freed = Arc::default();
+    let uniform = tools::look().maps_uniform;
     // Each size its own grid: the sets of maps are made anew, those before still being drawn.
     for (w, h) in [(300.0, 40.0), (420.0, 56.0)] {
-        l.set_shape((w, h), &outline(w, h));
-        told.set_shape((w, h), &outline(w, h));
         d.set_shape(w, h);
-        twin.set_shape(w, h);
         for k in 0..12 {
             if k == 3 {
-                for l in [&mut l, &mut told] {
-                    l.burst();
-                    l.pour((60.0, 0.0), [0.1, 0.5, 0.9]);
-                }
+                d.host.burst();
                 let ink = engine::host::argb([0.1, 0.5, 0.9], 1.0);
-                for d in [&mut d, &mut twin] {
-                    d.host.burst();
-                    d.host.pour(&d.shape, (60.0, 0.0), ink);
-                }
+                d.host.pour(&d.shape, (60.0, 0.0), ink);
             }
-            l.advance(Some(DT));
-            told.advance(Some(DT));
-            d.advance(&queue);
-            twin.advance(&queue);
-            assert_eq!(l.shot().error, None);
-            assert!(link::in_file(), "{}", link::status());
-            let chip = d.host.chip().unwrap();
-            assert_eq!(chip.error(), None);
-            let maps = chip.liquid().maps().unwrap();
-            let theirs = painter.paint(&device, &queue, &l, maps.map(|t| t.size()));
-            let again = painter.paint(&device, &queue, &l, maps.map(|t| t.size()));
-            let bytes = &told.shot().maps.as_ref().unwrap().pictures;
-            #[allow(irrefutable_let_patterns)]
-            let Pictures::Bytes(bytes) = bytes
-            else {
-                panic!("not bytes");
-            };
-            for (n, (a, t)) in theirs.iter().zip(maps).enumerate() {
-                let b = read(&device, &queue, t);
-                if n == 3 {
-                    // (Which of two flakes in a cell shows is the card's to pick, run by run.)
-                    let lit = |m: &[u8]| m.iter().filter(|&&x| x > 0).count() as f32;
-                    let (a, b) = (lit(a), lit(&b));
-                    assert!(
-                        (a - b).abs() <= 0.05 * b,
-                        "glints at step {k}: {a} lit, not {b}"
-                    );
-                    continue;
+            d.advance(&own_queue);
+            for slot in std::mem::take(&mut *freed.lock().unwrap()) {
+                graphics.freed(slot);
+            }
+            let maps = d.host.chip().unwrap().liquid().maps().unwrap();
+            let like = maps.map(|t| t.size());
+            let handed = graphics.hand(maps).unwrap().expect("a set to draw into");
+            let handed = Arc::new(Maps::handed(&handed, &uniform, &freed).unwrap());
+            // (Read by the app first: nothing else has waited for the engine's queue.)
+            let theirs = painter.paint(&device, &queue, &handed, like);
+            for (n, (a, b)) in theirs.iter().zip(drawn(&d, &own, &own_queue)).enumerate() {
+                assert!(
+                    *a == b,
+                    "{} at step {k} of {w}: {:?}",
+                    MAPS[n],
+                    Apart::of(a, &b)
+                );
+            }
+            #[cfg(all(feature = "share", windows))]
+            assert!(
+                matches!(handed.pictures, engine::link::maps::Pictures::Shared(_)),
+                "the maps stay on the card"
+            );
+        }
+    }
+    assert_eq!(graphics.error(), None);
+}
+
+/// The liquid is the same on a device of the engine's own as on the app's. The card is waited for
+/// after each step: the liquid heeds what it last read back, and that comes when it comes.
+#[test]
+fn the_liquid_is_the_same_on_the_engines_own_device() {
+    let (device, queue, _turn) = app();
+    let graphics = Graphics::new(&On::of(&device)).unwrap();
+    let bytes = Graphics::new(&On::Other).unwrap();
+    let run = |device: &wgpu::Device, queue: &wgpu::Queue| {
+        let mut d = Direct::new(device, queue);
+        d.set_shape(300.0, 40.0);
+        (0..12)
+            .map(|k| {
+                if k == 3 {
+                    d.host.burst();
                 }
-                let own = twin.host.chip().unwrap().liquid().maps().unwrap()[n];
-                let own = Apart::of(&read(&device, &queue, own), &b);
-                let off = Apart::of(a, &b);
+                d.advance(queue);
+                assert_eq!(d.host.chip().unwrap().error(), None);
+                drawn(&d, device, queue)
+            })
+            .collect::<Vec<_>>()
+    };
+    let theirs = run(&device, &queue);
+    let mut wrong = String::new();
+    for (way, g) in [("shared", &graphics), ("bytes", &bytes)] {
+        let ours = run(g.device(), g.queue());
+        for (k, (a, b)) in ours.iter().zip(&theirs).enumerate() {
+            for n in 0..3 {
+                let off = Apart::of(&a[n], &b[n]);
                 if off.most > 1 {
-                    let at = a
-                        .iter()
-                        .zip(&b)
-                        .position(|(a, b)| a.abs_diff(*b) > 1)
-                        .unwrap();
+                    let at = a[n].iter().zip(&b[n]).position(|(a, b)| a.abs_diff(*b) > 1);
+                    let at = at.unwrap();
                     wrong += &format!(
-                        "{} at step {k} of {w}: {off:?} from byte {at} ({} not {}), read again {:?}, \
-                         as bytes {:?}, the host's own twin {own:?}\n",
+                        "{way}: {} at step {k}: {off:?}, from byte {at}: {:?} not {:?}\n",
                         MAPS[n],
-                        a[at],
-                        b[at],
-                        Apart::of(&again[n], &b),
-                        Apart::of(&bytes[n].rgba, &b),
+                        &a[n][at / 4 * 4..][..4],
+                        &b[n][at / 4 * 4..][..4],
                     );
                 }
             }
         }
     }
     assert!(wrong.is_empty(), "{wrong}");
-    #[cfg(all(feature = "share", windows))]
-    assert!(
-        matches!(
-            l.shot().maps.as_ref().unwrap().pictures,
-            engine::link::maps::Pictures::Shared(_)
-        ),
-        "the maps stay on the card"
-    );
 }
 
 #[test]
@@ -408,22 +407,13 @@ fn maps_held_by_the_app_are_never_drawn_over() {
         height: 16,
         depth_or_array_layers: 1,
     };
-    let before = painter.paint(&device, &queue, &l, [one; 4]);
-    let kept = l.shot().maps.clone();
+    let kept = l.shot().maps.clone().unwrap();
+    let before = painter.paint(&device, &queue, &kept, [one; 4]);
     for _ in 0..12 {
         l.burst();
         l.advance(Some(DT));
     }
-    let mut encoder = device.create_command_encoder(&Default::default());
-    painter
-        .bound
-        .show(&queue, &encoder, kept.as_ref().unwrap())
-        .unwrap();
-    encoder.insert_debug_marker("shown");
-    queue.submit([encoder.finish()]);
-    let mut again = Liquid::default();
-    again.advance(None);
-    let after = painter.paint(&device, &queue, &again, [one; 4]);
+    let after = painter.paint(&device, &queue, &kept, [one; 4]);
     assert!(before == after, "the maps held changed");
     // Let go of the device, it still moves, on the processor.
     l.on(None);
