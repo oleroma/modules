@@ -78,7 +78,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64
           rustup target add x86_64-pc-windows-gnu
           cargo test --locked --release --target x86_64-pc-windows-gnu --features share,gpu-test --lib --no-run
-          mkdir -p out && x86_64-w64-mingw32-strip -o out/engine-timing.exe target/x86_64-pc-windows-gnu/release/deps/engine-*.exe
+          mkdir -p out && x86_64-w64-mingw32-strip -o out/engine-timing.exe "$(find target/x86_64-pc-windows-gnu/release -name 'engine-*.exe' | head -1)"
       - uses: actions/upload-artifact@v4
         with:
           name: engine-timing
@@ -91,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [base, base2, safe, safe2, safe3, carried, place, pushed, moved, solid]
+        variant: [base, base2, base3, base4]
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2

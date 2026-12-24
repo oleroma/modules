@@ -265,9 +265,8 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "naga"
-version = "30.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd0dd362bf26c0ffdd143df6da66a25d287e196eff482f117771010b207ad163"
+version = "30.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=675da8c0a7cdec93e57387a1016eb53d5ec38a00#675da8c0a7cdec93e57387a1016eb53d5ec38a00"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -661,9 +660,8 @@ dependencies = [
 
 [[package]]
 name = "wgpu-hal"
-version = "30.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff"
+version = "30.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=675da8c0a7cdec93e57387a1016eb53d5ec38a00#675da8c0a7cdec93e57387a1016eb53d5ec38a00"
 dependencies = [
  "arrayvec",
  "bit-set",

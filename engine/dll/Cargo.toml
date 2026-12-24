@@ -14,6 +14,12 @@ crate-type = ["cdylib"]
 # Its liquid on the graphics chip, the maps shared with the app (engine::gpu::handoff).
 engine = { path = "../rust", features = ["share"] }
 
+# Oryx's own wgpu-hal (the same copy its rune/Cargo.toml takes): it can open one graphics card
+# without waking the others (src/gpu/handoff.rs, `adapter_of`).
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "675da8c0a7cdec93e57387a1016eb53d5ec38a00" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "675da8c0a7cdec93e57387a1016eb53d5ec38a00" }
+
 # Panics stay unwinding: the table catches them and the app falls back to its built-in engine.
 [profile.release]
 opt-level = 3
