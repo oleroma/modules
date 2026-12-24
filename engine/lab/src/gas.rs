@@ -44,7 +44,7 @@ impl GasSetting {
 /// The groups the panel shows, in order, as Vinyl's sections: the jets, then the engine's gas
 /// settings in the engine's groups, then the disc and the look.
 pub const GROUPS: [&str; 8] = [
-    "Jets", "Grid", "Liquid", "Rise", "Solid", "Pouring", "Disc", "Look",
+    "Jets", "Performance", "Liquid", "Rise", "Solid", "Pouring", "Disc", "Look",
 ];
 
 const fn s(
@@ -81,10 +81,10 @@ const OWN: [GasSetting; 10] = [
     // How much gas they carry, %.
     s("Jets", "Gas amount", 0.0, 100.0, 1.0, 50.0),
     // One cell's size, px, as a Performance level's Cell size (Wall's Balanced: 2.35).
-    s("Grid", "Cell size", 0.5, 8.0, 0.01, 2.35),
+    s("Performance", "Cell size", 0.5, 8.0, 0.01, 2.35),
     // The cost limit, as the liquid's: the grid never has more cells (a bigger stage gets bigger
     // cells).
-    s("Grid", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
+    s("Performance", "Most cells", 2000.0, 400000.0, 1000.0, 100000.0),
     // The disc's diameter, % of the stage's smaller side.
     s("Disc", "Disc size", 10.0, 90.0, 1.0, 45.0),
     // How bright the gas glows, %.
