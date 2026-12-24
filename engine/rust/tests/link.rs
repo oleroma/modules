@@ -198,9 +198,6 @@ fn the_liquid_through_a_file_is_the_engines_own() {
     }
     assert!(link::in_file() && l.shot().error.is_none());
     assert!(l.shot().grid.starts_with("grid "), "{}", l.shot().grid);
-    let note = |name: &str| l.shot().notes.iter().find(|n| n.0 == name);
-    assert!(note("feature_cells").is_some_and(|n| n.1.contains(" px")));
-    assert!(note("nu").is_none(), "Viscosity is what it says");
 }
 
 #[test]
@@ -316,6 +313,28 @@ fn the_settings_are_the_engines_with_the_apps_defaults() {
     l.set_shape(SIZE, &outline());
     l.advance(Some(DT));
     assert!(l.shot().steps > 0);
+}
+
+#[test]
+fn the_settings_say_what_they_come_to() {
+    let _alone = alone();
+    install_file();
+    let mut v = Values::of(APP);
+    v.set("power", 2.0);
+    v.set("feature_cells", 10.0);
+    v.set("detail", 2.0);
+    let notes = |v: &Values, w: f32| v.notes(Mode::Normal, (w, 100.0));
+    let said = |name: &str, note: &str| (name.to_string(), note.to_string());
+    assert_eq!(notes(&v, 700.0), [said("feature_cells", "20.0 px")]);
+    // Too few cells for the box: the cells are bigger, and it says so.
+    v.set("balanced_most_cells", 20_000.0);
+    v.set("detail", 0.5);
+    let all = notes(&v, 700.0);
+    assert!(
+        all.iter()
+            .any(|n| n.0 == "detail" && n.1.contains("most cells")),
+        "{all:?}"
+    );
 }
 
 #[test]

@@ -11,7 +11,6 @@ use super::{no_call, Part, Serve};
 use crate::governor::Mode;
 #[cfg(feature = "gpu")]
 use crate::gpu::handoff::{Graphics, On};
-use crate::host::settings::{S, SETTINGS};
 #[cfg(feature = "gpu")]
 use crate::host::Chip;
 use crate::host::{argb, Host, Part as TextPart, Shape, Shown, EMISSION};
@@ -265,13 +264,6 @@ impl Served {
             out.bs("", "zone", p.bytes());
         }
         out.text("", "grid", &self.grid());
-        let mut notes = Pack::new();
-        for (k, d) in SETTINGS.iter().enumerate() {
-            if let Some(note) = S::of(k).and_then(|s| h.note(s, b)) {
-                notes.text("", d.name, &note);
-            }
-        }
-        out.bs("", "notes", notes.bytes());
         if self.drawn {
             self.hand(out)?;
         }
@@ -459,9 +451,6 @@ pub struct Shot {
     pub maps: Option<Arc<Maps>>,
     /// Its grid, for the debug box.
     pub grid: String,
-    /// What a setting comes to where that isn't the number set, by its name, for the app to show
-    /// beside it ([`Host::note`]).
-    pub notes: Vec<(String, String)>,
     /// Why it isn't on the graphics chip, when it was told to be.
     pub error: Option<String>,
 }
@@ -625,11 +614,6 @@ impl Liquid {
             "zone" => zone = Some(read_zone(&v)),
             "look" => shot.look = v.f32s().collect(),
             "grid" => shot.grid = v.text(),
-            "notes" => {
-                shot.notes.clear();
-                let read = pack::read(v.bytes(), |n, v| shot.notes.push((n.into(), v.text())));
-                bad = read.err().or(bad.take());
-            }
             "error" => shot.error = Some(v.text()),
             _ => {
                 shot.seen.take(n, &v);

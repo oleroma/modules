@@ -37,7 +37,7 @@
   - How many sparkles at 0 is none on the graphics chip (it was 20).
   - `Host::note(setting, shape)`: what a setting comes to now, to show beside it (the cells in use when
     they are bigger than Cell size, Feature size in px, the sparkles the level carries). Through
-    `engine::link`: `Shot::notes`; for Swipely's dot, `GelChip.notes`.
+    `engine::link`: `Values::notes`; for Swipely's dot, `GelChip.notes`.
   - Said in their descriptions, as they stay: Feature size is at most half the shape, Backscatter's
     swirls are as wide as the layer is deep, Tightness adds to Surface tension.
 - What each app must change (a saved Feature size is in px under the old name `feature`; unread, it
