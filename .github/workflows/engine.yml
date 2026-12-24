@@ -50,7 +50,17 @@ jobs:
         env:
           WGPU_BACKEND: dx12
           WGPU_FORCE_FALLBACK_ADAPTER: 1
-        run: cargo test --locked --features share,gpu-test --test handoff --test link
+        shell: bash
+        run: |
+          # Microsoft's current software card, beside the tests' programs: Windows takes it over its
+          # own, whose old one gives the liquid's shaders numbers that are none, and crashes.
+          cargo test --locked --features share,gpu-test --test handoff --test link --no-run
+          curl -sSfL -o warp.zip https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg
+          7z x -y -bd -owarp warp.zip build/native/bin/x64/d3d10warp.dll >/dev/null
+          find target/debug -name '*.exe' -printf '%h\n' | sort -u | while read -r d; do
+            cp warp/build/native/bin/x64/d3d10warp.dll "$d/"
+          done
+          cargo test --locked --features share,gpu-test --test handoff --test link
       - name: Build engine.dll
         if: ${{ !cancelled() }}
         working-directory: engine/dll
