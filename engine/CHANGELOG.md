@@ -1,5 +1,32 @@
 # engine changelog
 
+## 0.52.0
+
+- One setting never silently changes another's value (Olex 2026-12-24: the "engine should not change one
+  parameter silently depending on other"). The grid held 3.1 to 40 cells a Feature size, so a small
+  Feature size forced finer cells than Detail asked for, and a big one coarser. Now Cell size alone
+  sets the grid, exactly, and Feature size is counted in its cells.
+  - Detail is called what it is: **Cell size**, px, each level's own. Its names (`detail`,
+    `light_detail`…), values and ranges are as they were.
+  - **Feature size** is in cells: `feature_cells`, 3 to 40 in steps of 0.1, 7.7 as made (14 px of
+    Balanced's 1.82 px cells, as before). One for every level, so its size on the screen follows the
+    level's Cell size. It moved to the Performance group, under Power; the Grid group is gone.
+  - For a gas (Wall's) it is so many of the gas's own cells. `gas::effects_of` and `Gases::effects`
+    take a cell's size.
+  - Swipely's dot: its grid no longer changes with Feature size (it had as many cells across as
+    Feature size held of Detail's), and Feature size now sets how far the finger and the pour reach in
+    it, which it didn't. As made, both are as they were.
+  - A shape's outline is sampled as finely as its grid needs, not always 20 times a ripple: a small
+    Feature size in a big shape made millions of samples.
+- What each app must change (a saved Feature size is in px under the old name `feature`; unread, it
+  goes back to 7.7 cells):
+  - All: a saved `feature` becomes `feature_cells`, once: px over the Cell size of the level the app
+    runs at (`settings::feature_cells_of`), so it stays as big. `S::FEATURE` is `S::FEATURE_CELLS`.
+  - Swipely: no "Grid" card in Animation › Liquid.
+  - Oryx: its own reckoning of the grid (`liquid.rs`, `launcher/glow.rs`) takes `Host::ripple_asked`
+    for the px Feature size was.
+  - Wall: Vinyl's `feature` (8.4 px) is `feature_cells` 3.6, at its 2.35 px cells.
+
 ## 0.50.0
 
 - Performance (Olex 2026-12-23: "try to make our engine as fast and efficient as possible ... for UIs

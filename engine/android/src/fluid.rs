@@ -806,6 +806,11 @@ impl Fluid {
         // The app's own share of the sparkles (its frame budget) is kept.
         let sparkles = self.input.sparkles;
         host.settled(&mut self.input, 1.0, mm);
+        // The dot's radius is the grid's unit, and Feature size so many of the grid's cells.
+        self.input.feature = host.get(engine::host::settings::S::FEATURE_CELLS)
+            * 2.0
+            * FluidCore::MIN_R
+            / self.input.cells.max(1) as f32;
         self.input.sparkles = sparkles;
     }
 

@@ -60,14 +60,14 @@ const CHIP_STEP: (f32, f32) = (1.0 / 500.0, 1.0 / 20.0);
 /// cells and ran away, at 60 it stayed whole.
 const CHIP_LONGEST_STEP: f32 = 1.0 / 50.0;
 /// The graphics chip's cost limit: the grid never has more cells than this. A shape that at
-/// Detail would need more gets coarser cells (the liquid and Feature size stay as they are).
+/// Cell size would need more gets coarser cells (the liquid and Feature size stay as they are).
 /// (Half a million cells step in a few milliseconds on a desktop chip; the limit keeps the
 /// processor's part, a wall and a push for every cell each frame, under a millisecond or two.)
 pub const CHIP_MOST_CELLS: i32 = 250_000;
 /// The same at Ultra, the level that spares nothing.
 pub const CHIP_MOST_CELLS_ULTRA: i32 = 1_000_000;
-/// The processor's cost limit, as the chip's: a shape that at Detail would need more cells gets
-/// coarser ones. (The processor steps every cell itself: a 240 × 120 px pill at Detail 0.9 is
+/// The processor's cost limit, as the chip's: a shape that at Cell size would need more cells gets
+/// coarser ones. (The processor steps every cell itself: a 240 × 120 px pill at Cell size 0.9 is
 /// 37,000 cells; Oryx's input, 680 × 56 px, would be 51,000 there and is drawn at about 1 px.)
 pub const PROCESSOR_MOST_CELLS: i32 = 40_000;
 /// How many times a second the processor's liquid is stepped (its flow moves on 60 times a
@@ -93,9 +93,6 @@ const RULES: LiquidPhysics = LiquidPhysics {
 /// the default Gravity and at ten times it (measured: the thickness map's spread 2 to 4 s into
 /// a 2 s stir, within a tenth).
 const PROCESSOR_WAVE: f32 = 0.68;
-/// The cells a ripple the engine's grid takes, fewest and most (its dot is 5.2 ripples across,
-/// [`FluidCore::MIN_N`] to [`FluidCore::MAX_N_SHAPE`] cells).
-const CELLS_A_RIPPLE: (f32, f32) = (3.1, 40.0);
 /// The page's background (sRGB), Goo lab's: the look blends the thin edge into it.
 pub const BACK: [f32; 3] = [0.035, 0.035, 0.045];
 /// One map as the shader takes it: `w` by `h` texels, RGBA bytes.
@@ -255,7 +252,7 @@ pub struct Host {
     pub back: [f32; 3],
     /// The shape as the engine has it, and its size in ripples (half width, half height, corner)
     /// it was made for.
-    domain: Option<([f32; 3], Arc<Domain>)>,
+    domain: Option<([f32; 4], Arc<Domain>)>,
     /// Steps taken, and the time since the last one (s).
     pub steps: u64,
     left: f32,
@@ -294,7 +291,7 @@ pub struct Host {
     /// The shape's own outline, if it isn't the rounded box (CSS px from the shape's middle,
     /// clockwise), and the engine's shape made of it for a ripple.
     outline: Option<Vec<(f32, f32)>>,
-    outline_domain: Option<(f32, Arc<Domain>)>,
+    outline_domain: Option<([f32; 2], Arc<Domain>)>,
     /// How far the shape's middle moved through the liquid since the last step, CSS px.
     shift: (f32, f32),
     /// How much the app keeps the liquid stirred now (0..1, as Kept stirred), till the next step.
@@ -760,29 +757,24 @@ impl Host {
             .clamp(FluidCore::MIN_N as f32, FluidCore::MAX_N_SHAPE as f32) as i32
     }
 
-    /// The engine's cells across its dot (5.2 ripples) in shape `b`: as many cells a ripple as
-    /// Feature size holds cells of the performance level's detail (3.1 to 40).
+    /// The engine's cells across its dot (5.2 ripples) in shape `b`, whole and held to what its
+    /// dot takes: how many sweeps the processor's pressure takes goes by it. A cell is
+    /// [`Host::cell`], whatever this is.
     pub fn dot_cells(&self, b: &Shape) -> i32 {
-        // The governor's brake, when even 24 frames a second can't be held: coarser cells.
-        let cells = self.ripple(b) / self.budget().detail / self.brake_ratio();
-        Self::dot_cells_of(cells.clamp(CELLS_A_RIPPLE.0, CELLS_A_RIPPLE.1))
+        Self::dot_cells_of(self.ripple(b) / self.cell(b))
     }
 
-    /// One cell, in ripples, in shape `b`: as asked, before any cost limit.
-    fn cell_r(&self, b: &Shape) -> f32 {
-        2.0 * FluidCore::MIN_R / self.dot_cells(b) as f32
-    }
-
-    /// One ripple (the engine's radius), CSS px, in shape `b`: Feature size, whatever the grid
-    /// (at most half the shape).
+    /// One ripple (the engine's radius), CSS px, in shape `b`: Feature size (at most half the
+    /// shape).
     pub fn ripple(&self, b: &Shape) -> f32 {
-        self.get(S::FEATURE).clamp(0.5, b.half().max(0.5))
+        self.ripple_asked().clamp(0.5, b.half().max(0.5))
     }
 
     /// The ripple asked for, CSS px, before the shape's size (at most half of it) changes it:
-    /// Feature size.
+    /// Feature size, so many of the level's Cell size. (The governor's brake coarsens the cells,
+    /// not the liquid: it leaves this as it was.)
     pub fn ripple_asked(&self) -> f32 {
-        self.get(S::FEATURE)
+        self.get(S::FEATURE_CELLS) * self.budget().detail
     }
 
     /// The cost limit: the grid never has more cells than this, on the graphics chip
@@ -795,10 +787,13 @@ impl Host {
         }
     }
 
-    /// One grid cell, CSS px, as asked. (The cost limit may coarsen it: the cell in use is
+    /// One grid cell, CSS px, as asked: the performance level's Cell size, whatever Feature size
+    /// is (Olex 2026-12-24: the "engine should not change one parameter silently depending on
+    /// other"; it was held to 3.1 to 40 cells a Feature size until then), coarser only by the
+    /// governor's brake, when even 24 frames a second can't be held. (The cost limit may coarsen it: the cell in use is
     /// [`Host::cell_in_use`] on the processor, `engine::gpu::liquid::Liquid::cell` on the chip.)
-    pub fn cell(&self, b: &Shape) -> f32 {
-        self.ripple(b) * self.cell_r(b)
+    pub fn cell(&self, _b: &Shape) -> f32 {
+        self.budget().detail * self.brake_ratio()
     }
 
     /// One of the processor's grid's cells as its last step had them, CSS px, the cost limit
@@ -821,22 +816,25 @@ impl Host {
     /// The shape, in ripples, made anew when its size in ripples changed: a rounded rectangle
     /// (a circle when its corners are as round as it is big).
     fn domain(&mut self, b: &Shape, r: f32) -> Arc<Domain> {
+        // Its distances are sampled 2.6 a cell or finer, in ripples: a small Feature size made a
+        // big shape millions of samples, far finer than its grid.
+        let step = (0.385 * self.cell(b) / r).max(0.05);
         if let Some(outline) = &self.outline {
             if let Some((was, d)) = &self.outline_domain {
-                if (was - r).abs() < 1e-4 {
+                if (was[0] - r).abs() < 1e-4 && (was[1] - step).abs() < 1e-4 {
                     return d.clone();
                 }
             }
             let pts: Vec<(f32, f32)> = outline.iter().map(|&(x, y)| (x / r, y / r)).collect();
-            let d = Arc::new(Domain::polygon(&pts, 0.05));
-            self.outline_domain = Some((r, d.clone()));
+            let d = Arc::new(Domain::polygon(&pts, step));
+            self.outline_domain = Some(([r, step], d.clone()));
             return d;
         }
-        let key = [b.hx / r, b.hy / r, b.rc / r];
+        let key = [b.hx / r, b.hy / r, b.rc / r, step];
         match &self.domain {
             Some((was, d)) if was.iter().zip(&key).all(|(a, b)| (a - b).abs() < 1e-3) => d.clone(),
             _ => {
-                let [hx, hy, rc] = key;
+                let [hx, hy, rc, _] = key;
                 let (ix, iy) = ((hx - rc).max(0.0), (hy - rc).max(0.0));
                 let n = 40;
                 let mut pts: Vec<(f32, f32)> = Vec::with_capacity(4 * n);
@@ -855,7 +853,7 @@ impl Host {
                         }
                     }
                 }
-                let d = Arc::new(Domain::polygon(&pts, 0.05));
+                let d = Arc::new(Domain::polygon(&pts, step));
                 self.domain = Some((key, d.clone()));
                 d
             }
@@ -1187,7 +1185,7 @@ impl Host {
         let mut i = std::mem::take(&mut self.input);
         self.push(dt, r, None, finger.map(|f| f.0), &mut i);
         self.input = i;
-        let dot_cells = self.dot_cells(b);
+        let (dot_cells, cell) = (self.dot_cells(b), self.cell(b) / r);
         let most_cells = self.most_cells();
         // Millimetres a grid unit: a ripple is `r` px on the screen.
         let mm = r.max(1e-3) * crate::material::MM_PER_DIP;
@@ -1201,8 +1199,9 @@ impl Host {
         i.domain = Some(domain);
         let shift = std::mem::take(&mut self.shift);
         (i.shift_x, i.shift_y) = (shift.0 / r, shift.1 / r);
-        // One grid: cells of Detail, coarsened (the ripple kept) only past the cost limit.
+        // One grid: cells of Cell size, coarsened (the ripple kept) only past the cost limit.
         i.cells = dot_cells;
+        i.cell = cell;
         i.most_cells = most_cells;
         // The text's floor (Shallows › Depth): the water over its zone is that deep, so it
         // passes there only as much as that depth lets it (none at 0: it goes round) and rubs

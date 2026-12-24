@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.50.0. Each part names the code it describes; the code's own comments
+As of engine 0.52.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
@@ -81,8 +81,8 @@ One list for every app: `settings::SETTINGS`, in order. Each `Setting` has `grou
 key every call uses), `label`, `default`, `min`, `max`, `step` and `about` (the help text). An app
 shows the groups in this order with these labels; only the values differ (each app's profile).
 
-Groups, in order: Grid, Liquid, Sparkles, Base liquid, Bucket 1…8, Pouring, Glow, Body, Skin,
-Light, Shape, Moving, Surface, Text, Shallows.
+Groups, in order: Liquid, Rise, Solid, Sparkles, Base liquid, Bucket 1…8, Pouring, Glow, Body,
+Skin, Light, Shape, Gel body, Moving, Surface, Text, Shallows, Performance.
 
 | Call | What it does |
 |---|---|
@@ -92,6 +92,7 @@ Light, Shape, Moving, Surface, Text, Shallows.
 | `settings::json_with(&defaults)` | The whole list as JSON with the app's defaults: what an app builds its settings page from (`GelChip.settings(app)` on Android). |
 | `settings::shown(i, &vals)` | Whether setting `i` is shown now (a bucket past the count, a part switched off). |
 | `settings::lab_only(name)` | Goo lab's own controls, not shown in apps. |
+| `settings::feature_cells_of(px, cell)` | Feature size in cells for one an app saved in px (`feature`, before 0.52.0), at the Cell size it was used with. |
 | `settings::log_scale(name)` | Its slider runs over the logarithm (Viscosity, Wave speed). |
 | `host.buckets()`, `add_bucket()`, `remove_bucket(k)` | How many liquids there are, one more, one taken away (its liquid turns back into base liquid). |
 
@@ -177,7 +178,7 @@ The engine keeps the frame rate up itself. The app hands in what only the operat
 | `host.fps()` | The frame rate to draw at now. |
 | `host.braked()` | Only when even 24 fps can't be held: the liquid's grid is one level coarser for the session (Feature size and the liquid's settings unchanged). |
 | `host.pace()`, `host.hold_pace(true)` | The governor's state for a readout; holding it at its first rung (reference runs, a debug switch). |
-| The Performance group | Power (Follow system, Battery saver, Balanced, Smooth, Light, Ultra; Follow system never picks the last two), then each level's frame rate, liquid steps, detail (px a cell; finer costs more, never changes the liquid) and sparkles. Every app shows this one group; the values differ per app (its profile), the names and order never. |
+| The Performance group | Power (Follow system, Battery saver, Balanced, Smooth, Light, Ultra; Follow system never picks the last two), then each level's frame rate, liquid steps, Cell size (px; finer costs more) and sparkles; and Feature size, in cells, one for every level. Every app shows this one group; the values differ per app (its profile), the names and order never. |
 | `host.level()`, `host.budget()` | The level the engine runs at (Power's, or with Follow system the mode `set_power` gave) and what it may spend: `fps`, `steps`, `detail`, `sparkles`. The governor starts from the level's frame rate; the chip steps at most `steps` a second; the grid follows `detail`. |
 | `engine::host::perf::{Level::of, budget}` | The same, from settings values alone, with no host (the Android bridge; Swipely's own frame governor). `Budget::quality(cells)` gives it as Swipely's `AnimQuality`. |
 | `host.most_cells()` | The cost limit: 250,000 cells on the chip (1,000,000 at Ultra), 40,000 on the processor; past it, cells get coarser. |
@@ -211,14 +212,14 @@ gas's solids. Only what needs a solid inside the fluid (Solid › Cling) or a dy
 mixing (Pouring › Colour mixing) does nothing on a liquid layer; `settings::shown` hides them from
 a liquid's page (`settings::NOT_LIQUID`). What a gas runs on is `gas::USES` (`gas::uses(name)`):
 Wall's sliders and Goo lab's Gas panel are made from it and the settings' own labels, groups and
-ranges. Its grid's cells are a Performance level's Detail (`gas::cell_of`).
+ranges. Its grid's cells are a Performance level's Cell size (`gas::cell_of`).
 
 | Call | What it does |
 |---|---|
 | `gases.set(key, name, v)`, `gases.get(key, name)` | A gas's setting by name, each frame as the app's scene says. |
 | `gases.picture(device, queue, key, picture)` | The picture its source reads. |
 | `gases.step(device, queue, key, wgsl, &GasPlace { uniforms, rect, ring, cells, body, mm, colour }, t)` | Steps it up to `t`, poured by the app's WGSL source, where it lies (`mm`: millimetres a design unit; `colour`: its source pours colour). |
-| `gas::cell_of(detail, mm)` | A Performance level's Detail as a cell's size in design units. |
+| `gas::cell_of(detail, mm)` | A Performance level's Cell size as a cell's size in design units. |
 | `gas::effects_of(vals, mm)`, `gas::fade_of(vals)` | What the settings make of the fluid's effects (Goo lab's Gas scene uses them). |
 | `gases.read(key)`, `gases.colour(key)`, `gases.status()` | What shaders read: its grid and the colour it carries. |
 

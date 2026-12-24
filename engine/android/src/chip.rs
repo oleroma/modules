@@ -1026,7 +1026,7 @@ pub fn chip_pace(h: jlong, work: jfloat, interval: jfloat) -> jint {
 /// allocated): the level Power picks, or with Follow system the one the system's power mode
 /// `mode` (`GelChip.BATTERY`..) means. `out` (8 floats): the level as `frame::quality` numbers
 /// it, frame cap, liquid steps a second, sparkles share, the liquid's cells across a dot at the
-/// level's detail, rim lobes, liquid rim (1/0), idle frame rate. False if the count is wrong.
+/// level's cell size, rim lobes, liquid rim (1/0), idle frame rate. False if the count is wrong.
 pub extern "system" fn chip_budget(
     mut env: JNIEnv,
     _c: JClass,
@@ -1044,7 +1044,7 @@ pub extern "system" fn chip_budget(
     }
     let level = engine::host::perf::Level::of(&v, engine::governor::Mode::of(mode, 60));
     let b = engine::host::perf::budget(&v, level);
-    let cells = b.dot_cells(v[settings::S::FEATURE as usize]);
+    let cells = b.dot_cells(engine::host::perf::DOT_R);
     drop(v);
     let q = b.quality(cells);
     let o = [

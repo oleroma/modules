@@ -241,6 +241,12 @@ pub struct FluidInput {
     pub dt: f32,
     pub slow: f32,
     pub cells: i32,
+    /// One cell of a [`Domain`]'s grid, radii: exactly this big, however few of them a radius holds
+    /// (0: as `cells` across the dot make it).
+    pub cell: f32,
+    /// How big what touches the liquid is, radii (Feature size): how far a finger and a pour reach.
+    /// 1 where a radius is one (a [`Domain`]); the dot's radius is its own size.
+    pub feature: f32,
     pub fresh: bool,
     pub forget: bool,
     pub rim: [f32; 4],
@@ -334,6 +340,8 @@ impl Default for FluidInput {
             dt: 1.0 / 60.0,
             slow: 1.0,
             cells: FluidCore::CELLS as i32,
+            cell: 0.0,
+            feature: 1.0,
             fresh: false,
             forget: false,
             rim: [0.0; 4],
@@ -475,6 +483,8 @@ pub struct FluidCore {
     /// area (radii²), and where ink pours and the flow is read.
     domain: Option<std::sync::Arc<Domain>>,
     most: i32,
+    /// One cell as last asked for ([`FluidInput::cell`]).
+    cell: f32,
     area: f32,
     pour_x: f32,
     pour_y: f32,
@@ -672,6 +682,7 @@ impl FluidCore {
             g: Grid::square(Self::MIN_R, n, mw),
             domain: None,
             most: 0,
+            cell: 0.0,
             area: 0.0,
             pour_x: 0.0,
             pour_y: 0.0,
@@ -793,11 +804,17 @@ impl FluidCore {
         let carry = !self.resized && self.domain.is_some();
         self.domain = Some(d.clone());
         self.most = most_cells;
+        self.cell = i.cell;
         let most = jm::max(most_cells as f32, (Self::MIN_N * Self::MIN_N) as f32);
-        // A shape's cells are as fine as Liquid detail asks (the dot's own at the same detail,
+        // A shape's cells are as fine as Cell size asks (the dot's own at the same size,
         // any size: the grid is the one scale), and coarser, a little at a time, only as far as
         // keeps under Most cells.
-        let mut h = 2.0 * Self::MIN_R / self.g.n as f32;
+        let asked = if i.cell > 0.0 {
+            i.cell
+        } else {
+            2.0 * Self::MIN_R / self.g.n as f32
+        };
+        let mut h = asked;
         let (mut nx, mut ny);
         loop {
             nx = (((2.0 * (d.half_x + 2.0 * h)) / h).ceil() as usize).max(4);
@@ -814,7 +831,11 @@ impl FluidCore {
         self.g.wy = ny + 2;
         self.g.rx = nx as f32 * h / 2.0;
         self.g.ry = ny as f32 * h / 2.0;
-        self.g.r = self.g.n as f32 * h / 2.0;
+        self.g.r = if i.cell > 0.0 {
+            Self::MIN_R * h / asked
+        } else {
+            self.g.n as f32 * h / 2.0
+        };
         let w = self.g.w as isize;
         self.next = [-1, 1, -w, w];
         let g = Self::G as f32;

@@ -106,6 +106,10 @@ impl Level {
 /// The most sparkles a level may carry, times as many as the liquid has at a share of 1.
 pub const MOST_SPARKLES: f32 = 3.0;
 
+/// Swipely's goo dot's radius as made, px (its icon's 28 px): its cells are counted for a dot this
+/// big, so one that grows and shrinks as it moves keeps its grid.
+pub const DOT_R: f32 = 14.0;
+
 /// What a level may spend.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Budget {
@@ -114,7 +118,7 @@ pub struct Budget {
     pub fps: i32,
     /// The most liquid steps a second.
     pub steps: i32,
-    /// The detail, px a cell.
+    /// Cell size, px a cell.
     pub detail: f32,
     /// The share of the sparkles carried, 0 to [`MOST_SPARKLES`].
     pub sparkles: f32,
@@ -133,12 +137,10 @@ pub fn budget(vals: &[f32], level: Level) -> Budget {
 }
 
 impl Budget {
-    /// The engine's cells across a dot (5.2 ripples) at this detail, for Feature size `feature`
-    /// px: as many cells a ripple as Feature size holds cells of the detail (3.1 to 40).
-    pub fn dot_cells(&self, feature: f32) -> i32 {
-        Host::dot_cells_of(
-            (feature / self.detail).clamp(super::CELLS_A_RIPPLE.0, super::CELLS_A_RIPPLE.1),
-        )
+    /// The engine's cells across a dot (5.2 radii) of radius `r` px at this Cell size, held to
+    /// what a dot's grid takes.
+    pub fn dot_cells(&self, r: f32) -> i32 {
+        Host::dot_cells_of(r / self.detail)
     }
 
     /// The budget as Swipely's animation quality (`frame::quality::AnimQuality`), its liquid
@@ -233,11 +235,11 @@ mod tests {
         vals[S::SAVER_DETAIL as usize] = 3.0;
         let b = budget(&vals, Level::Saver);
         assert_eq!((b.fps, b.detail), (40, 3.0));
-        // The balanced level's detail is the one Goo lab has always had (Detail, 1.82: 40 cells).
-        assert_eq!(budget(&vals, Level::Balanced).dot_cells(14.0), 40);
-        assert!(budget(&vals, Level::Smooth).dot_cells(14.0) > 40);
-        assert!(b.dot_cells(14.0) < 40);
-        let q = b.quality(b.dot_cells(14.0));
+        // The balanced level's cell size is the one Goo lab has always had (1.82 px: 40 cells).
+        assert_eq!(budget(&vals, Level::Balanced).dot_cells(DOT_R), 40);
+        assert!(budget(&vals, Level::Smooth).dot_cells(DOT_R) > 40);
+        assert!(b.dot_cells(DOT_R) < 40);
+        let q = b.quality(b.dot_cells(DOT_R));
         assert_eq!((q.fps_cap, q.rim_lobes, q.liquid_rim), (40, 2, false));
     }
 }

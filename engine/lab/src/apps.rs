@@ -3,8 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use engine::host::profile;
-use engine::host::settings::{S, SETTINGS, lab_only};
+use engine::host::settings::{S, SETTINGS, feature_cells_of, lab_only};
+use engine::host::{Mode, perf, profile};
 use engine::material::Layer;
 
 /// The tabs: Goo lab's own settings, then one per app.
@@ -126,10 +126,23 @@ fn oryx(path: &Path) -> Option<Vec<(usize, f32)>> {
         let depth = num(&engine["depth"]).or_else(|| Some(profile::values("oryx-win")?[S::DEPTH as usize]))?;
         Some(Layer::wave_of(gravity, depth))
     };
+    // Feature size saved in px (before engine 0.52), at the level Oryx runs at.
+    let feature = |i: usize| {
+        if i != S::FEATURE_CELLS as usize {
+            return None;
+        }
+        let px = num(&engine["feature"])?;
+        let mut vals = profile::values("oryx-win")?;
+        for (v, d) in vals.iter_mut().zip(SETTINGS) {
+            *v = num(&engine[d.name]).map_or(*v, |x| x.clamp(d.min, d.max));
+        }
+        let cell = perf::budget(&vals, perf::Level::of(&vals, Mode::Normal)).detail;
+        Some(feature_cells_of(px, cell))
+    };
     let set = SETTINGS.iter().enumerate().filter(|(_, d)| !lab_only(d.name));
     Some(
         set.filter_map(|(i, d)| {
-            let v = num(&engine[d.name]).or_else(|| old(i)).or_else(|| wave(i))?;
+            let v = num(&engine[d.name]).or_else(|| old(i)).or_else(|| wave(i)).or_else(|| feature(i))?;
             Some((i, v.clamp(d.min, d.max)))
         })
         .collect(),
@@ -164,6 +177,9 @@ mod tests {
         // Depth not set: Oryx's own default.
         let depth = profile::values("oryx-win").unwrap()[S::DEPTH as usize];
         assert_eq!(read(r#"{"engine": {"gravity": 0.02}}"#), [("wave", Layer::wave_of(0.02, depth))]);
+        // Feature size in px, 14 at Balanced's 1.82 px cells and at a level of its own.
+        assert_eq!(read(r#"{"engine": {"feature": 14}}"#), [("feature_cells", 7.7)]);
+        assert_eq!(read(r#"{"engine": {"feature": 14, "power": 3}}"#), [("feature_cells", 10.8), ("power", 3.0)]);
         std::fs::remove_file(&p).unwrap();
         assert_eq!(oryx(&p), Some(Vec::new()), "Oryx has saved nothing yet");
     }

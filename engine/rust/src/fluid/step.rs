@@ -83,6 +83,7 @@ impl FluidCore {
                 .as_ref()
                 .is_some_and(|had| std::sync::Arc::ptr_eq(had, d))
                 || self.most != i.most_cells
+                || self.cell != i.cell
             {
                 self.fit(d, i);
             }
@@ -307,7 +308,7 @@ impl FluidCore {
         self.splat(
             lx,
             ly,
-            Self::FINGER_REACH,
+            Self::FINGER_REACH * i.feature,
             mvx * m.drive * 0.8 * near,
             mvy * m.drive * 0.8 * near,
         );

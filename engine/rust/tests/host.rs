@@ -23,7 +23,23 @@ fn settings_are_set_by_name() {
 }
 
 #[test]
-fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
+fn performance_holds_the_cell_and_feature_sizes() {
+    let names = |group: &str| -> Vec<&str> {
+        SETTINGS
+            .iter()
+            .filter(|s| s.group == group)
+            .map(|s| s.label)
+            .collect()
+    };
+    // Olex 2026-12-24: both on the Performance tab, and Detail is called what it is:
+    // Cell size, each level's own. Feature size is one for all of them.
+    assert!(names("Grid").is_empty());
+    assert_eq!(names("Performance")[..2], ["Power", "Feature size"]);
+    assert!(names("Performance").contains(&"Balanced: cell size"));
+}
+
+#[test]
+fn each_group_holds_its_own_settings() {
     // Olex 2026-12-13: Goo lab's Grid tab was empty with the liquid on the graphics chip
     // (Feature size and Detail sat under Liquid), and the processor read other settings.
     let names = |group: &str| -> Vec<&str> {
@@ -33,9 +49,6 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
             .map(|s| s.label)
             .collect()
     };
-    assert_eq!(names("Grid"), ["Feature size"]);
-    // Detail is each performance level's own (the Balanced one keeps its name).
-    assert!(names("Performance").contains(&"Balanced: detail"));
     assert_eq!(
         names("Liquid"),
         [
@@ -108,7 +121,7 @@ fn the_grid_group_holds_feature_size_and_detail_and_the_liquid_its_six() {
     assert!(!engine::host::settings::json().contains("\"on\""));
     let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
     for (i, s) in SETTINGS.iter().enumerate() {
-        if matches!(s.group, "Grid" | "Liquid") {
+        if matches!(s.group, "Performance" | "Liquid") {
             assert!(engine::host::settings::shown(i, &vals), "{}", s.name);
         }
     }
@@ -181,7 +194,7 @@ fn the_processor_and_the_graphics_chip_read_the_same_settings() {
         &[("nu", 0.12), ("flow", 1.0)],
         &[("wave", 29.71), ("depth", 3.0)],
         &[("detail", 0.9)],
-        &[("feature", 28.0)],
+        &[("feature_cells", 15.4)],
     ];
     for set in sets {
         let mut hosts = [Host::default(), Host::default()];
@@ -205,14 +218,71 @@ fn the_processor_and_the_graphics_chip_read_the_same_settings() {
 }
 
 #[test]
+fn cell_size_alone_sets_the_grid_and_feature_size_is_so_many_cells() {
+    // Olex 2026-12-24: the "engine should not change one parameter silently depending on other",
+    // so "name it cell size" and Feature size "make it in cells". Until then a small Feature size
+    // forced finer cells than Detail asked for, and a big one coarser.
+    let b = Shape {
+        cx: 0.0,
+        cy: 0.0,
+        hx: 130.0,
+        hy: 130.0,
+        rc: 30.0,
+    };
+    for cell in [0.8, 1.82, 3.0] {
+        for feature in [3.0, 7.7, 40.0] {
+            let mut h = Host::default();
+            h.gpu = true;
+            assert!(h.set("detail", cell) && h.set("feature_cells", feature));
+            assert_eq!(h.cell(&b), cell);
+            assert!((h.ripple(&b) - feature * cell).abs() < 1e-3);
+            h.step(h.step_len(), &b, None);
+            let i = h.take_fed().pop().unwrap();
+            assert!(
+                (i.cell * i.r - cell).abs() < 1e-3,
+                "{feature} cells of {cell}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_grid_is_the_same_whatever_feature_size_is() {
+    // As the processor steps it: the same grid whatever Feature size is, but for its 2-cell margin.
+    let b = Shape {
+        cx: 0.0,
+        cy: 0.0,
+        hx: 130.0,
+        hy: 130.0,
+        rc: 30.0,
+    };
+    for feature in [3.0, 7.7, 40.0] {
+        let mut h = Host::default();
+        assert!(h.set("detail", 3.0) && h.set("feature_cells", feature));
+        h.step(h.step_len(), &b, None);
+        assert!(
+            (h.cell_in_use(&b) - 3.0).abs() < 1e-3,
+            "{feature}: {}",
+            h.cell_in_use(&b)
+        );
+        assert_eq!((h.out().cells_x, h.out().cells_y), (91, 91), "{feature}");
+    }
+    // A shape too small for it holds it to half the shape, its cells as they were.
+    let small = Shape { hy: 10.0, ..b };
+    let mut h = Host::default();
+    assert!(h.set("feature_cells", 40.0));
+    assert_eq!((h.ripple(&small), h.cell(&small)), (10.0, 1.82));
+}
+
+#[test]
 fn the_processor_takes_its_numbers_from_the_six_settings() {
     use engine::material::MM_PER_DIP;
     let b = pill();
     let at = fed(false, &[], &b);
-    // Feature size is the ripple, Detail the cell: 14 px and 1.82 px, 40 cells across a dot.
-    assert_eq!(at.r, 14.0);
+    // Feature size is the ripple, Cell size the cell: 7.7 of 1.82 px (14 px), 40 across a dot.
+    assert!((at.r - 14.0).abs() < 0.02);
     assert_eq!(at.cells, 40);
-    let mm = 14.0 * MM_PER_DIP;
+    let mm = at.r * MM_PER_DIP;
     // The glass's drag is 3 ν / d², a second; the viscosity in ripples² a second; the shear
     // at the glass 3 / depth, a ripple⁻¹.
     assert!((at.look.drag - 3.0 * 0.012 / (1.5 * 1.5)).abs() < 1e-6);
@@ -233,7 +303,7 @@ fn the_processor_takes_its_numbers_from_the_six_settings() {
     for (set, times) in [
         (("wave", 13.28), 2.0),
         (("depth", 15.0), 1.0),
-        (("feature", 28.0), 0.5),
+        (("feature_cells", 15.4), 0.5),
     ] {
         let more = fed(false, &[set], &b);
         let was = at.look.wave * times;
@@ -243,9 +313,10 @@ fn the_processor_takes_its_numbers_from_the_six_settings() {
     let thick = fed(false, &[("nu", 0.12)], &b);
     assert!((thick.look.drag - 10.0 * at.look.drag).abs() < 1e-6);
     assert!((thick.look.viscosity - 10.0 * at.look.viscosity).abs() < 1e-6);
-    // Detail 0.9: finer cells, the same ripple.
-    let fine = fed(false, &[("detail", 0.9)], &b);
-    assert_eq!((fine.r, fine.cells), (14.0, 81));
+    // Half the Cell size and twice the Feature size: finer cells, the same ripple.
+    let fine = fed(false, &[("detail", 0.91), ("feature_cells", 15.4)], &b);
+    assert!((fine.r - at.r).abs() < 1e-3);
+    assert_eq!(fine.cells, 80);
 }
 
 #[test]
@@ -346,7 +417,7 @@ fn oryx_reads_its_own_settings_from_its_profile() {
         assert_eq!(profile::app_value("oryx-win", key, &vals), Some(v), "{key}");
     }
     // Its liquid is the list's defaults.
-    for name in ["feature", "detail", "nu", "flow", "depth", "wave"] {
+    for name in ["feature_cells", "detail", "nu", "flow", "depth", "wave"] {
         let i = SETTINGS.iter().position(|s| s.name == name).unwrap();
         assert_eq!(vals[i], SETTINGS[i].default, "{name}");
     }
@@ -414,7 +485,31 @@ fn a_profile_from_an_older_engine_still_reads() {
     let vals = profile::read(old).unwrap();
     let v = |name: &str| vals[SETTINGS.iter().position(|s| s.name == name).unwrap()];
     assert_eq!((v("flow"), v("sparkles")), (1.5, 0.5));
-    assert_eq!((v("nu"), v("wave"), v("feature")), (0.012, 6.64, 14.0));
+    assert_eq!((v("nu"), v("wave"), v("feature_cells")), (0.012, 6.64, 7.7));
+}
+
+#[test]
+fn a_feature_size_saved_in_px_is_as_big_in_cells() {
+    // Until engine 0.52 it was px ("feature"); in cells it is the same size on the screen.
+    use engine::host::profile;
+    let feature = |text: &str| {
+        let vals = profile::read(text).unwrap();
+        vals[S::FEATURE_CELLS as usize]
+    };
+    assert_eq!(feature(r#"{"settings": {"feature": 14}}"#), 7.7);
+    assert_eq!(
+        feature(r#"{"settings": {"feature": 14, "detail": 0.91}}"#),
+        15.4
+    );
+    assert_eq!(
+        feature(r#"{"settings": {"feature": 4}}"#),
+        3.0,
+        "3 cells at least"
+    );
+    assert_eq!(
+        feature(r#"{"settings": {"feature": 4, "feature_cells": 9}}"#),
+        9.0
+    );
 }
 
 #[test]
@@ -816,18 +911,18 @@ fn the_performance_level_sets_the_frame_rate_the_detail_and_the_sparkles() {
     host.set_power(Mode::Normal, 120);
     assert_eq!(host.level(), Level::Balanced);
     assert_eq!(host.fps(), 120, "up to the screen's rate");
-    let fine = host.dot_cells(&shape);
+    let fine = host.cell(&shape);
     host.set_power(Mode::Battery, 120);
     assert_eq!((host.level(), host.fps()), (Level::Saver, 30));
     assert!(
-        host.dot_cells(&shape) < fine,
+        host.cell(&shape) > fine,
         "coarser at the battery saver's detail"
     );
     // Power picks a level whatever the system says, and a level's own settings take at once.
     assert!(host.set("power", 3.0) && host.set("smooth_fps", 90.0));
     host.frame_time(1.0, 8.0);
     assert_eq!((host.level(), host.fps()), (Level::Smooth, 90));
-    assert!(host.dot_cells(&shape) > fine);
+    assert!(host.cell(&shape) < fine);
     // Its liquid steps: frames faster than them are stepped together.
     host.gpu = true;
     host.set("smooth_steps", 60.0);

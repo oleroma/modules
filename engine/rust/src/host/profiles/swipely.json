@@ -1,7 +1,6 @@
 {
   "app": "swipely",
   "settings": {
-    "feature": 14,
     "nu": 0.012,
     "flow": 2,
     "depth": 1.5,
@@ -77,6 +76,7 @@
     "shallow_soft": 1,
     "shallow_rise": 0,
     "power": 0,
+    "feature_cells": 7.7,
     "light_fps": 30,
     "light_steps": 30,
     "light_detail": 4,

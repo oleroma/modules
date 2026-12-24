@@ -49,7 +49,7 @@ pub struct Stats {
     /// The ripple in use (px) and the liquid's grid, cells across and down.
     pub ripple: f32,
     pub cell: f32,
-    /// The liquid is on the graphics chip, and the cell its Detail asks for, px (`cell` is
+    /// The liquid is on the graphics chip, and the cell its Cell size asks for, px (`cell` is
     /// coarser when the chip's most cells cap it).
     pub chip: bool,
     pub cell_asked: f32,
@@ -119,6 +119,7 @@ impl State {
                 goo.vals[i] = v.clamp(d.min, d.max);
             }
         }
+        feature_in_cells(&saved.settings, &mut goo.vals);
         let lab_vals = goo.vals.clone();
         drop(goo);
         // Each app tab: its profile as saved, with the changes not saved yet.
@@ -133,6 +134,7 @@ impl State {
                         vals[i] = v.clamp(d.min, d.max);
                     }
                 }
+                feature_in_cells(edits, vals);
             }
         }
         let current = (0..apps::TABS.len()).map(|t| apps::app(t).and_then(apps::current)).collect();
@@ -157,7 +159,7 @@ impl State {
         {
             let mut g = lab.gas.lock().unwrap();
             for (i, d) in gas::GAS.iter().enumerate() {
-                if let Some((_, v)) = saved.gas.iter().find(|(n, _)| n == d.label) {
+                if let Some((_, v)) = saved.gas.iter().find(|(n, _)| n == d.label || (n == "Detail" && d.label == "Cell size")) {
                     g.vals[i] = v.clamp(d.min, d.max);
                     fields.insert(format!("g-{i}"), boxed(g.vals[i], d.fine()));
                 }
@@ -516,6 +518,17 @@ fn scene_picker(kit: &Kit, s: &State) -> El {
             s.dirty = true;
         })
         .build(kit)
+}
+
+/// Feature size as `saved` has it in px (before engine 0.52), into `vals` in cells of the level
+/// they run at.
+fn feature_in_cells(saved: &[(String, f32)], vals: &mut [f32]) {
+    use engine::host::{Mode, perf};
+    let has = |name: &str| saved.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
+    if let (Some(px), None) = (has("feature"), has("feature_cells")) {
+        let cell = perf::budget(vals, perf::Level::of(vals, Mode::Normal)).detail;
+        vals[S::FEATURE_CELLS as usize] = settings::feature_cells_of(px, cell);
+    }
 }
 
 /// The Gas scene's panel: Vinyl's sliders.
@@ -984,11 +997,11 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let st = s.lab.stats.lock().unwrap();
     let (frames, steps, busy) = (st.frames - s.last.1, st.steps - s.last.2, st.busy - s.last.3);
     let why = if st.ripple < st.asked * 0.99 { " (capped: half the shape)" } else { "" };
-    // Detail as drawn, and why it isn't the Detail asked for: the cost limit where the liquid runs.
+    // The cell as drawn, and why it isn't the Cell size asked for: the cost limit where the liquid runs.
     let most = if st.chip { engine::host::CHIP_MOST_CELLS_ULTRA } else { engine::host::PROCESSOR_MOST_CELLS };
     let coarser = if st.cell > st.cell_asked * 1.01 { format!(" (asked {:.2}: at most {most} cells)", st.cell_asked) } else { String::new() };
     let grid = format!(
-        " · grid {}×{} · detail {:.2} px a cell{coarser} · feature {:.1} px{why}",
+        " · grid {}×{} · cells {:.2} px{coarser} · feature {:.1} px{why}",
         st.grid.0, st.grid.1, st.cell, st.ripple
     );
     let error = after(&st.liquid_error);

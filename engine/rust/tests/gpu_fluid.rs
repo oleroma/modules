@@ -1686,15 +1686,26 @@ mod liquid {
     use engine::pushes::Finger;
 
     /// Sets `set` on `host`, "gravity" (a share of Earth's) as the Wave speed a layer as deep as
-    /// the set's Layer depth (else the host's) has under it, √(g × gravity × depth).
+    /// the set's Layer depth (else the host's) has under it, √(g × gravity × depth), and "feature"
+    /// (px) as so many of the set's cells ("detail", else the host's).
     fn set_all(host: &mut Host, set: &[(&str, f32)]) {
         let depth = set
             .iter()
             .find(|(n, _)| *n == "depth")
             .map_or(host.layer().depth, |&(_, d)| d);
+        let cell = set
+            .iter()
+            .find(|(n, _)| *n == "detail")
+            .map_or(host.budget().detail, |&(_, d)| d);
+        // Finer or coarser cells alone: the ripple stays as big.
+        let ripple = host.ripple_asked();
+        assert!(host.set("feature_cells", ripple / cell));
         for &(name, v) in set {
             if name == "gravity" {
                 set_gravity(host, v, depth);
+            } else if name == "feature" {
+                let cells = v / cell;
+                assert!(host.set("feature_cells", cells));
             } else {
                 assert!(host.set(name, v), "no setting {name}");
             }
@@ -4617,14 +4628,13 @@ mod liquid {
         // the shape). (Rise at either end ran it at full speed forever:
         // `a_liquid_pulled_along_the_screen_comes_to_rest`.)
         use engine::host::settings::{liquid_uses, SETTINGS};
-        let groups = ["Grid", "Liquid", "Rise", "Solid", "Moving", "Pouring"];
+        let groups = ["Liquid", "Rise", "Solid", "Moving", "Pouring"];
         let moving = ["drift", "stirred", "spin"];
         let (device, queue, _turn) = device();
         let mut broken = Vec::new();
-        for s in SETTINGS
-            .iter()
-            .filter(|s| groups.contains(&s.group) && liquid_uses(s.name))
-        {
+        for s in SETTINGS.iter().filter(|s| {
+            (groups.contains(&s.group) || s.name == "feature_cells") && liquid_uses(s.name)
+        }) {
             for v in [s.min, s.max] {
                 let mut run = run_as(&device, "oryx-win", &[(s.name, v)]);
                 run.ink = Some(0xFF20_C0E0_u32 as i32);
