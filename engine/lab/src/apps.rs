@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use engine::host::settings::{S, SETTINGS, feature_cells_of, lab_only};
+use engine::host::settings::{FeatureSize, S, SETTINGS, lab_only};
 use engine::host::{Mode, perf, profile};
 use engine::material::Layer;
 
@@ -126,23 +126,25 @@ fn oryx(path: &Path) -> Option<Vec<(usize, f32)>> {
         let depth = num(&engine["depth"]).or_else(|| Some(profile::values("oryx-win")?[S::DEPTH as usize]))?;
         Some(Layer::wave_of(gravity, depth))
     };
-    // Feature size saved in px (before engine 0.53), at the level Oryx runs at.
+    // Feature size (before engine 0.54), at the level Oryx runs at: what it set.
     let feature = |i: usize| {
-        if i != S::FEATURE_CELLS as usize {
+        let has = |n: &str| num(&engine[n]);
+        if ![S::FINGER_WIDTH, S::POUR_WIDTH, S::SPARKLE_SIZE].iter().any(|s| *s as usize == i) {
             return None;
         }
-        let px = num(&engine["feature"])?;
+        let size = FeatureSize::saved(has)?;
         let mut vals = profile::values("oryx-win")?;
         for (v, d) in vals.iter_mut().zip(SETTINGS) {
-            *v = num(&engine[d.name]).map_or(*v, |x| x.clamp(d.min, d.max));
+            *v = has(d.name).map_or(*v, |x| x.clamp(d.min, d.max));
         }
         let cell = perf::budget(&vals, perf::Level::of(&vals, Mode::Normal)).detail;
-        Some(feature_cells_of(px, cell))
+        size.carry(has, cell, true, &mut vals);
+        Some(vals[i])
     };
     let set = SETTINGS.iter().enumerate().filter(|(_, d)| !lab_only(d.name));
     Some(
         set.filter_map(|(i, d)| {
-            let v = num(&engine[d.name]).or_else(|| old(i)).or_else(|| wave(i)).or_else(|| feature(i))?;
+            let v = feature(i).or_else(|| num(&engine[d.name])).or_else(|| old(i)).or_else(|| wave(i))?;
             Some((i, v.clamp(d.min, d.max)))
         })
         .collect(),
@@ -177,9 +179,15 @@ mod tests {
         // Depth not set: Oryx's own default.
         let depth = profile::values("oryx-win").unwrap()[S::DEPTH as usize];
         assert_eq!(read(r#"{"engine": {"gravity": 0.02}}"#), [("wave", Layer::wave_of(0.02, depth))]);
-        // Feature size in px, 14 at Balanced's 1.82 px cells and at a level of its own.
-        assert_eq!(read(r#"{"engine": {"feature": 14}}"#), [("feature_cells", 7.7)]);
-        assert_eq!(read(r#"{"engine": {"feature": 14, "power": 3}}"#), [("feature_cells", 10.8), ("power", 3.0)]);
+        // Feature size (one setting for several effects until 0.54), in px, 14 at Balanced's 1.82 px
+        // cells and at a level of its own, and in cells.
+        let size = profile::values("oryx-win").unwrap()[S::SPARKLE_SIZE as usize];
+        let widths = |cells: f32| [("finger_width", cells), ("pour_width", cells)];
+        assert_eq!(read(r#"{"engine": {"feature": 14}}"#)[..2], widths(7.7));
+        let smooth = read(r#"{"engine": {"feature": 14, "power": 3}}"#);
+        assert_eq!(smooth, [widths(10.8)[0], widths(10.8)[1], ("power", 3.0), ("sparkle_size", size)]);
+        let half = read(r#"{"engine": {"feature_cells": 3.85, "pour_width": 20, "sparkle_size": 2}}"#);
+        assert_eq!(half, [("finger_width", 3.9), ("pour_width", 20.0), ("sparkle_size", 1.0)]);
         std::fs::remove_file(&p).unwrap();
         assert_eq!(oryx(&p), Some(Vec::new()), "Oryx has saved nothing yet");
     }

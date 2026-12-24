@@ -321,11 +321,17 @@ fn the_settings_say_what_they_come_to() {
     install_file();
     let mut v = Values::of(APP);
     v.set("power", 2.0);
-    v.set("feature_cells", 10.0);
+    v.set("finger_width", 10.0);
+    v.set("snap_swirl", 5.0);
     v.set("detail", 2.0);
     let notes = |v: &Values, w: f32| v.notes(Mode::Normal, (w, 100.0));
     let said = |name: &str, note: &str| (name.to_string(), note.to_string());
-    assert_eq!(notes(&v, 700.0), [said("feature_cells", "20.0 px")]);
+    let widths = [
+        said("pour_width", "15.4 px"),
+        said("snap_swirl", "10.0 px"),
+        said("finger_width", "20.0 px"),
+    ];
+    assert_eq!(notes(&v, 700.0), widths);
     // Too few cells for the box: the cells are bigger, and it says so.
     v.set("balanced_most_cells", 20_000.0);
     v.set("detail", 0.5);

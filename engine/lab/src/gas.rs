@@ -94,7 +94,8 @@ const OWN: [GasSetting; 10] = [
 /// Vinyl's own defaults for the engine's settings a gas runs on (`engine::host::gas::USES`);
 /// the rest at the engine's.
 const VINYL: [(&str, f32); 10] = [
-    ("feature_cells", 3.6),
+    // A jet 0.6 of the engine's 14 px (8.4 px) wide.
+    ("turbulence", 0.6),
     ("nu", 0.005),
     ("flow", 1.0),
     ("wave", 5000.0),
@@ -249,7 +250,7 @@ impl GasScene {
     /// The effects, as Wall's gas takes them (`engine::host::gas::effects_of`), on the lab's
     /// px.
     fn effects(&self, _size: (f32, f32)) -> Effects {
-        engine::host::gas::effects_of(&self.engine_vals(), MM, engine::host::gas::cell_of(self.get(G::CellSize), MM), false)
+        engine::host::gas::effects_of(&self.engine_vals(), MM, false)
     }
 }
 

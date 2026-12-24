@@ -329,13 +329,11 @@ impl<St: 'static> Compositor<St> for GooPaint {
         }
         {
             let mut st = lab.stats.lock().unwrap();
-            st.ripple = goo.ripple();
             st.most = goo.host.most_cells();
             let shape = goo.shape();
             st.notes = (0..SETTINGS.len()).filter_map(|k| Some((k, goo.host.note(S::of(k)?, &shape)?))).collect();
             st.cell_asked = goo.cell();
             st.cell = goo.cell_in_use();
-            st.asked = goo.ripple_asked();
             st.grid = (goo.out().cells_x, goo.out().cells_y);
             st.chip = false;
             if let Some(liquid) = goo.host.chip().map(|c| c.liquid()) {
@@ -343,7 +341,7 @@ impl<St: 'static> Compositor<St> for GooPaint {
                 st.grid = (nx as i32, ny as i32);
                 st.chip = true;
                 if nx > 0.0 {
-                    st.cell = liquid.cell() * st.ripple;
+                    st.cell = liquid.cell() * goo.ripple();
                 }
             }
         }

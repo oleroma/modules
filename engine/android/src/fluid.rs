@@ -827,10 +827,9 @@ impl Fluid {
         let sparkles = self.input.sparkles;
         self.input.cells = dot_grid(&mut self.grid, self.input.cells, dp, self.input.fresh);
         host.settled(&mut self.input, 1.0, mm);
-        // The dot's radius is the grid's unit, and Feature size so many of the grid's cells.
-        self.input.feature =
-            host.get(engine::host::settings::S::FEATURE_CELLS) * 2.0 * FluidCore::MIN_R
-                / self.input.cells.max(1) as f32;
+        // The dot's radius is the grid's unit.
+        let cell = 2.0 * FluidCore::MIN_R / self.input.cells.max(1) as f32;
+        host.widths(&mut self.input, cell);
         self.input.sparkles = sparkles;
     }
 
