@@ -621,9 +621,10 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut RawVm, _reserved: *mut c_void)
     }
 }
 
-/// The bridge's calls as one number: every class, name and signature it binds. An engine file
-/// pushed to a phone works only with the app's own classes for the same calls, so when this
-/// changes, `API` (and `Engine.API` in java/) must go up: the test below says so.
+/// What an engine file and an app must agree on, as one number: every class, name and signature the
+/// bridge binds, and all the look needs from the app (its "@host" lines, but for the optional ones).
+/// A pushed or downloaded engine runs with the app's own classes and shader, so when this changes,
+/// `API` (and `Engine.API` in java/) must go up: the test below says so.
 pub fn fingerprint() -> u64 {
     let mut lines: Vec<String> = Vec::new();
     for (class, calls) in fast_table() {
@@ -636,6 +637,13 @@ pub fn fingerprint() -> u64 {
     for (class, calls) in slow_table() {
         lines.extend(calls.iter().map(|(n, s, _)| format!("{class} J {n} {s}")));
     }
+    lines.extend(
+        engine::look::AGSL
+            .lines()
+            .filter_map(|l| l.strip_prefix("// @host "))
+            .filter(|l| !l.starts_with("optional "))
+            .map(|l| format!("look {}", l.split("  ").next().unwrap_or(l))),
+    );
     lines.sort();
     // FNV-1a, 64 bits.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -666,7 +674,7 @@ mod tests {
         assert_eq!(
             hash,
             format!("{:016x}", super::fingerprint()),
-            "the bridge's calls changed: raise the number in engine/android/API and Engine.API, \
+            "the bridge's calls or what the look needs from the app changed: raise the number in engine/android/API and Engine.API, \
              and put this hash next to it"
         );
     }

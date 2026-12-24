@@ -59,6 +59,12 @@ than the app's install and speaks the same calls. Oryx (Rune) has none yet: its 
 Rune's own graphics device, which a library built apart can't share safely, so it needs the
 engine to hand its maps across devices first.
 
+**On the phone alone** (no PC, no app build): CI builds, signs and publishes the phone's library
+(`phone-engine.yml`), and Swipely's "Update engine" downloads it, checks it and restarts with it. Every
+release starts it; start it by hand on a branch to try that branch's engine:
+`gh api -X POST repos/oleroma/modules/actions/workflows/phone-engine.yml/dispatches -f ref=<branch>`.
+The address, format and checks are in `engine/PHONE-UPDATES.md`.
+
 **Testing an engine in the apps before its merge:** on the branch, with `engine/VERSION` already
 bumped, start `sync-engine.yml` with `test=true` (and `apps="swipely Wall"` for only some), or run
 `engine/send.sh --test <app>` on the PC. Each app gets a PR named "TEST Engine `<version>`: don't merge" and

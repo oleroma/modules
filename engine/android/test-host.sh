@@ -19,6 +19,6 @@ java -Djava.library.path="$lib" -cp "$out/classes" GovernorReference "$here/../s
 java -Djava.library.path="$lib" -cp "$out/classes" ProfileReference
 java -Djava.library.path="$lib" -cp "$out/classes" DomeReference
 java -cp "$out/classes" LookReference "$here/../rust/src/look"
-for c in taken old api; do
+for c in taken old api downloaded broken; do
   java -cp "$out/classes" EngineFileReference "$(ls "$lib"/libengine_jni.so "$lib"/engine_jni.dll 2>/dev/null | head -1)" "$here/../rust/src/look" "$c"
 done
