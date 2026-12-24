@@ -490,6 +490,11 @@ fn chip_calls() -> Vec<(&'static str, Vec<Native>)> {
             ("nShown", "([F)[Z", f(chip::chip_shown as *const ())),
             ("nValues", "(J[F)Z", f(chip::chip_values as *const ())),
             ("nPrepare", "(J)V", f(chip::chip_prepare as *const ())),
+            (
+                "nNotes",
+                "([FIF)Ljava/lang/String;",
+                f(chip::chip_notes as *const ()),
+            ),
             ("nBudget", "([FI[F)Z", f(chip::chip_budget as *const ())),
             (
                 "nAppValues",

@@ -252,6 +252,7 @@ processor liquid goes.
 | `new GelChip(app)` | `Host::default()`, `gpu = true`, `profile::values(app)` |
 | `attach(surface, w, h)`, `detach()`, `prepare()` | the app's window: the engine draws onto it |
 | `set(name, v)`, `values(vals)` | `set`, `set_vals` |
+| `notes(vals, mode, r)` | `Host::note`, for a dot `r` dp round |
 | `settings(app)`, `shown(vals)`, `buckets(vals, k)` | `settings::json_with`, `settings::shown`, the bucket list |
 | `frame(nowNs, x, y, r, fx, fy, pressed, density)` | `moved`, `due`/`step` with the finger, `run_chip`, `uniforms`, draw |
 | `power(mode, cap, screenHz)`, `pace(workMs, intervalMs)`, `getFps()`, `isBraked()` | `set_power`, `frame_time` and `fps`, `braked` |

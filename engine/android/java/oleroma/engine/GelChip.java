@@ -99,6 +99,13 @@ public final class GelChip implements AutoCloseable {
      */
     public static boolean budget(float[] vals, int mode, float[] out) { return J.nBudget(vals, mode, out); }
 
+    /**
+     * What the settings {@code vals} come to in a dot {@code r} dp round, where that isn't the
+     * number set, to show beside each: JSON, a setting's name and its note, such as
+     * {"feature_cells": "14.0 px"}. {@code mode} as {@link #budget}'s.
+     */
+    public static String notes(float[] vals, int mode, float r) { return J.nNotes(vals, mode, r); }
+
     /** Battery saver, as the system's power mode says ({@link #power}). */
     public static final int BATTERY = 0;
     public static final int NORMAL = 1;
@@ -166,6 +173,7 @@ public final class GelChip implements AutoCloseable {
         static native boolean nValues(long h, float[] vals);
         static native void nPrepare(long h);
         static native float[] nAppValues(String app, String[] keys, float[] vals);
+        static native String nNotes(float[] vals, int mode, float r);
         static native boolean nBudget(float[] vals, int mode, float[] out);
         static native int nFrame(long h, long now, float x, float y, float r, float fx, float fy, boolean pressed, float density);
         static native void nPour(long h, float x, float y, float r, int argb);

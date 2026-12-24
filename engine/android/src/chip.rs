@@ -1022,6 +1022,48 @@ pub fn chip_pace(h: jlong, work: jfloat, interval: jfloat) -> jint {
     })
 }
 
+/// What the settings `vals` come to in a dot `dp` round, where that isn't the number set
+/// (`Host::note`, for a dot): JSON, a setting's name and its note. `mode` as [`chip_budget`]'s.
+pub extern "system" fn chip_notes(
+    env: JNIEnv,
+    _c: JClass,
+    vals: JFloatArray,
+    mode: jint,
+    dp: jfloat,
+) -> jstring {
+    let notes = values_of(&env, &vals).map_or(Vec::new(), |v| dot_notes(&v, mode, dp));
+    let notes: Vec<String> = notes
+        .iter()
+        .map(|(s, note)| format!("\"{}\":\"{note}\"", settings::SETTINGS[*s as usize].name))
+        .collect();
+    string(&env, &format!("{{{}}}", notes.join(",")))
+}
+
+fn dot_notes(v: &[f32], mode: i32, dp: f32) -> Vec<(settings::S, String)> {
+    use engine::fluid::FluidCore;
+    use engine::host::perf;
+    let level = perf::Level::of(v, engine::governor::Mode::of(mode, 60));
+    let b = perf::budget(v, level);
+    let cells = crate::fluid::dot_grid(&mut (0, 0), b.dot_cells(perf::DOT_R), dp, true);
+    let cell = 2.0 * FluidCore::MIN_R * dp / cells as f32;
+    let mut notes = Vec::new();
+    // Whole cells across make them a few hundredths bigger or smaller.
+    if cell > b.detail * 1.05 {
+        let why = format!(
+            "{cell:.2} px now: at most {} cells across",
+            FluidCore::MAX_N
+        );
+        notes.push((level.cell_size(), why));
+    }
+    let feature = v[settings::S::FEATURE_CELLS as usize] * cell;
+    notes.push((settings::S::FEATURE_CELLS, format!("{feature:.1} px")));
+    if b.sparkles != 1.0 {
+        let n = v[settings::S::SPARKLE_COUNT as usize] * b.sparkles;
+        notes.push((settings::S::SPARKLE_COUNT, format!("{n:.0} at this level")));
+    }
+    notes
+}
+
 /// What the performance level spends, from the settings `vals` alone (no host, nothing
 /// allocated): the level Power picks, or with Follow system the one the system's power mode
 /// `mode` (`GelChip.BATTERY`..) means. `out` (8 floats, or 9): the level as `frame::quality` numbers
@@ -1067,6 +1109,30 @@ pub extern "system" fn chip_budget(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dots_settings_say_what_they_come_to() {
+        let mut v = app_values("swipely");
+        v[settings::S::POWER as usize] = 2.0;
+        v[settings::S::FEATURE_CELLS as usize] = 10.0;
+        v[settings::S::BALANCED_SPARKLES as usize] = 0.5;
+        let note = |v: &[f32], s: settings::S| {
+            let all = dot_notes(v, 1, 14.0);
+            all.into_iter()
+                .find(|n| n.0 as usize == s as usize)
+                .map(|n| n.1)
+        };
+        let cell = settings::S::DETAIL;
+        assert_eq!(note(&v, cell), None, "its cells are as big as set");
+        assert_eq!(note(&v, settings::S::FEATURE_CELLS).unwrap(), "18.2 px");
+        assert!(note(&v, settings::S::SPARKLE_COUNT).is_some());
+        // So fine that the dot's biggest grid can't hold it.
+        v[cell as usize] = 0.5;
+        assert_eq!(
+            note(&v, cell).unwrap(),
+            "0.59 px now: at most 124 cells across"
+        );
+    }
 
     #[test]
     fn an_apps_own_viscosity_flow_and_compressibility_set_its_liquid() {
