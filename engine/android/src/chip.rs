@@ -1055,8 +1055,8 @@ fn dot_notes(v: &[f32], mode: i32, dp: f32) -> Vec<(settings::S, String)> {
         );
         notes.push((level.cell_size(), why));
     }
-    let feature = v[settings::S::FEATURE_CELLS as usize] * cell;
-    notes.push((settings::S::FEATURE_CELLS, format!("{feature:.1} px")));
+    let px = |s: settings::S| (s, format!("{:.1} px", v[s as usize] * cell));
+    notes.extend(settings::IN_CELLS.map(px));
     if b.sparkles != 1.0 {
         let n = v[settings::S::SPARKLE_COUNT as usize] * b.sparkles;
         notes.push((settings::S::SPARKLE_COUNT, format!("{n:.0} at this level")));
@@ -1114,7 +1114,8 @@ mod tests {
     fn a_dots_settings_say_what_they_come_to() {
         let mut v = app_values("swipely");
         v[settings::S::POWER as usize] = 2.0;
-        v[settings::S::FEATURE_CELLS as usize] = 10.0;
+        v[settings::S::FINGER_WIDTH as usize] = 10.0;
+        v[settings::S::SNAP_SWIRL as usize] = 5.0;
         v[settings::S::BALANCED_SPARKLES as usize] = 0.5;
         let note = |v: &[f32], s: settings::S| {
             let all = dot_notes(v, 1, 14.0);
@@ -1124,7 +1125,8 @@ mod tests {
         };
         let cell = settings::S::DETAIL;
         assert_eq!(note(&v, cell), None, "its cells are as big as set");
-        assert_eq!(note(&v, settings::S::FEATURE_CELLS).unwrap(), "18.2 px");
+        assert_eq!(note(&v, settings::S::FINGER_WIDTH).unwrap(), "18.2 px");
+        assert_eq!(note(&v, settings::S::SNAP_SWIRL).unwrap(), "9.1 px");
         assert!(note(&v, settings::S::SPARKLE_COUNT).is_some());
         // So fine that the dot's biggest grid can't hold it.
         v[cell as usize] = 0.5;

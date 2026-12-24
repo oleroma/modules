@@ -102,7 +102,7 @@ public final class GelChip implements AutoCloseable {
     /**
      * What the settings {@code vals} come to in a dot {@code r} dp round, where that isn't the
      * number set, to show beside each: JSON, a setting's name and its note, such as
-     * {"feature_cells": "14.0 px"}. {@code mode} as {@link #budget}'s.
+     * {"finger_width": "14.0 px"}. {@code mode} as {@link #budget}'s.
      */
     public static String notes(float[] vals, int mode, float r) { return J.nNotes(vals, mode, r); }
 

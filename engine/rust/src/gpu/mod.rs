@@ -761,11 +761,6 @@ impl Step {
         }
     }
 
-    /// One of its grid's cells, design units (a ring's at its inner edge, the smallest).
-    pub fn cell_across(&self) -> f32 {
-        self.cell(self.size())
-    }
-
     /// How many cells of a grid `size` wide the eddies [`Effects::swirl_size`] keeps spinning are.
     fn swirl_cells(&self, e: &Effects, size: [u32; 2]) -> f32 {
         (e.swirl_size / self.cell(size).max(1e-6)).clamp(1.0, SWIRL_SIZE_MAX)

@@ -1,5 +1,36 @@
 # engine changelog
 
+## 0.54.0
+
+- One setting for one effect (Olex 2026-12-24, on Feature size: "those settings must be separate").
+  **Feature size (`feature_cells`) is gone.** It set how far the finger and the pour reach and, in a
+  shape, the sparkles' and shine's scale, but not the swirls a snap throws up, which were always 0.2
+  to 0.4 of the dot. Each is its own setting now, in cells of the grid as Feature size was, one for
+  every level:
+  - **Finger width** (`finger_width`, group Moving, 3 to 40, 7.7 as made): how wide a push at one
+    spot is (a finger's, a typed character's, the stream's). Not how hard: that is Finger grip's.
+  - **Pour width** (`pour_width`, Pouring, 3 to 40, 7.7).
+  - **Snap swirl size** (`snap_swirl`, Moving, 3 to 40, 3.85: 7 px of 1.82 px cells, as in a dot of
+    14 px radius until now): the random swirls of a snap, a tab switch, a burst and Swirls when moved.
+    Small ones are many, big ones few, so they stir as much of the liquid.
+  - The sparkles' scale is their Size alone, and the shine's is fixed (as at 14 px). They no longer
+    follow a level's Cell size: at Balanced they are as they were, at the other levels as before 0.53.
+- What an app must change:
+  - Every app: a saved `feature_cells` (or `feature`, px) goes through
+    `settings::FeatureSize::saved(..)` and `carry(..)` once: Finger width and Pour width take its
+    cells as they are; in a shape (not Swipely's dot) Sparkles › Size is also multiplied by its px / 14.
+  - Swipely: the three rows come from the engine's list by group, their px in `GelChip.notes`. A dot
+    whose radius isn't 14 dp keeps its swirls as they were at `snap_swirl` = radius / 2 / Cell size.
+  - Oryx: `Host::ripple_asked` and `settings::feature_cells_of` are gone; `Host::ripple` is 14 px (at
+    most half the shape), whatever the settings. A governor's liquid cells are
+    `perf::Budget::dot_cells(perf::DOT_R)`, the level's own.
+  - Wall: a gas's Turbulence mixes as a 14 px wide jet does, not as Feature size's cells made it, and so
+    no longer changes with Cell size: Vinyl's `feature_cells` goes and its Turbulence becomes 0.6
+    (8.4 px / 14; a saved one times 0.6). `gas::effects_of` and `Gases::effects` take no cell size, and
+    `gpu::Step::cell_across` is gone.
+- An app that steps its liquid itself calls `Host::widths` after `Host::settled` (`FluidInput`'s
+  `feature` is `finger_width`, `pour_width` and `swirl_width`).
+
 ## 0.53.0
 
 - One setting never silently changes another's value (Olex 2026-12-24: the "engine should not change one

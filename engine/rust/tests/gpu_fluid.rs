@@ -1686,15 +1686,16 @@ mod liquid {
     use engine::pushes::Finger;
 
     /// Sets `set` on `host`, "gravity" (a share of Earth's) as the Wave speed a layer as deep as
-    /// the set's Layer depth (else the host's) has under it, √(g × gravity × depth), and "feature"
-    /// (px) as so many of the set's cells ("detail", else the host's).
+    /// the set's Layer depth (else the host's) has under it, √(g × gravity × depth), and "stirred_px"
+    /// (Finger width and Pour width, px) as so many of the set's cells ("detail", else the host's).
     fn set_all(host: &mut Host, set: &[(&str, f32)]) {
         let depth = set
             .iter()
             .find(|(n, _)| *n == "depth")
             .map_or(host.layer().depth, |&(_, d)| d);
-        // Finer or coarser cells alone, and another level's: the ripple stays as big.
-        let ripple = host.ripple_asked();
+        // Finer or coarser cells alone, and another level's: what stirs the liquid stays as wide.
+        use engine::host::settings::IN_CELLS;
+        let wide = IN_CELLS.map(|s| host.get(s) * host.budget().detail);
         if let Some(&(name, power)) = set.iter().find(|(n, _)| *n == "power") {
             assert!(host.set(name, power));
         }
@@ -1702,13 +1703,14 @@ mod liquid {
             .iter()
             .find(|(n, _)| *n == "detail")
             .map_or(host.budget().detail, |&(_, d)| d);
-        assert!(host.set("feature_cells", ripple / cell));
+        for (s, px) in IN_CELLS.iter().zip(wide) {
+            host.vals[*s as usize] = px / cell;
+        }
         for &(name, v) in set {
             if name == "gravity" {
                 set_gravity(host, v, depth);
-            } else if name == "feature" {
-                let cells = v / cell;
-                assert!(host.set("feature_cells", cells));
+            } else if name == "stirred_px" {
+                assert!(host.set("finger_width", v / cell) && host.set("pour_width", v / cell));
             } else {
                 assert!(host.set(name, v), "no setting {name}");
             }
@@ -1856,9 +1858,9 @@ mod liquid {
         ink: Option<i32>,
         /// The shape it is in ([`SHAPE`]).
         shape: Shape,
-        /// The flow map holds ripples a second, not a size on the screen a second: at a big
-        /// Feature size it would be full (so flat) long before the flow has run away.
-        in_ripples: bool,
+        /// How many px a second one unit of the flow map is (the app's 14): at a wide push it
+        /// would be full (so flat) long before the flow has run away.
+        flow_px: f32,
     }
 
     impl Run {
@@ -1876,7 +1878,7 @@ mod liquid {
                 jet: (0.0, 0.0),
                 ink: None,
                 shape: SHAPE,
-                in_ripples: false,
+                flow_px: engine::pushes::UNIT,
             }
         }
 
@@ -1907,9 +1909,7 @@ mod liquid {
                         layer.wave = 0.0;
                     }
                     for mut i in self.host.take_fed() {
-                        if self.in_ripples {
-                            i.push_unit = 1.0;
-                        }
+                        i.push_unit = self.flow_px / i.r;
                         self.liquid.step(device, queue, &i, &layer).unwrap();
                     }
                 }
@@ -2798,7 +2798,7 @@ mod liquid {
                 ("depth", 30.0),
                 ("nu", 0.107),
                 ("gravity", 1.0),
-                ("feature", 40.0),
+                ("stirred_px", 40.0),
                 ("detail", 3.67),
                 ("turbulence", turbulence),
                 ("backscatter", backscatter),
@@ -2873,18 +2873,18 @@ mod liquid {
     }
 
     /// The share of the open texels whose thickness hit the height map's ends, over 3 s of a
-    /// stream at Stream 3 (25 radii a second times the ripple) on Olex's Goo lab layer
+    /// stream at Stream 3 (25 of Goo lab's 31.7 px widths a second) on Olex's Goo lab layer
     /// (2026-12-13) with `more` settings: a ripped layer, emptied in spots and heaped in others.
     fn ripped(device: &wgpu::Device, queue: &wgpu::Queue, more: &[(&str, f32)]) -> f64 {
         let mut set = vec![
             ("detail", 1.89),
-            ("feature", 31.7),
+            ("stirred_px", 31.7),
             ("flow", 0.5),
             ("gravity", 1.0),
         ];
         set.extend_from_slice(more);
         let mut run = Run::new(device, &set);
-        run.jet = (3.0 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+        run.jet = (3.0 * 25.0 * 31.7, 0.0);
         let (mut ends, mut open) = (0usize, 0usize);
         for _ in 0..6 {
             run.go(device, queue, 0.5, round_fast);
@@ -2957,12 +2957,12 @@ mod liquid {
                     ("depth", 30.0),
                     ("nu", nu),
                     ("gravity", 1.0),
-                    ("feature", 40.0),
+                    ("stirred_px", 40.0),
                     ("detail", 3.67),
                     ("backscatter", 0.0),
                 ],
             );
-            run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+            run.jet = (0.26 * 25.0 * 40.0, 0.0);
             run.go(&device, &queue, 1.0, |_| {
                 Some(Finger {
                     x: -60.0,
@@ -3007,14 +3007,14 @@ mod liquid {
                 ("depth", 30.0),
                 ("nu", 0.107),
                 ("gravity", 1.0),
-                ("feature", 40.0),
+                ("stirred_px", 40.0),
                 ("detail", 1.0),
                 ("ink_spread", 0.44),
                 ("ink_pour", 1.0),
                 ("b1_random", 1.0),
             ],
         );
-        run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+        run.jet = (0.26 * 25.0 * 40.0, 0.0);
         run.ink = Some(0xFF20_C0E0_u32 as i32);
         run.go(&device, &queue, 2.0, |_| {
             Some(Finger {
@@ -3071,13 +3071,13 @@ mod liquid {
                 ("depth", 30.0),
                 ("nu", 0.107),
                 ("gravity", 1.0),
-                ("feature", 40.0),
+                ("stirred_px", 40.0),
                 ("detail", 3.67),
             ],
         );
-        run.in_ripples = true;
+        run.flow_px = 40.0;
         // Goo lab's stream at Olex's strength (0.26), held still, its nozzle pointing right.
-        run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);
+        run.jet = (0.26 * 25.0 * 40.0, 0.0);
         run.go(&device, &queue, 2.5, |_| {
             Some(Finger {
                 x: -60.0,
@@ -3345,26 +3345,58 @@ mod liquid {
         }
     }
 
+    /// How wide the whirls of a flow map are, in its texels: as wide as those of an even flow that
+    /// turns as much for its speed (λ = 2π √(Σ|v|² / Σω²)).
+    fn whirls(flow: &[Vec<[u8; 4]>], open: &[Vec<[u8; 4]>]) -> f64 {
+        let v = |j: usize, i: usize| [0, 1].map(|k| f64::from(flow[j][i][k]) - 128.0);
+        let (mut motion, mut turn) = (0.0, 0.0);
+        for j in 1..flow.len() - 1 {
+            for i in 1..flow[0].len() - 1 {
+                let around = [(j, i), (j - 1, i), (j + 1, i), (j, i - 1), (j, i + 1)];
+                if around.iter().any(|&(y, x)| open[y][x][3] == 0) {
+                    continue;
+                }
+                let curl =
+                    (v(j, i + 1)[1] - v(j, i - 1)[1] - v(j + 1, i)[0] + v(j - 1, i)[0]) / 2.0;
+                motion += v(j, i)[0].powi(2) + v(j, i)[1].powi(2);
+                turn += curl * curl;
+            }
+        }
+        std::f64::consts::TAU * (motion / turn.max(1e-9)).sqrt()
+    }
+
     #[test]
-    fn the_flow_the_glow_reads_is_as_fast_whatever_feature_size_is() {
-        // Olex 2026-12-24: the "engine should not change one parameter silently depending on
-        // other". The flow map (Glow › From speed and From stirring) held ripples a second, so the
-        // same slosh glowed more at a small Feature size: it holds a size on the screen a second.
+    fn a_throws_swirls_are_as_wide_as_their_setting_says_in_a_dot_and_in_a_shape() {
+        // Olex 2026-12-24: "swipelys feature size does not seem to affect my swirls": what a snap
+        // threw up was always 0.2 to 0.4 of the dot wide.
         let (device, queue, _turn) = device();
-        let read = |feature: f32| {
-            let mut run = Run::new(&device, &[("feature", feature), ("drift", 0.0)]);
-            run.shake = 6.0;
-            run.go(&device, &queue, 1.0, |_| None);
-            speed(&run.map(&device, &queue, 0), &run.open(&device, &queue))
-        };
-        let usual = read(14.0);
-        for feature in [7.0, 28.0] {
-            let other = read(feature);
-            eprintln!("feature {feature}: {other:.1}, 14: {usual:.1}");
-            assert!(
-                (other / usual - 1.0).abs() < 0.2,
-                "{other:.1} against {usual:.1}"
-            );
+        let mut host = Host::default();
+        host.step(1.0 / 60.0, &SHAPE, None);
+        let motion = host.input().look.motion;
+        let [made, wide, widest] = [3.85, 8.0, 16.0].map(|cells| {
+            let (mut liquid, mut i, layer) = swipelys_dot(&device);
+            i.look.motion = motion;
+            i.swirl_width = cells * 2.0 * engine::fluid::FluidCore::MIN_R / i.cells as f32;
+            // At rest, then thrown, and the step after.
+            i.tick_ax[0] = 400.0 * i.r;
+            for thrown in [0, 0, 1, 0] {
+                i.tick_n = thrown;
+                liquid.step(&device, &queue, &i, &layer).unwrap();
+            }
+            let maps = [0, 2].map(|m| texels(&device, &queue, liquid.maps().unwrap()[m]));
+            let dot = whirls(&maps[0], &maps[1]);
+            let mut run = Run::new(&device, &[("snap_swirl", cells)]);
+            run.go(&device, &queue, 0.1, |_| None);
+            run.host.burst();
+            run.go(&device, &queue, 0.1, |_| None);
+            let shape = whirls(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            eprintln!("{cells} cells: a dot's whirls {dot:.1} cells wide, a shape's {shape:.1}");
+            [dot, shape]
+        });
+        // (The dot is 15 cells across, and thrown as one whole besides: its whirls grow less.)
+        for (k, most) in [(0, 1.4), (1, 2.0)] {
+            assert!(wide[k] > 1.1 * made[k], "{wide:?} {made:?}");
+            assert!(widest[k] > most * made[k], "{widest:?} {made:?}");
         }
     }
 
@@ -3376,14 +3408,14 @@ mod liquid {
     #[test]
     fn a_slow_screen_never_makes_the_liquid_run_away() {
         // Stepped once a frame shown, a screen at 20 frames a second made steps of 1/20 s:
-        // stirred with a wide reach (Feature size 60) the layer emptied patches of cells in one
+        // stirred with a wide reach (60 px) the layer emptied patches of cells in one
         // step, its mass grew a thousandfold and every cell ran as fast as the flow map holds
         // (121 of 127 a second after the stir began), at any Gravity. A frame that long is now
         // stepped in parts.
         let (device, queue, _turn) = device();
         for gravity in [0.01, 1.0] {
-            let mut run = Run::new(&device, &[("feature", 60.0), ("gravity", gravity)]);
-            run.in_ripples = true;
+            let mut run = Run::new(&device, &[("stirred_px", 60.0), ("gravity", gravity)]);
+            run.flow_px = 60.0;
             run.frames = 20.0;
             run.go(&device, &queue, 3.0, sweep);
             let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
@@ -3425,7 +3457,7 @@ mod liquid {
 
     /// Olex's settings in Goo lab on 2026-12-13, but Gravity.
     const OLEXS: [(&str, f32); 5] = [
-        ("feature", 24.8),
+        ("stirred_px", 24.8),
         ("detail", 2.0),
         ("nu", 0.3),
         ("flow", 2.0),
@@ -3721,14 +3753,14 @@ mod liquid {
     fn inks_spread_as_far_as_spread_says_on_any_grid() {
         // The review of 2026-12-22: a substep's spread was held to a quarter of a cell's area
         // and no substeps were added for it, so Spread's upper end did nothing on a fine grid,
-        // nor at a small Feature size (`Host::settled` held it there).
+        // nor under a narrow pour (`Host::settled` held it there).
         let (device, queue, _turn) = device();
         // How much wider (mean squared distance from its middle, px²) 0.25 s makes a drop.
         let widened = |detail: f32, feature: f32| {
             let set = [
                 ("ink_spread", 5.0),
                 ("detail", detail),
-                ("feature", feature),
+                ("stirred_px", feature),
                 ("ink_fade", 0.0),
             ];
             let mut run = Run::new(&device, &set);
@@ -4450,7 +4482,7 @@ mod liquid {
                 ("ink_spread", 3.96),
                 ("nu", 0.005),
                 ("flow", 1.51),
-                ("feature", 30.0),
+                ("stirred_px", 30.0),
                 ("detail", 2.0),
                 ("gravity", 1.0),
                 ("depth", 1.0),
@@ -4459,7 +4491,7 @@ mod liquid {
         run.go(&device, &queue, 0.1, |_| None);
         // Goo lab's stream (Stream 3), its nozzle drawn round the shape as Olex's mouse went,
         // pouring each bucket in turn for a second.
-        let jet = 75.0 * run.host.ripple(&SHAPE);
+        let jet = 75.0 * 30.0;
         let at = |t: f32| {
             let (w, rx, ry) = (1.3, 70.0, 30.0);
             let v = (-rx * w * (w * t).sin(), ry * 1.7 * w * (1.7 * w * t).cos());
@@ -4701,13 +4733,16 @@ mod liquid {
         let moving = ["drift", "stirred", "spin"];
         let (device, queue, _turn) = device();
         let mut broken = Vec::new();
-        for s in SETTINGS.iter().filter(|s| {
-            (groups.contains(&s.group) || s.name == "feature_cells") && liquid_uses(s.name)
-        }) {
+        for s in SETTINGS
+            .iter()
+            .filter(|s| groups.contains(&s.group) && liquid_uses(s.name))
+        {
             for v in [s.min, s.max] {
                 let mut run = run_as(&device, "oryx-win", &[(s.name, v)]);
-                // Its speed by its own size: at 40 cells a sweep is five times as wide.
-                run.in_ripples = true;
+                // Its speed by the push's own width: at 40 cells a sweep is five times as wide.
+                if s.name == "finger_width" {
+                    run.flow_px = v * run.host.budget().detail;
+                }
                 run.ink = Some(0xFF20_C0E0_u32 as i32);
                 run.go(&device, &queue, 1.0, sweep);
                 run.ink = None;
