@@ -2,9 +2,11 @@
 # Builds only the engine from this checkout and hands it to an app that's running, with no app
 # build: an engine-only build. Run on the PC (D:\dev\modules, any branch), after the change is
 # committed or not.
-#   engine/dev.sh oryx-win   builds engine.dll (engine/dll) and puts it next to the installed Oryx
-#                            (%LOCALAPPDATA%\Programs\Oryx\engine.dll). Oryx swaps to it within
-#                            a second, window open; the liquid starts again from calm.
+#   engine/dev.sh oryx-win [<engine.dll>]
+#                            builds engine.dll (engine/dll), or takes the one given (CI's: the
+#                            Engine workflow's "engine-dll"), and puts it next to the installed Oryx
+#                            (%LOCALAPPDATA%\Programs\Oryx (Rune)\engine.dll). Oryx swaps to it
+#                            within a second, window open; the liquid starts again from calm.
 #   engine/dev.sh swipely    builds the phone's engine library (engine/android, arm64) and pushes it
 #                            over adb to Android/data/app.swipely/files/engine/, then has swipely end
 #                            its process and starts it again: back in a second or two, running it.
@@ -20,7 +22,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
-app="${1:?usage: engine/dev.sh <oryx-win|swipely|Wall>}"
+app="${1:?usage: engine/dev.sh <oryx-win|swipely|Wall> [<engine.dll>]}"
+ready="${2:-}"
 export CARGO_TARGET_DIR="$repo/build/target"
 mkdir -p "$repo/build"
 
@@ -61,14 +64,20 @@ case "$app" in
   oryx-win)
     [ "${OS:-}" = Windows_NT ] && [ -n "${LOCALAPPDATA:-}" ] ||
       finish failed "engine.dll builds only on the Windows PC." "run it in a PC session in D:\\dev\\modules"
-    status "🔧 Building engine.dll ($commit)…"
-    cargo build --release --locked --manifest-path "$here/dll/Cargo.toml"
-    dll="$CARGO_TARGET_DIR/release/engine_dll.dll"
-    [ -f "$dll" ] || finish failed "No $dll after the build."
-    dest="$(cygpath -u "$LOCALAPPDATA")/Programs/Oryx"
+    if [ -n "$ready" ]; then
+      dll="$ready"
+      commit="${dll##*/}"
+    else
+      status "🔧 Building engine.dll ($commit)…"
+      cargo build --release --locked --manifest-path "$here/dll/Cargo.toml"
+      dll="$CARGO_TARGET_DIR/release/engine_dll.dll"
+    fi
+    [ -f "$dll" ] || finish failed "No engine.dll at $dll."
+    dest="$(cygpath -u "$LOCALAPPDATA")/Programs/Oryx (Rune)"
     [ -d "$dest" ] || finish failed "No Oryx installed at $dest." "install an Oryx build first"
     # Written under another name first, so Oryx never sees half a file.
     cp -f "$dll" "$dest/engine.dll.part"
+    touch "$dest/engine.dll.part"
     mv -f "$dest/engine.dll.part" "$dest/engine.dll"
     finish done "🪟 Engine $commit sent to Oryx in $((SECONDS - start)) s: it swaps within a second (the liquid restarts from calm)."
     ;;

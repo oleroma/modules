@@ -37,7 +37,7 @@ pub extern "system" fn look_agsl<'a>(env: JNIEnv<'a>, _c: JClass) -> jstring {
 /// JSON object, `{"key": value}`; "" for an app with no profile.
 pub extern "system" fn profile_json<'a>(mut env: JNIEnv<'a>, _c: JClass, app: JString) -> jstring {
     let app = env.get_string(&app).map(String::from).unwrap_or_default();
-    let text = engine::link::profile(&app)
+    let text = engine::host::profile::values(&app)
         .map(|v| engine::host::profile::app_json(&app, &v))
         .unwrap_or_default();
     match env.new_string(text) {

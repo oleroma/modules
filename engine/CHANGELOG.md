@@ -1,5 +1,22 @@
 # engine changelog
 
+## 0.51.0
+
+- The whole engine an app uses can be swapped while it runs (Olex 2026-12-24: "we don't want to
+  rebuild whole app when we adjust engine"): `engine::link` now gives an app the settings list, the
+  liquid, the look's shader, the tab's trail, the frame-rate governor and the sound, each from the
+  engine file in use (`engine.dll`), told again what it was told when another is installed.
+  - `link::liquid::Liquid`, `link::tools` (`Values`, `Setting`, `look`), `link::motion` (`Trail`,
+    `Pace`), `link::sound` (`Sounds`, `Mixer`), `link::maps` (`Maps`, `Bound`).
+  - Feature `share`: the liquid runs on a graphics device of the engine's own and an app reads its
+    maps on the card (Direct3D 12), or as bytes elsewhere (`gpu::handoff`).
+  - `look::MAPS_WGSL`: the maps and how the look reads them, as the app's shader's second group.
+- `pack::API` is 2: an engine file and an app must both be from 0.51.0 on.
+- What each app must change:
+  - Swipely, Wall: nothing. (`Host::slosh` gives the surface liquid itself, no longer the link's.)
+  - Oryx: moves onto `link` whole (breaking: `link::{Fluid, LinkedPushes, LinkedSlosh, profile,
+    look_hlsl}` are gone). An app's defaults alone are `host::profile::values`.
+
 ## 0.50.0
 
 - Performance (Olex 2026-12-23: "try to make our engine as fast and efficient as possible ... for UIs

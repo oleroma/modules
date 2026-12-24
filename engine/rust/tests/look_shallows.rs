@@ -151,7 +151,7 @@ fn oryx(shoal: f32) -> Box {
     let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec/look/scenes.txt");
     let mut v = golden::scenes(&std::fs::read_to_string(spec).unwrap()).remove(0);
     let mut host = engine::host::Host::default();
-    host.vals = engine::link::profile("oryx-win").expect("Oryx's profile");
+    host.vals = engine::host::profile::values("oryx-win").expect("Oryx's profile");
     for (k, x) in [
         ("shallow", 0.0),
         ("shallow_merge", 0.0),

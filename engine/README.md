@@ -126,7 +126,7 @@ The parts that are more than swipely's reference scenes have a page in words:
 - [`spec/blocks/RECIPES.md`](spec/blocks/RECIPES.md): recipes, blocks snapped together as data (design in [BLOCKS.md](BLOCKS.md)).
 
 The host part (`rust/src/host/`, with the app profiles) and the engine file (`link`, `pack`) have no
-spec page or shared cases: only Rust has them, and `rust/tests/host.rs` and `rust/tests/link.rs` test them.
+spec page or shared cases: only Rust has them, and `rust/tests/host.rs`, `rust/tests/link.rs` and `rust/tests/handoff.rs` (the maps on another device) test them.
 
 Regenerate after swipely changes, then run the Rust tests:
 
