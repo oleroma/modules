@@ -1445,7 +1445,7 @@ fn uniforms(
         STIR_MEMORY,
         shallow,
         fade,
-        0.0,
+        i.push_unit.max(1e-3),
         0.0,
         k.fresh_from as f32,
         i.pour_from.min(POURED - 1) as f32,

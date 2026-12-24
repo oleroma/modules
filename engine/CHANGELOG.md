@@ -26,6 +26,9 @@
     `Governor::may_brake`.
   - Pushes go by a length of their own (`pushes::UNIT`, 14 px), not by Feature size: a tab switch, a
     snap, typing, the stream, how far the liquid sloshes, and the surface's waves and Surface size.
+  - Glow from speed and from stirring too: the chip's flow map holds `pushes::UNIT`s a second, not
+    ripples, so the same flow glows alike at any Feature size (`FluidInput::push_unit`; a dot an app
+    steps itself: its radii, as it was). The processor's liquid still reads ripples there.
   - Swirl size has no hidden "one cell" at 0: at least and by default 0.29 mm (one cell at 1.82 px).
     It stays in mm, not cells: whirls counted in cells got finer with a finer grid (Wall build 80).
   - Swipely's dot: its cells are as big as Cell size says whatever the dot's size (they were counted

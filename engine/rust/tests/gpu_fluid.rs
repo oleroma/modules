@@ -1853,6 +1853,9 @@ mod liquid {
         ink: Option<i32>,
         /// The shape it is in ([`SHAPE`]).
         shape: Shape,
+        /// The flow map holds ripples a second, not a size on the screen a second: at a big
+        /// Feature size it would be full (so flat) long before the flow has run away.
+        in_ripples: bool,
     }
 
     impl Run {
@@ -1870,6 +1873,7 @@ mod liquid {
                 jet: (0.0, 0.0),
                 ink: None,
                 shape: SHAPE,
+                in_ripples: false,
             }
         }
 
@@ -1899,7 +1903,10 @@ mod liquid {
                     if self.sealed {
                         layer.wave = 0.0;
                     }
-                    for i in self.host.take_fed() {
+                    for mut i in self.host.take_fed() {
+                        if self.in_ripples {
+                            i.push_unit = 1.0;
+                        }
                         self.liquid.step(device, queue, &i, &layer).unwrap();
                     }
                 }
@@ -3031,6 +3038,7 @@ mod liquid {
                 ("detail", 3.67),
             ],
         );
+        run.in_ripples = true;
         // Goo lab's stream at Olex's strength (0.26), held still, its nozzle pointing right.
         run.jet = (0.26 * 25.0 * run.host.ripple(&SHAPE), 0.0);
         run.go(&device, &queue, 2.5, |_| {
@@ -3300,6 +3308,29 @@ mod liquid {
         }
     }
 
+    #[test]
+    fn the_flow_the_glow_reads_is_as_fast_whatever_feature_size_is() {
+        // Olex 2026-12-24: the "engine should not change one parameter silently depending on
+        // other". The flow map (Glow › From speed and From stirring) held ripples a second, so the
+        // same slosh glowed more at a small Feature size: it holds a size on the screen a second.
+        let (device, queue, _turn) = device();
+        let read = |feature: f32| {
+            let mut run = Run::new(&device, &[("feature", feature), ("drift", 0.0)]);
+            run.shake = 6.0;
+            run.go(&device, &queue, 1.0, |_| None);
+            speed(&run.map(&device, &queue, 0), &run.open(&device, &queue))
+        };
+        let usual = read(14.0);
+        for feature in [7.0, 28.0] {
+            let other = read(feature);
+            eprintln!("feature {feature}: {other:.1}, 14: {usual:.1}");
+            assert!(
+                (other / usual - 1.0).abs() < 0.2,
+                "{other:.1} against {usual:.1}"
+            );
+        }
+    }
+
     /// How far apart two Details' flows may be (a share of the usual Detail's).
     const DETAIL_APART: f64 = 0.1;
     /// How far apart two Details' heaps may be.
@@ -3315,6 +3346,7 @@ mod liquid {
         let (device, queue, _turn) = device();
         for gravity in [0.01, 1.0] {
             let mut run = Run::new(&device, &[("feature", 60.0), ("gravity", gravity)]);
+            run.in_ripples = true;
             run.frames = 20.0;
             run.go(&device, &queue, 3.0, sweep);
             let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));

@@ -1568,8 +1568,8 @@ impl Host {
             "surf" => [
                 k.kind,
                 v(S::SURFACE_STRENGTH),
-                // The look takes it in ripples.
-                v(S::SURFACE_SIZE).clamp(0.25, 3.0) * crate::pushes::UNIT / k.r.max(1e-3),
+                // The look takes it in ripples (a dot an app steps itself: in the dot's radius).
+                v(S::SURFACE_SIZE).clamp(0.25, 3.0) * self.input.push_unit,
                 k.st.time,
             ],
             "surfF" => [k.ring.0, k.ring.1, 0.0, 0.0],
@@ -1581,7 +1581,11 @@ impl Host {
             "flowS" => [k.look.brightness, k.look.size, 0.0, 0.0],
             // The maps shown are this old (s): each sparkle is drawn carried on along the flow
             // since, as in swipely, so they glide between the liquid's steps.
-            "flowAge" => [k.age, 0.0, 0.0, 0.0],
+            // (The chip's flow map is in the pushes' own unit, the sparkles' places in ripples.)
+            "flowAge" => {
+                let unit = if self.gpu { self.input.push_unit } else { 1.0 };
+                [k.age * unit, 0.0, 0.0, 0.0]
+            }
             "flake" => [
                 k.look.flake_gloss,
                 k.look.flake_reflect,
