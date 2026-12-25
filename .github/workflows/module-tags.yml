@@ -1,10 +1,10 @@
 name: Module releases
 
 # Runs only by hand (Actions -> Module releases -> Run), the CI fallback when the PC is off: the PC
-# releases with engine/send.sh --tag (AGENTS.md "Versions and releases"). For every module whose
+# releases with engine/release.sh release (AGENTS.md "Versions and releases"). For every module whose
 # <module>/VERSION has no <module>-v<version> tag yet (such as engine-v0.2.0), so only modules whose
 # version was bumped, it starts the module's release, .github/workflows/sync-<module>.yml: that one
-# tests and builds the version, then makes its tag and opens or updates its PR in each app.
+# tests and builds the version, then makes its tag. No app gets a PR.
 on:
   workflow_dispatch:
 

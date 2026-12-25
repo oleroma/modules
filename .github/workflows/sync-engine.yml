@@ -1,12 +1,15 @@
-name: Sync engine to apps
+name: Release engine
 
-# A release of the engine in CI, with the steps the PC runs (engine/release.sh, engine/send.sh):
-# test and build this commit, tag it engine-v<version> once that passed, then send it to each app in
-# engine/apps.json as a PR named "Engine <version>" on branch engine-sync (opened, or updated while
-# one is open). module-tags.yml starts it on main for a new version. To send a released version
-# again, start it by hand on its tag. On anything but a commit of main, it stops at the build.
-# With test=true it runs on a branch before its merge: no tag, and each PR is a TEST PR. Every PR's
-# own CI build in the app starts by itself.
+# A release of the engine in CI, with the steps the PC runs (engine/release.sh release):
+# test and build this commit, then tag it engine-v<version>, which publishes the apps' downloads
+# (phone-engine.yml). module-tags.yml starts it on main for a new version. On anything but a commit
+# of main, it stops at the build.
+# It opens no PR in an app unless it is started by hand for that (engine/send.sh):
+# - apps="swipely Wall": send the released engine to these apps, each as a PR named "Engine <version>"
+#   on branch engine-sync (opened, or updated while one is open). Start it on the release's tag.
+# - test=true: send a branch's engine before its merge, as TEST PRs: no tag. Without apps, to every
+#   app in engine/apps.json.
+# Each PR's own CI build in the app starts by itself.
 # The apps never fetch this repo, so their builds and CI need no access to it. Their main
 # changes only when Olex merges that PR, after the app's thread has built and he has tested it.
 # Like sync-to-grip.yml in the Blender add-ons, but a PR instead of a push to main.
@@ -21,7 +24,7 @@ on:
         type: boolean
         default: false
       apps:
-        description: Only these apps, such as "swipely Wall" (empty for all)
+        description: Send it to these apps, such as "swipely Wall" (empty for none, or for all with test)
         type: string
         default: ""
 
@@ -93,7 +96,7 @@ jobs:
 
   send:
     needs: [build, tag]
-    if: ${{ !cancelled() && needs.build.result == 'success' && (inputs.test || needs.tag.result == 'success') }}
+    if: ${{ !cancelled() && (inputs.test || inputs.apps != '') && needs.build.result == 'success' && (inputs.test || needs.tag.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:

@@ -97,6 +97,7 @@ fresh() {
   git -C "$root/app" push -q origin main
 }
 send() { bash "$root/modules/engine/send.sh" "$@"; }
+release() { bash "$root/modules/engine/release.sh" release; }
 status() { bash "$root/modules/tools/module-status.sh"; }
 merge_pr() { git -C "$root/app.git" update-ref refs/heads/main refs/heads/engine-sync; rm -f "$root/pr"; }
 sync_head() { git -C "$root/app.git" rev-parse engine-sync; }
@@ -114,17 +115,32 @@ merge_branch() {
   git -C "$root/modules" push -q origin main
 }
 
-fresh "a release from main reaches the app"
-passes send --tag app
+fresh "a release publishes the engine and leaves the apps alone"
+passes release
+expect "$(cat "$root/phone")" engine-v1.0.0
+expect "$(git -C "$root/app.git" branch --list engine-sync)" ""
+expect "$(cat "$root/pr" 2>/dev/null)" ""
+expect "$(builds)" 0
+
+fresh "a released engine is sent into an app when asked"
+passes release
+passes send app
+expect "$(cat "$root/pr")" "Engine 1.0.0"
+expect "$(builds)" 1
 expect "$(released 1.0.0)" "$(git -C "$root/modules" rev-parse HEAD)"
 expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" one
-expect "$(cat "$root/phone")" engine-v1.0.0
+
+fresh "a second release of the same commit publishes nothing again"
+passes release
+passes release
+says "is released already"
+expect "$(wc -l <"$root/phone" | tr -d ' ')" 1
 
 fresh "unmerged code isn't released"
 git -C "$root/modules" checkout -q -b feature
 echo two >"$root/modules/engine/rust/src/lib.rs"
 commit_all "$root/modules" "Unmerged"
-refuses send --tag app
+refuses release
 says "isn't one of main's commits"
 expect "$(released 1.0.0)" ""
 
@@ -136,13 +152,13 @@ git -C "$root/modules" checkout -q main
 git -C "$root/modules" merge -q --no-ff -m "Merge" feature
 git -C "$root/modules" push -q origin main
 git -C "$root/modules" checkout -q feature
-refuses send --tag app
+refuses release
 git -C "$root/modules" checkout -q main
-passes send --tag app
+passes release
 
 fresh "failed tests leave the version free"
 touch "$root/tests-fail"
-refuses send --tag app
+refuses release
 expect "$(released 1.0.0)" ""
 
 fresh "an engine the full checks passed on isn't tested again, once merged"
@@ -150,7 +166,7 @@ branch feature 1.1.0 two
 git -C "$root/modules" rev-parse HEAD >"$root/checked"
 merge_branch feature
 touch "$root/tests-fail"
-passes send --tag app
+passes release
 expect "$(released 1.1.0)" "$(git -C "$root/modules" rev-parse HEAD)"
 
 fresh "an engine changed since its full checks is tested"
@@ -160,25 +176,25 @@ echo three >"$root/modules/engine/rust/src/lib.rs"
 commit_all "$root/modules" "Fix"
 merge_branch feature
 touch "$root/tests-fail"
-refuses send --tag app
+refuses release
 expect "$(released 1.1.0)" ""
 
-fresh "a failed .aar leaves the version free, whichever app is first"
+fresh "a failed .aar leaves the version free"
 touch "$root/aar-fails"
-refuses send --tag app
+refuses release
 expect "$(released 1.0.0)" ""
 rm "$root/aar-fails"
 
-fresh "without --tag, a new version isn't sent"
+fresh "a version that isn't released isn't sent"
 refuses send app
 says "isn't released yet"
 
-fresh "a released version isn't sent from another commit"
-passes send --tag app
+fresh "a version isn't released again from another commit"
+passes release
 echo two >"$root/modules/engine/rust/src/lib.rs"
 commit_all "$root/modules" "No version bump"
 git -C "$root/modules" push -q origin main
-refuses send --tag app
+refuses release
 says "is on another commit"
 
 fresh "CI's steps: build, tag, send what was built"
@@ -199,26 +215,29 @@ commit_all "$root/app" "More"
 git -C "$root/app" push -q origin main
 rm -rf "$root/app"
 git clone -q --depth 1 --no-single-branch "file://$root/app.git" "$root/app"
-passes send --tag app
+passes release
+passes send app
 expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" one
 
 fresh "the status follows a release into the app"
 passes status
 says "engine v1.0.0: not released yet"
-passes send --tag app
+passes release
+passes send app
 passes status
-says "app is behind"
+says "app has an older one built in"
 merge_pr
 passes status
-says "every app is up to date"
+says "every app has it built in"
 
 fresh "an app that can't be read isn't called up to date"
-passes send --tag app
+passes release
+passes send app
 merge_pr
 touch "$root/gh-fails"
 refuses status
 says "couldn't read app"
-if grep -q "up to date" "$root/out"; then bad "said up to date"; fi
+if grep -q "has it built in" "$root/out"; then bad "said built in"; fi
 
 fresh "the engine tested before the merge is the one released, and isn't built again"
 branch feature 1.1.0 two
@@ -232,13 +251,15 @@ merge_branch feature
 echo docs >"$root/modules/engine/README.md"
 commit_all "$root/modules" "Docs"
 git -C "$root/modules" push -q origin main
-passes send --tag app
+passes release
+expect "$(cat "$root/pr")" "TEST Engine 1.1.0: don't merge"
+passes send app
 expect "$(sync_head)" "$tested"
 expect "$(cat "$root/pr")" "Engine 1.1.0"
 expect "$(builds)" 1
 merge_pr
 passes status
-says "every app is up to date"
+says "every app has it built in"
 
 fresh "an engine changed after its test is sent and built again"
 branch feature 1.1.0 two
@@ -251,19 +272,22 @@ expect "$(builds)" 2
 echo four >"$root/modules/engine/rust/src/lib.rs"
 commit_all "$root/modules" "Another fix"
 merge_branch feature
-passes send --tag app
+passes release
+passes send app
 expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" four
 expect "$(builds)" 3
 
 fresh "a test needs a version of its own"
-passes send --tag app
+passes release
+passes send app
 merge_pr
 branch feature 1.0.0 two
 refuses send --test app
 says "bump engine/VERSION"
 
 fresh "a test doesn't replace a release that waits"
-passes send --tag app
+passes release
+passes send app
 branch feature 1.1.0 two
 refuses send --test app
 says "isn't merged yet"
@@ -276,7 +300,8 @@ branch second 1.1.0 three
 refuses send --test app
 says "tests another branch's engine"
 git -C "$root/modules" checkout -q main
-refuses send --tag app
+passes release
+refuses send app
 says "tests another branch's engine"
 expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" two
 

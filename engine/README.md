@@ -33,9 +33,14 @@ Everything else in PLAN.md is still to come.
 
 ## How apps get the engine
 
-Apps never fetch this repo. Each engine release (`engine/send.sh --tag <app>` on the PC, or
+Apps never fetch this repo. Each engine release (`engine/release.sh release` on the PC, or
 `sync-engine.yml` when Olex says "CI") starts from a commit of `main`, tests it, builds what the apps take,
-marks it with its tag `engine-v<version>` only then (`engine/release.sh`), and sends it to each app as a PR
+marks it with its tag `engine-v<version>` only then, and publishes the signed downloads for each app's
+"Update engine" ([PHONE-UPDATES.md](PHONE-UPDATES.md)). It opens no PR and starts no build in any app.
+
+The engine built into an app changes only when Olex asks for it: when the API number changed, so the app
+can't take the download, or to give an app build a newer engine of its own. `engine/send.sh <app>` on the PC (or
+`sync-engine.yml` with `apps="<app>"`, started on the release's tag) sends the released engine as a PR
 named "Engine `<version>`" on branch `engine-sync` (opened, or updated while one is open, on top of any commits the app's thread
 added to it). The app's own CI build of that PR starts by itself:
 
@@ -67,8 +72,9 @@ The address, format and checks are in `engine/PHONE-UPDATES.md`.
 bumped, start `sync-engine.yml` with `test=true` (and `apps="swipely Wall"` for only some), or run
 `engine/send.sh --test <app>` on the PC. Each app gets a PR named "TEST Engine `<version>`: don't merge" and
 builds it in its own CI. Nothing is tagged. A new commit is tested by sending it again: it goes on the
-same PR. After the merge here, the release takes TEST off the title. If the engine is still the one
-tested, it leaves the PR's commits alone, so the build that was tested is the one that gets merged
+same PR. After the merge here, the release leaves that PR as it is: close it, or send the released engine
+to that app, which takes TEST off the title. If the engine is still the one tested, sending leaves the PR's
+commits alone, so the build that was tested is the one that gets merged
 (`tools/same-module.sh` compares them). An app holds one engine at a time: a release that waits there, or
 another branch's test, isn't replaced. To drop a test, close its PR.
 
