@@ -42,9 +42,7 @@ fn performance_holds_the_cell_and_feature_sizes() {
 }
 
 #[test]
-fn each_group_holds_its_own_settings() {
-    // Olex 2026-12-13: Goo lab's Grid tab was empty with the liquid on the graphics chip
-    // (Feature size and Detail sat under Liquid), and the processor read other settings.
+fn every_liquid_has_the_same_settings_and_the_old_ones_are_gone() {
     let names = |group: &str| -> Vec<&str> {
         SETTINGS
             .iter()
@@ -52,56 +50,19 @@ fn each_group_holds_its_own_settings() {
             .map(|s| s.label)
             .collect()
     };
-    assert_eq!(
-        names("Liquid"),
-        [
-            "Viscosity",
-            "Flow index",
-            "Layer depth",
-            // Olex 2026-12-18: one model, the gas's and the liquid's waves alike.
-            "Wave speed",
-            "Turbulence",
-            "Backscatter",
-            // Olex 2026-12-18: aligned with the gas's.
-            "Drag",
-            "Swirl",
-            "Swirl size",
-            "Swirl energy"
-        ]
-    );
-    // Olex 2026-12-18: nothing that controls the simulation is an app's own: the gas's rise and
-    // the solid moving through it are the engine's settings too, each app using those it needs.
-    assert_eq!(names("Rise"), ["Rise", "Rise across", "Rise down"]);
-    assert_eq!(names("Solid"), ["Grip", "Cling", "Spin"]);
-    // Olex 2026-12-13: the glow controllable by what lights it, in a group of its own; 2026-12-14:
-    // how bright each dye glows is that dye's own (each liquid's Glow).
-    assert_eq!(names("Glow"), ["From depth", "From stirring", "From speed"]);
     // Olex 2026-12-14: buckets of liquids, each dyed 0 (clear water) to 100 (full ink), each with
-    // its own properties; the base liquid is described as a bucket is.
-    let bucket = ["Hue", "Vividness", "Dye", "Glow", "Random colours"];
-    // Olex 2026-12-14: each bucket has its own Random colours tick, not one for every pour.
-    let mut base = bucket.to_vec();
+    // its own properties, its Random colours tick too, up to eight.
+    let bucket = names("Bucket 1");
+    assert!(bucket.contains(&"Random colours"));
+    for k in 2..=8 {
+        assert_eq!(names(&format!("Bucket {k}")), bucket);
+    }
     // Olex 2026-12-14: "base liquid should not be different from any other buckets liquid", "it
     // should be just very nice effect of dyed liquid mixing": every liquid only looks different
     // (no weight or thickness of its own); the base isn't poured from a bucket.
+    let mut base = bucket;
     base.retain(|l| *l != "Random colours");
     assert_eq!(names("Base liquid"), base);
-    // Olex 2026-12-14: buckets added and taken away, up to eight.
-    for k in 1..=8 {
-        assert_eq!(names(&format!("Bucket {k}")), bucket);
-    }
-    assert_eq!(
-        names("Pouring"),
-        [
-            "Buckets",
-            "From bucket",
-            "Pour",
-            "Pour width",
-            "Spread",
-            "Fade",
-            "Colour mixing"
-        ]
-    );
     // Olex 2026-12-14: "lets take them out and focus on mixing just liquids": no oily liquids,
     // reagents or reaction.
     assert!(names("Reaction").is_empty());

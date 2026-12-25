@@ -36,6 +36,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      statuses: read # whether the full checks passed
     outputs:
       apps: ${{ steps.apps.outputs.apps }}
     steps:
@@ -58,7 +61,15 @@ jobs:
         run: |
           rustup target add aarch64-linux-android
           cargo install --locked cargo-ndk@4.1.2
+      # Asked in a step of its own: the build after it gets no key.
+      - name: Did the full checks pass on this engine?
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "tested=$(bash engine/release.sh tested)" >> "$GITHUB_OUTPUT"
       - name: Test and build
+        env:
+          ENGINE_TESTED: ${{ steps.tested.outputs.tested }}
         run: bash engine/release.sh build ${{ inputs.test && '--test' || '' }} "$RUNNER_TEMP/engine"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

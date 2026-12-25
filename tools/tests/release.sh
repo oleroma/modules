@@ -20,7 +20,7 @@ cat >"$root/bin/cargo" <<'SH'
 [ ! -e "$ROOT/tests-fail" ]
 SH
 # gh reads an app's files from its throwaway repo, and fails while $ROOT/gh-fails exists. The app's
-# open PR is its title in $ROOT/pr. $ROOT/builds has a line for each CI build started.
+# open PR is its title in $ROOT/pr. $ROOT/checked has a line for each commit the full checks passed on. $ROOT/builds has a line for each CI build started.
 cat >"$root/bin/gh" <<'SH'
 #!/usr/bin/env bash
 [ ! -e "$ROOT/gh-fails" ] || { echo "gh: HTTP 403" >&2; exit 1; }
@@ -33,6 +33,10 @@ case "$call" in
   *"-f title="*)
     for arg; do case "$arg" in title=*) echo "${arg#title=}" >"$ROOT/pr" ;; esac; done
     echo "https://example.com/pr"
+    ;;
+  */commits/*/status*)
+    sha="${call#*/commits/}"
+    if grep -qx "${sha%%/*}" "$ROOT/checked" 2>/dev/null; then echo true; else echo false; fi
     ;;
   */pulls\?*number*title*) [ ! -e "$ROOT/pr" ] || echo "7 $(cat "$ROOT/pr")" ;;
   *phone-engine.yml/dispatches*) echo "${call##*ref=}" >>"$ROOT/phone" ;;
@@ -68,7 +72,7 @@ commit_all() {
 # an older engine, in $root/modules and $root/app.
 fresh() {
   name="$1"
-  rm -rf "$root/modules" "$root/app" "$root/modules.git" "$root/app.git" "$root/tests-fail" "$root/gh-fails" "$root/pr" "$root/builds" "$root/phone"
+  rm -rf "$root/modules" "$root/app" "$root/modules.git" "$root/app.git" "$root/tests-fail" "$root/gh-fails" "$root/pr" "$root/builds" "$root/checked" "$root/phone"
   git init -q --bare "$root/modules.git"
   git init -q --bare "$root/app.git"
   git clone -q "$root/modules.git" "$root/modules" 2>/dev/null
@@ -140,6 +144,24 @@ fresh "failed tests leave the version free"
 touch "$root/tests-fail"
 refuses send --tag app
 expect "$(released 1.0.0)" ""
+
+fresh "an engine the full checks passed on isn't tested again, once merged"
+branch feature 1.1.0 two
+git -C "$root/modules" rev-parse HEAD >"$root/checked"
+merge_branch feature
+touch "$root/tests-fail"
+passes send --tag app
+expect "$(released 1.1.0)" "$(git -C "$root/modules" rev-parse HEAD)"
+
+fresh "an engine changed since its full checks is tested"
+branch feature 1.1.0 two
+git -C "$root/modules" rev-parse HEAD >"$root/checked"
+echo three >"$root/modules/engine/rust/src/lib.rs"
+commit_all "$root/modules" "Fix"
+merge_branch feature
+touch "$root/tests-fail"
+refuses send --tag app
+expect "$(released 1.1.0)" ""
 
 fresh "a failed .aar leaves the version free, whichever app is first"
 touch "$root/aar-fails"
