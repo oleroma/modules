@@ -42,14 +42,14 @@ computer or an Android phone (it needs WebGPU).
   spliced in at the `// @look` line by the page.
 - `web/index.html`: the page. It draws the text into a picture (device px, centred on the shape)
   that the engine takes as its Shallows floor and the shader as `shoalAt`.
-- `src/cpu.rs`: the same picture drawn on the processor with the look's Rust, for the tests and to
-  check a browser's picture.
+- `src/cpu.rs`: the same picture drawn on the processor with the look's Rust, to check a
+  browser's picture.
 
 ## Build and check
 
 ```
 bash engine/playground/build.sh          # writes build/playground/index.html
-cd engine/playground && cargo test --release
+cd engine/playground
 node check.js                            # headless Chromium: it stirs, pours and draws
 cargo run --release --example compare -- ../../build/playground/check
 ```

@@ -4,8 +4,11 @@
 #   engine/release.sh check                  is this commit fit to release? Prints "new", or
 #                                            "released" when engine-v<VERSION> is already on it
 #   engine/release.sh check --test           is it fit to test in the apps before the merge? Prints "test"
+#   engine/release.sh tested                 did the full checks pass on this very engine? Prints "yes"
+#                                            or "no"
 #   engine/release.sh build [--test] <folder> [<kind>]
-#                                            tests the engine, then makes what the apps take:
+#                                            tests the engine, unless the full checks did (or
+#                                            ENGINE_TESTED=yes says so), then makes what the apps take:
 #                                            <folder>/source (the Rust source) and <folder>/aar
 #                                            (engine.aar). With <kind>, only that one, unless the
 #                                            version is new: its tag says that every kind builds
@@ -18,7 +21,7 @@ set -Eeuo pipefail
 trap 'echo "release.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
-usage="usage: engine/release.sh check [--test] | build [--test] <folder> [source|aar] | tag <commit>"
+usage="usage: engine/release.sh check [--test] | tested | build [--test] <folder> [source|aar] | tag <commit>"
 
 fail() {
   echo "$1" >&2
@@ -53,6 +56,23 @@ check() {
   esac
 }
 
+# The full checks run every test a build does, and mark the commit they passed on: this one, or for a
+# merge the branch's last. That counts while engine/ is the same in both, to the byte. When GitHub
+# can't say, it is "no".
+tested() {
+  local commit engine
+  engine="$(git -C "$repo" rev-parse HEAD:engine)"
+  for commit in $(git -C "$repo" rev-parse 'HEAD^@') $(git -C "$repo" rev-parse HEAD); do
+    [ "$(git -C "$repo" rev-parse "$commit:engine")" = "$engine" ] || continue
+    if [ "$(gh api "repos/oleroma/modules/commits/$commit/status" \
+      --jq 'any(.statuses[]; .context == "full-check" and .state == "success")' 2>/dev/null)" = true ]; then
+      echo yes
+      return
+    fi
+  done
+  echo no
+}
+
 build_source() {
   bash "$here/sync.sh" "$1"
 }
@@ -83,8 +103,12 @@ build() {
   local out="$2" kind="${3:-}" state
   state="$(check "$1")"
   [ "$state" != new ] || kind=""
-  (cd "$here/rust" && cargo test --quiet)
-  bash "$here/android/test-host.sh"
+  if [ "${ENGINE_TESTED:-$(tested)}" = yes ]; then
+    echo "The full checks passed on this engine: not testing it again."
+  else
+    (cd "$here/rust" && cargo test --quiet)
+    bash "$here/android/test-host.sh"
+  fi
   case "$kind" in
     source) build_source "$out/source" ;;
     aar) build_aar "$out/aar" ;;
@@ -98,6 +122,7 @@ build() {
 
 case "${1:-}" in
   check) check "${2:-}" ;;
+  tested) tested ;;
   build)
     shift
     test=""

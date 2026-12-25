@@ -9,14 +9,48 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 export CARGO_TARGET_DIR="$PWD/build/target"
 part="${FULL_CHECK_PART:-all}"
-gpu_tests() { cargo test --locked --features gpu-test --test gpu_fluid -- "$@"; }
+gpu_tests() { cargo test --locked --features gpu-test --test gpu_fluid "$@"; }
+
+# Names of the tests in part <nth> of <of>, longest first: dealt out by how long each took
+# (tests/gpu_fluid.times), each to the part with the least so far. A test not timed yet counts as 15 s.
+deal() {
+  awk 'BEGIN { while ((getline < "tests/gpu_fluid.times") > 0) took[$2] = $1 }
+    { print ($1 in took ? took[$1] : 15), $1 }' |
+    sort -k1,1nr -k2 |
+    awk -v nth="$1" -v of="$2" '{
+      least = 1
+      for (k = 2; k <= of; k++) if (sum[k] < sum[least]) least = k
+      sum[least] += $1
+      if (least == nth) print $2
+    }'
+}
+
+# One test in a program of its own, its output printed whole once it is done.
+one_gpu_test() {
+  local out start=$SECONDS state=0
+  out="$("$GPU_TESTS" --exact "$1" --nocapture 2>&1)" || state=$?
+  flock "$GPU_LOCK" printf '%s\n== %s s %s%s\n' "$out" "$((SECONDS - start))" "$1" "$([ "$state" = 0 ] || echo ' FAILED')"
+  return "$state"
+}
+
+# As many tests at once as there are processors, which stand in for the graphics card here. Each is a
+# program of its own: in one, Linux's Vulkan loader (1.4) crashes when a test uses its device while
+# another opens one. On a real card they run one at a time (gpu_tests), to fit its memory.
 if [[ "$part" == gpu:* ]]; then
   IFS=/ read -r nth of <<<"${part#gpu:}"
   cd engine/rust
-  listed="$(gpu_tests --list)"
-  mapfile -t names < <(sed -n 's/: test$//p' <<<"$listed" | awk -v nth="$nth" -v of="$of" 'NR % of == nth % of')
-  [ "${#names[@]}" -gt 0 ] || { echo "No graphics chip tests in part $part."; exit 1; }
-  gpu_tests --exact "${names[@]}"
+  built="$(gpu_tests --no-run --message-format=json)"
+  GPU_TESTS="$(jq -r 'select(.executable != null and .target.name == "gpu_fluid").executable' <<<"$built")"
+  GPU_LOCK="$(mktemp)"
+  trap 'rm -f "$GPU_LOCK"' EXIT
+  # (One thread each for the software graphics chip: they fill the processors already.)
+  export GPU_TESTS GPU_LOCK LP_NUM_THREADS=1
+  export -f one_gpu_test
+  listed="$("$GPU_TESTS" --list)"
+  names="$(sed -n 's/: test$//p' <<<"$listed" | deal "$nth" "$of")"
+  [ -n "$names" ] || { echo "No graphics chip tests in part $part."; exit 1; }
+  xargs -P "$(nproc)" -n 1 bash -c 'one_gpu_test "$1"' _ <<<"$names"
+  echo "Part $part: $(wc -l <<<"$names") graphics chip tests passed."
   exit
 fi
 # VERSION, CHANGELOG.md and MODULES.md agree for every module.
