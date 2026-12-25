@@ -1,5 +1,26 @@
 # engine changelog
 
+## 0.56.0
+
+- A finger beside the goo pushes nothing (Olex 2026-12-25: in Swipely the "finger never is on top of
+  the goo"). Until now it pushed the liquid at the edge nearest to it at 0.4 of its strength, and
+  dragged the surface pattern with its whole speed. On the goo it pushes as before (`Shape::holds`).
+- What an app must change: Swipely hides Finger width and Finger grip, which do nothing for a dot no
+  finger is on, and needn't hand the liquid a finger. Oryx and Wall: nothing.
+
+## 0.55.0
+
+- The phone can take a new engine by itself, with no PC and no app build (Olex 2026-12-24): CI signs the
+  library and publishes it at a fixed address (`phone-engine.yml`, `engine/phone.sh`), for every
+  release and for any branch it's started on. `engine/PHONE-UPDATES.md` has the address, the format
+  and what an app checks.
+- `Engine.useEngine(lib, label)` runs a library the app downloaded and checked, and `Engine.source()`
+  says its label. An engine file is made read-only before it's loaded.
+- `Engine.API` is 27. Its fingerprint now also covers what the goo's look needs from the app (the
+  `@host` lines), so a downloaded engine never meets a shader that can't feed its look.
+- What an app must change: Swipely gets its "Update engine" (`engine/PHONE-UPDATES.md`). Oryx and
+  Wall: nothing.
+
 ## 0.54.1
 
 - The liquid on the graphics chip starts three to four times faster on Windows: its fifty or so passes

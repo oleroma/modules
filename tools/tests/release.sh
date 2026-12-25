@@ -35,6 +35,7 @@ case "$call" in
     echo "https://example.com/pr"
     ;;
   */pulls\?*number*title*) [ ! -e "$ROOT/pr" ] || echo "7 $(cat "$ROOT/pr")" ;;
+  *phone-engine.yml/dispatches*) echo "${call##*ref=}" >>"$ROOT/phone" ;;
   */dispatches*) git -C "$ROOT/app.git" rev-parse engine-sync >>"$ROOT/builds" ;;
   */runs\?head_sha=*)
     sha="${call#*head_sha=}"
@@ -67,7 +68,7 @@ commit_all() {
 # an older engine, in $root/modules and $root/app.
 fresh() {
   name="$1"
-  rm -rf "$root/modules" "$root/app" "$root/modules.git" "$root/app.git" "$root/tests-fail" "$root/gh-fails" "$root/pr" "$root/builds"
+  rm -rf "$root/modules" "$root/app" "$root/modules.git" "$root/app.git" "$root/tests-fail" "$root/gh-fails" "$root/pr" "$root/builds" "$root/phone"
   git init -q --bare "$root/modules.git"
   git init -q --bare "$root/app.git"
   git clone -q "$root/modules.git" "$root/modules" 2>/dev/null
@@ -113,6 +114,7 @@ fresh "a release from main reaches the app"
 passes send --tag app
 expect "$(released 1.0.0)" "$(git -C "$root/modules" rev-parse HEAD)"
 expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" one
+expect "$(cat "$root/phone")" engine-v1.0.0
 
 fresh "unmerged code isn't released"
 git -C "$root/modules" checkout -q -b feature

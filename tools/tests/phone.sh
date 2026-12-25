@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Tests the phone's engine download (engine/phone.sh sign) with a throwaway key: what it writes checks
+# out as engine/PHONE-UPDATES.md says, a changed one doesn't, and another key is refused.
+# Nothing leaves this computer. Run by .agents/hooks/full-check.
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+root="$(mktemp -d)"
+trap 'rm -rf "$root"' EXIT
+fail() { echo "FAILED: $1"; exit 1; }
+
+git init -q "$root/modules"
+mkdir -p "$root/modules/engine/android"
+cp "$repo/engine/phone.sh" "$root/modules/engine/"
+cp "$repo/engine/android/API" "$root/modules/engine/android/"
+echo 1.2.3 >"$root/modules/engine/VERSION"
+git -C "$root/modules" add -A
+git -C "$root/modules" -c user.name=test -c user.email=test@example.com commit -qm engine
+key="$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256)"
+pub="$root/modules/engine/android/phone-engine.pub"
+printf '%s\n' "$key" | openssl pkey -pubout >"$pub"
+
+# sign <folder> <build> <ref>
+sign() {
+  mkdir -p "$root/$1"
+  echo library >"$root/$1/libengine_jni.so"
+  ENGINE_SIGNING_KEY="$key" bash "$root/modules/engine/phone.sh" sign "$root/$1" "$2" "$3" >"$root/out" 2>&1
+}
+field() { sed -n 1p "$root/$1/engine.txt" | jq -r ".$2"; }
+# checks <engine.txt>: its signature is by the public key
+checks() {
+  sed -n 2p "$1" | base64 -d >"$root/sig"
+  sed -n 1p "$1" | tr -d '\n' | openssl dgst -sha256 -verify "$pub" -signature "$root/sig" >/dev/null 2>&1
+}
+
+sign release 7 engine-v1.2.3 || fail "a release isn't signed: $(cat "$root/out")"
+checks "$root/release/engine.txt" || fail "the signature doesn't check out"
+[ "$(wc -l <"$root/release/engine.txt" | tr -d ' ')" = 2 ] || fail "engine.txt isn't two lines"
+[ "$(field release kind) $(field release version) $(field release build)" = "release 1.2.3 7" ] || fail "a release's manifest"
+lib="$root/release/$(field release file)"
+[ "$(field release sha256)" = "$(sha256sum "$lib" | cut -d ' ' -f 1)" ] || fail "the library's hash"
+[ "$(field release size)" = "$(wc -c <"$lib" | tr -d ' ')" ] || fail "the library's size"
+sed 's/"build":7/"build":8/' "$root/release/engine.txt" >"$root/changed"
+if checks "$root/changed"; then fail "a changed manifest checks out"; fi
+
+sign branch 8 some/branch || fail "a branch isn't signed: $(cat "$root/out")"
+[ "$(field branch kind) $(field branch ref)" = "test some/branch" ] || fail "a branch's manifest"
+
+key="$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256)"
+if sign other 9 main; then fail "another key signs"; fi
+grep -q "isn't the key" "$root/out" || fail "another key isn't named: $(cat "$root/out")"
+key=""
+if sign none 9 main; then fail "signs without a key"; fi
+echo "phone engine: ok"

@@ -70,7 +70,7 @@ tick 20000 10000
 step 30
 maps
 
-# A squashed rounded dot with rim lobes, a drop pulled toward the finger, a coarser grid; the rim push measured.
+# A squashed rounded dot with rim lobes, a drop pulled out of it, a finger on it, a coarser grid; the rim push measured.
 scene drop
 cells 24
 look slosh=0.9 drive=1
@@ -82,7 +82,7 @@ fresh
 step 5
 part 300 400 30 420 470 16
 rim 0.02 0.03 -0.04 0.02
-finger 430 470 600 300
+finger 320 415 600 300
 step 5
 noparts
 dot 300 400 50 2 -0.2 1.1

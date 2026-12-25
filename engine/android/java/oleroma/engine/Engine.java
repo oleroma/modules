@@ -15,15 +15,18 @@ public final class Engine {
     private Engine() {}
 
     /**
-     * Which calls these classes make into the library (engine/android/API). An engine file pushed
-     * to the phone is taken only when it says the same number.
+     * What these classes and the library agree on: the calls, and what the look takes from the app
+     * (engine/android/API). An engine file, pushed or downloaded, is taken only when it says the
+     * same number.
      */
-    public static final int API = 26;
+    public static final int API = 27;
 
     private static volatile Boolean loaded;
     private static volatile Throwable failure;
-    /** The pushed engine file to load instead of the app's own, if any ({@link #useEngineFile}). */
+    /** The engine file to load instead of the app's own, if any ({@link #useEngineFile}, {@link #useEngine}). */
     private static volatile File engineFile;
+    /** What {@link #source()} calls {@link #engineFile}. */
+    private static volatile String fileLabel = "";
     /** Why a pushed engine file isn't used, or "" when none was pushed. */
     private static volatile String fileNote = "";
 
@@ -70,27 +73,40 @@ public final class Engine {
                     if (!f.equals(copy) && f.getName().startsWith("engine-")) f.delete();
                 }
             }
-            engineFile = copy;
-            fileNote = "";
+            useEngine(copy, "pushed " + new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date(at)));
         } catch (IOException e) {
             fileNote = "push not copied: " + e.getMessage();
         }
     }
 
     /**
-     * Which engine runs, in a short line for a debug box: the app's own, the pushed file (with when it
-     * was pushed), or the app's own and why a pushed file isn't used.
+     * Run the engine in {@code lib} instead of the app's own: a library in the app's private storage
+     * that the app has checked itself (a downloaded one: engine/PHONE-UPDATES.md). {@code label} is
+     * what {@link #source()} calls it, such as "0.55.0, downloaded". It's made read-only, as Android
+     * wants of code an app loads. Call it once, before anything of the engine is used.
+     */
+    public static synchronized void useEngine(File lib, String label) {
+        if (loaded != null) return;
+        if (!lib.setReadOnly()) {
+            fileNote = "can't make " + lib.getName() + " read-only";
+            return;
+        }
+        engineFile = lib;
+        fileLabel = label;
+        fileNote = "";
+    }
+
+    /**
+     * Which engine runs, in a short line for a debug box: the app's own, the engine file (with when it
+     * was pushed, or the app's label for it), or the app's own and why a file isn't used.
      */
     public static String source() {
-        File f = engineFile;
-        if (f != null && Boolean.TRUE.equals(loaded) && failure == null) {
-            return "engine: pushed " + new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date(f.lastModified()));
-        }
+        if (fromFile()) return "engine: " + fileLabel;
         String note = fileNote;
         return note.isEmpty() ? "engine: app's own" : "engine: own (" + note + ")";
     }
 
-    /** Whether the engine running is a pushed file. */
+    /** Whether the engine running is a file, pushed or downloaded. */
     public static boolean fromFile() {
         return engineFile != null && Boolean.TRUE.equals(loaded) && failure == null;
     }
@@ -110,7 +126,7 @@ public final class Engine {
                     } catch (Throwable t) {
                         // Its calls don't fit these classes after all: the app's own engine.
                         engineFile = null;
-                        fileNote = "push didn't load";
+                        fileNote = fileLabel + " didn't load";
                     }
                 }
                 try {
