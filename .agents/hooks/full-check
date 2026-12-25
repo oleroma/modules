@@ -71,6 +71,7 @@ for m in */; do
     # The fluid on the graphics card, on this computer's device (Linux without one: Mesa's lavapipe).
     if grep -q '^gpu-test' "$m/rust/Cargo.toml"; then
       (cd "$m/rust" && cargo clippy --locked --all-targets --features share,gpu-test -- -D warnings)
+      (cd "$m/rust" && cargo clippy --locked --all-targets --features share-vulkan,gpu-test -- -D warnings)
       # The maps handed to an app that draws on another device.
       (cd "$m/rust" && cargo test --locked --features share,gpu-test --test handoff)
       if [ "$part" = all ]; then (cd "$m/rust" && gpu_tests); fi
@@ -85,6 +86,9 @@ for m in */; do
     # One at a time: each test opens its own graphics device, and Linux's Vulkan loader (1.4) crashes
     # when one test uses its device while another opens one.
     (cd "$m/android" && env -u CARGO_TARGET_DIR RUST_TEST_THREADS=1 cargo test --quiet --locked)
+    # Its library as Wall runs it: a gas on the app's own Vulkan device (test-host.sh built it).
+    (cd "$m/rust" && ENGINE_FILE="$PWD/../android/target/debug/libengine_jni.so" \
+      cargo test --locked --features gpu-test,share-vulkan --test same_device)
   fi
   # A Kotlin implementation, once a module has one.
   if [ -f "$m/kotlin/gradlew" ]; then (cd "$m/kotlin" && ./gradlew --no-daemon check); fi

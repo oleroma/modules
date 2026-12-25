@@ -9,9 +9,10 @@ trap 'rm -rf "$root"' EXIT
 fail() { echo "FAILED: $1"; exit 1; }
 
 git init -q "$root/modules"
-mkdir -p "$root/modules/engine/android"
+mkdir -p "$root/modules/engine/android" "$root/modules/engine/rust/src"
 cp "$repo/engine/phone.sh" "$root/modules/engine/"
 cp "$repo/engine/android/API" "$root/modules/engine/android/"
+cp "$repo/engine/rust/src/pack.rs" "$root/modules/engine/rust/src/"
 echo 1.2.3 >"$root/modules/engine/VERSION"
 git -C "$root/modules" add -A
 git -C "$root/modules" -c user.name=test -c user.email=test@example.com commit -qm engine
@@ -36,6 +37,7 @@ sign release 7 engine-v1.2.3 || fail "a release isn't signed: $(cat "$root/out")
 checks "$root/release/engine.txt" || fail "the signature doesn't check out"
 [ "$(wc -l <"$root/release/engine.txt" | tr -d ' ')" = 2 ] || fail "engine.txt isn't two lines"
 [ "$(field release kind) $(field release version) $(field release build)" = "release 1.2.3 7" ] || fail "a release's manifest"
+[ "$(field release link)" = "$(grep -o "API: u32 = [0-9]*" "$repo/engine/rust/src/pack.rs" | grep -o "[0-9]*$")" ] || fail "the table's version"
 lib="$root/release/$(field release file)"
 [ "$(field release sha256)" = "$(sha256sum "$lib" | cut -d ' ' -f 1)" ] || fail "the library's hash"
 [ "$(field release size)" = "$(wc -c <"$lib" | tr -d ' ')" ] || fail "the library's size"

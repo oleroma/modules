@@ -452,3 +452,16 @@ fn the_version_is_engine_version() {
         );
     }
 }
+
+#[test]
+fn a_files_settings_list_and_levels_are_the_engines_own() {
+    let _turn = alone();
+    install_file();
+    assert_eq!(tools::settings_json(), engine::host::settings::json());
+    // Follow system in battery saver, its frame rate set; the rest as made.
+    let set = [("power", 0.0), ("saver_fps", 40.0)];
+    let b = tools::budget(&set, Mode::Battery);
+    assert_eq!(b.fps, 40);
+    assert!(b.steps > 0 && b.detail > 0.0);
+    assert!(link::in_file(), "{}", link::status());
+}

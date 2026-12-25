@@ -11,7 +11,8 @@ name = "engine_jni"
 crate-type = ["cdylib"]
 
 [dependencies]
-engine = { path = "../rust", features = ["gpu"] }
+# With its gases on an app's own Vulkan device, for Wall (engine::link::gas, the table of src/lib.rs).
+engine = { path = "../rust", features = ["share-vulkan"] }
 jni = { version = "0.21", default-features = false }
 # The goo dot on the graphics chip (src/chip.rs): the engine's wgpu, with Vulkan to draw on the
 # phone's surfaces.
@@ -27,7 +28,9 @@ ash = "0.38"
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# A panic behind engine::link's table is caught, and Wall goes back to its own engine. (One behind a
+# JNI call still ends the process: Rust lets none out of them.)
+panic = "unwind"
 strip = true
 
 # The shared code rules: no function over 100 lines or past complexity 20 (clippy.toml at the
