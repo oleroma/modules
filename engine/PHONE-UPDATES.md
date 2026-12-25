@@ -1,7 +1,8 @@
-# Engine updates on the phone
+# Engine updates by download
 
-How an Android app takes a new engine by itself: CI publishes the library (`libengine_jni.so`),
-signed, and the app downloads it, checks it and runs it. The one library serves both kinds of app:
+How an app takes a new engine by itself: CI publishes the library, signed, and the app downloads it,
+checks it and runs it. Windows has its own library (see "Windows" below); the phone's
+(`libengine_jni.so`) serves both kinds of Android app:
 
 - **Swipely** ships `engine.aar` and calls the library through its Java classes. Those and the app's
   own shader stay the app's, so a change to them needs an app build, and raises `Engine.API`. It
@@ -13,11 +14,13 @@ signed, and the app downloads it, checks it and runs it. The one library serves 
 ## What is published
 
 `phone-engine.yml` runs `engine/phone.sh`, for each release (on its tag) and for any branch it's started
-on by hand. The `engine-live` release always holds the newest one, whichever ref it came from. No
+on by hand (its input `only`, `phone` or `windows`, leaves the other kind as it is). The `engine-live` release always holds the newest one, whichever ref it came from. No
 sign-in is needed:
 
 - `https://github.com/oleroma/modules/releases/download/engine-live/engine.txt`
 - `https://github.com/oleroma/modules/releases/download/engine-live/<file>`, the library `engine.txt` names
+
+Windows' text is `engine-windows.txt`, beside them.
 
 `engine.txt` is UTF-8 with two lines, each ended by `\n`:
 
@@ -58,6 +61,18 @@ call fails. An engine that crashes
 later is the app's to notice: go back to its own after a crash soon after the start.
 
 If `engine.txt` or the library answers 404 for a moment, a new one is being put in place: try again.
+
+## Windows
+
+Oryx (Rune) reads `engine-windows.txt`: the same two lines, signed by the same key, with these differences:
+
+- `abi` is `x86_64-windows` and `file` is `engine-<build>.dll` (`engine/dll`). An app refuses another
+  `abi` than its own, so one key can sign for all.
+- `api` and `link` are both `engine::pack::API`: Oryx calls the library's table, as Wall does.
+
+Its "Update engine" (oryx-win, `src/engine_update` and `src/sys/engine_update.rs`) puts the library beside
+Oryx as `engine.dll`, with the text as `engine.txt`. Oryx swaps to it while it runs, as to one
+`engine/dev.sh oryx-win` puts there. An engine Oryx ends with twice, right after taking it, is left alone.
 
 ## What a change to the engine must keep
 

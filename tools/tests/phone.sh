@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the phone's engine download (engine/phone.sh sign) with a throwaway key: what it writes checks
+# Tests the engine download (engine/phone.sh sign) with a throwaway key: what it writes checks
 # out as engine/PHONE-UPDATES.md says, a changed one doesn't, and another key is refused.
 # Nothing leaves this computer. Run by .agents/hooks/full-check.
 set -euo pipefail
@@ -24,6 +24,7 @@ printf '%s\n' "$key" | openssl pkey -pubout >"$pub"
 sign() {
   mkdir -p "$root/$1"
   echo library >"$root/$1/libengine_jni.so"
+  echo dll >"$root/$1/engine_dll.dll"
   ENGINE_SIGNING_KEY="$key" bash "$root/modules/engine/phone.sh" sign "$root/$1" "$2" "$3" >"$root/out" 2>&1
 }
 field() { sed -n 1p "$root/$1/engine.txt" | jq -r ".$2"; }
@@ -44,6 +45,20 @@ lib="$root/release/$(field release file)"
 sed 's/"build":7/"build":8/' "$root/release/engine.txt" >"$root/changed"
 if checks "$root/changed"; then fail "a changed manifest checks out"; fi
 
+# Windows' own text, signed by the same key: neither app can take the other's.
+windows="$root/release/engine-windows.txt"
+checks "$windows" || fail "the Windows signature doesn't check out"
+[ "$(sed -n 1p "$windows" | jq -r '"\(.abi) \(.build) \(.file)"')" = "x86_64-windows 7 engine-7.dll" ] || fail "the Windows manifest"
+[ "$(sed -n 1p "$windows" | jq '.api == .link')" = true ] || fail "Oryx's api isn't the table's"
+[ "$(sed -n 1p "$windows" | jq -r .sha256)" = "$(sha256sum "$root/release/engine-7.dll" | cut -d ' ' -f 1)" ] || fail "the dll's hash"
+[ "$(field release abi)" = arm64-v8a ] || fail "the phone's manifest"
+
+# Only one kind built: only that one is signed.
+mkdir "$root/one"
+echo dll >"$root/one/engine_dll.dll"
+ENGINE_SIGNING_KEY="$key" bash "$root/modules/engine/phone.sh" sign "$root/one" 7 main >"$root/out" 2>&1 || fail "the dll alone isn't signed: $(cat "$root/out")"
+[ ! -e "$root/one/engine.txt" ] || fail "a phone's engine that wasn't built is signed"
+
 sign branch 8 some/branch || fail "a branch isn't signed: $(cat "$root/out")"
 [ "$(field branch kind) $(field branch ref)" = "test some/branch" ] || fail "a branch's manifest"
 
@@ -52,4 +67,4 @@ if sign other 9 main; then fail "another key signs"; fi
 grep -q "isn't the key" "$root/out" || fail "another key isn't named: $(cat "$root/out")"
 key=""
 if sign none 9 main; then fail "signs without a key"; fi
-echo "phone engine: ok"
+echo "engine download: ok"
