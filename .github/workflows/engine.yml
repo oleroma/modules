@@ -1,18 +1,10 @@
 name: Engine
 
-# Builds the phone's engine library from the ref it's started on, signs it, and publishes it for
-# Swipely's "Update engine" (engine/PHONE-UPDATES.md): no app build, no PC. A release starts it on its
-# tag (engine/release.sh tag); start it by hand on a branch to try that branch's engine on the phone.
-#
-# The build runs tools from outside (Rust crates, cargo-ndk), so it gets no key; the publish job has
-# the signing key, and runs only openssl, gh and this repo's script.
+# Every change to the engine: the Rust reference tests, the Java bridge against the same references,
+# and engine.aar built for Android (its contents and size are in the job's log).
+# Runs only by hand (Actions -> Engine -> Run): the full checks run the same tests on the PC.
 on:
   workflow_dispatch:
-
-# One at a time and in order, so the newest build number is the one published last.
-concurrency:
-  group: phone-engine-try
-  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -20,62 +12,61 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
+      - uses: actions/checkout@v4
+      - name: Rust reference tests
+        working-directory: engine/rust
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - name: Java bridge against the same references
+        run: bash engine/android/test-host.sh
+
+  aar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Android toolchain
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install --locked cargo-ndk
+      - name: Build engine.aar
+        run: bash engine/android/build-aar.sh "$RUNNER_TEMP/engine.aar"
+
+  # engine.dll for Oryx (engine/dev.sh oryx-win <file>), its liquid's maps shared on a Direct3D 12
+  # device as in the app: on the runner, Microsoft's software one.
+  dll:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             engine/rust
-            engine/android
-      - name: The engine's own tests
+            engine/dll
+      - name: The maps shared with an app's own device
         working-directory: engine/rust
-        run: cargo test --locked --quiet
-      - name: The API number fits the calls
-        working-directory: engine/android
-        run: cargo test --locked --quiet api_goes_up_when_the_calls_change
-
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: engine/android
-      - name: Tools
-        run: |
-          rustup target add aarch64-linux-android
-          command -v cargo-ndk || cargo install --locked cargo-ndk@4.1.2
-      - name: Build
-        run: bash engine/phone.sh build "$RUNNER_TEMP/phone"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: phone-engine
-          path: ${{ runner.temp }}/phone
-          if-no-files-found: error
-
-  publish:
-    needs: [test, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write # the engine-live release's files
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: phone-engine
-          path: ${{ runner.temp }}/phone
-      - name: Sign and publish
         env:
-          GH_TOKEN: ${{ github.token }}
-          ENGINE_SIGNING_KEY: ${{ secrets.ENGINE_SIGNING_KEY }}
+          WGPU_BACKEND: dx12
+          WGPU_FORCE_FALLBACK_ADAPTER: 1
+        shell: bash
         run: |
-          bash engine/phone.sh sign "$RUNNER_TEMP/phone" "$GITHUB_RUN_NUMBER" "$GITHUB_REF_NAME"
+          # Microsoft's current software card, beside the tests' programs: Windows takes it over its
+          # own, whose old one gives the liquid's shaders numbers that are none, and crashes.
+          cargo test --locked --features share,gpu-test --test handoff --test link --no-run
+          curl -sSfL -o warp.zip https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg
+          7z x -y -bd -owarp warp.zip build/native/bin/x64/d3d10warp.dll >/dev/null
+          find target/debug -name '*.exe' -printf '%h\n' | sort -u | while read -r d; do
+            cp warp/build/native/bin/x64/d3d10warp.dll "$d/"
+          done
+          cargo test --locked --features share,gpu-test --test handoff --test link
+      - name: Build engine.dll
+        if: ${{ !cancelled() }}
+        working-directory: engine/dll
+        run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: engine-dll
+          path: engine/dll/target/release/engine_dll.dll
