@@ -57,6 +57,8 @@ fi
 bash tools/check-versions.sh
 # Releases to the apps, on throwaway repos.
 bash tools/tests/release.sh
+# The phone's engine: signed, and refused when changed.
+bash tools/tests/phone.sh
 # Goo lab's install restarts it only if it was running.
 bash tools/tests/install.sh
 ran=0

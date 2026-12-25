@@ -11,7 +11,7 @@
 use crate::io::{free, new, obj};
 use engine::fluid::Bucket;
 use engine::fluid::{FluidCore, FluidInput, FluidOutput};
-use engine::host::{Host, Icon, DIP_MOST};
+use engine::host::{Host, Icon, Shape, DIP_MOST};
 use jni::objects::JFloatArray;
 use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass, JObjectArray, JString};
 use jni::sys::{jboolean, jint, jlong};
@@ -896,13 +896,22 @@ impl Fluid {
             vy: p.body_vy,
             ticks: &ticks,
         };
+        let dot = Shape {
+            cx: p.cx,
+            cy: p.cy,
+            hx: p.r,
+            hy: p.r,
+            rc: p.r,
+        };
+        // Only a finger on the dot (up, it is at NaN, which is on nothing).
         let finger =
-            (p.finger_x.is_finite() && p.finger_y.is_finite()).then_some(engine::pushes::Finger {
-                x: p.finger_x - p.cx,
-                y: p.finger_y - p.cy,
-                vx: p.finger_vx,
-                vy: p.finger_vy,
-            });
+            dot.holds(p.finger_x - p.cx, p.finger_y - p.cy)
+                .then_some(engine::pushes::Finger {
+                    x: p.finger_x - p.cx,
+                    y: p.finger_y - p.cy,
+                    vx: p.finger_vx,
+                    vy: p.finger_vy,
+                });
         let (dt, want_push) = (p.dt, p.want_push);
         host.push(dt, r, Some(body), finger, p);
         p.want_push = want_push;

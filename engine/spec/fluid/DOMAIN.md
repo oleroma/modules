@@ -48,7 +48,7 @@ the behaviour below.
   `WANDER_TURN = 3` radians over a second), bounces off the box's sides, and swirls the other way
   `FLIP = 0.25` times a second; a seed outside the shape doesn't poke. The randomness is a fixed
   integer hash of the seed and the step count, so a run is the same every time.
-- **A finger** pushes as on the dot, at 0.4 strength outside the shape, and is not pulled in.
+- **A finger** pushes as on the dot, and pushes nothing from outside the shape.
 - **Sound pan** for glints and wall hits: `x / half_x`, from -1 to 1.
 
 ## The box moving

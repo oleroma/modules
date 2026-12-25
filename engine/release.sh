@@ -12,7 +12,8 @@
 #                                            <folder>/source (the Rust source) and <folder>/aar
 #                                            (engine.aar). With <kind>, only that one, unless the
 #                                            version is new: its tag says that every kind builds
-#   engine/release.sh tag <commit>           marks <commit> as its version's release on GitHub.
+#   engine/release.sh tag <commit>           marks <commit> as its version's release on GitHub, and
+#                                            starts phone-engine.yml on it (engine/PHONE-UPDATES.md).
 #                                            Only after its build
 # A release is one of main's own commits, with no uncommitted changes in engine/. A test (--test) can
 # be any branch's commit, with a version that isn't released yet: it is never tagged.
@@ -135,6 +136,9 @@ case "${1:-}" in
     # Straight to GitHub, so a failed push leaves no tag here. It refuses to move an existing one.
     git -C "$repo" push -q origin "$commit:refs/tags/$tag"
     echo "Released $tag"
+    # The phone's "Update engine" gets it too. The release stands without it.
+    gh api -X POST repos/oleroma/modules/actions/workflows/phone-engine.yml/dispatches -f ref="$tag" >/dev/null ||
+      echo "The phone's engine didn't start building: start phone-engine.yml on $tag by hand." >&2
     ;;
   *) echo "$usage" >&2; exit 2 ;;
 esac

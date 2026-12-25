@@ -173,7 +173,8 @@ equations with different materials; the plan is the doc "Physically based fluid 
 - **The liquid wanders.** The chip's feeder feeds the processor's Drift (the slow wander that
   never stops) as a force, so a liquid left alone moves as the processor's does (flow 0.9 to
   3.0 over 10 s against 0.9 to 3.1) and is never fully still.
-- **A finger only pushes.** Its push is the whole of what it does; the eddies are what the
+- **A finger only pushes, and only from on the liquid.** Beside it, it touches nothing (until 0.56.0 it
+  pushed the edge nearest to it at 0.4 of its strength, as Swipely's finger does all the time). Its push is the whole of what it does; the eddies are what the
   liquid makes of it. (0.28 to 0.33 also stamped small eddies off each of its flanks, a wake
   matching the processor's small eddies, and kept 0.7 of the push; Olex 2026-12-13 found a
   stream under it "too turbulent, granular": a steady stream now leaves a fifth of the small

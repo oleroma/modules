@@ -84,9 +84,12 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write # pushes the tag
+      actions: write # starts phone-engine.yml on it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: bash engine/release.sh tag "$GITHUB_SHA"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash engine/release.sh tag "$GITHUB_SHA"
 
   send:
     needs: [build, tag]
