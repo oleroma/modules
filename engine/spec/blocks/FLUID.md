@@ -264,10 +264,7 @@ the app's step does (Oryx's -35 is the default 0.012; swipely's 37 is 0.23), and
 Compressibility from Gravity (1 at the default 0.003, 0 at 0.009). Density, Temperature,
 Eddies, Slip and Steps a second are no setting: each app's stay as they are.
 
-Tests (`tests/gpu_fluid.rs`): the same settings are the same liquid on the processor and the
-graphics chip (flow, heaps and small eddies summed at 2, 3 and 4 s of a 2 s stir, the smaller
-at least 0.75 of the bigger, at the defaults, Viscosity × 10 and Gravity × 10), and a setting
-moves both the same way; a closed box stirred hard keeps its mass to a thousandth and never
+Tests (`tests/gpu_fluid.rs`): a closed box stirred hard keeps its mass to a thousandth and never
 goes below empty; a push sloshes back and forth at the wave speed (half a slosh 2 L / c); a
 moving solid pushes the fluid aside; changing Compressibility mid-stir stays bounded; uneven
 frames give what even ones do; the liquid stirred 13 s stays as deep (it sank 159 to 133 before);
@@ -278,10 +275,7 @@ vortices, e^(−2 ν (π / L)² t), within a tenth for ν 3 on 8-cell eddies and
 ones; the old capped mix failed the thick one); 6-cell eddies outlive a stir; three Details
 (1.3, 1.82, 2.6 px) give the same liquid (speed within a tenth, heaps within 15 %); a screen at
 20 frames a second with a 60 px wide push never runs away (it did, in single steps of 1/20 s);
-the stiffest layer on the finest grid levels and calms; a liquid stirred 2 s shows, as the stir
-ends and 1 and 2 s after, at least 0.6 of the processor's surface tilt (its small eddies,
-what the flow differs by from its mean 0.13 radii away, about two thirds of the processor's,
-whose keeper spins them up); a swirl's middle keeps at least half the layer a second and a half
+the stiffest layer on the finest grid levels and calms; a swirl's middle keeps at least half the layer a second and a half
 after a stir; a liquid left alone fills its shape and only drifts.
 
 **Turbulence and Backscatter** (0.35.0, Olex 2026-12-13: "keep grounding in physics … I just
