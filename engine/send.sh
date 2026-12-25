@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # Sends an engine to one app: tests it, builds what the app takes (the Rust source or engine.aar),
 # puts it in the app on branch engine-sync, pushes, opens or updates that branch's PR, and starts the
-# app's own CI build of it. The PC runs it for each app; sync-engine.yml does in CI, with --built.
-# A release's PR is named "Engine <version>". With --test it is an engine that isn't merged here yet,
+# app's own CI build of it. Nothing runs it by itself, a release neither: only when Olex wants that
+# app to build a newer engine in. The PC runs it; sync-engine.yml does in CI, with --built.
+# A released engine's PR is named "Engine <version>". With --test it is an engine that isn't merged here yet,
 # for Olex to test in the app: "TEST Engine <version>: don't merge" (agent-merge refuses a TEST PR).
-# The release then takes the TEST off, and leaves the PR's commits alone if the engine is the one
+# Sending the release then takes the TEST off, and leaves the PR's commits alone if the engine is the one
 # tested, so the build Olex tested is the one he merges.
-#   engine/send.sh [--test | --tag] [--built <folder>] <app> [<app checkout>]
+#   engine/send.sh [--test] [--built <folder>] <app> [<app checkout>]
 #     <app>           oryx-win, swipely or Wall (its row in engine/apps.json gives the kind and folder)
 #     <app checkout>  a clone of the app; default ../<app> next to this repo. It is only fetched:
 #                     the work happens in a worktree in its build/engine-sync, so the checkout's
 #                     own branch and changes are never touched.
-#     --tag           release a new version: once it is tested and built for every app, tag it
-#                     engine-v<VERSION>. Without it, a version with no tag isn't sent.
-#     --test          send this branch's engine for a test, before its merge. Never tags
+#     --test          send this branch's engine for a test, before its merge. Without it,
+#                     only a released version is sent (engine/release.sh release)
 #     --built         send what engine/release.sh build made in <folder>, already tested
 # This repo must be on the commit to send: for a release, one of main's own, and the one its version's
 # tag is on (engine/release.sh checks both).
@@ -26,12 +26,10 @@ trap 'echo "send.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 
-tag_it=0
 test=""
 built=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --tag) tag_it=1 ;;
     --test) test=--test ;;
     --built) built="$(cd "${2:?--built needs a folder}" && pwd)"; shift ;;
     -*) echo "Unknown option $1" >&2; exit 2 ;;
@@ -39,8 +37,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ -z "$test" ] || [ "$tag_it" = 0 ] || { echo "--test never tags: leave --tag out." >&2; exit 2; }
-app="${1:?usage: engine/send.sh [--test | --tag] [--built <folder>] <oryx-win|swipely|Wall> [<app checkout>]}"
+app="${1:?usage: engine/send.sh [--test] [--built <folder>] <oryx-win|swipely|Wall> [<app checkout>]}"
 checkout="$(cd "${2:-$repo/../$app}" && pwd)"
 
 row="$(bash "$repo/tools/apps.sh" engine | grep "^[^ ]*/$app ")" || { echo "$app isn't in engine/apps.json" >&2; exit 1; }
@@ -50,7 +47,7 @@ sha="$(git -C "$repo" rev-parse HEAD)"
 version="$(tr -d ' \r\n' <"$here/VERSION")"
 tag="engine-v$version"
 state="$(bash "$here/release.sh" check $test)"
-[ "$state" != new ] || [ "$tag_it" = 1 ] || { echo "$tag isn't released yet: --tag releases it." >&2; exit 1; }
+[ "$state" != new ] || { echo "$tag isn't released yet: engine/release.sh release does that." >&2; exit 1; }
 
 if [ -z "$built" ]; then
   built="$(mktemp -d)"
@@ -59,11 +56,10 @@ if [ -z "$built" ]; then
 fi
 new="$built/$kind"
 [ -d "$new" ] || { echo "$built has no $kind for $app." >&2; exit 1; }
-if [ "$state" = new ]; then bash "$here/release.sh" tag "$sha"; fi
 
 if [ -n "$test" ]; then
   title="TEST Engine $version: don't merge"
-  what="A test of $tag before its release, from oleroma/modules@$sha. Don't merge it: the release takes TEST off the title."
+  what="A test of $tag before its release, from oleroma/modules@$sha. Don't merge it: sending the release takes TEST off the title."
 else
   title="Engine $version"
   what="The shared engine $tag from oleroma/modules@$sha."

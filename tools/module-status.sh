@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Prints each module's release and which apps don't have it yet: an app has it once the copy on its
+# Prints each module's release and which apps have an older one built in. That is no fault: a release
+# opens no PR in the apps, they download it (engine/PHONE-UPDATES.md). An app has it built in once the copy on its
 # main (ENGINE_VERSION in the folder the module's apps.json gives) comes from the release's commit
 # or a later one, or is the same as the release (an engine tested before its merge). Run after each merge and when Olex asks how the modules stand.
 # Usage: tools/module-status.sh   (cloud session or PC; reads GitHub only)
@@ -30,9 +31,9 @@ for f in */VERSION; do
     commit="$(grep -oE '[0-9a-f]{40}' <<<"$copy" | head -n 1)"
     if git merge-base --is-ancestor "refs/tags/$m-$v" "$commit" 2>/dev/null ||
       bash tools/same-module.sh "$m" "${commit:-none}" "refs/tags/$m-$v"; then continue; fi
-    echo "status: ⏳ $m $v: $app is behind, ${pr:-and no PR brings it: send it again}"
+    echo "status: 📦 $m $v: $app has an older one built in${pr:+, $pr}"
     current=0
   done < <(bash tools/apps.sh "$m")
-  if [ "$current" = 1 ]; then echo "status: ✅ $m $v: every app is up to date"; fi
+  if [ "$current" = 1 ]; then echo "status: ✅ $m $v: every app has it built in"; fi
 done
 exit "$unread"

@@ -26,9 +26,9 @@ by its Kotlin and Rust implementations.
 ## Versions
 
 Each module is versioned on its own with tags named `<module>-v<semver>`, such as
-`engine-v0.12.0`. Apps never fetch this repo: each release reaches an app as an
-"Engine <version>" PR (the engine's Rust source for oryx-win, `engine.aar` for swipely),
-and the app updates by merging it. See [engine/README.md](engine/README.md).
+`engine-v0.12.0`. Apps never fetch this repo: they download each release, signed,
+with "Update engine". The engine built into an app changes only by an "Engine <version>" PR (the
+engine's Rust source for oryx-win and Wall, `engine.aar` for swipely), opened when Olex asks for it. See [engine/README.md](engine/README.md).
 
 ## Tracking
 

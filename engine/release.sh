@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# The steps of an engine release that happen in this repo. engine/send.sh runs them on the PC,
-# sync-engine.yml in CI.
+# Releases the engine: tests and builds it, tags it, and has it published for the apps' "Update
+# engine". It touches no app: engine/send.sh sends an engine into one, only when it is run for that.
+# The PC runs "release"; sync-engine.yml runs its steps in CI.
+#   engine/release.sh release                the whole release of this commit: check, build, tag
 #   engine/release.sh check                  is this commit fit to release? Prints "new", or
 #                                            "released" when engine-v<VERSION> is already on it
 #   engine/release.sh check --test           is it fit to test in the apps before the merge? Prints "test"
@@ -10,11 +12,11 @@
 #                                            tests the engine, unless the full checks did (or
 #                                            ENGINE_TESTED=yes says so), then makes what the apps take:
 #                                            <folder>/source (the Rust source) and <folder>/aar
-#                                            (engine.aar). With <kind>, only that one, unless the
-#                                            version is new: its tag says that every kind builds
+#                                            (engine.aar). With <kind>, only that one
 #   engine/release.sh tag <commit>           marks <commit> as its version's release on GitHub, and
 #                                            starts phone-engine.yml on it (engine/PHONE-UPDATES.md).
-#                                            Only after its build
+#                                            Only after a build of every kind. Does nothing when
+#                                            the commit is released already
 # A release is one of main's own commits, with no uncommitted changes in engine/. A test (--test) can
 # be any branch's commit, with a version that isn't released yet: it is never tagged.
 set -Eeuo pipefail
@@ -22,7 +24,7 @@ set -Eeuo pipefail
 trap 'echo "release.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
-usage="usage: engine/release.sh check [--test] | tested | build [--test] <folder> [source|aar] | tag <commit>"
+usage="usage: engine/release.sh release | check [--test] | tested | build [--test] <folder> [source|aar] | tag <commit>"
 
 fail() {
   echo "$1" >&2
@@ -33,14 +35,19 @@ tag_of() {
   echo "engine-v$(git -C "$repo" show "$1:engine/VERSION" | tr -d ' \r\n')"
 }
 
+# The commit a tag is on, empty without the tag. Asked of GitHub, since a tag can also be left over in
+# this clone. An annotated tag has a second line, its commit.
+tagged_commit() {
+  git -C "$repo" ls-remote origin "refs/tags/$1" "refs/tags/$1^{}" | tail -n 1 | cut -f 1
+}
+
 # check [--test]
 check() {
   local sha tag tagged
   sha="$(git -C "$repo" rev-parse HEAD)"
   tag="$(tag_of "$sha")"
   [ -z "$(git -C "$repo" status --porcelain -- engine)" ] || fail "engine/ has uncommitted changes: commit them first."
-  # Asked of GitHub, since a tag can also be left over in this clone. An annotated tag has a second line, its commit.
-  tagged="$(git -C "$repo" ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)"
+  tagged="$(tagged_commit "$tag")"
   if [ "${1:-}" = --test ]; then
     [ -z "$tagged" ] || fail "$tag is released already: bump engine/VERSION before testing the new engine."
     echo test
@@ -95,15 +102,14 @@ build_aar() {
     "engine.aar is the shared engine from oleroma/modules (version and commit in ENGINE_VERSION), built there:" \
     "the engine and its JNI bridge for arm64-v8a, and the Java classes (oleroma.engine.*)." \
     "spec/ holds the reference scenes and swipely's own traces for them, for on-device checks (not packaged)." \
-    "Don't change it here: change the engine in modules; each engine release opens or updates a PR here named \"Engine <version>\"." \
+    "Don't change it here: change the engine in modules; it comes here in a PR named \"Engine <version>\", when one is asked for." \
     >"$out/README.md"
 }
 
 # build <test: --test or empty> <folder> [<kind>]
 build() {
-  local out="$2" kind="${3:-}" state
-  state="$(check "$1")"
-  [ "$state" != new ] || kind=""
+  local out="$2" kind="${3:-}"
+  check "$1" >/dev/null
   if [ "${ENGINE_TESTED:-$(tested)}" = yes ]; then
     echo "The full checks passed on this engine: not testing it again."
   else
@@ -121,7 +127,37 @@ build() {
   esac
 }
 
+# tag <commit>
+tag() {
+  local tag tagged
+  tag="$(tag_of "$1")"
+  tagged="$(tagged_commit "$tag")"
+  if [ "$tagged" = "$(git -C "$repo" rev-parse "$1")" ]; then
+    echo "$tag is released already."
+    return
+  fi
+  # Straight to GitHub, so a failed push leaves no tag here. It refuses to move an existing one.
+  git -C "$repo" push -q origin "$1:refs/tags/$tag"
+  echo "Released $tag"
+  # The apps' "Update engine" gets it too. The release stands without it.
+  gh api -X POST repos/oleroma/modules/actions/workflows/phone-engine.yml/dispatches -f ref="$tag" >/dev/null ||
+    echo "The apps' download didn't start building: start phone-engine.yml on $tag by hand." >&2
+}
+
+release() {
+  local state
+  state="$(check)"
+  if [ "$state" = new ]; then
+    out="$(mktemp -d)"
+    trap 'rm -rf "$out"' EXIT
+    build "" "$out"
+  fi
+  tag "$(git -C "$repo" rev-parse HEAD)"
+  echo "result: done"
+}
+
 case "${1:-}" in
+  release) release ;;
   check) check "${2:-}" ;;
   tested) tested ;;
   build)
@@ -131,14 +167,7 @@ case "${1:-}" in
     build "$test" "${1:?$usage}" "${2:-}"
     ;;
   tag)
-    commit="${2:?$usage}"
-    tag="$(tag_of "$commit")"
-    # Straight to GitHub, so a failed push leaves no tag here. It refuses to move an existing one.
-    git -C "$repo" push -q origin "$commit:refs/tags/$tag"
-    echo "Released $tag"
-    # The phone's "Update engine" gets it too. The release stands without it.
-    gh api -X POST repos/oleroma/modules/actions/workflows/phone-engine.yml/dispatches -f ref="$tag" >/dev/null ||
-      echo "The phone's engine didn't start building: start phone-engine.yml on $tag by hand." >&2
+    tag "${2:?$usage}"
     ;;
   *) echo "$usage" >&2; exit 2 ;;
 esac

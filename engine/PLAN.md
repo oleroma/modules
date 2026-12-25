@@ -21,7 +21,7 @@ Olex: [plan doc](https://claude.ai/artifact/LSvyVd2FSKrfKWcyiTno6D).
 5. Swipely moves: its shapes from AGSL to WGSL; `goo.agsl`, `GooPass`'s packing and the Kotlin liquid go.
 6. Wall gets the new engine; its gas can use the liquid's effects.
 7. Clean-up: the shader generator, the generated AGSL and HLSL, the processor look and fluid, and
-   `spec/fluid` go. One release, one Engine PR per app.
+   `spec/fluid` go. One release, sent once into each app.
 
 The sections below are the plan the engine was built by (Rust core from swipely's Kotlin); goal 2's
 "one source generated to AGSL and HLSL" ends with step 7.
