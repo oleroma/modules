@@ -54,10 +54,8 @@ or `build-aar.sh` and copy the file) and commits the result.
 checkout and hands it to the running app. Swipely takes a pushed `libengine_jni.so` and restarts;
 Wall takes a pushed `libwallcore.so` (its core built with this engine, in a copy under `build/`) and
 Android restarts the wallpaper with it (Wall's `core/NativeLib.kt`, its calls' number in
-`core/android/API`); old GPUI Oryx swaps `engine.dll`. Each takes the file only while it is newer
-than the app's install and speaks the same calls. Oryx (Rune) has none yet: its liquid runs on
-Rune's own graphics device, which a library built apart can't share safely, so it needs the
-engine to hand its maps across devices first.
+`core/android/API`); Oryx (Rune) swaps `engine.dll` while it runs (`engine/dll/README.md`). Each takes the file only while it is newer
+than the app's install and speaks the same calls.
 
 **On the phone alone** (no PC, no app build): CI builds, signs and publishes the phone's library
 (`phone-engine.yml`), and Swipely's "Update engine" downloads it, checks it and restarts with it. Every

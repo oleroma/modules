@@ -16,5 +16,7 @@ swaps while it runs, so an engine change needs only this small build, not a new 
   app, of another `API`, or fails a call. Its debug box says which runs and why.
 - `engine/dev.sh oryx-win` builds it and puts it next to the installed Oryx; the Engine workflow
   builds it in CI (`engine-dll`), and `engine/dev.sh oryx-win <file>` puts that one there.
+- Oryx's "Update engine" downloads it, signed, with no PC build and no Claude: `phone-engine.yml` publishes
+  it with the phone's (`engine/PHONE-UPDATES.md`).
 - What still needs an app build: a new kind of thing the app itself must do (another object or call
   of the table), and a change of `engine::pack::API`.
