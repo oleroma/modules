@@ -99,7 +99,15 @@ jobs:
           cache-on-failure: true
       # The liquid's tests need a graphics chip, which the runner has none of: Mesa's software one.
       - name: Software graphics chip
-        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends mesa-vulkan-drivers
+        # Ubuntu's mirror near the runner is at times very slow (23 MB in 17 minutes, 2026-12-25):
+        # past 90 seconds, take Ubuntu's own servers.
+        run: |
+          install="apt-get install -qy --no-install-recommends mesa-vulkan-drivers"
+          if ! sudo timeout 90 sh -c "apt-get update -q && $install --download-only"; then
+            sudo sed -i /azure/d /etc/apt/apt-mirrors.txt
+            sudo apt-get update -q
+          fi
+          sudo $install
       - name: Full checks
         env:
           FULL_CHECK_PART: ${{ matrix.part }}
