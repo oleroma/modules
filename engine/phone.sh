@@ -30,19 +30,20 @@ build() {
 }
 
 sign() {
-  local build="$1" ref="$2" version api kind file manifest signature
+  local build="$1" ref="$2" version api link kind file manifest signature
   [ -n "${ENGINE_SIGNING_KEY:-}" ] || { echo "No signing key: the secret ENGINE_SIGNING_KEY isn't set." >&2; exit 1; }
   version="$(tr -d ' \r\n' <"$here/VERSION")"
   api="$(grep -v '^#' "$here/android/API" | awk 'NF {print $1; exit}')"
+  link="$(sed -n 's/^pub const API: u32 = \([0-9]*\);$/\1/p' "$here/rust/src/pack.rs")"
   if [ "$ref" = "engine-v$version" ]; then kind=release; else kind=test; fi
   file="libengine_jni-$build.so"
   mv "$dir/libengine_jni.so" "$dir/$file"
-  manifest="$(jq -cn --argjson format "$FORMAT" --argjson build "$build" --argjson api "$api" \
+  manifest="$(jq -cn --argjson format "$FORMAT" --argjson build "$build" --argjson api "$api" --argjson link "$link" \
     --arg version "$version" --arg kind "$kind" --arg ref "$ref" --arg abi "$ABI" --arg file "$file" \
     --arg commit "$(git -C "$here" rev-parse HEAD)" --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --argjson size "$(wc -c <"$dir/$file")" --arg sha256 "$(sha256sum "$dir/$file" | cut -d ' ' -f 1)" \
     '{format: $format, build: $build, version: $version, kind: $kind, ref: $ref, commit: $commit,
-      built: $built, api: $api, abi: $abi, file: $file, size: $size, sha256: $sha256}')"
+      built: $built, api: $api, link: $link, abi: $abi, file: $file, size: $size, sha256: $sha256}')"
   # The key is read from a pipe, never written to disk.
   signature="$(printf '%s' "$manifest" | openssl dgst -sha256 -sign <(printf '%s\n' "$ENGINE_SIGNING_KEY") | base64 -w 0)"
   # An app holds the public key: a signature by any other key would only be refused on the phone.
@@ -58,7 +59,7 @@ publish() {
   file="$(sed -n 1p "$dir/engine.txt" | jq -r .file)"
   gh release view "$RELEASE" -R "$SLUG" >/dev/null 2>&1 ||
     gh release create "$RELEASE" -R "$SLUG" --prerelease --title "Engine for the phone" \
-      --notes "The newest engine library for Swipely's \"Update engine\", signed. Swipely downloads it itself: see engine/PHONE-UPDATES.md."
+      --notes "The newest engine library for Swipely's and Wall's \"Update engine\", signed. The apps download it themselves: see engine/PHONE-UPDATES.md."
   # The library first: engine.txt never names a file that isn't there yet.
   gh release upload "$RELEASE" "$dir/$file" -R "$SLUG"
   gh release upload "$RELEASE" "$dir/engine.txt" -R "$SLUG" --clobber

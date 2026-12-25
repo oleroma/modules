@@ -1,5 +1,19 @@
 # engine changelog
 
+## 0.57.0
+
+- Wall can take a new engine without an app build (Olex 2026-12-25: "Wall should also support engine
+  swap"), by the same signed download as Swipely's (`engine/PHONE-UPDATES.md`):
+  - The phone's library also exports the engine's table (`engine_api`), and `engine.txt` says its
+    version (`link`). `engine::link::Link::load` takes a library in on Android and Linux.
+  - `engine::link::gas::Gas` (feature `share-vulkan`) is called as `host::gas::Gases` is. The built-in
+    engine's gases run as before; an engine file's run on the app's own Vulkan device
+    (`gpu::same_device`), and the app reads their grids where they are, uncopied.
+  - `link::tools::settings_json` and `budget`: the settings list and what a level spends, in the engine
+    in use.
+- What an app must change: Wall draws its gas with `link::gas::Gas` and gets its "Update engine".
+  Swipely and Oryx: nothing.
+
 ## 0.56.0
 
 - A finger beside the goo pushes nothing (Olex 2026-12-25: in Swipely the "finger never is on top of

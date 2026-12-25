@@ -597,6 +597,13 @@ fn register(env: &mut JNIEnv) -> jni::errors::Result<()> {
     Ok(())
 }
 
+/// The engine's table ([`engine::link`]), for an app that draws in Rust (Wall): the same library
+/// serves it and, through the calls above, Swipely.
+#[no_mangle]
+pub extern "C" fn engine_api() -> *const engine::link::Api {
+    engine::link::api()
+}
+
 /// Binds every native when the library loads. If any can't be bound, the load fails, and
 /// `Engine.available()` says false (the app keeps its own code).
 ///
