@@ -1,5 +1,13 @@
 # engine changelog
 
+## 0.56.0
+
+- A finger beside the goo pushes nothing (Olex 2026-12-25: in Swipely the "finger never is on top of
+  the goo"). Until now it pushed the liquid at the edge nearest to it at 0.4 of its strength, and
+  dragged the surface pattern with its whole speed. On the goo it pushes as before (`Shape::holds`).
+- What an app must change: Swipely hides Finger width and Finger grip, which do nothing for a dot no
+  finger is on, and needn't hand the liquid a finger. Oryx and Wall: nothing.
+
 ## 0.55.0
 
 - The phone can take a new engine by itself, with no PC and no app build (Olex 2026-12-24): CI signs the

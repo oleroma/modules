@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.55.0. Each part names the code it describes; the code's own comments
+As of engine 0.56.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
@@ -121,7 +121,7 @@ same in every app.
 
 | Call | What it does |
 |---|---|
-| `step(.., finger)` | A finger or pointer on the liquid: where (from the middle), its speed (px/s), and an extra push along it. |
+| `step(.., finger)` | A finger or pointer on the liquid (one beside it pushes nothing): where (from the middle), its speed (px/s), and an extra push along it. |
 | `moved(dx, dy)` | The shape moved on the screen; the liquid is carried and sloshes. `lag()` says how far the shown shape is from where the liquid feels it. |
 | `kick(way)` | Thrown along a unit vector, as hard as Moving › Shake. |
 | `switched(forward)` | A tab switch: thrown sideways and landing. `switches()` counts them. |

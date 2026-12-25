@@ -1104,6 +1104,55 @@ fn finger_grip_is_how_hard_the_finger_drives_the_liquid() {
     );
 }
 
+#[test]
+fn a_finger_beside_the_goo_pushes_nothing() {
+    // Olex 2026-12-25: in Swipely the "finger never is on top of the goo", yet it pushed the
+    // liquid at the edge nearest to it, at 0.4 of its strength.
+    let dot = Shape {
+        cx: 100.0,
+        cy: 100.0,
+        hx: 30.0,
+        hy: 30.0,
+        rc: 30.0,
+    };
+    let stirred = |x: Option<f32>| {
+        let mut h = Host::default();
+        let finger = x.map(|x| {
+            let f = engine::pushes::Finger {
+                x,
+                y: 0.0,
+                vx: 0.0,
+                vy: -600.0,
+            };
+            (f, (0.0, 0.0))
+        });
+        for _ in 0..12 {
+            h.step(1.0 / 60.0, &dot, finger);
+        }
+        let o = h.out();
+        (o.liquid.clone(), o.kinetic, h.slosh().flow_y)
+    };
+    let alone = stirred(None);
+    assert!(stirred(Some(45.0)) == alone, "beside the dot");
+    assert!(stirred(Some(31.0)) == alone, "just off its edge");
+    assert!(stirred(Some(20.0)).1 > alone.1, "on it, it stirs");
+}
+
+#[test]
+fn a_shape_holds_what_is_inside_its_round_corners() {
+    let b = Shape {
+        cx: 500.0,
+        cy: 0.0,
+        hx: 50.0,
+        hy: 20.0,
+        rc: 10.0,
+    };
+    assert!(b.holds(0.0, 0.0) && b.holds(-49.0, 5.0) && b.holds(46.0, 16.0));
+    assert!(!b.holds(51.0, 0.0) && !b.holds(0.0, -21.0));
+    assert!(!b.holds(49.0, 19.0), "cut off by the round corner");
+    assert!(!b.holds(f32::NAN, f32::NAN), "a lifted finger");
+}
+
 /// `secs` seconds of frames `frame(k)` s long on the graphics chip: the liquid's time, s, and
 /// how many frames it stepped on.
 fn played(host: &mut Host, secs: f32, frame: impl Fn(usize) -> f32) -> (f32, usize) {
