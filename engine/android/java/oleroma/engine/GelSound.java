@@ -59,19 +59,19 @@ public final class GelSound implements AutoCloseable {
         ints = bytes.asIntBuffer();
         keep = bytes;
         long h = J.nNew();
-        handle = new Handle(h, J::nFree);
+        handle = new Handle(h, Restart.SOUND, J::nFree);
         Cleanup.register(this, handle);
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
 
     /** New global settings as JSON; false when it isn't JSON. Every item's own is dropped: hand them again. */
-    public boolean setup(String json) { return J.nSetup(handle.h, json); }
+    public boolean setup(String json) { return J.nSetup(handle.now(), json); }
 
     /** Item settings numbered {@code id} (0..), as JSON over the global ones; null drops them. */
-    public void look(int id, String json) { J.nLook(handle.h, id, json); }
+    public void look(int id, String json) { J.nLook(handle.now(), id, json); }
 
     /** Where "Record sound" keeps what played (click-capture.wav), when the setup's capture is on; null nowhere. */
-    public void captureDir(String dir) { J.nCaptureDir(handle.h, dir); }
+    public void captureDir(String dir) { J.nCaptureDir(handle.now(), dir); }
 
     /**
      * The next click's place: item {@code index} of {@code count} in its level ({@code index} -1: none),
@@ -101,7 +101,7 @@ public final class GelSound implements AutoCloseable {
 
     /** The app's moment {@code kind} ({@link #PICK}, {@link #OPEN}, {@link #RUN}) at the place last written, with item settings {@code look}. */
     public void click(int kind, int look) {
-        if (FAST) C.nClick(handle.h, kind, look); else J.nClick(handle.h, kind, look);
+        if (FAST) C.nClick(handle.now(), kind, look); else J.nClick(handle.now(), kind, look);
     }
 
     /** The frame's signal {@code i} ({@code GelFeedback}'s order), before {@link #follow}. */
@@ -109,48 +109,48 @@ public final class GelSound implements AutoCloseable {
 
     /** The frame's signals as written, the frame {@code ageS} seconds old. */
     public void follow(float ageS) {
-        if (FAST) C.nFollow(handle.h, ageS); else J.nFollow(handle.h, ageS);
+        if (FAST) C.nFollow(handle.now(), ageS); else J.nFollow(handle.now(), ageS);
     }
 
     /** One of the engine's events ({@code GelFeedback}'s kinds), due in {@code delayMs}. */
     public void event(int kind, float delayMs, float size, float way) {
-        if (FAST) C.nEvent(handle.h, kind, delayMs, size, way); else J.nEvent(handle.h, kind, delayMs, size, way);
+        if (FAST) C.nEvent(handle.now(), kind, delayMs, size, way); else J.nEvent(handle.now(), kind, delayMs, size, way);
     }
 
     /** The finger left its item or lifted: every held note lets go. */
     public void releaseHeld() {
-        if (FAST) C.nReleaseHeld(handle.h); else J.nReleaseHeld(handle.h);
+        if (FAST) C.nReleaseHeld(handle.now()); else J.nReleaseHeld(handle.now());
     }
 
     /** A swipe starts: the stream is asked for now when the sound is on, so the first click isn't late. */
     public void wake() {
-        if (FAST) C.nWake(handle.h); else J.nWake(handle.h);
+        if (FAST) C.nWake(handle.now()); else J.nWake(handle.now());
     }
 
     /** Where the mix plays: {@link #FULL_RANGE} or {@link #PHONE_SPEAKER} (the bass it can't play cut). */
     public void output(int output) {
-        if (FAST) C.nOutput(handle.h, output); else J.nOutput(handle.h, output);
+        if (FAST) C.nOutput(handle.now(), output); else J.nOutput(handle.now(), output);
     }
 
     /** The stream's status now, then {@link #info} reads it. */
     public void status() {
-        if (FAST) C.nStatus(handle.h); else J.nStatus(handle.h);
+        if (FAST) C.nStatus(handle.now()); else J.nStatus(handle.now());
     }
 
     /** A fact of the last {@link #status}: {@link #OPEN_NOW} (1 open) .. {@link #LATE_MS}. */
     public float info(int which) { return s.get(IN + which); }
 
     /** What {@code kind}'s click with item settings {@code look} sounds like, for the vibration: count, gap ms, fade, attack ms, decay ms, level. */
-    public float[] pulses(int kind, int look) { return J.nPulses(handle.h, kind, look); }
+    public float[] pulses(int kind, int look) { return J.nPulses(handle.now(), kind, look); }
 
     /** {@code kind}'s click with item settings {@code look}, alone, 16-bit mono at its level: the settings' graph. */
-    public short[] wave(int kind, int look) { return J.nWave(handle.h, kind, look); }
+    public short[] wave(int kind, int look) { return J.nWave(handle.now(), kind, look); }
 
     /** {@code kind}'s click's pitch with item settings {@code look}, Hz. */
-    public float pitch(int kind, int look) { return J.nPitch(handle.h, kind, look); }
+    public float pitch(int kind, int look) { return J.nPitch(handle.now(), kind, look); }
 
     /** {@code kind}'s click with item settings {@code look} as the settings play it: at its plain pitch, never held. */
-    public void preview(int kind, int look) { J.nPreview(handle.h, kind, look); }
+    public void preview(int kind, int look) { J.nPreview(handle.now(), kind, look); }
 
     /**
      * Goo sound {@code json} (one of the bank's) struck once, as an event of {@code size} with a snap of
@@ -158,7 +158,7 @@ public final class GelSound implements AutoCloseable {
      * a moment (let go with {@link #releaseHeld}). False when it isn't a sound.
      */
     public boolean audition(String json, int source, float size, float kick, boolean held) {
-        return J.nAudition(handle.h, json, source, size, kick, held);
+        return J.nAudition(handle.now(), json, source, size, kick, held);
     }
 
     @Override

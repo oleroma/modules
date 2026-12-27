@@ -607,6 +607,7 @@ fn gas_view(s: &State, kit: &Kit, t: &tok::Theme) -> El {
             s.lab.paused.store(p, Ordering::Relaxed);
         }))
         .child(button(kit, "Reset gas", |s, _| s.lab.gas.lock().unwrap().reset = true))
+        .child(button(kit, "Restart engine", |_, _| engine::link::restart()))
         .child(button(kit, "Centre disc", |s, _| s.lab.gas.lock().unwrap().offset = (0.0, 0.0)))
         .child(rune::spacer())
         .child(text(s.readout.clone()).font(type_::MONO_CAPTION).color(t.text_secondary).truncate());
@@ -921,6 +922,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             s.lab.paused.store(p, Ordering::Relaxed);
         }))
         .child(button(&kit, "Reset liquid", |s, _| s.lab.goo.lock().unwrap().reset()))
+        .child(button(&kit, "Restart engine", |_, _| engine::link::restart()))
         .child(button(&kit, "Tab switch", |s, _| s.lab.goo.lock().unwrap().shake()))
         .child(button(&kit, "Burst", |s, _| s.lab.goo.lock().unwrap().burst()))
         .child(rune::spacer())

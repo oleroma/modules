@@ -91,6 +91,8 @@ pub struct Fluid {
     given: bool,
     /// The graphics chips lost ([`OnChip::lost`]) and made anew, and why the last was.
     lost: (u32, String),
+    /// The next step starts the liquid anew, whatever the app says ([`fluid_restart`]).
+    anew: bool,
     /// The dot's grid now: its cells across, the app's count for a dot of
     /// [`engine::host::perf::DOT_R`] they were made from ([`Fluid::dot_grid`]).
     grid: (i32, i32),
@@ -202,6 +204,7 @@ impl Fluid {
             spent: [0; 5],
             given: false,
             lost: (0, String::new()),
+            anew: false,
             grid: (0, 0),
         }
     }
@@ -797,9 +800,31 @@ pub extern "system" fn fluid_chip(_env: JNIEnv, _c: JClass, h: jlong) {
     }
 }
 
+pub fn fluid_restart(h: jlong) {
+    if let Some(t) = obj::<Fluid>(h) {
+        t.restart();
+    }
+}
+
 impl Fluid {
     fn start_chip(&mut self) {
         if self.chip.is_none() {
+            self.make_chip();
+        }
+    }
+
+    /// All of it made anew but what the app gave: its settings, the icons' outlines and the buffers
+    /// for the maps, which the new graphics chip takes on.
+    fn restart(&mut self) {
+        // (Its textures go before the host's liquid, on the same device.)
+        let on_chip = self.chip.take().is_some();
+        self.host.restart();
+        self.out = FluidOutput::default();
+        self.maps_trouble = None;
+        self.spent = [0; 5];
+        self.lost = (0, String::new());
+        self.anew = true;
+        if on_chip {
             self.make_chip();
         }
     }
@@ -840,6 +865,7 @@ impl Fluid {
             return;
         }
         self.read_input();
+        self.input.fresh |= std::mem::take(&mut self.anew);
         let px_per_dp = self.f(DENSITY);
         let icons = self.icons();
         self.push(px_per_dp);
@@ -1342,6 +1368,37 @@ mod tests {
         assert_eq!(t.host.chip().and_then(|c| c.error()), None);
         assert!(t.host.chip().and_then(|c| c.liquid().maps()).is_some());
         assert!(t.output().reach > 0.0);
+    }
+
+    #[test]
+    fn a_restart_makes_the_graphics_chip_anew_and_the_liquid_starts_as_a_new_one() {
+        let run = |t: &mut Fluid| -> Vec<u32> {
+            for _ in 0..12 {
+                t.input.finger_vx = 400.0;
+                t.input.finger_x = 110.0;
+                t.input.finger_y = 100.0;
+                t.write_input();
+                t.step();
+                // (Two runs are alike once each step's read-back is waited for.)
+                let device = t.host.chip().unwrap().device().clone();
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            }
+            [t.f(OUT + 8), t.output().reach].map(f32::to_bits).to_vec()
+        };
+        let mut words = vec![0u32; SIZE];
+        let mut t = small_dot(&mut words);
+        ready_chip(&mut t);
+        let first = run(&mut t);
+        let old = t.host.chip().unwrap().device().clone();
+        t.restart();
+        assert!(t.host.chip().is_none(), "the old one is gone");
+        t.step();
+        assert_eq!(t.i(PIC), -1, "no picture yet, and no wait");
+        wait_for_chip(&mut t);
+        // The new one has a device of its own: it goes on with the old one gone.
+        old.destroy();
+        assert_eq!(run(&mut t), first, "as a new liquid");
+        assert_eq!(t.lost.0, 0);
     }
 
     #[test]

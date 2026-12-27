@@ -249,8 +249,13 @@ fn a_files_gas_on_the_apps_device_is_the_built_in_one() {
         app.run(&mut gas, 48, 0.0, 12) == small,
         "after another swap"
     );
+    link::restart();
+    assert!(app.run(&mut gas, 48, 0.0, 12) == small, "after a restart");
+    assert!(link::in_file(), "{}", link::status());
     link::install(None, "");
     assert!(app.run(&mut gas, 48, 0.0, 12) == small, "back again");
+    link::restart();
+    assert!(app.run(&mut gas, 48, 0.0, 12) == small, "the built-in one");
     // A source that doesn't compile fails the file, and the built-in engine says why.
     link::install(Some(file()), "");
     let bad = gas.step(&app.device, &app.queue, "bad", "fn no", &place(48), 0.1);

@@ -279,6 +279,15 @@ impl Governor {
         }
     }
 
+    /// The governor anew with the settings it has: nothing learnt, no brake on.
+    pub fn restart(&mut self) {
+        *self = Governor {
+            brakes: self.brakes,
+            fixed: self.fixed,
+            ..Governor::new(self.mode, self.screen_hz, self.base)
+        };
+    }
+
     /// New settings: the ladder is made again and the governor keeps the nearest rung with the
     /// same frame rate or lower, so a settings change doesn't throw away what it learned.
     pub fn set(&mut self, mode: Mode, screen_hz: i32, base: Base) {

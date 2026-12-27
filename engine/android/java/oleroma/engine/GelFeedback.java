@@ -46,13 +46,13 @@ public final class GelFeedback implements AutoCloseable {
         s = bytes.asFloatBuffer();
         keep = bytes;
         long h = J.nNew();
-        handle = new Handle(h, J::nFree);
+        handle = new Handle(h, Restart.FEEDBACK, J::nFree);
         Cleanup.register(this, handle);
         if (!J.nBindBuffer(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
 
     private long h() {
-        return handle.h;
+        return handle.now();
     }
 
     /** A touch sample at {@code t}, ms ({@code FingerState.add}). */

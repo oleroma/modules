@@ -57,7 +57,7 @@ public final class GelBody implements AutoCloseable {
         keep = bytes;
         owner = null;
         long h = J.nNew();
-        handle = new Handle(h, J::nFree);
+        handle = new Handle(h, Restart.BODY, J::nFree);
         Cleanup.register(this, handle);
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
@@ -72,12 +72,12 @@ public final class GelBody implements AutoCloseable {
         keep = bytes;
         this.owner = owner;
         // The engine frees the view with its trail; this handle is only zeroed then.
-        handle = new Handle(h, x -> {});
+        handle = new Handle(h, Restart.NOTHING, x -> {});
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
 
     long h() {
-        return handle.h;
+        return handle.now();
     }
 
     public void configure(float hz, float settleMs) {

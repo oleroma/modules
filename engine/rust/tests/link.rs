@@ -226,6 +226,34 @@ fn a_swap_starts_the_liquid_from_calm_with_all_it_was_told() {
 }
 
 #[test]
+fn a_restart_starts_the_engine_in_use_from_calm_with_all_it_was_told() {
+    let _turn = alone();
+    for file in [false, true] {
+        if file {
+            install_file();
+        }
+        let (mut l, name) = (linked(), link::current().1.name);
+        for k in 0..20 {
+            frame(&mut l, k);
+        }
+        // Twice: a restart follows a restart too.
+        for _ in 0..2 {
+            link::restart();
+            assert!(l.stale());
+            let mut d = Direct::new();
+            for k in 0..10 {
+                d.frame(k);
+                frame(&mut l, k);
+                same(l.shot(), &mut d, k);
+            }
+            assert_eq!(l.shot().steps, d.host.steps);
+        }
+        assert_eq!(link::in_file(), file);
+        assert_eq!(link::current().1.name, name, "the engine it was");
+    }
+}
+
+#[test]
 fn a_file_whose_calls_fail_is_left_for_the_built_in_engine() {
     let _turn = alone();
     static BROKEN: Api = Api {
@@ -244,6 +272,8 @@ fn a_file_whose_calls_fail_is_left_for_the_built_in_engine() {
     assert!(!link::in_file());
     let why = link::status();
     assert!(why.contains("failed: no luck"), "{why}");
+    link::restart();
+    assert!(!link::in_file() && !link::status().contains("failed"));
     broken();
     assert!(
         tools::look().wgsl.contains("struct Goo"),
@@ -408,6 +438,10 @@ fn the_governor_steps_down_when_frames_run_late() {
     let steps: Vec<Step> = (0..600).map(|_| p.frame(30.0, 33.0)).collect();
     assert!(steps.contains(&Step::Down));
     assert!(p.plan().rung > first.rung);
+    link::restart();
+    p.frame(1.0, 8.0);
+    assert_eq!(p.plan().rung, first.rung, "nothing learnt after a restart");
+    assert_eq!(p.plan().fps, first.fps);
 }
 
 const SETUP: &str = r#"{"on":true,"volume":100,"voices":16}"#;
@@ -446,6 +480,32 @@ fn a_pick_sounds_through_a_file_and_across_a_swap() {
     assert!(w.get(Count::SoundNs) > 0 && w.cpu_s() > 0.0);
     link::install(None, "test swap");
     assert!(heard(&mut s, 3000) > 0.01, "after a swap, set up as before");
+}
+
+#[test]
+fn a_restart_silences_the_sound_and_the_next_pick_is_heard() {
+    let _turn = alone();
+    let mut s = Sounds::new(SETUP);
+    let mut m = Mixer::new(192);
+    let pick = |now_ms: i64| Pick {
+        index: 1,
+        count: 5,
+        kick: 1.0,
+        x: 0.5,
+        now_ms,
+        at_ns: 0,
+    };
+    let loud = |m: &mut Mixer| {
+        m.render();
+        m.out.iter().fold(0.0f32, |l, x| l.max(x.abs()))
+    };
+    m.take(&s.pick(&pick(1000)).expect("mail"));
+    assert!((0..5).any(|_| loud(&mut m) > 0.01), "it sounds");
+    link::restart();
+    m.take(&s.mail().expect("the settings again"));
+    assert_eq!(loud(&mut m), 0.0, "a mixer made anew");
+    m.take(&s.pick(&pick(3000)).expect("mail"));
+    assert!((0..100).any(|_| loud(&mut m) > 0.01));
 }
 
 #[test]

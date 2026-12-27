@@ -195,6 +195,8 @@ impl Serve for ServedMixer {
 /// What the player tells the mixer, on its way there.
 pub struct Mail {
     mail: Remote,
+    /// The engine's generation it was written in.
+    generation: u32,
     /// The pitches of the notes it starts, Hz: none, and there's nothing to wake the speaker for.
     pub notes: Vec<f32>,
 }
@@ -250,15 +252,18 @@ impl Sounds {
         let obj = mail as *mut std::ffi::c_void;
         (!obj.is_null()).then_some(Mail {
             mail: Remote { api, obj },
+            generation: self.part.generation(),
             notes,
         })
     }
 }
 
-/// The mixer, for the audio thread: made by its first mail, in the engine that is from.
+/// The mixer, for the audio thread: made by its first mail, in the engine that is from, and anew
+/// by the first after a swap or a restart.
 pub struct Mixer {
     block: usize,
     mixer: Option<Remote>,
+    generation: u32,
     /// The last block, stereo, interleaved.
     pub out: Vec<f32>,
 }
@@ -269,17 +274,15 @@ impl Mixer {
         Mixer {
             block,
             mixer: None,
+            generation: 0,
             out: vec![0.0; 2 * block],
         }
     }
 
     pub fn take(&mut self, mail: &Mail) {
         let api = mail.mail.api;
-        if !self
-            .mixer
-            .as_ref()
-            .is_some_and(|m| std::ptr::eq(m.api, api))
-        {
+        if self.mixer.is_none() || self.generation != mail.generation {
+            self.generation = mail.generation;
             let mut p = Pack::new();
             p.i("", "block", self.block as i64);
             let made = super::Link {

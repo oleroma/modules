@@ -29,6 +29,7 @@ mod io;
 mod maps_out;
 mod out;
 mod play;
+mod restart;
 mod slosh;
 mod sound;
 mod trail;
@@ -279,10 +280,16 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
 /// bound, and its class says so.
 fn optional_table() -> Vec<(&'static str, Vec<Native>)> {
     let f = |p: *const ()| p as *mut c_void;
-    vec![(
-        "oleroma/engine/Work",
-        vec![("nRead", "([J)I", f(work::work_read as *const ()))],
-    )]
+    vec![
+        (
+            "oleroma/engine/Work",
+            vec![("nRead", "([J)I", f(work::work_read as *const ()))],
+        ),
+        (
+            "oleroma/engine/Restart",
+            vec![("nRestart", "(IJ)V", f(restart::restart as *const ()))],
+        ),
+    ]
 }
 
 /// The engine's own: its look, live tuning and profiles.

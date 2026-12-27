@@ -426,6 +426,17 @@ impl Host {
         self.read_back(reads_back);
     }
 
+    /// All of it as it was made, told again what the app told it: [`Host::reset`], and also a new
+    /// governor for the power mode and screen, and no graphics chip any more (the app hands it a
+    /// new one, [`Host::use_device`]). The icons' outlines stay.
+    pub fn restart(&mut self) {
+        let icons = std::mem::take(&mut self.icons);
+        self.reset();
+        self.icons = icons;
+        self.pace = pace::new_governor();
+        self.set_power(self.power.0, self.power.1);
+    }
+
     /// A character typed (`added`) or taken away at `at` (the caret, from the shape's middle): it
     /// pushes the liquid there, out and up as the text goes, back in as it's taken away.
     pub fn typed(&mut self, at: (f32, f32), added: bool) {

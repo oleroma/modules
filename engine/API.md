@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.58.0. Each part names the code it describes; the code's own comments
+As of engine 0.59.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
@@ -205,6 +205,21 @@ and counts, not energy: only the phone's own battery readings know that.
 | `w.gpu_ms_a_step()`, `w.gpu_s()` (`gpuMsAStep`, `gpuSeconds`) | The graphics chip's time a step and over all of them, reckoned from one step in eight (`work::TIMED_EVERY`); none until one was timed, or on a chip that gives no times. The app's own drawing isn't in it, nor copying the maps to where the app draws them. |
 | `w.cpu_s()` (`cpuSeconds`) | Time the app's threads spent handing over steps and mixing sound. The whole app's processor time is the system's to give (Android `Process.getElapsedCpuTime`). |
 | `w.sound_s()` (`soundSeconds`) | How long the app's sound output was open, playing or silent. |
+
+### Starting it afresh
+
+For when something in the engine went wrong (a liquid that broke, a picture that froze, a crackling
+sound): one call, and the running engine starts afresh. The app stays open, its settings stay, and so
+does the engine in use: a file taken with "Update engine" goes on being used.
+
+| Call | What it does |
+|---|---|
+| `link::restart()` | Every part the app holds (`link::liquid::Liquid`, `gas::Gas`, `sound::Sounds` and `Mixer`, `tools::Pace`, `trail::Trail`) makes its engine side anew when it is next used, and is told again all the app told it: the liquid and the gas from calm on graphics passes made anew, the sound silent, the governor at its first rung. Any thread; works with any engine file. |
+| `Engine.restart()` (Android Java) | The same for the bridge's objects (`GelFluid`, `GelSound`, `GelTrail`...). The graphics device takes a phone seconds, so call `fluid.chip()` (`GelChip.prepare()`) right after, on the liquid's thread. False when there is no engine, or an engine file older than 0.59.0: nothing happened. |
+| `host.restart()` | For an app that keeps a `Host` itself: the liquid, governor and chip gone, settings, text and icons kept. Hand it its chip again (`use_device`). `host.reset()` starts only the liquid afresh. |
+
+What isn't started afresh: the work counts, live-tuned values, and on Android the loaded library itself
+(a new one needs the app started again).
 
 ### Gel body
 

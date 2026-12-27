@@ -425,6 +425,18 @@ impl Feedback {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Forgets the finger, the body and what they gave: its frames and events count on.
+    pub fn restart(&mut self) {
+        *self = Self {
+            frame_ms: self.frame_ms,
+            frame_id: self.frame_id,
+            writes: self.writes,
+            written: self.written,
+            ..Self::default()
+        };
+    }
+
     pub fn frame_ms(&self) -> i64 {
         self.frame_ms
     }

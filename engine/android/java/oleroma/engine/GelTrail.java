@@ -62,7 +62,7 @@ public final class GelTrail implements AutoCloseable {
         s = bytes.asFloatBuffer();
         keep = bytes;
         long h = J.nNew();
-        handle = new Handle(h, J::nFree);
+        handle = new Handle(h, Restart.TRAIL, J::nFree);
         Cleanup.register(this, handle);
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
         body = new GelBody(J.nBody(h), this);
@@ -70,7 +70,7 @@ public final class GelTrail implements AutoCloseable {
     }
 
     private long h() {
-        return handle.h;
+        return handle.now();
     }
 
     /** Hands the engine {@code p} if it isn't what it has. */

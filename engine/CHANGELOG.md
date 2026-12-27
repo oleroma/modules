@@ -1,5 +1,22 @@
 # engine changelog
 
+## 0.59.0
+
+- The engine can be started afresh while the app runs (Olex 2026-12-27: "we should be able to restart
+  engine from within app"): the liquid and the gas from calm on graphics passes made anew, the sound
+  silent on a stream opened anew, the governor with nothing learnt. Settings, text, icons and surfaces
+  stay, and so does the engine in use (`engine/API.md`, "Starting it afresh").
+  - Rust apps: `engine::link::restart()`. It is the app's own side of the link, so it works with any
+    engine file, older ones too. `link::current()`'s generation goes up as on a swap.
+  - Android: `oleroma.engine.Engine.restart()`. Each object starts afresh on its next call, on the
+    thread that calls it. `Engine.API` stays 27: an app built before it came still takes this
+    engine (`optional_table`), and with an engine file older than this it returns false.
+  - `Host::restart`, `Governor::restart`, `Feedback::restart`, `play::Player::restart`.
+- Goo lab has a "Restart engine" button on both scenes.
+- What an app must change: nothing has to. For the button, beside "Update engine": Wall and Oryx call
+  `engine::link::restart()`; Swipely calls `Engine.restart()`, then `fluid.chip()` on the liquid's
+  thread. Each needs this engine built in once.
+
 ## 0.58.0
 
 - The engine counts how much it works, so an app can show what its effects ask of the battery (Olex

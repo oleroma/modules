@@ -19,6 +19,9 @@
 //! the app last told it, so the liquid starts from calm and nothing else changes. A file that
 //! speaks another format ([`crate::pack::API`]) isn't taken, and one whose call fails is left for
 //! the built-in engine. A file is never unloaded, so nothing can still be running in it.
+//!
+//! [`restart`] starts the engine in use afresh, the same way: every part is made anew in it and
+//! told again what the app told it.
 
 #[cfg(feature = "share-vulkan")]
 pub mod gas;
@@ -36,7 +39,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The engine release this crate is: `engine/VERSION` (a test keeps them the same).
-pub const VERSION: &str = "0.58.0";
+pub const VERSION: &str = "0.59.0";
 
 /// The table an engine file gives. `call` returns 0 when it worked; its output stays valid until
 /// the next call on the same object.
@@ -449,7 +452,21 @@ fn swap(now: &mut Option<Link>, link: Option<Link>, why: &str) {
     }
 }
 
-/// The engine in use, and its generation (another after each swap).
+/// Starts the engine in use afresh, the app running on: at its next call each part is made anew in
+/// it, with new graphics and nothing of what the liquid, the gas, the motion or the sound had come
+/// to, and is told again all the app told it to keep (settings, shape, text, pictures). For when
+/// something in it went wrong; the file or the built-in engine stays the one it is.
+pub fn restart() {
+    // (Held, so a swap at the same moment comes wholly before or after.)
+    let Ok(_now) = CURRENT.lock() else { return };
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    // What failed before is over.
+    if let Ok(mut s) = STATUS.lock() {
+        s.clear();
+    }
+}
+
+/// The engine in use, and its generation (another after each swap and each [`restart`]).
 pub fn current() -> (u32, Link) {
     match CURRENT.lock() {
         Ok(c) => (

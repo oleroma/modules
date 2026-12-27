@@ -247,11 +247,30 @@ pub struct GooPaint {
     words: Option<(String, [u32; 4])>,
     /// The Gas scene, drawn in place of the liquid while it is picked.
     gas: crate::gas::GasPaint,
+    /// The engine's start all of this is from (`engine::link::restart`).
+    start: u32,
 }
 
 impl GooPaint {
     pub fn new(lab: Arc<crate::Lab>) -> GooPaint {
-        GooPaint { gas: crate::gas::GasPaint::new(lab.clone()), lab, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0, since: 0.0, screen: (1.0, 0), words: None }
+        GooPaint { gas: crate::gas::GasPaint::new(lab.clone()), lab, names: engine::look::wgsl_uniforms(), uniforms: Vec::new(), card: None, time: 0.0, since: 0.0, screen: (1.0, 0), words: None, start: engine::link::current().0 }
+    }
+
+    /// Follows a restart of the engine, as an app does: the liquid, the gas and all of theirs on the
+    /// graphics card made anew, the settings and the text kept.
+    fn follow(&mut self) {
+        let start = engine::link::current().0;
+        if start == self.start {
+            return;
+        }
+        self.start = start;
+        self.since = 0.0;
+        self.card = None;
+        self.gas.release();
+        self.lab.goo.lock().unwrap().restart();
+        self.lab.gas.lock().unwrap().reset = true;
+        let mut st = self.lab.stats.lock().unwrap();
+        (st.liquid_error, st.gas_error) = (None, None);
     }
 
     /// The text's cover picture made again when the text, its size, the shape or the density changed.
@@ -278,6 +297,7 @@ impl<St: 'static> Compositor<St> for GooPaint {
         let Some(slot) = f.effect_slot(SLOT) else { return f.draw_ui() };
         let [_, _, sw, sh] = slot.rect;
         let scale = slot.scale.max(0.5);
+        self.follow();
         if self.lab.showing_gas.load(Ordering::Relaxed) {
             return self.gas.render(f, slot.rect, scale);
         }

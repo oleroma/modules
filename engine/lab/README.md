@@ -18,6 +18,9 @@ UI. It runs at native engine speed, unlike the web page.
 - Every setting is a slider, and so are the engine's liquid and look knobs
   (tune.json). Copy tune.json, Copy settings, Defaults; Pause, Reset liquid, Tab switch (thrown sideways, a colour poured on that side), Burst (swirls all through, as Oryx opening); typing pushes at the caret; fps, steps a
   second and engine ms a step.
+- **Restart engine** does what the button of that name does in the apps (`engine::link::restart`): the
+  liquid, the gas, the governor and everything on the graphics card are made anew. Settings, text and
+  the disc's place stay.
 - Settings, knobs and text are kept between runs in `%APPDATA%\Goo lab\settings.json`
   (`~/.config/goo-lab/` elsewhere).
 - Zoom blows up the picture's pixels without changing the sim.

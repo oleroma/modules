@@ -31,6 +31,8 @@ pub struct GelMixer {
     m: Mutex<SynthMixer>,
     /// A stream plays it: calls go into [`queue`](Self::queue).
     streaming: AtomicBool,
+    /// It starts anew once its stream stopped ([`restart`](Self::restart)); set with the queue held.
+    anew: AtomicBool,
     queue: Mutex<Vec<Cmd>>,
     /// While no stream plays it: up to when its clock has run, ns ([`rest`](Self::rest)).
     rested: Mutex<i64>,
@@ -41,6 +43,7 @@ impl GelMixer {
         Self {
             m: Mutex::new(SynthMixer::new(block)),
             streaming: AtomicBool::new(false),
+            anew: AtomicBool::new(false),
             queue: Mutex::new(Vec::with_capacity(QUEUE)),
             rested: Mutex::new(now_ns()),
         }
@@ -58,6 +61,25 @@ impl GelMixer {
         let now = now_ns();
         m.rest(((now - *rested) as f64 * f64::from(SR) / 1e9) as i64);
         *rested = now;
+    }
+
+    /// The mixer made anew, for the same speaker: silent, with no settings. True while a stream
+    /// plays it: it is once that stream stopped, and the calls from now on wait for it.
+    pub(crate) fn restart(&self) -> bool {
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if self.streaming.load(Ordering::Acquire) {
+            q.retain(|c| matches!(c, Cmd::Output(_)));
+            self.anew.store(true, Ordering::Release);
+            return true;
+        }
+        Self::remake(&mut self.mixer());
+        false
+    }
+
+    fn remake(m: &mut SynthMixer) {
+        let output = m.output;
+        *m = SynthMixer::new(m.block);
+        m.output = output;
     }
 
     /// Does `c` now, or queues it for the stream's callback while one plays the mixer. True when
@@ -86,6 +108,9 @@ impl GelMixer {
     pub(crate) fn take(&self, into: &mut Vec<Cmd>) {
         into.clear();
         if let Ok(mut q) = self.queue.try_lock() {
+            if self.anew.load(Ordering::Acquire) {
+                return;
+            }
             std::mem::swap(&mut *q, into);
         }
     }
@@ -112,6 +137,9 @@ impl GelMixer {
         let mut m = self.mixer();
         if how == Stopped::Died {
             m.reset();
+        }
+        if self.anew.swap(false, Ordering::AcqRel) {
+            Self::remake(&mut m);
         }
         for c in q.drain(..) {
             c.apply(&mut m);

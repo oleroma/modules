@@ -141,6 +141,20 @@ public final class Engine {
         }
     }
 
+    /**
+     * Starts the engine afresh while the app runs, for when something in it went wrong: the liquid from
+     * calm on a graphics device of its own made anew, the motion at rest, the sound silent on a stream
+     * opened anew. The app's objects ({@link GelFluid}, {@link GelSound}...) stay the ones they are, keep all
+     * they were given (settings, icons, surfaces) and start afresh as each is next called, on the thread
+     * that calls it. Making the graphics device ready takes a phone seconds: call {@link GelFluid#chip}
+     * ({@link GelChip#prepare}) right after, on the thread that steps the liquid, so no swipe waits for
+     * it. The library stays the one loaded: a new one still needs the app started again. False when there
+     * is no engine, or a file older than 0.59.0: nothing happened. Any thread.
+     */
+    public static boolean restart() {
+        return Restart.all();
+    }
+
     private static volatile Boolean fast;
 
     /**

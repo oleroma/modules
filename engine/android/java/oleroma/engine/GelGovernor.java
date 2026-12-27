@@ -27,27 +27,27 @@ public final class GelGovernor implements AutoCloseable {
         Engine.require();
         b = ByteBuffer.allocateDirect(BYTES).order(ByteOrder.nativeOrder());
         long h = J.nNew();
-        handle = new Handle(h, J::nFree);
+        handle = new Handle(h, Restart.GOVERNOR, J::nFree);
         Cleanup.register(this, handle);
         if (!J.nBind(h, b)) throw new IllegalStateException("engine state buffer refused");
     }
 
     /** New settings: the quality mode and its frame cap, the screen's rate (Hz), and the fidelity it starts from. */
     public void set(int mode, int fpsCap, int screenHz, int cells, int liquidHz, int sparklePct, int rimLobes) {
-        if (FAST) C.nSet(handle.h, mode, fpsCap, screenHz, cells, liquidHz, sparklePct, rimLobes);
-        else J.nSet(handle.h, mode, fpsCap, screenHz, cells, liquidHz, sparklePct, rimLobes);
+        if (FAST) C.nSet(handle.now(), mode, fpsCap, screenHz, cells, liquidHz, sparklePct, rimLobes);
+        else J.nSet(handle.now(), mode, fpsCap, screenHz, cells, liquidHz, sparklePct, rimLobes);
     }
 
     /** A frame ended: its work took {@code workMs}, {@code intervalMs} after the frame before. {@link #STAY}, {@link #DOWN} or {@link #UP}. */
     public int frame(float workMs, float intervalMs) {
-        return FAST ? C.nFrame(handle.h, workMs, intervalMs) : J.nFrame(handle.h, workMs, intervalMs);
+        return FAST ? C.nFrame(handle.now(), workMs, intervalMs) : J.nFrame(handle.now(), workMs, intervalMs);
     }
 
     /** Fixed: stays at the settings as they are (bit-exact runs, the debug switch). */
-    public void fixed(boolean fixed) { if (FAST) C.nFixed(handle.h, fixed); else J.nFixed(handle.h, fixed); }
+    public void fixed(boolean fixed) { if (FAST) C.nFixed(handle.now(), fixed); else J.nFixed(handle.now(), fixed); }
 
     /** Whether it may make the liquid's cells bigger when even 24 frames a second can't be held (Performance › Bigger cells when slow, {@link GelChip#budget}'s ninth number). */
-    public void mayBrake(boolean on) { if (FAST) C.nMayBrake(handle.h, on); else J.nMayBrake(handle.h, on); }
+    public void mayBrake(boolean on) { if (FAST) C.nMayBrake(handle.now(), on); else J.nMayBrake(handle.now(), on); }
 
     public int fps() { return b.getInt(0); }
     public int liquidCells() { return b.getInt(4); }

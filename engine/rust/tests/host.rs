@@ -1196,6 +1196,25 @@ fn a_reset_keeps_the_screens_rate_and_the_power_mode() {
     assert_eq!((host.level(), host.fps()), (Level::Saver, 30));
 }
 
+#[test]
+fn a_restart_keeps_the_settings_and_forgets_what_the_governor_learnt() {
+    use engine::host::Mode;
+    let mut host = Host::default();
+    host.gpu = true;
+    assert!(host.set("shallow", 0.2));
+    host.set_power(Mode::Performance, 120);
+    let fps = host.fps();
+    for _ in 0..600 {
+        host.frame_time(30.0, 33.0);
+        host.step(host.step_len(), &pill(), None);
+    }
+    assert!(host.fps() < fps, "late frames step it down");
+    host.restart();
+    assert_eq!(host.fps(), fps, "as it was made, on the same screen");
+    assert_eq!(host.get(S::SHALLOW), 0.2);
+    assert_eq!(host.steps, 0);
+}
+
 /// A square goo `half` px each way.
 fn square(half: f32) -> Shape {
     Shape {

@@ -79,6 +79,10 @@ pub fn fb_finger(h: jlong, t: jlong, x: f32, y: f32) {
     with_fb(h, |f| f.finger.add(t, x, y))
 }
 
+pub fn fb_restart(h: jlong) {
+    with_fb(h, |f| f.restart())
+}
+
 pub fn fb_lift(h: jlong) {
     with_fb(h, |f| f.finger.reset())
 }

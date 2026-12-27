@@ -121,7 +121,7 @@ public final class GelFluid implements AutoCloseable {
         maps = bytes.asIntBuffer();
         keep = bytes;
         long h = J.nNew();
-        handle = new Handle(h, J::nFree);
+        handle = new Handle(h, Restart.FLUID, J::nFree);
         Cleanup.register(this, handle);
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
@@ -133,14 +133,14 @@ public final class GelFluid implements AutoCloseable {
     /** The icon's mask ({@link #MASK_N} square), or null: kept until the next call. */
     public void region(boolean[] mask) {
         if (mask != null && mask.length != MASK_N * MASK_N) throw new IllegalArgumentException("mask " + mask.length);
-        J.nRegion(handle.h, mask);
+        J.nRegion(handle.now(), mask);
     }
 
     /**
      * One step: reads the input slots and writes what it gives. On the graphics chip it may take a
      * few ms at a liquid's start (its first picture: {@link #PIC}): step off the main thread.
      */
-    public void step() { J.nStep(handle.h); }
+    public void step() { J.nStep(handle.now()); }
 
     public float out(int slot) { return f.get(slot); }
     public int outInt(int slot) { return i.get(slot); }
@@ -163,7 +163,7 @@ public final class GelFluid implements AutoCloseable {
      * in, the same maps and readings out. Its device is made on a thread of its own, and anew when
      * the phone takes it away; until it is ready a step gives an empty liquid (no picture).
      */
-    public void chip() { J.nChip(handle.h); }
+    public void chip() { J.nChip(handle.now()); }
 
     /**
      * On the graphics chip, each step's maps are drawn from now on into the next of
@@ -174,7 +174,7 @@ public final class GelFluid implements AutoCloseable {
      * through the processor; null: none any more. Then {@link #map} gives nothing and
      * {@link #DRAWN} says none.
      */
-    public void maps(android.hardware.HardwareBuffer[] pictures) { J.nMaps(handle.h, pictures); }
+    public void maps(android.hardware.HardwareBuffer[] pictures) { J.nMaps(handle.now(), pictures); }
 
     /**
      * The app's settings ({@link GelChip#settings}' values in order): from now on they make the
@@ -182,13 +182,13 @@ public final class GelFluid implements AutoCloseable {
      * shallows) and push it (its surface's drift and swirls, {@link #SURFACE}), the input giving
      * only where the dot is, how its body moves, the finger and what pours.
      */
-    public boolean values(float[] vals) { return J.nValues(handle.h, vals); }
+    public boolean values(float[] vals) { return J.nValues(handle.now(), vals); }
 
     /**
      * Icon {@code id}'s outline (not 0): {@code size} × {@code size} spots of its picture's alpha,
      * row by row. The water over it then stands shallow in its shape. Kept while this lives.
      */
-    public void iconMask(int id, int size, byte[] alpha) { J.nIconMask(handle.h, id, size, alpha); }
+    public void iconMask(int id, int size, byte[] alpha) { J.nIconMask(handle.now(), id, size, alpha); }
 
     /**
      * The goo look's uniforms as the settings {@code vals} ({@link GelChip#settings}' values in
@@ -202,11 +202,11 @@ public final class GelFluid implements AutoCloseable {
     public static float[] look(float[] vals, String... names) { return J.nLook(vals, String.join(",", names)); }
 
     /** Where the liquid runs and how it does, for the recorder. */
-    public String status() { return J.nStatus(handle.h); }
+    public String status() { return J.nStatus(handle.now()); }
 
     /** How many flakes the liquid holds. */
     public int sparkleCount() {
-        return FAST ? C.nSparkles(handle.h) : J.nSparkles(handle.h);
+        return FAST ? C.nSparkles(handle.now()) : J.nSparkles(handle.now());
     }
 
     @Override
