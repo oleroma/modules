@@ -467,7 +467,7 @@ impl GasPaint {
         let t0 = Instant::now();
         if let Err(e) = card
             .fluid
-            .step_with(device, queue, KEY, JETS, &step, &effects, scene.t)
+            .frame_with(device, queue, KEY, JETS, &step, &effects, scene.t)
         {
             lab.stats.lock().unwrap().gas_error = Some(e);
         }

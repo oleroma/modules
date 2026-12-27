@@ -26,9 +26,11 @@
 //! over ([`Fluid::picture`]) with `sim_picture(uv)`, a cover's colours, say.
 
 use crate::work::{self, Count};
+use fastest::Fastest;
 use std::collections::HashMap;
 
 pub mod clock;
+mod fastest;
 pub mod handoff;
 pub mod liquid;
 /// The grid's uniforms, bindings and full-grid triangle; the app's WGSL comes after it.
@@ -358,19 +360,24 @@ pub(crate) const READ_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16F
 /// The pressure solve, a multigrid cycle a step: sweeps (each a red and a black half) on each
 /// grid on the way down and on the way up, and on the coarsest. One each way is enough with a
 /// cycle every step (the last step's pressure is where it starts), and each pass costs.
+///
+/// The coarsest grid's sweeps must settle it: nothing else settles what spans the whole grid, and
+/// what a step leaves unsettled is mass packed or thinned that shouldn't be. Sixteen are enough (at
+/// [`bottom_over_relax`]) at any size and wave speed, and these leave room; with six, a gas whose
+/// waves cross a hundred cells a step grew by a tenth a step. They are one pass
+/// ([`Pass::Bottom`]).
 const SWEEPS: [usize; 2] = [1, 1];
-const BOTTOM_SWEEPS: usize = 6;
+const BOTTOM_SWEEPS: usize = 24;
 /// The most cells a coarsest grid has to be swept in one pass ([`Pass::Bottom`], by one
-/// workgroup, its pressure twice in the workgroup's memory); a bigger one is swept pass by pass.
+/// workgroup, its pressure twice in the workgroup's memory): a bigger one gets a coarser one
+/// still ([`coarser`]). (A ring's that can't be halved is swept pass by pass.)
 const BOTTOM_MOST: u32 = 1024;
 /// How far each cell moves past what its neighbours ask: 1, plain Gauss-Seidel, smooths best (the
 /// coarser grids settle what spans more than a few cells). The coarsest grid has no coarser one
-/// for what spans it (a ring's pressure as a whole, held only by the gas far outside): there the
-/// sweeps over-relax.
+/// for what spans it: there the sweeps over-relax ([`bottom_over_relax`]).
 const OVER_RELAX: f32 = 1.0;
-const BOTTOM_OVER_RELAX: f32 = 1.5;
 /// A grid gets a coarser one of half the cells while it is at least this many cells across and
-/// rows out: the coarsest is about 8 across, where a few sweeps settle it.
+/// rows out: the coarsest is 8 to 15 across, which its sweeps settle.
 const COARSEN_MIN: [u32; 2] = [16, 4];
 /// The step squeeze is tuned at, and the first step's length, seconds.
 const STEP_REF: f64 = 1.0 / 60.0;
@@ -714,6 +721,7 @@ pub fn cells_across(w: f32, h: f32, cell: f32, most: f32) -> u32 {
 }
 
 /// One step's settings, from the app.
+#[derive(Clone)]
 pub struct Step {
     /// The bytes of the app's binding 0, at most [`APP_UNIFORMS_MAX`].
     pub uniforms: Vec<u8>,
@@ -794,6 +802,7 @@ impl Step {
             ),
             None => ([r[0], r[1]], [0.0; 4]),
         };
+        let bottom = coarser(size, self.ring().is_some()).last().copied();
         [
             size[0] as f32,
             size[1] as f32,
@@ -820,10 +829,8 @@ impl Step {
             m.moving[0],
             m.moving[1],
             e.spin,
-            BOTTOM_OVER_RELAX,
-            coarser(size, self.ring().is_some())
-                .last()
-                .map_or(0.0, |s| s[0] as f32),
+            bottom_over_relax(bottom.unwrap_or(size)),
+            bottom.map_or(0.0, |s| s[0] as f32),
             e.viscosity.max(0.0),
             m.centre[0],
             m.centre[1],
@@ -907,6 +914,8 @@ struct Sim {
     coloured: bool,
     /// Which of [`TINT`] holds the colour now.
     t: usize,
+    /// How fast it flows, for a gas's frames ([`Fluid::frame_with`]).
+    fastest: Fastest,
 }
 
 /// One of the pressure solve's coarser grids: its pressure (and a grid to sweep into) and its
@@ -920,15 +929,23 @@ struct Level {
     none: usize,
 }
 
+/// How far each cell of the coarsest grid, `size`, moves past what its neighbours ask: what
+/// settles what spans it fastest (Young's for successive over-relaxation, by its longer side).
+fn bottom_over_relax(size: [u32; 2]) -> f32 {
+    let across = size[0].max(size[1]) as f32;
+    2.0 / (1.0 + (std::f32::consts::PI / (across + 1.0)).sin())
+}
+
 /// The sizes of the pressure solve's coarser grids for a grid of `size`, finest first: each half
-/// the one before, down to a few cells. An odd count's last row or column is a coarser cell of
-/// its own (half inside the grid), so every cell has a coarser one: left with none, what the
+/// the one before, down to a few cells and at most [`BOTTOM_MOST`]. An odd count's last row or
+/// column is a coarser cell of its own (half inside the grid), so every cell has a coarser one: left with none, what the
 /// sweeps left unsettled there reached no coarser grid, and a sealed liquid ran away beside its
 /// wall. A ring's cells join up round it, so its grids stop halving at an odd count across.
 fn coarser(size: [u32; 2], ring: bool) -> Vec<[u32; 2]> {
     let mut out = Vec::new();
     let mut s = size;
-    while s[0] >= COARSEN_MIN[0] && s[1] >= COARSEN_MIN[1] && !(ring && s[0] % 2 == 1) {
+    let wide = |s: [u32; 2]| s[0] >= COARSEN_MIN[0] && s[1] >= COARSEN_MIN[1];
+    while (wide(s) || s[0] * s[1] > BOTTOM_MOST) && !(ring && s[0] % 2 == 1) {
         s = [s[0].div_ceil(2), s[1].div_ceil(2)];
         out.push(s);
     }
@@ -999,6 +1016,8 @@ pub struct Fluid {
     taken: u64,
     /// Times the steps on the graphics chip ([`Fluid::begin_step`]).
     clock: Clocked,
+    /// Reads how fast a gas flows ([`Fluid::frame_with`]), made with the first that asks.
+    speed: Option<fastest::OfAGas>,
 }
 
 /// The clock is made with the first step: only then is there a queue to ask how fast it ticks.
@@ -1130,6 +1149,7 @@ impl Fluid {
             held: Vec::new(),
             taken: 0,
             clock: Clocked::NotYet,
+            speed: None,
         }
     }
 
@@ -1320,6 +1340,74 @@ impl Fluid {
         t: f64,
     ) -> Result<(), String> {
         self.step_with(device, queue, key, wgsl, s, &Effects::default(), t)
+    }
+
+    /// A frame of a gas up to time `t`, in as many steps as its flow asks ([`fastest::parts`], as a
+    /// liquid's frame is): one, but where the flow would cross more cells in it than carrying the
+    /// air across cells holds. Sealed, no air is carried: one step always.
+    ///
+    /// (Stepped once whatever its speed, on fine cells and slow frames strong jets tore the gas
+    /// into bright shreds at any Wave speed below the slider's end, and not at it.)
+    #[allow(clippy::too_many_arguments)]
+    pub fn frame_with(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &str,
+        wgsl: &str,
+        s: &Step,
+        e: &Effects,
+        t: f64,
+    ) -> Result<(), String> {
+        let cell = s.cell(s.size());
+        if softness(e, cell, 1.0) <= 0.0 {
+            return self.step_with(device, queue, key, wgsl, s, e, t);
+        }
+        let mut parts = 1;
+        let mut from = None;
+        if let Some(Ok(sim)) = self.sims.get_mut(key) {
+            let was = sim.fastest.read();
+            // How long the step read took: its kick is as big as that made it.
+            let ran = sim.dt.map_or(STEP_REF, |dt| dt.max(1e-6)) as f32;
+            let (flow, kick) = (was.flow / cell, was.taken / cell / ran);
+            if let Some(dt) = plan(sim.last, t).filter(|_| sim.last.is_some()) {
+                let most = fastest::MOST_CELLS_A_GAS_STEP;
+                parts = fastest::parts(flow, kick, dt as f32, most);
+                if parts > 1 {
+                    sim.last = Some(t - dt);
+                    from = Some((dt, sim.was.map(|(_, body)| body)));
+                }
+            }
+        }
+        for k in 1..=parts {
+            let Some((dt, was)) = from else {
+                self.step_with(device, queue, key, wgsl, s, e, t)?;
+                break;
+            };
+            // The body goes its way over the frame a part at a time.
+            let share = k as f32 / parts as f32;
+            let body = match (was, s.body) {
+                (Some(was), Some(now)) => {
+                    Some(std::array::from_fn(|i| was[i] + (now[i] - was[i]) * share))
+                }
+                (_, body) => body,
+            };
+            let part = Step { body, ..s.clone() };
+            let at = t - dt * (parts - k) as f64 / parts as f64;
+            self.step_with(device, queue, key, wgsl, &part, e, at)?;
+        }
+        if let Some(Ok(sim)) = self.sims.get(key).filter(|_| !self.hold) {
+            if sim.fastest.idle() {
+                let speed = self
+                    .speed
+                    .get_or_insert_with(|| fastest::OfAGas::new(device));
+                let times = self.clock.pass();
+                // Its flow now, and before the pressure's push ([`Sim::step_once`]).
+                let flow = [V[sim.v], V[1 - sim.v]].map(|i| &sim.grids[i]);
+                speed.ask(device, queue, &sim.fastest, flow, times);
+            }
+        }
+        Ok(())
     }
 
     /// [`Fluid::step`] with effects `e`.
@@ -1669,6 +1757,7 @@ impl Fluid {
             feed_view,
             coloured: false,
             t: 0,
+            fastest: Fastest::new(device),
         })
     }
 

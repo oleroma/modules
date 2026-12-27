@@ -92,6 +92,22 @@ equations with different materials; the plan is the doc "Physically based fluid 
   parts too, up to 8, the fastest speed read back from the card a frame late (0.36.2: Stream 3
   at Olex's settings crossed 25 cells a step and ripped the layer into bursts; test
   `a_strong_stream_never_rips_the_layer`). No setting.
+  A gas's frame is stepped in parts by the same rule (`gpu::fastest`, `Fluid::frame_with`), its
+  sources' kick counted too: a step crosses at most 2.5 cells, the kick it gives in the step
+  included. Sealed, a gas carries no mass and takes one step. (Until 0.58.1 a gas took one step a
+  frame whatever its speed; test `strong_jets_never_tear_the_gas_on_a_slow_screen`.)
+- **What the pressure solve leaves is mass.** A step's unsettled pressure is fluid packed or thinned
+  that shouldn't be, and with stiff waves it grows step by step unless each cycle settles every
+  length: so the coarser grids' answers are read between their cells' true middles (an odd count's
+  last cell is narrower; past an open edge the pressure is none half a cell of the grid out,
+  `sim_between`), and the coarsest grid is swept until settled (24 sweeps in one pass, over-relaxed
+  for its size). (Until 0.58.1 neither held, and an open gas ran away from its right and bottom
+  edges at any Wave speed from about 400 mm/s to just under sealed; test
+  `vinyls_gas_holds_at_every_stiff_wave_speed_as_it_does_sealed`.)
+- **Poured gas brings its air.** A gas's source pours at rest pressure: it fills a cell the flow has
+  thinned toward rest, as fast as it pours, never past it (`sim_poured_air`). Sealed or at rest it
+  adds nothing. A liquid's vessel is closed and keeps its mass: what is poured there only dyes it.
+  Test `soft_gas_stays_on_the_record_it_pours_from`.
 - **Forces are the material's.** Viscosity ν (mm²/s), thinning or thickening when stirred by
   the flow index n (Carreau: ν (1 + γ̇²)^((n − 1) / 2)), friction on the glass under a layer d
   deep (3 ν / d²). Both are solved together for the end of the step, after the carry (a

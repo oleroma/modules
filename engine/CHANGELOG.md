@@ -1,5 +1,23 @@
 # engine changelog
 
+## 0.58.1
+
+- Wave speed no longer breaks Wall's gas (Olex 2026-12-27: "It completely breaks everything when I
+  change it"). From about 400 mm/s to just under the slider's end the air ran away from the screen's
+  right and bottom edges, a tenth more each step, until everything was white. What the pressure solve
+  left unsettled in a step was packed air, and it left too much: its coarser grids' answer was read
+  from slightly the wrong place along those edges, and its coarsest grid wasn't settled. Both are now
+  exact, in as many passes as before.
+- Gas poured from a source brings its own air, at rest pressure: at a soft Wave speed (below about
+  20 mm/s) the jets blew the air off the record's rim and the gas tore loose in a jagged ring; now it
+  streams from the rim, and fast jets drive bright fronts. A sealed gas (the slider's end, Vinyl's
+  default) looks as it did.
+- A gas's frame is stepped in parts where its flow or its jets cross many cells, as a liquid's is
+  (`Fluid::frame_with`): at 30 frames a second strong jets tore it into shreds at any Wave speed below
+  the slider's end.
+- Liquids look and move as they did.
+- What an app must change: nothing.
+
 ## 0.58.0
 
 - The engine counts how much it works, so an app can show what its effects ask of the battery (Olex

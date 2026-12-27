@@ -1195,6 +1195,139 @@ fn goo_labs_jets_keep_their_gas_on_a_fine_grid_and_at_a_slow_frame_rate() {
     }
 }
 
+/// Goo lab's Gas scene on a phone's screen (427 × 700 px, a 300 px record) with Vinyl's settings,
+/// at Wave speed `wave` (mm a second), run `secs` at `fps` frames a second on `cell` px cells, its
+/// jets `push` times as strong as by default: each cell's gas, and how much the gas differs from
+/// cell to cell (its grain, a share of the gas).
+fn vinyl(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    wave: f32,
+    (secs, fps): (f64, f64),
+    (cell, push): (f32, f32),
+) -> (Vec<Vec<f32>>, f64) {
+    use engine::host::gas::{cell_of, GasPlace, Gases};
+    let (w, h, d) = (427.0f32, 700.0f32, 300.0f32);
+    let mm = engine::material::MM_PER_DIP;
+    let mut gases = Gases::new(device);
+    for (name, v) in [
+        ("turbulence", 0.6),
+        ("nu", 0.005),
+        ("flow", 1.0),
+        ("wave", wave),
+        ("backscatter", 0.0),
+        ("drag", 0.1),
+        ("swirl", 4.0),
+        ("ink_spread", 1.7),
+        ("ink_fade", 1.5),
+        ("grip", 2.0),
+    ] {
+        assert!(gases.set("vinyl", name, v), "{name}");
+    }
+    let frames = (secs * fps).round() as usize;
+    for i in 1..=frames {
+        let t = i as f64 / fps;
+        let (x, y) = (w / 2.0, h / 2.0);
+        let lab = [
+            x, y, d, 1.0, 1.0, push, 90.0, 1.0, 0.4, t as f32, 0.5, 0.0f32,
+        ];
+        let at = GasPlace {
+            uniforms: lab.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            rect: [0.0, 0.0, w, h],
+            ring: None,
+            cells: engine::gpu::cells_across(w, h, cell_of(cell, mm), 400_000.0),
+            body: Some([x, y, d / 2.0]),
+            mm,
+            colour: false,
+        };
+        gases
+            .step(device, queue, "vinyl", LAB_JETS, &at, t)
+            .unwrap();
+    }
+    let gas = densities(device, queue, gases.read("vinyl").unwrap());
+    let (mut rough, mut all) = (0.0, 0.0);
+    for y in 1..gas.len() - 1 {
+        for x in 1..gas[0].len() - 1 {
+            let round = gas[y - 1][x] + gas[y + 1][x] + gas[y][x - 1] + gas[y][x + 1];
+            rough += f64::from((gas[y][x] - 0.25 * round).abs());
+            all += f64::from(gas[y][x]);
+        }
+    }
+    (gas, rough / all)
+}
+
+#[test]
+fn vinyls_gas_holds_at_every_stiff_wave_speed_as_it_does_sealed() {
+    // Olex 2026-12-27: "It completely breaks everything when I change it". From about 400 mm/s to
+    // just under the slider's end the air ran away from the screen's right and bottom edges, a
+    // tenth more every step: what the pressure solve left unsettled there was packed air. Within a
+    // second the whole screen was white (65504, the most a cell reads, against 0.6).
+    let (device, queue, _turn) = device();
+    let run = |wave| {
+        let (gas, _) = vinyl(&device, &queue, wave, (0.75, 60.0), (2.35, 1.0));
+        most_and_all(&gas)
+    };
+    let sealed = run(5000.0);
+    for wave in [400.0, 1000.0, 4900.0] {
+        let (most, all) = run(wave);
+        eprintln!("wave {wave}: most {most:.2}, gas {all:.0}; sealed {sealed:?}");
+        assert!(
+            most < 1.2 * sealed.0,
+            "wave {wave}: {most}, sealed {}",
+            sealed.0
+        );
+        assert!(
+            (all / sealed.1 - 1.0).abs() < 0.05,
+            "wave {wave}: gas {all}"
+        );
+    }
+}
+
+#[test]
+fn soft_gas_stays_on_the_record_it_pours_from() {
+    // The jets blew the air off the rim and what they poured brought none, so at a soft Wave speed
+    // the gas tore loose in a ring of its own with a dark gap round the record.
+    let (device, queue, _turn) = device();
+    for wave in [1.0, 7.0] {
+        let (gas, _) = vinyl(&device, &queue, wave, (1.0, 60.0), (2.35, 1.0));
+        let (w, h) = (gas[0].len() as f32, gas.len() as f32);
+        // The mean gas over a band of cells round the record, radii `from` to `to` (px).
+        let band = |from: f32, to: f32| {
+            let (mut sum, mut n) = (0.0, 0);
+            for (j, row) in gas.iter().enumerate() {
+                for (i, g) in row.iter().enumerate() {
+                    let x = (i as f32 + 0.5) / w * 427.0 - 213.5;
+                    let y = (j as f32 + 0.5) / h * 700.0 - 350.0;
+                    if (from..to).contains(&x.hypot(y)) {
+                        sum += g;
+                        n += 1;
+                    }
+                }
+            }
+            sum / n as f32
+        };
+        let (rim, out) = (band(152.0, 157.0), band(157.0, 190.0));
+        eprintln!("wave {wave}: gas at the rim {rim:.3}, further out {out:.3}");
+        assert!(
+            rim > 0.35 * out,
+            "wave {wave}: rim {rim}, further out {out}"
+        );
+    }
+}
+
+#[test]
+fn strong_jets_never_tear_the_gas_on_a_slow_screen() {
+    // A liquid's frame is stepped in parts where its flow crosses many cells; a gas's was one step
+    // whatever its speed, and at 30 frames a second the jets tore it into bright shreds.
+    let (device, queue, _turn) = device();
+    let (fast, smooth) = vinyl(&device, &queue, 1000.0, (0.5, 120.0), (1.6, 2.0));
+    let (slow, grain) = vinyl(&device, &queue, 1000.0, (0.5, 30.0), (1.6, 2.0));
+    let (most, least) = (most_and_all(&slow).0, most_and_all(&fast).0);
+    eprintln!("30 fps: most {most:.2}, grain {grain:.4}; 120 fps: {least:.2}, {smooth:.4}");
+    assert!(most < 1.5 * least, "torn: {most}, at 120 fps {least}");
+    assert!(grain < 1.25 * smooth, "torn: {grain}, at 120 fps {smooth}");
+}
+
 /// The app's part for the cling tests: a still disc of radius 20 at the box's middle, which is a
 /// wall, and a puff of gas poured a little way out from it, at radius 32 to 36, with no push.
 const PUFF_ROUND_A_DISC: &str = r#"
@@ -3336,6 +3469,31 @@ mod liquid {
         // so 72 is 0.4 of the layer left (measured 0.49; with the keeper 0.05, the map's floor).
         eprintln!("shallowest a second and a half after a stir: {least} (rest 159)");
         assert!(least >= 72, "a swirl's middle emptied: {least}");
+    }
+
+    #[test]
+    fn a_thin_liquid_holds_at_every_wave_speed() {
+        // The same setting as Vinyl's gas, and the same solver, so it holds over the same range
+        // (Olex 2026-12-27: one Wave speed that works in one app and breaks another is "diverging
+        // behavior"): a liquid as thin as can be, on a layer so deep the glass hardly slows it.
+        let (device, queue, _turn) = device();
+        for wave in [0.1, 21.0, 1000.0, 4900.0] {
+            let set = [
+                ("wave", wave),
+                ("nu", 0.005),
+                ("depth", 30.0),
+                ("flow", 1.0),
+            ];
+            let mut run = Run::new(&device, &set);
+            run.go(&device, &queue, 1.0, sweep);
+            let stirred = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            run.go(&device, &queue, 1.0, |_| None);
+            let later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+            let spare = spare_mass(&run, &device, &queue);
+            eprintln!("wave {wave}: stirred {stirred:.1}, later {later:.1}, spare {spare:.4}");
+            assert!(later < stirred, "wave {wave}: {stirred} then {later}");
+            assert!(spare.abs() < 0.02, "wave {wave}: mass {spare}");
+        }
     }
 
     #[test]
