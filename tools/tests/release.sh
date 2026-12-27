@@ -20,7 +20,8 @@ cat >"$root/bin/cargo" <<'SH'
 [ ! -e "$ROOT/tests-fail" ]
 SH
 # gh reads an app's files from its throwaway repo, and fails while $ROOT/gh-fails exists. The app's
-# open PR is its title in $ROOT/pr. $ROOT/checked has a line for each commit the full checks passed on. $ROOT/builds has a line for each CI build started.
+# open PR is its title in $ROOT/pr. $ROOT/checked has a line for each commit the full checks passed on. $ROOT/engines has a line for
+# each engine phone-engine.yml built: its kind, run and commit, and the run's end. $ROOT/builds has a line for each CI build started.
 cat >"$root/bin/gh" <<'SH'
 #!/usr/bin/env bash
 [ ! -e "$ROOT/gh-fails" ] || { echo "gh: HTTP 403" >&2; exit 1; }
@@ -37,6 +38,14 @@ case "$call" in
   */commits/*/status*)
     sha="${call#*/commits/}"
     if grep -qx "${sha%%/*}" "$ROOT/checked" 2>/dev/null; then echo true; else echo false; fi
+    ;;
+  */actions/artifacts\?name=engine-*)
+    kind="${call#*name=engine-}"
+    awk -v kind="${kind%%&*}" '$1 == kind { print $2, $3 }' "$ROOT/engines" 2>/dev/null || true
+    ;;
+  */actions/runs/*)
+    run="${call#*/actions/runs/}"
+    awk -v run="${run%% *}" '$2 == run { print ".github/workflows/phone-engine.yml", $4; exit }' "$ROOT/engines"
     ;;
   */pulls\?*number*title*) [ ! -e "$ROOT/pr" ] || echo "7 $(cat "$ROOT/pr")" ;;
   *phone-engine.yml/dispatches*) echo "${call##*ref=}" >>"$ROOT/phone" ;;
@@ -72,12 +81,12 @@ commit_all() {
 # an older engine, in $root/modules and $root/app.
 fresh() {
   name="$1"
-  rm -rf "$root/modules" "$root/app" "$root/modules.git" "$root/app.git" "$root/tests-fail" "$root/gh-fails" "$root/pr" "$root/builds" "$root/checked" "$root/phone"
+  rm -rf "$root/modules" "$root/app" "$root/modules.git" "$root/app.git" "$root/tests-fail" "$root/gh-fails" "$root/pr" "$root/builds" "$root/checked" "$root/phone" "$root/engines"
   git init -q --bare "$root/modules.git"
   git init -q --bare "$root/app.git"
   git clone -q "$root/modules.git" "$root/modules" 2>/dev/null
   mkdir -p "$root/modules/engine/rust/src" "$root/modules/engine/android" "$root/modules/engine/spec/look" "$root/modules/tools"
-  cp "$repo"/engine/{release,send,sync}.sh "$root/modules/engine/"
+  cp "$repo"/engine/{release,send,sync,phone}.sh "$root/modules/engine/"
   cp "$repo"/tools/*.sh "$root/modules/tools/"
   echo '[ { "repo": "me/app", "kind": "source", "dest": "engine" } ]' >"$root/modules/engine/apps.json"
   echo 1.0.0 >"$root/modules/engine/VERSION"
@@ -109,6 +118,14 @@ branch() {
   echo "$3" >"$root/modules/engine/rust/src/lib.rs"
   commit_all "$root/modules" "Engine $2"
 }
+# The full checks passed on modules' commit, and phone-engine.yml built its engine in run 5, for both.
+checked_and_built() {
+  local sha
+  sha="$(git -C "$root/modules" rev-parse HEAD)"
+  echo "$sha" >"$root/checked"
+  printf '%s 5 %s success\n' phone "$sha" windows "$sha" >"$root/engines"
+}
+built() { bash "$root/modules/engine/phone.sh" built "$1"; }
 merge_branch() {
   git -C "$root/modules" checkout -q main
   git -C "$root/modules" merge -q --no-ff -m "Merge" "$1"
@@ -169,6 +186,20 @@ touch "$root/tests-fail"
 passes release
 expect "$(released 1.1.0)" "$(git -C "$root/modules" rev-parse HEAD)"
 
+fresh "the full checks count when main was merged into the branch after them"
+branch feature 1.1.0 two
+checked_and_built
+git -C "$root/modules" checkout -q main
+echo docs >"$root/modules/README.md"
+commit_all "$root/modules" "Docs"
+git -C "$root/modules" checkout -q feature
+git -C "$root/modules" merge -q --no-edit main
+merge_branch feature
+touch "$root/tests-fail" "$root/aar-fails"
+passes release
+says "releasing that build"
+rm "$root/aar-fails"
+
 fresh "an engine changed since its full checks is tested"
 branch feature 1.1.0 two
 git -C "$root/modules" rev-parse HEAD >"$root/checked"
@@ -178,6 +209,53 @@ merge_branch feature
 touch "$root/tests-fail"
 refuses release
 expect "$(released 1.1.0)" ""
+
+fresh "an engine checked and built on its branch is released as it is"
+branch feature 1.1.0 two
+checked_and_built
+merge_branch feature
+echo docs >"$root/modules/engine/README.md"
+commit_all "$root/modules" "Docs"
+git -C "$root/modules" push -q origin main
+expect "$(built phone) $(built windows)" "5 5"
+git -C "$root/modules" checkout -q --detach HEAD^
+touch "$root/tests-fail" "$root/aar-fails"
+passes release
+says "releasing that build"
+expect "$(cat "$root/phone")" engine-v1.1.0
+rm "$root/aar-fails"
+
+fresh "an engine changed since its build is built again"
+branch feature 1.1.0 two
+checked_and_built
+echo three >"$root/modules/engine/rust/src/lib.rs"
+commit_all "$root/modules" "Fix"
+git -C "$root/modules" rev-parse HEAD >"$root/checked"
+merge_branch feature
+expect "$(built phone)$(built windows)" ""
+touch "$root/aar-fails"
+refuses release
+expect "$(released 1.1.0)" ""
+rm "$root/aar-fails"
+
+fresh "a change to engine.dll alone builds only Windows' again"
+checked_and_built
+mkdir "$root/modules/engine/dll"
+echo dll >"$root/modules/engine/dll/lib.rs"
+commit_all "$root/modules" "Dll"
+expect "$(built phone) $(built windows)" "5 "
+
+fresh "only a passed build of this history counts"
+branch other 1.1.0 two
+checked_and_built
+git -C "$root/modules" checkout -q main
+expect "$(built phone)" ""
+checked_and_built
+sed -i 's/success/failure/' "$root/engines"
+expect "$(built phone)" ""
+checked_and_built
+touch "$root/gh-fails"
+expect "$(built phone)" ""
 
 fresh "a failed .aar leaves the version free"
 touch "$root/aar-fails"

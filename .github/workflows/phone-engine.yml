@@ -3,7 +3,8 @@ name: Phone engine
 # Builds the engine's libraries for the phone and for Windows from the ref it's started on, signs them,
 # and publishes them for the apps' "Update engine" (engine/PHONE-UPDATES.md): no app build, no PC. A release starts it on its
 # tag (engine/release.sh tag); start it by hand on a branch to try that branch's engine in the apps, or in one kind of them
-# (`only`).
+# (`only`). An engine it built before is published again as it is: a merge or a release builds nothing, unless
+# what the library is made of changed since (engine/phone.sh built).
 #
 # The build runs tools from outside (Rust crates, cargo-ndk), so it gets no key; the publish job has
 # the signing key, and runs only openssl, gh and this repo's script.
@@ -25,7 +26,38 @@ permissions:
   contents: read
 
 jobs:
+  built:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the earlier runs and their files
+    outputs:
+      phone: ${{ steps.built.outputs.phone }}
+      windows: ${{ steps.built.outputs.windows }}
+    steps:
+      # All of the history: the engine may be built on a commit of the merged branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Is this engine built already?
+        id: built
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          for kind in phone windows; do
+            case "$ONLY" in both | "$kind") ;; *) continue ;; esac
+            run="$(bash engine/phone.sh built "$kind")"
+            echo "$kind: ${run:-not built yet}"
+            echo "$kind=$run" >> "$GITHUB_OUTPUT"
+          done
+
+  # (Its tests ran before that build.)
   test:
+    needs: built
+    if: (inputs.only != 'windows' && !needs.built.outputs.phone) || (inputs.only != 'phone' && !needs.built.outputs.windows)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -45,7 +77,8 @@ jobs:
         run: cargo test --locked --quiet api_goes_up_when_the_calls_change
 
   build:
-    if: inputs.only != 'windows'
+    needs: built
+    if: inputs.only != 'windows' && !needs.built.outputs.phone
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -68,7 +101,8 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    if: inputs.only != 'phone'
+    needs: built
+    if: inputs.only != 'phone' && !needs.built.outputs.windows
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -88,22 +122,35 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [test, build, build-windows]
-    # (One left out by `only` is skipped, which would skip this too.)
+    needs: [built, test, build, build-windows]
+    # (One left out by `only`, or built already, is skipped, which would skip this too.)
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write # the engine-live release's files
+      actions: read # the files of the run that built it already
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - if: needs.build.result == 'success' || needs.build-windows.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: engine-*
           merge-multiple: true
           path: ${{ runner.temp }}/engines
+      - name: The engine built already
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PHONE_RUN: ${{ needs.built.outputs.phone }}
+          WINDOWS_RUN: ${{ needs.built.outputs.windows }}
+        run: |
+          for built in "phone $PHONE_RUN" "windows $WINDOWS_RUN"; do
+            read -r kind run <<<"$built"
+            [ -n "$run" ] || continue
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "engine-$kind" -D "$RUNNER_TEMP/engines"
+          done
       - name: Sign and publish
         env:
           GH_TOKEN: ${{ github.token }}

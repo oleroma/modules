@@ -3,6 +3,9 @@
 # phone-engine.yml.
 #   engine/phone.sh build <folder>                       builds the phone's libengine_jni.so (arm64) into it
 #   engine/phone.sh build-windows <folder>               builds Windows' engine_dll.dll into it
+#   engine/phone.sh built <phone|windows>                prints the phone-engine.yml run that already built this
+#                                                        very engine, nothing without one. Its library is
+#                                                        published again instead of building a new one
 #   engine/phone.sh sign <folder> <build number> <ref>   names each library there after the build, and writes
 #                                                        its text (engine.txt, engine-windows.txt): what
 #                                                        it is, and the signature. The private key (PEM)
@@ -11,6 +14,7 @@
 set -Eeuo pipefail
 trap 'echo "phone.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/.." && pwd)"
 SLUG=oleroma/modules
 RELEASE=engine-live
 ABI=arm64-v8a
@@ -19,7 +23,7 @@ WINDOWS_ABI=x86_64-windows
 FORMAT=1
 # Libraries of each kind kept on the release, so an app that read the text just before a new one still gets its file.
 KEPT=5
-usage="usage: engine/phone.sh build <folder> | build-windows <folder> | sign <folder> <build number> <ref> | publish <folder>"
+usage="usage: engine/phone.sh build <folder> | build-windows <folder> | built <phone|windows> | sign <folder> <build number> <ref> | publish <folder>"
 dir="${2:?$usage}"
 
 build() {
@@ -37,6 +41,32 @@ build_windows() {
   mkdir -p "$dir"
   (cd "$here/dll" && cargo build --release --locked)
   cp "${CARGO_TARGET_DIR:-$here/dll/target}/release/engine_dll.dll" "$dir/engine_dll.dll"
+}
+
+# built <phone|windows>: the engine of a commit this one holds counts while what the library is made of is
+# the same in both. When GitHub can't say, there is none.
+built() {
+  local kind="$1" runs run commit
+  runs="$(gh api "repos/$SLUG/actions/artifacts?name=engine-$kind&per_page=100" --jq '.artifacts[]
+    | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
+    | "\(.workflow_run.id) \(.workflow_run.head_sha)"' 2>/dev/null)" || return 0
+  while read -r run commit; do
+    [ -n "$run" ] || continue
+    git -C "$repo" merge-base --is-ancestor "$commit" HEAD 2>/dev/null || continue
+    same_library "$kind" "$commit" || continue
+    # The run passed its tests and published: a file of the same name from another workflow doesn't count.
+    [ "$(gh api "repos/$SLUG/actions/runs/$run" --jq '"\(.path) \(.conclusion)"' 2>/dev/null)" = \
+      ".github/workflows/phone-engine.yml success" ] || continue
+    echo "$run"
+    return
+  done <<<"$runs"
+}
+
+# same_library <phone|windows> <commit>: is the library made of the same in that commit and this one?
+same_library() {
+  bash "$repo/tools/same-module.sh" engine "$2" HEAD || return 1
+  # Windows' library is engine/dll, which same-module.sh leaves out.
+  [ "$1" = phone ] || git -C "$repo" diff --quiet "$2" HEAD -- engine/dll ':!engine/dll/*.md'
 }
 
 sign() {
@@ -107,6 +137,12 @@ prune() {
 case "$1" in
   build) build ;;
   build-windows) build_windows ;;
+  built)
+    case "$2" in
+      phone | windows) built "$2" ;;
+      *) echo "$usage" >&2; exit 2 ;;
+    esac
+    ;;
   sign) sign "${3:?$usage}" "${4:?$usage}" ;;
   publish) publish ;;
   *) echo "$usage" >&2; exit 2 ;;

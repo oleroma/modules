@@ -2,21 +2,26 @@
 # Releases the engine: tests and builds it, tags it, and has it published for the apps' "Update
 # engine". It touches no app: engine/send.sh sends an engine into one, only when it is run for that.
 # The PC runs "release"; sync-engine.yml runs its steps in CI.
-#   engine/release.sh release                the whole release of this commit: check, build, tag
+#   engine/release.sh release                the whole release of this commit: check, build unless it is
+#                                            ready, tag
 #   engine/release.sh check                  is this commit fit to release? Prints "new", or
 #                                            "released" when engine-v<VERSION> is already on it
 #   engine/release.sh check --test           is it fit to test in the apps before the merge? Prints "test"
 #   engine/release.sh tested                 did the full checks pass on this very engine? Prints "yes"
 #                                            or "no"
+#   engine/release.sh ready                  "yes" when the full checks passed on this very engine and
+#                                            phone-engine.yml built it already (engine/build.sh, on the
+#                                            branch): the release publishes those files. Else "no"
 #   engine/release.sh build [--test] <folder> [<kind>]
 #                                            tests the engine, unless the full checks did (or
 #                                            ENGINE_TESTED=yes says so), then makes what the apps take:
 #                                            <folder>/source (the Rust source) and <folder>/aar
 #                                            (engine.aar). With <kind>, only that one
 #   engine/release.sh tag <commit>           marks <commit> as its version's release on GitHub, and
-#                                            starts phone-engine.yml on it (engine/PHONE-UPDATES.md).
-#                                            Only after a build of every kind. Does nothing when
-#                                            the commit is released already
+#                                            starts phone-engine.yml on it (engine/PHONE-UPDATES.md),
+#                                            which builds only what isn't built yet. Only when the
+#                                            engine is ready, or after a build of every kind. Does
+#                                            nothing when the commit is released already
 # A release is one of main's own commits, with no uncommitted changes in engine/. A test (--test) can
 # be any branch's commit, with a version that isn't released yet: it is never tagged.
 set -Eeuo pipefail
@@ -24,7 +29,9 @@ set -Eeuo pipefail
 trap 'echo "release.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
-usage="usage: engine/release.sh release | check [--test] | tested | build [--test] <folder> [source|aar] | tag <commit>"
+# How many of the newest commits may hold the full checks of this engine.
+CHECKED_COMMITS=30
+usage="usage: engine/release.sh release | check [--test] | tested | ready | build [--test] <folder> [source|aar] | tag <commit>"
 
 fail() {
   echo "$1" >&2
@@ -64,13 +71,13 @@ check() {
   esac
 }
 
-# The full checks run every test a build does, and mark the commit they passed on: this one, or for a
-# merge the branch's last. That counts while engine/ is the same in both, to the byte. When GitHub
-# can't say, it is "no".
+# The full checks run every test a build does, and mark the commit they passed on: this one, or one shortly
+# before it, such as the branch's last before main was merged into it. That counts while engine/ is the
+# same in both, to the byte. When GitHub can't say, it is "no".
 tested() {
   local commit engine
   engine="$(git -C "$repo" rev-parse HEAD:engine)"
-  for commit in $(git -C "$repo" rev-parse 'HEAD^@') $(git -C "$repo" rev-parse HEAD); do
+  for commit in $(git -C "$repo" rev-list -n "$CHECKED_COMMITS" HEAD); do
     [ "$(git -C "$repo" rev-parse "$commit:engine")" = "$engine" ] || continue
     if [ "$(gh api "repos/oleroma/modules/commits/$commit/status" \
       --jq 'any(.statuses[]; .context == "full-check" and .state == "success")' 2>/dev/null)" = true ]; then
@@ -79,6 +86,15 @@ tested() {
     fi
   done
   echo no
+}
+
+ready() {
+  if [ "${ENGINE_TESTED:-$(tested)}" = yes ] && [ -n "$(bash "$here/phone.sh" built phone)" ] &&
+    [ -n "$(bash "$here/phone.sh" built windows)" ]; then
+    echo yes
+  else
+    echo no
+  fi
 }
 
 build_source() {
@@ -147,7 +163,9 @@ tag() {
 release() {
   local state
   state="$(check)"
-  if [ "$state" = new ]; then
+  if [ "$state" = new ] && [ "$(ready)" = yes ]; then
+    echo "This engine is tested and built already: releasing that build."
+  elif [ "$state" = new ]; then
     out="$(mktemp -d)"
     trap 'rm -rf "$out"' EXIT
     build "" "$out"
@@ -160,6 +178,7 @@ case "${1:-}" in
   release) release ;;
   check) check "${2:-}" ;;
   tested) tested ;;
+  ready) ready ;;
   build)
     shift
     test=""

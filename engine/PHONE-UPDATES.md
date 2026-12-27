@@ -14,7 +14,9 @@ checks it and runs it. Windows has its own library (see "Windows" below); the ph
 ## What is published
 
 `phone-engine.yml` runs `engine/phone.sh`, for each release (on its tag) and for any branch it's started
-on by hand (its input `only`, `phone` or `windows`, leaves the other kind as it is). The `engine-live` release always holds the newest one, whichever ref it came from. No
+on by hand (its input `only`, `phone` or `windows`, leaves the other kind as it is). A library it already built
+from the same engine, on that commit or one before it, is signed and published again under the new build
+number, not built again: so a release holds the very library that was tested on the branch. The `engine-live` release always holds the newest one, whichever ref it came from. No
 sign-in is needed:
 
 - `https://github.com/oleroma/modules/releases/download/engine-live/engine.txt`
@@ -34,7 +36,7 @@ Windows' text is `engine-windows.txt`, beside them.
 | `build` | goes up with every build, whatever its ref: the newest is the highest |
 | `version` | `engine/VERSION`, such as `0.55.0` |
 | `kind` | `release`, or `test` for a branch |
-| `ref`, `commit`, `built` | the tag or branch, its commit, and when (UTC, ISO 8601) |
+| `ref`, `commit`, `built` | the tag or branch, its commit, and when it was signed (UTC, ISO 8601) |
 | `api` | Swipely: must equal the app's `Engine.API`: another number needs an app build |
 | `link` | Wall: must equal the app's `engine::pack::API`, likewise. Missing before 0.57.0, whose libraries have no table |
 | `abi` | `arm64-v8a` |
