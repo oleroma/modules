@@ -20,7 +20,7 @@ are the fine print.
 | Oryx (Rune, `oleroma/oryx-win` `rune/`) | `Host` in Rust, wrapped by `EngineGoo` (`src/liquid.rs`) | graphics chip (`rune/src/chip.rs`, to move to `Host::run_chip`) |
 | Swipely (Android) | `oleroma.engine.GelChip` (`engine/android/src/chip.rs`, which holds a `Host`) | graphics chip, run by `Host::run_chip`, drawn by the engine onto the app's `Surface` |
 | Wall (Android, Rune) | not yet: drives `engine::gpu::Fluid` (the gas) itself | graphics chip |
-| Playground (`engine/playground`) | `Host` in WebAssembly | WebGPU |
+| Goo lab (`engine/playground`) | `Host` and `gas::Gases` in WebAssembly | WebGPU |
 
 ## Guide: one frame
 

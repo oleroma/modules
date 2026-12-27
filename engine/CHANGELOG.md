@@ -1,5 +1,12 @@
 # engine changelog
 
+## 0.61.1
+
+- The graphics card's fluid runs in a browser too: Goo lab, the engine live in a web page
+  (`engine/playground`), takes the place of the old playground and the desktop lab.
+- What looks different with the settings as they were: nothing.
+- What an app must change: nothing.
+
 ## 0.61.0
 
 - A switch for squeezing (Olex 2026-12-27: "add switch for compressablity so i can be sure its not what
