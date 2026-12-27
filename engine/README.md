@@ -34,9 +34,11 @@ Everything else in PLAN.md is still to come.
 ## How apps get the engine
 
 Apps never fetch this repo. Each engine release (`engine/release.sh release` on the PC, or
-`sync-engine.yml` when Olex says "CI") starts from a commit of `main`, tests it, builds what the apps take,
-marks it with its tag `engine-v<version>` only then, and publishes the signed downloads for each app's
-"Update engine" ([PHONE-UPDATES.md](PHONE-UPDATES.md)). It opens no PR and starts no build in any app.
+`sync-engine.yml` when Olex says "CI") starts from a commit of `main`, marks it with its tag
+`engine-v<version>` and publishes the signed downloads for each app's "Update engine"
+([PHONE-UPDATES.md](PHONE-UPDATES.md)). They are the files built and tested on the branch, before the merge.
+Only when what the engine ships changed since, or it was never built or checked, the release tests and
+builds it first. It opens no PR and starts no build in any app.
 
 The engine built into an app changes only when Olex asks for it: when the API number changed, so the app
 can't take the download, or to give an app build a newer engine of its own. `engine/send.sh <app>` on the PC (or
