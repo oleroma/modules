@@ -6,6 +6,7 @@ use crate::governor::Mode;
 use crate::host::settings::{self, S, SETTINGS};
 use crate::host::{perf, profile, Host, Shape};
 use crate::pack::{self, Pack, Val};
+use crate::work::{self, Work};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -24,6 +25,12 @@ impl Serve for Served {
                 let path = said(input, "path")?;
                 if !path.is_empty() {
                     crate::tune::watch(std::path::Path::new(&path));
+                }
+            }
+            "work" => {
+                let w = work::now();
+                for (c, name) in work::COUNTS {
+                    out.i("", name, w.get(c) as i64);
                 }
             }
             "tune.status" => out.text("", "status", &crate::tune::status()),
@@ -385,6 +392,14 @@ pub fn budget(set: &[(&str, f32)], mode: Mode) -> Spends {
         },
     );
     b
+}
+
+/// How much the engine in use has worked since it was loaded ([`crate::work`]): all counts at none
+/// when it is a file too old to count.
+pub fn work() -> Work {
+    let mut w = Work::default();
+    ask("work", |_| {}, |n, v| w.set(n, v.i64().unwrap_or(0) as u64));
+    w
 }
 
 /// What live tuning is doing (`crate::tune::status`), in the engine in use.

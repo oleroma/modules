@@ -43,7 +43,8 @@ fn device() -> (
     };
     let adapter = pollster(instance.request_adapter(&options))
         .expect("a graphics device (on Linux without one, Mesa's lavapipe)");
-    let (device, queue) = pollster(adapter.request_device(&Default::default())).expect("a device");
+    let timed = engine::gpu::clock::timed(&adapter);
+    let (device, queue) = pollster(adapter.request_device(&timed)).expect("a device");
     (device, queue, turn)
 }
 
@@ -4635,6 +4636,90 @@ mod liquid {
                 "{name}: it never calmed, {stirred:.2} to {later:.2}"
             );
         }
+    }
+}
+
+/// What the engine counts of its own work ([`engine::work`]), for an app's battery readout.
+mod counted {
+    use super::device;
+    use engine::gpu::liquid::Liquid;
+    use engine::host::gas::{GasPlace, Gases};
+    use engine::host::{Chip, Host, Shape};
+    use engine::work::{self, Count, Work, TIMED_EVERY};
+
+    /// Frames enough for two steps' turn to be timed.
+    const FRAMES: u64 = 2 * TIMED_EVERY;
+
+    fn sound(w: &Work, steps: u64) {
+        assert_eq!(w.get(Count::Steps), steps);
+        assert!(w.get(Count::StepNs) > 0);
+        assert_eq!(w.get(Count::Timed), steps / TIMED_EVERY);
+        let ms = w.gpu_ms_a_step().expect("timed");
+        assert!((1e-3..10_000.0).contains(&ms), "{ms} ms a step");
+        assert_eq!(w.gpu_s(), Some(ms * steps as f64 / 1e3));
+    }
+
+    fn wait(device: &wgpu::Device) {
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    }
+
+    #[test]
+    fn a_liquid_counts_and_times_its_steps_and_the_ones_it_rests() {
+        let (device, queue, _turn) = device();
+        let mut host = Host::default();
+        host.attach_chip(Chip::new(&device));
+        let shape = Shape {
+            cx: 0.0,
+            cy: 0.0,
+            hx: 60.0,
+            hy: 30.0,
+            rc: 15.0,
+        };
+        let before = work::now();
+        let frame = |host: &mut Host| {
+            host.stir(0.2);
+            host.step(1.0 / 60.0, &shape, None);
+            host.run_chip(&queue);
+            wait(&device);
+        };
+        for _ in 0..FRAMES {
+            frame(&mut host);
+        }
+        let w = work::now().since(&before);
+        let liquid: &Liquid = host.chip().expect("the chip").liquid();
+        assert!(!liquid.rests());
+        sound(&w, FRAMES);
+        let grid = liquid.read().expect("a grid").size();
+        let a_step = u64::from(grid.width) * u64::from(grid.height);
+        assert!(w.get(Count::Cells) >= FRAMES * a_step);
+        assert_eq!(w.get(Count::Rests), 0);
+    }
+
+    #[test]
+    fn a_gas_counts_the_steps_it_takes_not_the_frames_that_ask() {
+        const STILL: &str = "fn gas_source(p: vec2<f32>) -> vec4<f32> { return vec4(0.0); }";
+        let (device, queue, _turn) = device();
+        let mut gases = Gases::new(&device);
+        let at = GasPlace {
+            uniforms: vec![0; 304],
+            rect: [0.0, 0.0, 100.0, 100.0],
+            ring: None,
+            cells: 48,
+            body: None,
+            mm: 0.05,
+            colour: false,
+        };
+        let before = work::now();
+        for k in 1..=FRAMES {
+            for _ in 0..2 {
+                let t = k as f64 / 60.0;
+                gases.step(&device, &queue, "k", STILL, &at, t).unwrap();
+                wait(&device);
+            }
+        }
+        let w = work::now().since(&before);
+        sound(&w, FRAMES);
+        assert_eq!(w.get(Count::Cells), FRAMES * 48 * 48);
     }
 }
 

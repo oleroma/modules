@@ -12,6 +12,7 @@ use engine::link::sound::{Mixer, Pick, Sounds};
 use engine::link::tools::{self, Values};
 use engine::link::{self, Api, Link};
 use engine::pack;
+use engine::work::Count;
 use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -435,7 +436,14 @@ fn a_pick_sounds_through_a_file_and_across_a_swap() {
             m.out.iter().fold(loud, |l, x| l.max(x.abs()))
         })
     };
+    let before = tools::work();
     assert!(heard(&mut s, 1000) > 0.01);
+    let w = tools::work().since(&before);
+    assert!(
+        w.get(Count::SoundFrames) >= 100 * 192,
+        "the sound mixed is counted"
+    );
+    assert!(w.get(Count::SoundNs) > 0 && w.cpu_s() > 0.0);
     link::install(None, "test swap");
     assert!(heard(&mut s, 3000) > 0.01, "after a swap, set up as before");
 }

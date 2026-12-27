@@ -8,6 +8,7 @@
 
 use super::settings::{S, SETTINGS};
 use crate::gpu::{Effects, Fluid, Step};
+use crate::work::{self, Count, Timing};
 use std::collections::HashMap;
 
 /// A free shear flow's mixing length over its width (Prandtl's, a round jet's).
@@ -150,7 +151,14 @@ impl Gases {
             body: at.body,
         };
         let e = self.effects(key, at.mm, at.colour);
-        self.fluid.step_with(device, queue, key, wgsl, &step, &e, t)
+        let _timing = Timing::of(Count::StepNs);
+        let before = self.fluid.taken();
+        self.fluid.begin_step(device, queue);
+        self.fluid
+            .step_with(device, queue, key, wgsl, &step, &e, t)?;
+        self.fluid.end_step(device, queue);
+        work::add(Count::Steps, self.fluid.taken() - before);
+        Ok(())
     }
 
     /// The grid shaders read for gas `key`, once it has stepped.

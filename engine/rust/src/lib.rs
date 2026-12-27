@@ -26,3 +26,4 @@ pub mod sound;
 pub mod taps;
 pub mod trail;
 pub mod tune;
+pub mod work;

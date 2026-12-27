@@ -25,8 +25,10 @@
 //! gases meet; shaders read them in [`Fluid::colour`]. A source can read a picture the app hands
 //! over ([`Fluid::picture`]) with `sim_picture(uv)`, a cover's colours, say.
 
+use crate::work::{self, Count};
 use std::collections::HashMap;
 
+pub mod clock;
 pub mod handoff;
 pub mod liquid;
 /// The grid's uniforms, bindings and full-grid triangle; the app's WGSL comes after it.
@@ -993,6 +995,32 @@ pub struct Fluid {
     /// Its steps' commands are kept for the caller to submit with its own ([`Fluid::hold`]).
     hold: bool,
     held: Vec<wgpu::CommandBuffer>,
+    /// Steps taken, all the fluids' together.
+    taken: u64,
+    /// Times the steps on the graphics chip ([`Fluid::begin_step`]).
+    clock: Clocked,
+}
+
+/// The clock is made with the first step: only then is there a queue to ask how fast it ticks.
+enum Clocked {
+    NotYet,
+    On(clock::Clock),
+    /// The device gives no times.
+    Never,
+}
+
+impl Clocked {
+    fn running(&mut self) -> Option<&mut clock::Clock> {
+        match self {
+            Clocked::On(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// Where the step's next pass writes its times, if it is timed.
+    fn pass(&mut self) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
+        self.running()?.pass()
+    }
 }
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -1100,7 +1128,42 @@ impl Fluid {
             no_mixture,
             hold: false,
             held: Vec::new(),
+            taken: 0,
+            clock: Clocked::NotYet,
         }
+    }
+
+    /// A step of the app's begins, timed on the graphics chip when it's the turn of one
+    /// ([`crate::work`]). It may take several of the fluid's own steps, and passes of the caller's.
+    pub(crate) fn begin_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if matches!(self.clock, Clocked::NotYet) {
+            self.clock = clock::Clock::new(device, queue).map_or(Clocked::Never, Clocked::On);
+        }
+        if let Some(c) = self.clock.running() {
+            c.begin();
+        }
+    }
+
+    /// How many steps its fluids took so far.
+    pub(crate) fn taken(&self) -> u64 {
+        self.taken
+    }
+
+    /// The step's clock, where the device gives times: a caller with passes of its own after the
+    /// fluid's times them, and ends the step, with it.
+    fn clock(&mut self) -> &mut Clocked {
+        &mut self.clock
+    }
+
+    /// The step begun ends with the fluid's own passes, already submitted.
+    pub(crate) fn end_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let Some(c) = self.clock.running().filter(|c| c.timing()) else {
+            return;
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        c.end(&mut encoder);
+        queue.submit([encoder.finish()]);
+        c.ask();
     }
 
     /// Keeps each step's commands ([`Fluid::take_held`]) instead of submitting them, so a caller
@@ -1324,6 +1387,8 @@ impl Fluid {
         sim.squeezable = squeezable;
         sim.dt = Some(dt);
         sim.steps += 1;
+        self.taken += 1;
+        work::add(Count::Cells, u64::from(size[0]) * u64::from(size[1]));
         let motion = match s.body {
             Some(body) => {
                 let m = Motion::between(sim.was, t, body, dt as f32);
@@ -1368,7 +1433,14 @@ impl Fluid {
         sim.coloured = colour;
         let picture = self.pictures.get(key).unwrap_or(&self.no_picture);
         let mixture = self.mixtures.get(key).unwrap_or(&self.no_mixture);
-        let mut run = Run::new(device, &self.layouts, picture, &self.sampler, mixture);
+        let mut run = Run::new(
+            device,
+            &self.layouts,
+            picture,
+            &self.sampler,
+            mixture,
+            self.clock.pass(),
+        );
         let does = Does {
             sink: e.cling > 0.0 && s.body.is_some(),
             friction,
@@ -2053,12 +2125,13 @@ impl<'a> Run<'a> {
         picture: &'a wgpu::TextureView,
         sampler: &'a wgpu::Sampler,
         mixture: &'a wgpu::TextureView,
+        times: Option<wgpu::ComputePassTimestampWrites>,
     ) -> Run<'a> {
         let mut encoder = device.create_command_encoder(&Default::default());
         let compute = encoder
             .begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("fluid"),
-                timestamp_writes: None,
+                timestamp_writes: times,
             })
             .forget_lifetime();
         Run {

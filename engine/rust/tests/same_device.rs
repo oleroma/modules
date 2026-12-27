@@ -6,7 +6,8 @@
 #![cfg(all(feature = "gpu-test", feature = "share-vulkan"))]
 
 use engine::host::gas::GasPlace;
-use engine::link::{self, gas::Gas, Link};
+use engine::link::{self, gas::Gas, tools, Link};
+use engine::work::Count;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
@@ -232,10 +233,15 @@ fn a_files_gas_on_the_apps_device_is_the_built_in_one() {
         None => unsafe { Link::new(link::api(), "test") }.expect("a table"),
     };
     link::install(Some(file()), "");
+    let before = tools::work();
     // From calm in the file, set and shown as it was; a new grid size lets the old grids go.
     assert!(app.run(&mut gas, 48, 0.0, 12) == small, "the same gas");
     assert!(app.run(&mut gas, 96, 1.0, 12) == big, "at a new size too");
     assert!(link::in_file(), "{}", link::status());
+    // The app's device was opened with no times asked for; the engine's own on it has them.
+    let w = tools::work().since(&before);
+    assert_eq!(w.get(Count::Steps), 24);
+    assert!(w.get(Count::Timed) > 0, "timed on the app's device");
     assert!(gas.status().contains("96×96"), "{}", gas.status());
     // Another file, then back to the built-in engine.
     link::install(Some(file()), "");

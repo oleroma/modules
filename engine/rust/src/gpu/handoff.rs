@@ -69,6 +69,7 @@ impl Graphics {
         let adapter = adapter(on)?;
         let (device, queue) = pollster_block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("the engine"),
+            required_features: super::clock::wanted(&adapter),
             required_limits: adapter.limits(),
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()

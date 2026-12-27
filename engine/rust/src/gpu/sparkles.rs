@@ -392,6 +392,7 @@ impl Sparkles {
         reach: [f32; 2],
         dt: f32,
         plan: &Plan,
+        times: Option<wgpu::ComputePassTimestampWrites>,
     ) {
         let had = (self.had, self.made);
         let fresh = self.fit(device, size, plan);
@@ -435,7 +436,7 @@ impl Sparkles {
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("liquid sparkles"),
-                timestamp_writes: None,
+                timestamp_writes: times,
             });
             pass.set_bind_group(0, &group, &[]);
             if want > 0 {
