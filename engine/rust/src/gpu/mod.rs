@@ -1363,6 +1363,7 @@ impl Fluid {
         if softness(e, cell, 1.0) <= 0.0 {
             return self.step_with(device, queue, key, wgsl, s, e, t);
         }
+        let taken = self.taken;
         let mut parts = 1;
         let mut from = None;
         if let Some(Ok(sim)) = self.sims.get_mut(key) {
@@ -1395,6 +1396,10 @@ impl Fluid {
             let part = Step { body, ..s.clone() };
             let at = t - dt * (parts - k) as f64 / parts as f64;
             self.step_with(device, queue, key, wgsl, &part, e, at)?;
+        }
+        // Asked for again within a frame, it took no step: its flow is as it was read.
+        if self.taken == taken {
+            return Ok(());
         }
         if let Some(Ok(sim)) = self.sims.get(key).filter(|_| !self.hold) {
             if sim.fastest.idle() {
