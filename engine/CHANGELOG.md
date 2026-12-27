@@ -16,7 +16,13 @@
   (`Fluid::frame_with`): at 30 frames a second strong jets tore it into shreds at any Wave speed below
   the slider's end.
 - Liquids look and move as they did.
-- What an app must change: nothing.
+- Wave speed's slider runs from 2 to 500 mm/s, and its last stop is incompressible (Olex 2026-12-27:
+  "lets just use same slider like in demo"). It ran from 0.1 to 5000: from about 120 up every speed
+  looks nearly the same. A value saved above 500 is incompressible too, so Vinyl's 5000 still is.
+- A setting can name its slider's last stop: `last` in the settings list (`settings::last_stop`).
+  Wave speed's is "Incompressible".
+- What an app must change: nothing. To show the name, write `last` in place of the number when the
+  setting stands at its most.
 
 ## 0.58.0
 
