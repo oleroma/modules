@@ -9,7 +9,7 @@ other amounts, so smoke over water, thick smoke or thin ink need no switch.
 
 | | Processor (`engine::blocks`, `engine::fluid`) | Graphics card (`engine::gpu`, feature `gpu`) |
 |---|---|---|
-| Runs in | swipely, Oryx, the playground, Goo lab; the reference | Wall, Goo lab; later Oryx if it wants bigger grids |
+| Runs in | swipely, Oryx, the playground; the reference | Wall; later Oryx if it wants bigger grids |
 | Grid | up to ~12,000 cells (`most_cells`) | tens to hundreds of thousands (Vinyl: 640 × 81) |
 | Numbers | `f32`, swipely's bit for bit (`spec/fluid`) | Full-float grids (`Rgba32Float`, `Rg32Float`, `R32Float`; read as `Rgba16Float`), compute passes, each a dispatch in one compute pass a frame |
 
@@ -178,7 +178,7 @@ equations with different materials; the plan is the doc "Physically based fluid 
   liquid makes of it. (0.28 to 0.33 also stamped small eddies off each of its flanks, a wake
   matching the processor's small eddies, and kept 0.7 of the push; Olex 2026-12-13 found a
   stream under it "too turbulent, granular": a steady stream now leaves a fifth of the small
-  eddies, 0.0006 against 0.0027.) Goo lab's stream pushes steadily the way it points: out from
+  eddies, 0.0006 against 0.0027.) The stream pushes steadily the way it points: out from
   the shape's middle where it was pressed, then the way the pointer moves (it wandered at
   random before).
 - **The carry.** The flow is read where it came from through a cubic over 4 × 4 cells, kept
@@ -200,7 +200,7 @@ Turbulence nor Backscatter (it is to go).
 
 | Setting | Unit | Range | Default | What it is |
 |---|---|---|---|---|
-| Cell size (`detail`, `light_detail`, `saver_detail`, `smooth_detail`, `ultra_detail`: a level's own) | px a cell | 0.5–8 | 1.82 | one cell of the grid, and nothing else sets it: how finely the liquid is drawn; a grid over 250,000 cells (40,000 on the processor) is drawn coarser (Goo lab's readout says so) |
+| Cell size (`detail`, `light_detail`, `saver_detail`, `smooth_detail`, `ultra_detail`: a level's own) | px a cell | 0.5–8 | 1.82 | one cell of the grid, and nothing else sets it: how finely the liquid is drawn; a grid over 250,000 cells (40,000 on the processor) is drawn coarser |
 | Viscosity (`nu`) | mm²/s, log | 0.005–5000 | 0.012 (Oryx's own step, so its profile reads unchanged; with no Calm the chip's liquid settles only slowly there: 0.3–1 settles in seconds) | ν at rest: water 1, oil 50–100, honey 2000–10000 |
 | Flow index (`flow`) | – | 0.5–2 | 2 | n: below 1 thins when stirred (paint), above thickens (starch) |
 | Layer depth (`depth`) | mm | 0.2–30 | 1.5 | d: the drag on the glass 3 ν / d², the shear through the layer 3 \|v\| / d that thickens or thins it, and the waves' speed |

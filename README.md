@@ -39,6 +39,5 @@ engine's Rust source for oryx-win and Wall, `engine.aar` for swipely), opened wh
 ## Pipeline
 
 The agent pipeline (the shared part of `AGENTS.md`, `.agents/`, workflows) is set up
-by the Rulesetter, not here. The default build is the engine
-alone (`engine/build.sh`). modules has one app of its own, Goo lab (`engine/lab`, its hooks in
-`.agents/hooks/`), built only when Olex asks; it and the apps build on the Windows PC in Git Bash, as [How builds run on Windows](.agents/docs/building.md) explains.
+by the Rulesetter, not here. modules has no app of its own: its build
+is the engine (`engine/build.sh`). The apps build on the Windows PC in Git Bash, as [How builds run on Windows](.agents/docs/building.md) explains.

@@ -1,5 +1,5 @@
 // Vinyl's jets (oleroma/Wall, wallpapers/vinyl/shaders/gas.wgsl), copied as they are, round Goo
-// lab's disc: the gas's source for engine::gpu. Goo lab's uniforms stand in for the wallpaper's.
+// lab's disc (the old test app's): the gas's source for engine::gpu. Its uniforms stand in for the wallpaper's.
 struct LabGas {
     // the disc's centre and diameter in design units, live 0..1
     disc: vec4<f32>,

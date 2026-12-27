@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The default build in this repo: the engine alone, from a feature branch, for "Update engine" in the
-# apps. No Goo lab, no app build. It starts phone-engine.yml in CI on what's pushed, and waits for it.
+# This repo's build: the engine alone, from a feature branch, for "Update engine" in the apps, with
+# no app build. It starts phone-engine.yml in CI on what's pushed, and waits for it.
 #   engine/build.sh <branch> [--replace]
 # The apps take the newest engine published, whichever branch it came from. So it stops with
 # "other-engine" when that one is another open branch's, which Olex may still be trying, unless this

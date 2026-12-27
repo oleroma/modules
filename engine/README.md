@@ -65,7 +65,7 @@ than the app's install and speaks the same calls.
 **On the phone alone** (no PC, no app build): CI builds, signs and publishes the phone's library
 (`phone-engine.yml`), and Swipely's "Update engine" downloads it, checks it and restarts with it. Every
 release starts it. `engine/build.sh <branch>` starts it on a branch, to try that branch's engine: that is
-this repo's default build (Goo lab is built only when Olex asks). It won't replace another open branch's
+this repo's build. It won't replace another open branch's
 engine unless told to.
 The address, format and checks are in `engine/PHONE-UPDATES.md`.
 

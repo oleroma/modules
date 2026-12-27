@@ -56,16 +56,16 @@ When Olex says "sup", reply with one line per piece of current work, the ones th
 
 # modules: rules for this repo
 
-A library repo: shared code for Olex's apps. Its one app is Goo lab (`engine/lab`). These rules add to the shared ones above.
+A library repo: shared code for Olex's apps, with no app of its own. These rules add to the shared ones above.
 
 ## Build
-- The default build (step 3) is the engine alone: `bash engine/build.sh <branch>`. It builds the engine for the phone and Windows in CI and publishes it, and Olex tries it with "Update engine" in the apps. A branch that doesn't change what the engine ships has no build.
-- Build Goo lab only when Olex asks for it: `agent-build` builds and installs it like any app's build (`.agents/hooks/quick-test`, `build`, `install`). Don't build it by default, offer it, or ask for it before a merge.
-- Merge: `agent-merge` ends `not-built` when the branch has no Goo lab build. Once the full checks have passed on the branch's newest commit, run `agent-merge --unbuilt` without asking. Without them, run the checks first: `--unbuilt` skips them too.
+- The build (step 3) is the engine alone: `bash engine/build.sh <branch>`. It builds the engine for the phone and Windows in CI and publishes it, and Olex tries it with "Update engine" in the apps. `agent-build` ends `no-build` here, and `agent-merge` needs only the full checks.
+- A branch that doesn't change what the engine ships has no build.
+- To show Olex an effect or what a setting does, make him a test page in the thread: films the branch's engine rendered in the cloud, the same moves in every take, with a control to compare them. Say which engine version made it.
 
 ## Check
 - Before a commit that changes code: `cd engine/rust && cargo test` (seconds to minutes).
-- Before the merge: `bash .agents/hooks/full-check` (what `agent-check` runs): every module's shared cases in each language, `cargo fmt`/`clippy -D warnings`, the Android bridge on the host, Goo lab compiling, and each module's version, changelog and `MODULES.md` row agreeing.
+- Before the merge: `bash .agents/hooks/full-check` (what `agent-check` runs): every module's shared cases in each language, `cargo fmt`/`clippy -D warnings`, the Android bridge on the host, and each module's version, changelog and `MODULES.md` row agreeing.
 
 ## What goes here
 - Extract only what two apps already share. A module starts from code that exists in two repos, never from a guess at future reuse.
