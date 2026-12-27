@@ -21,9 +21,10 @@ pub const MIXING_WIDTH_MM: f32 = crate::pushes::UNIT * crate::material::MM_PER_D
 /// Shallows) or a liquid's buckets and finger. An app with a gas shows these, with the engine's
 /// names, units and ranges (Olex 2026-12-18: "nothing that controls simulation should be app
 /// specific").
-pub const USES: [S; 18] = [
+pub const USES: [S; 19] = [
     S::NU,
     S::FLOW,
+    S::COMPRESSIBLE,
     S::WAVE,
     S::TURBULENCE,
     S::BACKSCATTER,
@@ -188,7 +189,7 @@ pub fn effects_of(v: &[f32], mm: f32, colour: bool) -> Effects {
     let way = [g(S::RISE_X), g(S::RISE_Y)];
     Effects {
         share: g(S::SWIRL_ENERGY),
-        wave: length(crate::host::settings::wave_of(g(S::WAVE))),
+        wave: length(crate::host::settings::waves(g)),
         flow_index: g(S::FLOW),
         shear_time: crate::material::Layer::SHEAR_TIME,
         grip: g(S::GRIP),
@@ -277,6 +278,8 @@ mod tests {
         );
         // Twice the design units a millimetre: twice as far, four times the area.
         assert!(near(effects_of(&v, 0.025, true).viscosity, 1600.0));
+        v[S::COMPRESSIBLE as usize] = 0.0;
+        assert_eq!(effects_of(&v, 0.05, true).wave, 0.0, "it can't be squeezed");
         v[S::INK_FADE as usize] = 0.0;
         assert_eq!(fade_of(&v), 0.0, "0 never fades");
         // A Performance level's Cell size: 1 px (0.159 mm) on a 0.0565 mm a unit screen.

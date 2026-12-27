@@ -42,6 +42,8 @@ settings! {
         "1 plain (as water or oil); more thickens when stirred hard (as wet starch), less thins (as paint).";
     DEPTH = "Liquid" "depth" "Layer depth" 1.5, 0.2, 30.0, 0.1,
         "How deep the liquid is at rest, mm: the glass under it slows a thin layer (by 3 × viscosity / depth², and a liquid that thickens when stirred the harder the faster it slides), and its own eddies are as big as it is deep (Turbulence). A gas has no layer under it.";
+    COMPRESSIBLE = "Liquid" "compressible" "Compressible" 1.0, 0.0, 1.0, 1.0,
+        "Whether the fluid can be squeezed. On: it piles up and thins out in waves as fast as Wave speed says. Off: it never piles up, whatever Wave speed says, and only flows and swirls (the same as Wave speed at its last stop).";
     WAVE = "Liquid" "wave" "Wave speed" 6.64, 2.0, 500.0, 0.0,
         "How fast its pressure waves run, mm a second. Slow: the fluid piles up where the flow gathers it, opens holes and sloshes. Fast: it pushes back at once and stays level. Oryx's liquid runs at 6.6, Swipely's at 21, a real layer 1.5 mm deep at √(g × depth) = 121. The slider's last stop is incompressible (endlessly fast waves): it never piles up. Past 120 the two look nearly alike.";
     TURBULENCE = "Liquid" "turbulence" "Turbulence" 1.0, 0.0, 5.0, 0.01,
@@ -437,6 +439,16 @@ pub fn wave_of(mm_a_second: f32) -> f32 {
     }
 }
 
+/// How fast a fluid's pressure waves run, mm a second, as its settings say (`get` gives each one's
+/// value): [`wave_of`] its Wave speed, and 0 (it can't be squeezed) with Compressible off.
+pub fn waves(get: impl Fn(S) -> f32) -> f32 {
+    if get(S::COMPRESSIBLE) > 0.5 {
+        wave_of(get(S::WAVE))
+    } else {
+        0.0
+    }
+}
+
 /// Whether the liquid layer uses setting `name` (all but [`NOT_LIQUID`]).
 pub fn liquid_uses(name: &str) -> bool {
     !NOT_LIQUID
@@ -550,7 +562,8 @@ pub fn json_with(defaults: &[f32]) -> String {
 
 /// Whether setting `i` does anything with the settings `vals`, wherever the liquid runs: what
 /// only shows in the lamp's light is hidden while the lamp is off, a surface pattern's
-/// strength, size and rings while there's no pattern, and the film's colour while there's no film.
+/// strength, size and rings while there's no pattern, the film's colour while there's no film, and
+/// Wave speed while the liquid can't be squeezed.
 pub fn shown(i: usize, vals: &[f32]) -> bool {
     if !SETTINGS.get(i).is_some_and(|d| liquid_uses(d.name)) {
         return false;
@@ -569,6 +582,7 @@ pub fn shown(i: usize, vals: &[f32]) -> bool {
         "lamp_direction" | "lamp_height" | "reflect" | "flake_reflect" | "clear_thin" => lamp,
         "film_hue" | "film_saturation" | "film_brightness" => vals[S::FILM_OPACITY as usize] > 0.0,
         "surface_strength" | "surface_size" | "surface_finger" => pattern,
+        "wave" => vals[S::COMPRESSIBLE as usize] > 0.5,
         _ => true,
     }
 }
