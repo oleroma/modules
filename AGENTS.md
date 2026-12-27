@@ -56,11 +56,16 @@ When Olex says "sup", reply with one line per piece of current work, the ones th
 
 # modules: rules for this repo
 
-A library repo: shared code for Olex's apps. Its one app is Goo lab (`engine/lab`): `agent-build` builds and installs it like any app's build (`.agents/hooks/quick-test`, `build`, `install`). These rules add to the shared ones above.
+A library repo: shared code for Olex's apps. Its one app is Goo lab (`engine/lab`). These rules add to the shared ones above.
+
+## Build
+- The default build (step 3) is the engine alone: `bash engine/build.sh <branch>`. It builds the engine for the phone and Windows in CI and publishes it, and Olex tries it with "Update engine" in the apps. A branch that doesn't change what the engine ships has no build.
+- Build Goo lab only when Olex asks for it: `agent-build` builds and installs it like any app's build (`.agents/hooks/quick-test`, `build`, `install`). Don't build it by default, offer it, or ask for it before a merge.
+- Merge: `agent-merge` ends `not-built` when the branch has no Goo lab build. Once the full checks have passed on the branch's newest commit, run `agent-merge --unbuilt` without asking. Without them, run the checks first: `--unbuilt` skips them too.
 
 ## Check
 - Before a commit that changes code: `cd engine/rust && cargo test` (seconds to minutes).
-- Before the merge: `bash .agents/hooks/full-check` (what `agent-check` runs): every module's shared cases in each language, `cargo fmt`/`clippy -D warnings`, the Android bridge on the host, and each module's version, changelog and `MODULES.md` row agreeing.
+- Before the merge: `bash .agents/hooks/full-check` (what `agent-check` runs): every module's shared cases in each language, `cargo fmt`/`clippy -D warnings`, the Android bridge on the host, Goo lab compiling, and each module's version, changelog and `MODULES.md` row agreeing.
 
 ## What goes here
 - Extract only what two apps already share. A module starts from code that exists in two repos, never from a guess at future reuse.
@@ -76,7 +81,7 @@ A library repo: shared code for Olex's apps. Its one app is Goo lab (`engine/lab
 
 ## Versions and releases
 - A PR that changes what a module ships bumps its `VERSION` (semver), adds its entry at the top of the module's `CHANGELOG.md`, and updates its row in `MODULES.md`. The full checks fail when these disagree.
-- Testing an engine change before its merge: never build the apps or suggest it. Start `phone-engine.yml` on the branch and Olex taps "Update engine" in the app. Apps are built only in their own projects.
+- Testing an engine change before its merge: never build the apps or suggest it. Run `engine/build.sh` on the branch (Build, above) and Olex taps "Update engine" in the app. Apps are built only in their own projects.
 - Prefer additive changes. A breaking change bumps the major version, and its `CHANGELOG.md` entry says what each app must change.
 - Apps never fetch this repo and never edit their copy of a module: they download each release with "Update engine". A release opens no PR and starts no build in any app. The engine built into an app changes only through an "Engine <version>" PR, sent only when Olex asks. After a merge that bumps the engine's `VERSION`, release it with the `engine-release` skill.
 - After each merge, run `bash tools/module-status.sh` and post its lines: each module's release and the apps with an older one built in.

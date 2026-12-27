@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Full checks: every module's shared test cases against each of its implementations, with
 # warnings as errors. Run once per feature before the merge by agent-check (on the PC,
-# or the fallback with checks). The build hook builds Goo lab (engine/lab) only; these are the full tests.
+# or the fallback with checks). The build hook builds Goo lab (engine/lab) only, and only when Olex
+# asks, so these also check that Goo lab still compiles.
 # FULL_CHECK_PART splits them over several machines, as the fallback does, whose software graphics
 # chip is slow: "gpu:2/4" is the second quarter of the graphics chip's tests alone, "rest" is all
 # but those tests. Without it, everything runs.
@@ -79,6 +80,8 @@ for m in */; do
   fi
   # The engine as a file of its own (engine.dll): it must build cleanly; engine/rust's tests run its table.
   if [ -f "$m/dll/Cargo.toml" ]; then (cd "$m/dll" && cargo fmt --check && cargo clippy --locked -- -D warnings); fi
+  # Goo lab, which no default build compiles.
+  if [ -f "$m/lab/Cargo.toml" ]; then (cd "$m/lab" && cargo check --locked); fi
   # The Java bridge (its JNI crate is built by the script) against the same reference cases.
   # Its own test keeps engine/android/API true to the calls, for engine files pushed to a phone.
   if [ -f "$m/android/test-host.sh" ]; then
