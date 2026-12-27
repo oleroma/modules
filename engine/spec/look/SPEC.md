@@ -29,6 +29,8 @@ app: swipely's phone (AGSL), oryx-win's graphics card (HLSL) and processor (Rust
 
 The liquid's depth runs from 0 (dry) through 1 (even) to 2. Where it is 0 the liquid covers nothing
 gives off no light and has no surface to tilt the light, whatever its dye, a solid one too; its colour is its own however thin it is.
+Only Flow clearness (`thk.y`) keeps a least of the dye's thickness there, 0.04 at 100 % and in proportion below, so its calm
+water ends in no line; over the app's shallows it goes too, over the last quarter of their depth.
 Under it lies the film (`film`: colour, and in alpha how solid; Skin › Film opacity, 0 by default),
 over all the goo's own shape: `result = liquid + film × (1 − the liquid's opacity)`, premultiplied,
 one body to the antialiased edge. The film's colour is as set, lit by nothing; what the skin mirrors

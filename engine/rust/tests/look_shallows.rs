@@ -311,6 +311,8 @@ const UNLIT: [(&str, f32); 5] = [
     ("glow_liquid", 0.0),
     ("sparkles", 0.0),
 ];
+/// Flow clearness off: with it on, dry liquid keeps its least tint.
+const DRY: (&str, f32) = ("flow_clear", 0.0);
 const APPS: [&str; 2] = ["swipely", "oryx-win"];
 
 fn near(a: V4, b: [f32; 4], off: f32) -> bool {
@@ -333,6 +335,7 @@ fn a_dry_spot_is_clear_at_any_dye_and_shows_the_film_alone() {
                 set.extend([
                     ("liquid_dye", 100.0),
                     ("clear_thin", clear),
+                    DRY,
                     ("film_opacity", film),
                     ("film_hue", 120.0),
                     ("film_saturation", 1.0),
@@ -355,7 +358,7 @@ fn a_dry_spot_is_clear_at_any_dye_and_shows_the_film_alone() {
 #[test]
 fn a_dry_spot_gives_off_no_light_even_where_glow_does_not_follow_depth() {
     let mut set = UNLIT.to_vec();
-    set.extend([("glow_liquid", 2.0), ("glow_depth", 0.0)]);
+    set.extend([("glow_liquid", 2.0), ("glow_depth", 0.0), DRY]);
     let mut look = look_with("oryx-win", 0.0, &set);
     // (The flow map's blue is how much the liquids glow, a quarter.)
     look.maps[0].px.fill([128, 128, 127, 255]);
@@ -436,21 +439,27 @@ fn a_dry_spot_has_no_surface_for_the_lamp_to_light() {
 }
 
 #[test]
-fn calm_water_runs_out_with_no_line() {
-    // The first film pictures (2026-12-27), Oryx's look: a hard edged clear sliver beside an icon.
-    // Flow clearness holds calm water at its least thickness, and that ended all at once where the
-    // water ran dry. From dry to a fifth of the depth, no step of the map is seen.
+fn flow_clearness_holds_its_least_tint_where_the_water_runs_out() {
+    // Olex's test page on a dark background (2026-12-27), Oryx's look: a clear ring beside the icon,
+    // where the calm water, already at the least Flow clearness leaves it, ran on down to none. From
+    // dry to a twentieth of the depth the look doesn't change, and at Flow clearness 0 dry is clear.
     let p = V2::new(W / 2.0 + 0.5, H / 2.0 + 0.5);
-    let mut look = look_with("oryx-win", 0.0, &[]);
-    look.v.vals.insert("shape.sa".into(), vec![0.0]);
-    look.maps[0].px.fill([128, 128, 80, 0]);
-    let solid: Vec<f32> = (64..=83u8)
-        .map(|blue| {
-            look.maps[2].px.fill([128, 128, blue, 255]);
-            look.pixel(p).w * 255.0
-        })
-        .collect();
-    assert!(solid[0] < 0.5 && solid[19] > 5.0, "{solid:.1?}");
-    let most = solid.windows(2).map(|w| w[1] - w[0]).fold(0.0, f32::max);
-    assert!(most < 6.0, "{solid:.1?}");
+    let solid = |clear: f32| -> Vec<f32> {
+        let mut look = look_with("oryx-win", 0.0, &[("flow_clear", clear)]);
+        look.v.vals.insert("shape.sa".into(), vec![0.0]);
+        look.maps[0].px.fill([128, 128, 80, 0]);
+        (64..=68u8)
+            .map(|blue| {
+                look.maps[2].px.fill([128, 128, blue, 255]);
+                look.pixel(p).w * 255.0
+            })
+            .collect()
+    };
+    let calm = solid(-1.0);
+    assert!(calm[0] > 5.0, "{calm:.1?}");
+    assert!(calm.iter().all(|a| (a - calm[0]).abs() < 0.5), "{calm:.1?}");
+    // It grows with the setting, from none.
+    let some = [0.0, -0.001, -0.1, -1.0].map(|c| solid(c)[0]);
+    assert!(some[0] < 0.001 && some[1] < 2.0, "{some:.2?}");
+    assert!(some.windows(2).all(|w| w[0] < w[1]), "{some:.2?}");
 }

@@ -14,8 +14,6 @@ pub const LAMP_Z0: f32 = 0.66063f32;
 pub const LAMP_FLAT: f32 = 0.75071f32;
 pub const DOME_CELLS: f32 = 40.0f32;
 pub const DOME_LOW: f32 = 0.25f32;
-pub const FLOW_CLEAR_LEAST: f32 = 0.04f32;
-pub const FLOW_CLEAR_THIN: f32 = 0.25f32;
 pub const HGT_CLEAR: f32 = 0.35f32;
 pub const FLOW_FAST: f32 = 3.0f32;
 pub const FLOW_SHEAR: f32 = 20.0f32;
@@ -25,6 +23,7 @@ pub const FLOW_TAPS: i32 = 6i32;
 pub const STIR_MOST: f32 = 80.0f32;
 pub const FLOW_CLEAR_MIN: f32 = 0.04f32;
 pub const FLOW_CLEAR_FULL: f32 = 0.8f32;
+pub const FLOW_CLEAR_LAND: f32 = 0.25f32;
 
 /// The shader's functions (provided), over what the app gives it (required).
 pub trait Goo {
@@ -467,7 +466,7 @@ pub trait Goo {
         let mut up: f32 = (1.0f32 - EDGE) * self.fullness();
         let mut dd: f32 = if self.thk().x > 0.5f32 { max(2.0f32 - dep.x, 0.04f32) } else { dep.x };
         if dep.y != 1.0f32 {
-            dd = clamp(dd * dep.y, FLOW_CLEAR_LEAST * smoothstep(0.0f32, FLOW_CLEAR_THIN, dd), 2.0f32);
+            dd = min(dd * dep.y, 2.0f32);
         }
         return (EDGE + up * hgt) / (EDGE + up) * dd;
     }
@@ -735,6 +734,11 @@ pub trait Goo {
     }
 
     #[inline]
+    fn flowLeast(&self, mut land: f32) -> f32 {
+        return FLOW_CLEAR_MIN * abs(self.thk().y) * clamp((1.0f32 - land) / FLOW_CLEAR_LAND, 0.0f32, 1.0f32);
+    }
+
+    #[inline]
     fn burn(&self, mut v: V3) -> V3 {
         let mut ex: V3 = max(v - 1.0f32, V3::make(0.0f32));
         let mut c: V3 = min(v, V3::make(1.0f32));
@@ -760,6 +764,7 @@ pub trait Goo {
         let mut shed: f32 = 0.0f32;
         let mut dep: f32 = 1.0f32;
         let mut gdep: f32 = 1.0f32;
+        let mut land: f32 = 0.0f32;
         let mut fgl: f32 = 1.0f32;
         let mut inkShare: f32 = 0.0f32;
         let mut mixGlow: f32 = -1.0f32;
@@ -835,6 +840,7 @@ pub trait Goo {
                 let mut bd: f32 = 2.0f32 * clamp((b * 255.0f32 - 64.0f32) / 191.0f32, 0.0f32, 1.0f32);
                 if self.shoal() > 0.0f32 {
                     let mut dip: f32 = self.shoal() * self.shoalAt(p) * inside;
+                    land = dip;
                     bd = clamp(bd - dip, 0.0f32, 2.0f32 * (1.0f32 - dip));
                 }
                 if self.hgtK().x > 0.0f32 {
@@ -889,6 +895,11 @@ pub trait Goo {
             let mut fw: f32 = mix(1.0f32, fcl, smoothstep(HGT_CLEAR, 1.0f32, self.domeAt(da, wl)));
             tdp.y = fw;
             tgd.y = fw;
+        }
+        if self.thk().y != 0.0f32 {
+            let mut least: f32 = self.flowLeast(land) / tdp.y;
+            tdp.x = max(tdp.x, least);
+            tgd.x = max(tgd.x, least);
         }
         let mut fe: f32 = if self.flake().z > 0.0f32 { min(self.flake().z, 1.0f32) * (0.6f32 * min(sp0 * sp0, 1.0f32) + 0.5f32 * self.flowS().x * shed * (1.0f32 - exp(-2.0f32 * self.cloud() * self.fullness()))) } else { 0.0f32 };
         let mut gS: V3 = V3::make(0.0f32);

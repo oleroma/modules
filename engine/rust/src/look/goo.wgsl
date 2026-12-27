@@ -458,8 +458,6 @@ fn domeAt(d_in: f32, wl_in: f32) -> f32 {
     var t: f32 = clamp(1.0 + d / max(wl, 1.0), 0.0, 1.0);
     return sqrt(max(1.0 - t * t, 0.0));
 }
-const FLOW_CLEAR_LEAST: f32 = 0.04;
-const FLOW_CLEAR_THIN: f32 = 0.25;
 
 fn thickAt(hgt_in: f32, dep_in: vec2f) -> f32 {
     var hgt = hgt_in;
@@ -467,7 +465,7 @@ fn thickAt(hgt_in: f32, dep_in: vec2f) -> f32 {
     var up: f32 = (1.0 - EDGE) * U.fullness.x;
     var dd: f32 = select(dep.x, max(2.0 - dep.x, 0.04), U.thk.xy.x > 0.5);
     if (dep.y != 1.0) {
-        dd = clamp(dd * dep.y, FLOW_CLEAR_LEAST * smoothstep(0.0, FLOW_CLEAR_THIN, dd), 2.0);
+        dd = min(dd * dep.y, 2.0);
     }
     return (EDGE + up * hgt) / (EDGE + up) * dd;
 }
@@ -776,6 +774,12 @@ fn flowClearAt(s_in: f32) -> f32 {
     var u: f32 = smoothstep(0.0, FLOW_CLEAR_FULL, s / sqrt(1.0 + s * s));
     return pow(FLOW_CLEAR_MIN, abs(U.thk.xy.y) * select(1.0 - u, u, U.thk.xy.y > 0.0));
 }
+const FLOW_CLEAR_LAND: f32 = 0.25;
+
+fn flowLeast(land_in: f32) -> f32 {
+    var land = land_in;
+    return FLOW_CLEAR_MIN * abs(U.thk.xy.y) * clamp((1.0 - land) / FLOW_CLEAR_LAND, 0.0, 1.0);
+}
 
 fn burn(v_in: vec3f) -> vec3f {
     var v = v_in;
@@ -821,6 +825,7 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
     var shed: f32 = 0.0;
     var dep: f32 = 1.0;
     var gdep: f32 = 1.0;
+    var land: f32 = 0.0;
     var fgl: f32 = 1.0;
     var inkShare: f32 = 0.0;
     var mixGlow: f32 = -1.0;
@@ -896,6 +901,7 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
             var bd: f32 = 2.0 * clamp((b * 255.0 - 64.0) / 191.0, 0.0, 1.0);
             if (U.shoal.x > 0.0) {
                 var dip: f32 = U.shoal.x * shoalAt(p) * inside;
+                land = dip;
                 bd = clamp(bd - dip, 0.0, 2.0 * (1.0 - dip));
             }
             if (U.hgtK.xy.x > 0.0) {
@@ -950,6 +956,11 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
         var fw: f32 = mix(1.0, fcl, smoothstep(HGT_CLEAR, 1.0, domeAt(da, wl)));
         tdp.y = fw;
         tgd.y = fw;
+    }
+    if (U.thk.xy.y != 0.0) {
+        var least: f32 = flowLeast(land) / tdp.y;
+        tdp.x = max(tdp.x, least);
+        tgd.x = max(tgd.x, least);
     }
     var fe: f32 = select(0.0, min(U.flake.xyz.z, 1.0) * (0.6 * min(sp0 * sp0, 1.0) + 0.5 * U.flowS.xyz.x * shed * (1.0 - exp(-2.0 * U.cloud.x * U.fullness.x))), U.flake.xyz.z > 0.0);
     var gS: vec3f = vec3f(0.0);
