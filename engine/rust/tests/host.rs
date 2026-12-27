@@ -135,6 +135,15 @@ fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
         h.set("wave", v);
         assert_eq!(h.layer().wave(), 0.0, "{v}");
     }
+    // Not compressible: the same at any Wave speed, and Wave speed isn't shown.
+    let wave = S::WAVE as usize;
+    h.set("wave", 50.0);
+    assert!(engine::host::settings::shown(wave, &h.vals));
+    h.set("compressible", 0.0);
+    assert_eq!(h.layer().wave(), 0.0);
+    assert!(!engine::host::settings::shown(wave, &h.vals));
+    h.set("compressible", 1.0);
+    assert_eq!(h.layer().wave(), 50.0);
     let json = engine::host::settings::json();
     assert_eq!(json.matches("\"last\":\"Incompressible\"").count(), 1);
 }
