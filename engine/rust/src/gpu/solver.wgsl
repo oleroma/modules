@@ -1095,13 +1095,47 @@ fn sim_rest2(pos: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(left, sim_join(c, SIM_X, 1, false), sim_join(c, SIM_Y, 2, false),
         low.x / max(low.y, 1.0));
 }
+// Where the finer cell `c` along one way (`n` cells of the grid's, a finer cell `span` of them
+// across) lies between the coarser grid's cells: the coarser cell before its middle (x) and how
+// far on to the next one it is, 0 to 1 (y). By the cells' true middles: an odd count's last cell
+// holds less than the others, so its middle is nearer the one before; and past an open edge the
+// pressure is none half a cell of the grid out, whatever the size of the coarser cells.
+//
+// (Read as if every cell were whole and the pressure ran out a whole coarser cell past the edge,
+// the coarser answer came out too strong along the right and bottom edges. What a step leaves
+// unsettled is air packed or thinned that shouldn't be, so with stiff waves it grew step by
+// step there until the whole gas ran away: Vinyl at any Wave speed from about 400 mm/s to just
+// under the slider's end. Olex 2026-12-27: "it completely breaks everything when I change it".)
+fn sim_between(c: i32, n: f32, span: f32) -> vec2<f32> {
+    let big = 2.0 * span;
+    let x = 0.5 * (f32(c) + 0.5 * clamp(n / span - f32(c), 0.0, 1.0));
+    let own = f32(c / 2);
+    let middle = own + 0.5 * clamp(n / big - own, 0.0, 1.0);
+    let out = 0.5 / big;
+    if (x < middle) {
+        let before = max(own - 0.5, -out);
+        return vec2<f32>(own - 1.0, (x - before) / (middle - before));
+    }
+    let left = n / big - (own + 1.0);
+    let next = select(n / big + out, own + 1.0 + 0.5 * min(left, 1.0), left > 0.0);
+    return vec2<f32>(own, (x - middle) / (next - middle));
+}
 // The coarser grid's answer added to the pressure, read straight-line between those of its cells
 // that have a pressure (never through a wall). a: pressure, b: the coarser pressure.
 fn sim_lift(pos: vec4<f32>) -> vec4<f32> {
-    let here = textureLoad(t_a, vec2<i32>(floor(pos.xy)), 0);
-    let q = pos.xy * 0.5 - 0.5;
-    let i = vec2<i32>(floor(q));
-    let f = q - floor(q);
+    let at = vec2<i32>(floor(pos.xy));
+    let here = textureLoad(t_a, at, 0);
+    let span = sim_span(t_a);
+    let size = vec2<f32>(sim_n());
+    var x = sim_between(at.x, size.x, span);
+    if (sim_is_ring()) {
+        // A ring's cells join up across: each whole, with one before and one after.
+        let q = pos.x * 0.5 - 0.5;
+        x = vec2<f32>(floor(q), q - floor(q));
+    }
+    let y = sim_between(at.y, size.y, span);
+    let i = vec2<i32>(i32(x.x), i32(y.x));
+    let f = vec2<f32>(x.y, y.y);
     let a = sim_coarse(t_b, i);
     let b = sim_coarse(t_b, i + SIM_X);
     let c = sim_coarse(t_b, i + SIM_Y);
@@ -1653,6 +1687,16 @@ fn sim_given_back(c: vec2<i32>) -> f32 {
     }
     return given;
 }
+// The air the gas poured at `p` brings with it, in a cell holding `mass` (ρ − 1): it comes out at
+// rest pressure, so it fills a cell the flow has thinned toward rest, as fast as it is poured, and
+// never past it (air at rest or packed, and a sealed fluid, take none). A liquid's vessel
+// (`sim_walls_give_back`) is closed and keeps its mass: what is poured there only dyes it.
+//
+// (Pouring brought gas but no air: at a soft Wave speed the jets blew the air off a record's rim,
+// nothing filled the gap, and the gas tore loose from the record in a jagged ring.)
+fn sim_poured_air(mass: f32, p: vec2<f32>) -> f32 {
+    return max(-mass, 0.0) * (1.0 - exp(-u_sim.grid.z * max(gas_source(p).x, 0.0)));
+}
 // The second sweep, along `o`: the mass after the flow has swept the fluid the first sweep left
 // across the cell's two sides that way. A wall that gives back (`sim_walls_give_back`) passes
 // all it holds a cell along its way back and holds what the walls behind it pass on, so the
@@ -1687,6 +1731,8 @@ fn sim_carry_second(pos: vec4<f32>, o: vec2<i32>) -> vec4<f32> {
     var mass = sim_ld(t_a, c).x + change / (size * size);
     if (sim_walls_give_back()) {
         mass += sim_given_back(c);
+    } else {
+        mass += sim_poured_air(mass, sim_place(pos.xy).p);
     }
     // (No less than empty: the sums' rounding only.)
     return vec4<f32>(max(mass, -1.0), 0.0, 0.0, 1.0);

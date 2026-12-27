@@ -90,6 +90,9 @@ fn put_settings(app: &str, out: &mut Pack) -> Result<(), String> {
         for o in settings::options(d.name).unwrap_or_default() {
             p.text("", "option", o);
         }
+        if let Some(l) = settings::last_stop(d.name) {
+            p.text("", "last", l);
+        }
         out.bs("", d.name, p.bytes());
     }
     Ok(())
@@ -213,6 +216,8 @@ pub struct Setting {
     pub liquid: bool,
     /// Its values' names, when it is a choice (its value is the place in the list).
     pub options: Vec<String>,
+    /// What its slider's last stop is called, to write in place of the number there.
+    pub last: Option<String>,
 }
 
 /// The settings list of one engine, for one app.
@@ -456,6 +461,7 @@ fn read_setting(name: &str, packed: &[u8]) -> Setting {
         log: false,
         liquid: true,
         options: Vec::new(),
+        last: None,
     };
     let _ = pack::read(packed, |n, v| {
         let f = v.f32().unwrap_or(0.0);
@@ -471,6 +477,7 @@ fn read_setting(name: &str, packed: &[u8]) -> Setting {
             "log" => s.log = on,
             "liquid" => s.liquid = on,
             "option" => s.options.push(v.text()),
+            "last" => s.last = Some(v.text()),
             _ => {}
         }
     });
