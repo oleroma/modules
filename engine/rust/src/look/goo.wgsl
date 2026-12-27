@@ -459,6 +459,7 @@ fn domeAt(d_in: f32, wl_in: f32) -> f32 {
     return sqrt(max(1.0 - t * t, 0.0));
 }
 const FLOW_CLEAR_LEAST: f32 = 0.04;
+const FLOW_CLEAR_THIN: f32 = 0.25;
 
 fn thickAt(hgt_in: f32, dep_in: vec2f) -> f32 {
     var hgt = hgt_in;
@@ -466,7 +467,7 @@ fn thickAt(hgt_in: f32, dep_in: vec2f) -> f32 {
     var up: f32 = (1.0 - EDGE) * U.fullness.x;
     var dd: f32 = select(dep.x, max(2.0 - dep.x, 0.04), U.thk.xy.x > 0.5);
     if (dep.y != 1.0) {
-        dd = clamp(dd * dep.y, min(dd, FLOW_CLEAR_LEAST), 2.0);
+        dd = clamp(dd * dep.y, FLOW_CLEAR_LEAST * smoothstep(0.0, FLOW_CLEAR_THIN, dd), 2.0);
     }
     return (EDGE + up * hgt) / (EDGE + up) * dd;
 }

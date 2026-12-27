@@ -540,12 +540,14 @@ float domeAt(float d, float wl) {
 // same 0.04 as See-through's thinnest), so the dye per area is what was there and the deep parts hold the least of it.
 // [dep].y is Flow clearness's share of the dye's thickness here (flowClearAt, already faded out toward the limb), 1 none:
 // the dye's depth (the liquid's, or its mirror) is taken that much thicker or thinner, never past 2 nor
-// thinned below FLOW_CLEAR_LEAST; water already thinner than that stays as it is, down to none (0) where it is dry.
+// thinned below FLOW_CLEAR_LEAST; under water FLOW_CLEAR_THIN deep that least eases down with the depth, to none
+// where it is dry, so calm water ends in no line where it runs out (Oryx's look, beside its shallows).
 const float FLOW_CLEAR_LEAST = 0.04;
+const float FLOW_CLEAR_THIN = 0.25;
 float thickAt(float hgt, float2 dep) {
     float up = (1.0 - EDGE) * fullness;
     float dd = thk.x > 0.5 ? max(2.0 - dep.x, 0.04) : dep.x;
-    if (dep.y != 1.0) dd = clamp(dd * dep.y, min(dd, FLOW_CLEAR_LEAST), 2.0);
+    if (dep.y != 1.0) dd = clamp(dd * dep.y, FLOW_CLEAR_LEAST * smoothstep(0.0, FLOW_CLEAR_THIN, dd), 2.0);
     return (EDGE + up * hgt) / (EDGE + up) * dd;
 }
 

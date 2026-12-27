@@ -15,6 +15,7 @@ pub const LAMP_FLAT: f32 = 0.75071f32;
 pub const DOME_CELLS: f32 = 40.0f32;
 pub const DOME_LOW: f32 = 0.25f32;
 pub const FLOW_CLEAR_LEAST: f32 = 0.04f32;
+pub const FLOW_CLEAR_THIN: f32 = 0.25f32;
 pub const HGT_CLEAR: f32 = 0.35f32;
 pub const FLOW_FAST: f32 = 3.0f32;
 pub const FLOW_SHEAR: f32 = 20.0f32;
@@ -466,7 +467,7 @@ pub trait Goo {
         let mut up: f32 = (1.0f32 - EDGE) * self.fullness();
         let mut dd: f32 = if self.thk().x > 0.5f32 { max(2.0f32 - dep.x, 0.04f32) } else { dep.x };
         if dep.y != 1.0f32 {
-            dd = clamp(dd * dep.y, min(dd, FLOW_CLEAR_LEAST), 2.0f32);
+            dd = clamp(dd * dep.y, FLOW_CLEAR_LEAST * smoothstep(0.0f32, FLOW_CLEAR_THIN, dd), 2.0f32);
         }
         return (EDGE + up * hgt) / (EDGE + up) * dd;
     }

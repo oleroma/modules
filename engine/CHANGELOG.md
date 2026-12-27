@@ -14,6 +14,8 @@
   black. The buckets have it too.
 - What looks different with the settings as they were:
   - the thinnest spots, below 0.04 of the even depth, are clear instead of faintly coloured;
+  - with Flow clearness (Oryx's look), water under a quarter of the even depth is a little clearer, down
+    to clear where it runs out: a faint clear rim shows at times beside an icon or text;
   - liquid poured over a shallow text or icon keeps its colour, only thinner: the base liquid's
     colour no longer mixes back in there;
   - a wave beside a text or icon at Shallows › Depth 0 no longer spills colour over it, and over any
