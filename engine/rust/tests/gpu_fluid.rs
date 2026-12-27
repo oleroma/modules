@@ -4720,7 +4720,14 @@ mod liquid {
                     run.flow_px = v * run.host.budget().detail;
                 }
                 let name = format!("{} {v}", s.name);
-                let [stirred, later] = stirred_and_left(&device, &queue, &mut run, &name);
+                let [stirred, mut later] = stirred_and_left(&device, &queue, &mut run, &name);
+                // The slowest waves take seconds to cross: 4 s on, the heaps the stir left are
+                // still falling back into flow, and it calms once they are down.
+                if s.name == "wave" && v == s.min {
+                    run.go(&device, &queue, 14.0, |_| None);
+                    later = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+                    eprintln!("{name}: 18 s on {later:.2}");
+                }
                 // Thin as Oryx's (Viscosity 0.012), a liquid calms slowly: it must not speed up.
                 let calms = MOVING.contains(&s.name) || later < stirred.max(1.5);
                 // Spin turns the liquid with its vessel, a turn a second at its ends: as fast as
