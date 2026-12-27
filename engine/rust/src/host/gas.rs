@@ -155,7 +155,7 @@ impl Gases {
         let before = self.fluid.taken();
         self.fluid.begin_step(device, queue);
         self.fluid
-            .step_with(device, queue, key, wgsl, &step, &e, t)?;
+            .frame_with(device, queue, key, wgsl, &step, &e, t)?;
         self.fluid.end_step(device, queue);
         work::add(Count::Steps, self.fluid.taken() - before);
         Ok(())

@@ -130,9 +130,13 @@ fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
         (l.rise, l.rise_way, l.grip, l.spin, l.wave),
         (40.0, [1.0, 0.0], 3.0, 90.0, 50.0)
     );
-    // At the slider's end, sealed.
-    h.set("wave", 5000.0);
-    assert_eq!(h.layer().wave(), 0.0);
+    // At the slider's last stop incompressible, and at what was saved when it ran to 5000.
+    for v in [500.0, 5000.0] {
+        h.set("wave", v);
+        assert_eq!(h.layer().wave(), 0.0, "{v}");
+    }
+    let json = engine::host::settings::json();
+    assert_eq!(json.matches("\"last\":\"Incompressible\"").count(), 1);
 }
 
 /// One step's input as the engine takes it, the liquid on the processor or the graphics chip.
