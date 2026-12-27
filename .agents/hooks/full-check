@@ -2,13 +2,13 @@
 # Full checks: every module's shared test cases against each of its implementations, with
 # warnings as errors. Run once per feature before the merge by agent-check (on the PC,
 # or the fallback with checks).
-# FULL_CHECK_PART splits them over several machines, as the fallback does, whose software graphics
+# Usage: full-check [<part>]. A part splits them over several machines, as the fallback does, whose software graphics
 # chip is slow: "gpu:2/4" is the second quarter of the graphics chip's tests alone, "rest" is all
-# but those tests. Without it, everything runs.
+# but those tests. Without a part, everything runs.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export CARGO_TARGET_DIR="$PWD/build/target"
-part="${FULL_CHECK_PART:-all}"
+part="${1:-all}"
 gpu_tests() { cargo test --locked --features gpu-test --test gpu_fluid "$@"; }
 
 # Names of the tests in part <nth> of <of>, longest first: dealt out by how long each took

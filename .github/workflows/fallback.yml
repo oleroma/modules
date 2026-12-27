@@ -2,9 +2,8 @@ name: Fallback build
 
 # The full checks in CI, started by agent-check ci on a feature branch before its merge:
 #   gh workflow run fallback.yml --ref <branch> -f checks=true
-# It runs .agents/hooks/full-check and marks the commit checked. It never runs on a push. This repo has
-# no app to build: its engine is built by phone-engine.yml (engine/build.sh).
-# Every job has a timeout-minutes. Keep its actions on the Node 24 runtime.
+# It never runs on a push. This repo has no app to build: its engine is built by phone-engine.yml (engine/build.sh).
+# What it does is in build.yml, the same in every repo; this file says on which machine.
 on:
   workflow_dispatch:
     inputs:
@@ -24,72 +23,25 @@ concurrency:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
     # The liquid's tests take most of the time, on a software graphics chip: four machines share them
     # evenly, by how long each took (engine/rust/tests/gpu_fluid.times).
     strategy:
       fail-fast: false
       matrix:
         part: [rest, "gpu:1/4", "gpu:2/4", "gpu:3/4", "gpu:4/4"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      # Pipe on the phone and the PC looks at this run at once instead of at its 15-minute check (.agents/ping).
-      - name: Tools for pings
-        id: google
-        continue-on-error: true
-        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
-        with:
-          workload_identity_provider: projects/568512907653/locations/global/workloadIdentityPools/github/providers/oleroma
-          service_account: ci-pings@pipe-ec25f.iam.gserviceaccount.com
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/firebase.messaging,https://www.googleapis.com/auth/firebase.database,https://www.googleapis.com/auth/userinfo.email
-          create_credentials_file: false
-      - name: Run ping, started
-        if: ${{ steps.google.outcome == 'success' }}
-        shell: bash
-        env:
-          PING_TOKEN: ${{ steps.google.outputs.access_token }}
-        run: bash .agents/ping started
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: ". -> build/target"
-          cache-on-failure: true
-      # The liquid's tests need a graphics chip, which the runner has none of: Mesa's software one.
-      - name: Software graphics chip
-        # Ubuntu's mirror near the runner is at times very slow (23 MB in 17 minutes, 2026-12-25):
-        # past 90 seconds, take Ubuntu's own servers.
-        run: |
-          install="apt-get install -qy --no-install-recommends mesa-vulkan-drivers"
-          if ! sudo timeout 90 sh -c "apt-get update -q && $install --download-only"; then
-            sudo sed -i /azure/d /etc/apt/apt-mirrors.txt
-            sudo apt-get update -q
-          fi
-          sudo $install
-      - name: Full checks
-        env:
-          FULL_CHECK_PART: ${{ matrix.part }}
-        run: bash .agents/hooks/full-check
-
-      - name: Post ping, ended
-        if: ${{ always() && steps.google.outcome == 'success' }}
-        shell: bash
-        env:
-          PING_TOKEN: ${{ steps.google.outputs.access_token }}
-        run: bash .agents/ping ended
+    uses: ./.github/workflows/build.yml
+    with:
+      checks: true
+      part: ${{ matrix.part }}
+      timeout: 60
 
   checked:
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Mark the commit checked
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA"
-          -f state=success -f context=full-check -f description="Passed in CI"
-          -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+        run: bash .agents/python ci-mark checked

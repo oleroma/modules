@@ -1,0 +1,29 @@
+name: Tools
+description: What the CI machine needs before the full checks run
+inputs:
+  part:
+    description: The part this machine builds, in a repo that shares a build among several
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      with:
+        components: rustfmt, clippy
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        shared-key: ci # the same cache for fallback.yml and cache.yml, which name their jobs differently
+        workspaces: ". -> build/target"
+        cache-on-failure: true
+    # The liquid's tests need a graphics chip, which the runner has none of: Mesa's software one.
+    - name: Software graphics chip
+      # Ubuntu's mirror near the runner is at times very slow (23 MB in 17 minutes, 2026-12-25):
+      # past 90 seconds, take Ubuntu's own servers.
+      shell: bash
+      run: |
+        install="apt-get install -qy --no-install-recommends mesa-vulkan-drivers"
+        if ! sudo timeout 90 sh -c "apt-get update -q && $install --download-only"; then
+          sudo sed -i /azure/d /etc/apt/apt-mirrors.txt
+          sudo apt-get update -q
+        fi
+        sudo $install
