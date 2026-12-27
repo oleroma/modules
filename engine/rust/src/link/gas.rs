@@ -376,8 +376,8 @@ enum Runs {
     There(Far),
 }
 
-/// An app's gases, in whichever engine is in use: after a swap they start from calm in the new
-/// one, set as they were. Used on the thread the app draws on.
+/// An app's gases, in whichever engine is in use: after a swap or a restart they start from calm,
+/// set as they were. Used on the thread the app draws on.
 pub struct Gas {
     runs: Runs,
     generation: u32,

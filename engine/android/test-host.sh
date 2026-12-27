@@ -10,8 +10,9 @@ cp "$here/../rust/src/look/goo.agsl" "$out/classes/oleroma/engine/goo.agsl"
 lib="$here/target/debug"
 java -Djava.library.path="$lib" -cp "$out/classes" BodyReference "$here/../spec/body"
 java -Djava.library.path="$lib" -cp "$out/classes" WorkReference
+java -Djava.library.path="$lib" -cp "$out/classes" RestartReference
 # An app built before a class of the optional calls came still loads the engine.
-mkdir -p "$out/older" && cp -r "$out/classes/." "$out/older" && rm "$out/older/oleroma/engine/Work"*.class
+mkdir -p "$out/older" && cp -r "$out/classes/." "$out/older" && rm "$out/older/oleroma/engine/Work"*.class "$out/older/oleroma/engine/Restart\$J.class"
 java -Djava.library.path="$lib" -cp "$out/older" ProfileReference
 java -Djava.library.path="$lib" -cp "$out/classes" TrailReference "$here/../spec"
 java -Djava.library.path="$lib" -cp "$out/classes" FeedbackReference "$here/../spec"

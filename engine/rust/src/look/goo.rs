@@ -8,6 +8,7 @@ pub const DYE_SHARE: f32 = 0.99752125f32;
 pub const EDGE: f32 = 0.08f32;
 pub const GLOW_DYE: f32 = 1.0f32;
 pub const LIQ_CATCH: f32 = 0.8f32;
+pub const THIN_FILM: f32 = 0.04f32;
 pub const SKY_FLAT: f32 = 0.2925f32;
 pub const LAMP_Z0: f32 = 0.66063f32;
 pub const LAMP_FLAT: f32 = 0.75071f32;
@@ -22,6 +23,7 @@ pub const FLOW_TAPS: i32 = 6i32;
 pub const STIR_MOST: f32 = 80.0f32;
 pub const FLOW_CLEAR_MIN: f32 = 0.04f32;
 pub const FLOW_CLEAR_FULL: f32 = 0.8f32;
+pub const FLOW_CLEAR_LAND: f32 = 0.25f32;
 
 /// The shader's functions (provided), over what the app gives it (required).
 pub trait Goo {
@@ -54,6 +56,7 @@ pub trait Goo {
     fn fxF(&self) -> V2;
     fn glowOver(&self) -> f32;
     fn shoal(&self) -> f32 { 0.0 }
+    fn film(&self) -> V4 { Default::default() }
     fn wdy(&self) -> f32 { 0.0 }
     fn mapSmooth(&self) -> f32 { 0.0 }
     fn shoalAt(&self, p: V2) -> f32 { 0.0 }
@@ -463,7 +466,7 @@ pub trait Goo {
         let mut up: f32 = (1.0f32 - EDGE) * self.fullness();
         let mut dd: f32 = if self.thk().x > 0.5f32 { max(2.0f32 - dep.x, 0.04f32) } else { dep.x };
         if dep.y != 1.0f32 {
-            dd = clamp(dd * dep.y, 0.04f32, 2.0f32);
+            dd = min(dd * dep.y, 2.0f32);
         }
         return (EDGE + up * hgt) / (EDGE + up) * dd;
     }
@@ -471,6 +474,9 @@ pub trait Goo {
     #[inline]
     fn passAt(&self, mut a: f32, mut th: f32) -> f32 {
         let mut t: f32 = 1.0f32 - a;
+        if th <= 0.0f32 {
+            return 1.0f32;
+        }
         if t < 0.001f32 {
             return 0.0f32;
         }
@@ -728,6 +734,11 @@ pub trait Goo {
     }
 
     #[inline]
+    fn flowLeast(&self, mut land: f32) -> f32 {
+        return FLOW_CLEAR_MIN * abs(self.thk().y) * clamp((1.0f32 - land) / FLOW_CLEAR_LAND, 0.0f32, 1.0f32);
+    }
+
+    #[inline]
     fn burn(&self, mut v: V3) -> V3 {
         let mut ex: V3 = max(v - 1.0f32, V3::make(0.0f32));
         let mut c: V3 = min(v, V3::make(1.0f32));
@@ -753,6 +764,7 @@ pub trait Goo {
         let mut shed: f32 = 0.0f32;
         let mut dep: f32 = 1.0f32;
         let mut gdep: f32 = 1.0f32;
+        let mut land: f32 = 0.0f32;
         let mut fgl: f32 = 1.0f32;
         let mut inkShare: f32 = 0.0f32;
         let mut mixGlow: f32 = -1.0f32;
@@ -811,8 +823,7 @@ pub trait Goo {
                             inkShare = ow * self.inkShareAt(g, ca.xyz(), ca.w);
                         }
                     }
-                    let mut wet: f32 = clamp(1.0f32 - self.shoal() * self.shoalAt(p), 0.0f32, 1.0f32);
-                    ca = mix(ca, V4::make((dy.xyz(), dy.w * pa)), ow * wet);
+                    ca = mix(ca, V4::make((dy.xyz(), dy.w * pa)), ow);
                 }
                 if self.liqK().y > 0.0f32 {
                     let mut align: f32 = smoothstep(0.03f32, 0.9f32, spd);
@@ -828,10 +839,13 @@ pub trait Goo {
                 let mut inside: f32 = ow * step(0.1f32, b);
                 let mut bd: f32 = 2.0f32 * clamp((b * 255.0f32 - 64.0f32) / 191.0f32, 0.0f32, 1.0f32);
                 if self.shoal() > 0.0f32 {
-                    bd = bd - self.shoal() * self.shoalAt(p) * inside;
+                    let mut dip: f32 = self.shoal() * self.shoalAt(p) * inside;
+                    land = dip;
+                    bd = clamp(bd - dip, 0.0f32, 2.0f32 * (1.0f32 - dip));
                 }
                 if self.hgtK().x > 0.0f32 {
-                    let mut hs: V2 = (hm.xy() * 255.0f32 - 128.0f32) / 127.0f32 * 2.0f32 * inside;
+                    let mut skim: f32 = min(bd / THIN_FILM, 1.0f32);
+                    let mut hs: V2 = (hm.xy() * 255.0f32 - 128.0f32) / 127.0f32 * 2.0f32 * inside * skim;
                     let mut s0: f32 = ss;
                     ss = max(s0, self.hgtK().x);
                     sf = V3::make(((sf.xy() * s0 + hs * self.hgtK().x) / ss, sf.z * s0 / ss));
@@ -848,19 +862,19 @@ pub trait Goo {
                         let mut i3: f32 = inside;
                         let mut i4: f32 = inside;
                         let mut ha: V2 = h1.xy() * i1 + h2.xy() * i2 + h3.xy() * i3 + h4.xy() * i4;
-                        let mut hq: V2 = (hs + (ha * 255.0f32 - 128.0f32 * (i1 + i2 + i3 + i4)) / 127.0f32 * 2.0f32) * 0.2f32;
+                        let mut hq: V2 = (hs + (ha * 255.0f32 - 128.0f32 * (i1 + i2 + i3 + i4)) / 127.0f32 * 2.0f32 * skim) * 0.2f32;
                         let mut kh: f32 = self.skinK().y * 3.1416f32;
                         kr = (kr * s0 + hq * self.hgtK().x / (1.0f32 + kh * kh)) / ss;
                     }
                 }
                 if self.hgtK().y > 0.0f32 && inside > 0.0f32 {
                     let mut w: f32 = self.hgtK().y * inside;
-                    dep = mix(1.0f32, max(bd, 0.04f32), w);
+                    dep = mix(1.0f32, bd, w);
                     ca = V4::make((ca.xyz(), ca.w * (1.0f32 - 0.2f32 * w)));
                     cf = V4::make((cf.xyz(), cf.w * (1.0f32 - 0.2f32 * w)));
                 }
                 if self.lqG().x > 0.0f32 {
-                    gdep = mix(1.0f32, max(bd, 0.04f32), inside * (1.0f32 - clamp(self.glw().x, 0.0f32, 1.0f32)));
+                    gdep = mix(1.0f32, bd, inside * (1.0f32 - clamp(self.glw().x, 0.0f32, 1.0f32))) * mix(1.0f32, min(bd / THIN_FILM, 1.0f32), inside * clamp(self.glw().x, 0.0f32, 1.0f32));
                 }
                 let mut fGlow: bool = self.lqG().x > 0.0f32 && (self.lqG().w > 0.0f32 || self.glw().y > 0.0f32);
                 if (fGlow || self.thk().y != 0.0f32) && ow > 0.0f32 {
@@ -881,6 +895,11 @@ pub trait Goo {
             let mut fw: f32 = mix(1.0f32, fcl, smoothstep(HGT_CLEAR, 1.0f32, self.domeAt(da, wl)));
             tdp.y = fw;
             tgd.y = fw;
+        }
+        if self.thk().y != 0.0f32 {
+            let mut least: f32 = self.flowLeast(land) / tdp.y;
+            tdp.x = max(tdp.x, least);
+            tgd.x = max(tgd.x, least);
         }
         let mut fe: f32 = if self.flake().z > 0.0f32 { min(self.flake().z, 1.0f32) * (0.6f32 * min(sp0 * sp0, 1.0f32) + 0.5f32 * self.flowS().x * shed * (1.0f32 - exp(-2.0f32 * self.cloud() * self.fullness()))) } else { 0.0f32 };
         let mut gS: V3 = V3::make(0.0f32);
@@ -956,6 +975,12 @@ pub trait Goo {
                 fk = self.dyeFilter(ca, cf, pa, 0.5f32, self.domeAt(da, wl), tdp);
             }
             cs = self.gelLit(ca, p, da, rr, wl, ce, r, sf, ss, kr, sp, lq, pa, fk, tdp);
+        }
+        let mut fa: f32 = clamp(self.film().w, 0.0f32, 1.0f32) * pa * ow;
+        if fa > 0.0f32 {
+            let mut under: f32 = fa * (1.0f32 - cs.w);
+            let mut a: f32 = cs.w + under;
+            cs = V4::make(((cs.xyz() * cs.w + self.film().xyz() * under) / a, a));
         }
         o = self.over(o, cs, ac);
         if self.glowOver() < 0.5f32 && (gT > 0.0f32 || gS.x + gS.y + gS.z > 0.0f32) {

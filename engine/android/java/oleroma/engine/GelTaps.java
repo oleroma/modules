@@ -34,13 +34,13 @@ public final class GelTaps implements AutoCloseable {
         s = bytes.asFloatBuffer();
         keep = bytes;
         long h = J.nNew();
-        handle = new Handle(h, J::nFree);
+        handle = new Handle(h, Restart.TAPS, J::nFree);
         Cleanup.register(this, handle);
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
 
     long h() {
-        return handle.h;
+        return handle.now();
     }
 
     /** swipely's {@code BounceTaps.cue}. */

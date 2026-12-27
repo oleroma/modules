@@ -26,7 +26,7 @@ public final class GelSlosh implements AutoCloseable {
         s = bytes.asFloatBuffer();
         keep = bytes;
         long h = J.nNew(seed);
-        handle = new Handle(h, J::nFree);
+        handle = new Handle(h, Restart.SLOSH, J::nFree);
         Cleanup.register(this, handle);
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
@@ -50,7 +50,7 @@ public final class GelSlosh implements AutoCloseable {
         b.put(14, withNoise ? 1f : 0f); b.put(15, gridOn ? 1f : 0f);
         b.put(16, gridFlowX); b.put(17, gridFlowY); b.put(18, gridSpin); b.put(19, gridKinetic);
         b.put(20, flat); b.put(21, angle);
-        if (FAST) C.nStep(handle.h, switches); else J.nStep(handle.h, switches);
+        if (FAST) C.nStep(handle.now(), switches); else J.nStep(handle.now(), switches);
     }
 
     public float getEnergy() { return s.get(IN); }

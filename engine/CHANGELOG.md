@@ -1,5 +1,47 @@
 # engine changelog
 
+## 0.60.0
+
+- The goo's shell can be a thin film (Olex's Swipely, 2026-12-27): where the liquid is dry you see only
+  the film in its own colour, or straight through it. New settings, in Skin: Film opacity
+  (`film_opacity`, 0 to 100 %, 0 by default: no film), Film hue, Film vividness and Film brightness
+  (`film_hue`, `film_saturation`, `film_brightness`). It lies under the liquid over the whole shape;
+  no light changes its colour, and reflections and glow lie over it.
+- Dry is dry. The liquid's depth reaches 0 (the look stopped at 0.04 of the even depth and the map a
+  hair above none), and there it covers nothing, glows not at all and has no
+  slope to light, whatever its dye. Only Flow clearness keeps the least tint it always left calm water
+  (0.04 of the even thickness at 100 %, in proportion below, none at 0), so Oryx's look stays as it was;
+  over Shallows at Depth 0 that goes too.
+- Liquid brightness (`liquid_brightness`, Base liquid › Brightness, 1 by default): dark colours, down to
+  black. The buckets have it too.
+- What looks different with the settings as they were:
+  - the thinnest spots, below 0.04 of the even depth, are clear instead of faintly coloured (not with Flow clearness at 100 %, Oryx's look);
+  - liquid poured over a shallow text or icon keeps its colour, only thinner: the base liquid's
+    colour no longer mixes back in there;
+  - a wave beside a text or icon at Shallows › Depth 0 no longer spills colour over it, and over any
+    shallows it heaps less.
+- Clear where thin stays: it also clears liquid at its even depth, which Oryx's look is built on.
+- `@host optional` uniforms in goo.look may be a float4.
+- What an app must change: Wall and Oryx nothing. Swipely's own shader takes the film when Swipely asks
+  `GelFluid.look` for `film` beside its other names and sets that uniform (the look declares it);
+  until then it draws none. The other changes come with the engine.
+
+## 0.59.0
+
+- The engine can be started afresh while the app runs (Olex 2026-12-27: "we should be able to restart
+  engine from within app"): the liquid and the gas from calm on graphics passes made anew, the sound
+  silent on a stream opened anew, the governor with nothing learnt. Settings, text, icons and surfaces
+  stay, and so does the engine in use (`engine/API.md`, "Starting it afresh").
+  - Rust apps: `engine::link::restart()`. It is the app's own side of the link, so it works with any
+    engine file, older ones too. `link::current()`'s generation goes up as on a swap.
+  - Android: `oleroma.engine.Engine.restart()`. Each object starts afresh on its next call, on the
+    thread that calls it. `Engine.API` stays 27: an app built before it came still takes this
+    engine (`optional_table`), and with an engine file older than this it returns false.
+  - `Host::restart`, `Governor::restart`, `Feedback::restart`, `play::Player::restart`.
+- What an app must change: nothing has to. For the button, beside "Update engine": Wall and Oryx call
+  `engine::link::restart()`; Swipely calls `Engine.restart()`, then `fluid.chip()` on the liquid's
+  thread. Each needs this engine built in once.
+
 ## 0.58.1
 
 - Wave speed no longer breaks Wall's gas (Olex 2026-12-27: "It completely breaks everything when I

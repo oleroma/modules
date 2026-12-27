@@ -175,6 +175,16 @@ impl Player {
         }
     }
 
+    /// Forgets the clicks it played; its settings and the items' own stay.
+    pub fn restart(&mut self) {
+        *self = Self {
+            menu_last: vec![i64::MIN / 2; self.setup.bank.sounds.len()],
+            setup: std::mem::take(&mut self.setup),
+            looks: std::mem::take(&mut self.looks),
+            ..Self::new()
+        };
+    }
+
     /// The mixer's settings and goo sounds as the player's settings have them: for the mixer
     /// each time they change.
     pub fn settings(&self) -> [Cmd; 2] {

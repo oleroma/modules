@@ -28,7 +28,7 @@ public final class GelFrame implements AutoCloseable {
         Engine.require();
         b = ByteBuffer.allocateDirect(BYTES).order(ByteOrder.nativeOrder());
         long h = J.nNew();
-        handle = new Handle(h, J::nFree);
+        handle = new Handle(h, Restart.FRAME, J::nFree);
         Cleanup.register(this, handle);
         if (!J.nBind(h, b)) throw new IllegalStateException("engine state buffer refused");
     }
@@ -37,12 +37,12 @@ public final class GelFrame implements AutoCloseable {
 
     /** A new frame at {@code now} ms, the finger at ({@code fx}, {@code fy}) (NaN none), {@code hovered} its item (-1 none). */
     public void glowFrame(long now, float fx, float fy, long hovered) {
-        if (FAST) C.nGlowFrame(handle.h, now, fx, fy, hovered); else J.nGlowFrame(handle.h, now, fx, fy, hovered);
+        if (FAST) C.nGlowFrame(handle.now(), now, fx, fy, hovered); else J.nGlowFrame(handle.now(), now, fx, fy, hovered);
     }
 
     /** Takes over from another GlowMotion: its last frame's time, frame count, hovered item and switches. */
     public void seed(long now, long frameId, long hovered, long switches) {
-        if (FAST) C.nSeed(handle.h, now, frameId, hovered, switches); else J.nSeed(handle.h, now, frameId, hovered, switches);
+        if (FAST) C.nSeed(handle.now(), now, frameId, hovered, switches); else J.nSeed(handle.now(), now, frameId, hovered, switches);
     }
 
     public long frameId() { return b.getLong(0); }
@@ -55,17 +55,17 @@ public final class GelFrame implements AutoCloseable {
     // ---- EngineSleep ----
 
     public int sleepFrame(long id, long now, boolean pushed, float energy, boolean drifts) {
-        return FAST ? C.nSleepFrame(handle.h, id, now, pushed, energy, drifts) : J.nSleepFrame(handle.h, id, now, pushed, energy, drifts);
+        return FAST ? C.nSleepFrame(handle.now(), id, now, pushed, energy, drifts) : J.nSleepFrame(handle.now(), id, now, pushed, energy, drifts);
     }
 
     public boolean moved(float x, float y, float r) {
-        return FAST ? C.nMoved(handle.h, x, y, r) : J.nMoved(handle.h, x, y, r);
+        return FAST ? C.nMoved(handle.now(), x, y, r) : J.nMoved(handle.now(), x, y, r);
     }
 
-    public void input(long now) { if (FAST) C.nInput(handle.h, now); else J.nInput(handle.h, now); }
-    public void skip(long id) { if (FAST) C.nSkip(handle.h, id); else J.nSkip(handle.h, id); }
-    public boolean resumes(long id) { return FAST ? C.nResumes(handle.h, id) : J.nResumes(handle.h, id); }
-    public void sleepReset() { if (FAST) C.nSleepReset(handle.h); else J.nSleepReset(handle.h); }
+    public void input(long now) { if (FAST) C.nInput(handle.now(), now); else J.nInput(handle.now(), now); }
+    public void skip(long id) { if (FAST) C.nSkip(handle.now(), id); else J.nSkip(handle.now(), id); }
+    public boolean resumes(long id) { return FAST ? C.nResumes(handle.now(), id) : J.nResumes(handle.now(), id); }
+    public void sleepReset() { if (FAST) C.nSleepReset(handle.now()); else J.nSleepReset(handle.now()); }
 
     public float level() { return b.getFloat(44); }
     public int sleepState() { return b.getInt(60); }
@@ -74,8 +74,8 @@ public final class GelFrame implements AutoCloseable {
 
     /** Reads {@code mode}, and with {@link #CUSTOM} its sliders. */
     public void quality(int mode, int fpsCap, int liquidHz, int sparklePct, int cells) {
-        if (FAST) C.nQuality(handle.h, mode, fpsCap, liquidHz, sparklePct, cells);
-        else J.nQuality(handle.h, mode, fpsCap, liquidHz, sparklePct, cells);
+        if (FAST) C.nQuality(handle.now(), mode, fpsCap, liquidHz, sparklePct, cells);
+        else J.nQuality(handle.now(), mode, fpsCap, liquidHz, sparklePct, cells);
     }
 
     public long liquidStepMs() { return b.getLong(24); }

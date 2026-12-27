@@ -30,31 +30,31 @@ public final class GelChip implements AutoCloseable {
         s = bytes.asFloatBuffer();
         keep = bytes;
         long h = J.nNew(app);
-        handle = new Handle(h, J::nFree);
+        handle = new Handle(h, Restart.CHIP, J::nFree);
         Cleanup.register(this, handle);
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
 
     /** Draws onto {@code surface}, {@code w} by {@code h} px, from now on; null when it can, else why not. */
     public String attach(Surface surface, int w, int h) {
-        String e = J.nAttach(handle.h, surface, w, h);
+        String e = J.nAttach(handle.now(), surface, w, h);
         return e == null || e.isEmpty() ? null : e;
     }
 
     /** The surface is going away: stop drawing on it (the liquid stays). */
-    public void detach() { J.nDetach(handle.h); }
+    public void detach() { J.nDetach(handle.now()); }
 
     /** Sets a setting by its engine name (Goo lab's); false when there's none. */
-    public boolean set(String name, float value) { return J.nSet(handle.h, name, value); }
+    public boolean set(String name, float value) { return J.nSet(handle.now(), name, value); }
 
     /** The graphics chip, the surface, the grid and what went wrong last, for a status line. */
-    public String status() { return J.nStatus(handle.h); }
+    public String status() { return J.nStatus(handle.now()); }
 
     /** Makes the graphics chip ready (device, look, the liquid's compiled passes) on a thread of its own: call it as the app starts, so no swipe waits for it. */
-    public void prepare() { J.nPrepare(handle.h); }
+    public void prepare() { J.nPrepare(handle.now()); }
 
     /** Every setting at once, one number a setting in {@link #settings}' order, as the app's page saved them; false if the count is wrong. */
-    public boolean values(float[] vals) { return J.nValues(handle.h, vals); }
+    public boolean values(float[] vals) { return J.nValues(handle.now(), vals); }
 
     /**
      * Every setting as Goo lab lists them, JSON: a list of {group, name, label, default (app
@@ -80,14 +80,14 @@ public final class GelChip implements AutoCloseable {
      * {@code r} 0: no dot (the surface is cleared once). True while a dot is drawn.
      */
     public boolean frame(long nowNs, float x, float y, float r, float fx, float fy, boolean pressed, float density) {
-        int k = FAST ? C.nFrame(handle.h, nowNs, x, y, r, fx, fy, pressed, density)
-                     : J.nFrame(handle.h, nowNs, x, y, r, fx, fy, pressed, density);
+        int k = FAST ? C.nFrame(handle.now(), nowNs, x, y, r, fx, fy, pressed, density)
+                     : J.nFrame(handle.now(), nowNs, x, y, r, fx, fy, pressed, density);
         return k != 0;
     }
 
     /** Ink of {@code argb} poured in at ({@code x}, {@code y}) dp from the dot's middle, its radius {@code r}. */
     public void pour(float x, float y, float r, int argb) {
-        if (FAST) C.nPour(handle.h, x, y, r, argb); else J.nPour(handle.h, x, y, r, argb);
+        if (FAST) C.nPour(handle.now(), x, y, r, argb); else J.nPour(handle.now(), x, y, r, argb);
     }
 
     /**
@@ -119,7 +119,7 @@ public final class GelChip implements AutoCloseable {
      * engine's frame rate aims at (30, 60 up to the screen's, 120; never below 24).
      */
     public void power(int mode, int cap, int screenHz) {
-        if (FAST) C.nPower(handle.h, mode, cap, screenHz); else J.nPower(handle.h, mode, cap, screenHz);
+        if (FAST) C.nPower(handle.now(), mode, cap, screenHz); else J.nPower(handle.now(), mode, cap, screenHz);
     }
 
     /**
@@ -128,7 +128,7 @@ public final class GelChip implements AutoCloseable {
      * at 24 makes the liquid's grid coarser, see {@link #isBraked}).
      */
     public int pace(float workMs, float intervalMs) {
-        return FAST ? C.nPace(handle.h, workMs, intervalMs) : J.nPace(handle.h, workMs, intervalMs);
+        return FAST ? C.nPace(handle.now(), workMs, intervalMs) : J.nPace(handle.now(), workMs, intervalMs);
     }
 
     /** The last frame's steps of the liquid. */

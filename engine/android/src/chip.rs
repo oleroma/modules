@@ -108,6 +108,13 @@ pub struct GelChip {
     error: String,
 }
 
+/// The graphics driver as the app's surfaces need it.
+fn vulkan() -> wgpu::Instance {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = wgpu::Backends::VULKAN;
+    wgpu::Instance::new(desc)
+}
+
 impl GelChip {
     fn new(app: &str) -> GelChip {
         let mut host = Host::default();
@@ -117,14 +124,12 @@ impl GelChip {
             }
         }
         host.gpu = true;
-        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        desc.backends = wgpu::Backends::VULKAN;
         GelChip {
             host,
             io: Io::default(),
             names: engine::look::wgsl_uniforms(),
             uniforms: Vec::new(),
-            instance: wgpu::Instance::new(desc),
+            instance: vulkan(),
             coming: None,
             waiting: None,
             card: None,
@@ -156,6 +161,28 @@ impl GelChip {
             });
         if spawned.is_ok() {
             self.coming = Some(rx);
+        }
+    }
+
+    /// All of it made anew but what the app gave: its settings and its surface, drawn on again once
+    /// the new device is ready.
+    fn restart(&mut self) {
+        #[cfg(target_os = "android")]
+        let window = self.let_go();
+        let had = self.card.take().is_some() || self.coming.take().is_some();
+        self.host.restart();
+        self.instance = vulkan();
+        (self.last, self.dot, self.finger) = (None, None, None);
+        self.shown = false;
+        self.error.clear();
+        if had {
+            self.prepare();
+        }
+        #[cfg(target_os = "android")]
+        if let Some((window, px)) = window {
+            if let Err(e) = self.draw_on(window, px) {
+                self.error = e;
+            }
         }
     }
 
@@ -767,39 +794,56 @@ fn attach_surface(
     surface: &JObject,
     px: [u32; 2],
 ) -> Result<(), String> {
-    use std::ptr::NonNull;
-    use wgpu::rwh::{
-        AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
-    };
     // SAFETY: a live env and a live android.view.Surface for the call.
     let w = unsafe {
         ndk_sys::ANativeWindow_fromSurface(env.get_raw().cast(), surface.as_raw().cast())
     };
-    let ptr = NonNull::new(w.cast()).ok_or("no native window for the surface")?;
-    let window = Window(w);
-    let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-        raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
-        raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(ptr)),
-    };
-    // SAFETY: `window` is kept with the surface and released after it (field order in Attached).
-    let s =
-        unsafe { t.instance.create_surface_unsafe(target) }.map_err(|e| format!("surface: {e}"))?;
-    t.waiting = None;
-    if t.still_coming() {
-        t.waiting = Some(Waiting {
-            surface: s,
-            px,
-            window,
-        });
-        return Ok(());
+    if w.is_null() {
+        return Err("no native window for the surface".into());
     }
-    let config = t.attach(&s, px)?;
-    t.attached = Some(Attached {
-        surface: s,
-        config,
-        _window: window,
-    });
-    Ok(())
+    t.draw_on(Window(w), px)
+}
+
+#[cfg(target_os = "android")]
+impl GelChip {
+    /// Draws onto `window`, `px` big, from now on, or as soon as the device being made is ready.
+    fn draw_on(&mut self, window: Window, px: [u32; 2]) -> Result<(), String> {
+        use wgpu::rwh::{
+            AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
+        };
+        let ptr = std::ptr::NonNull::new(window.0.cast()).ok_or("no native window")?;
+        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+            raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(ptr)),
+        };
+        // SAFETY: `window` is kept with the surface and released after it (field order in Attached).
+        let surface = unsafe { self.instance.create_surface_unsafe(target) }
+            .map_err(|e| format!("surface: {e}"))?;
+        self.waiting = None;
+        if self.still_coming() {
+            self.waiting = Some(Waiting {
+                surface,
+                px,
+                window,
+            });
+            return Ok(());
+        }
+        let config = self.attach(&surface, px)?;
+        self.attached = Some(Attached {
+            surface,
+            config,
+            _window: window,
+        });
+        Ok(())
+    }
+
+    /// The window it draws on or waits to, and its size, the engine's surface on it gone.
+    fn let_go(&mut self) -> Option<(Window, [u32; 2])> {
+        if let Some(a) = self.attached.take() {
+            return Some((a._window, [a.config.width, a.config.height]));
+        }
+        self.waiting.take().map(|w| (w.window, w.px))
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -818,6 +862,12 @@ pub extern "system" fn chip_detach(_env: JNIEnv, _c: JClass, h: jlong) {
         t.attached = None;
         t.waiting = None;
         t.shown = false;
+    }
+}
+
+pub fn chip_restart(h: jlong) {
+    if let Some(t) = obj::<GelChip>(h) {
+        t.restart();
     }
 }
 

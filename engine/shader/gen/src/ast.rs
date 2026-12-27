@@ -92,8 +92,8 @@ pub enum Item {
 #[derive(Clone, Debug, Default)]
 pub struct Host {
     pub uniforms: Vec<(Ty, String)>,
-    /// The uniforms an app may leave out ("@host optional uniform float <name>"): 0 there.
-    pub optional: Vec<String>,
+    /// The uniforms an app may leave out ("@host optional uniform float|float4 <name>"): 0 there.
+    pub optional: Vec<(Ty, String)>,
     pub funcs: Vec<Func>, // with empty bodies
     /// The functions an app may leave out ("@host optional float <name>(<params>)"): 0 there.
     pub optional_funcs: Vec<String>,
@@ -551,10 +551,10 @@ fn host_line(text: &str, line: usize, host: &mut Host) -> R<()> {
         let ty = p.ty().map_err(|_| bad())?;
         let n = p.ident().map_err(|_| bad())?;
         if optional {
-            if ty != Ty::F {
-                return Err(format!("line {line}: an optional uniform is a float"));
+            if ty != Ty::F && ty != Ty::F4 {
+                return Err(format!("line {line}: an optional uniform is a float or a float4"));
             }
-            host.optional.push(n.clone());
+            host.optional.push((ty, n.clone()));
         }
         host.uniforms.push((ty, n));
         return Ok(());

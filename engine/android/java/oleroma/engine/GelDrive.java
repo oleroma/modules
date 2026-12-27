@@ -36,13 +36,13 @@ public final class GelDrive implements AutoCloseable {
         s = bytes.asFloatBuffer();
         keep = bytes;
         long h = J.nNew();
-        handle = new Handle(h, J::nFree);
+        handle = new Handle(h, Restart.DRIVE, J::nFree);
         Cleanup.register(this, handle);
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
 
     private long h() {
-        return handle.h;
+        return handle.now();
     }
 
     public float getVelX() { return s.get(0); }

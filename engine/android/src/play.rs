@@ -85,6 +85,8 @@ const NS_PER_MS: i64 = 1_000_000;
 struct Asked {
     /// Something is about to sound: a stream open, for [`IDLE_MS`] more at least.
     play: bool,
+    /// The sound starts afresh: the open stream closed.
+    restart: bool,
     /// The player goes: the stream closed, the keeper done.
     quit: bool,
 }
@@ -217,12 +219,12 @@ impl GelSound {
         while !a.play && !a.quit {
             a = self.ask.wait(a).unwrap_or_else(|e| e.into_inner());
         }
-        a.play = false;
+        (a.play, a.restart) = (false, false);
         !a.quit
     }
 
-    /// Stays while stream `s` is needed: until [`IDLE_MS`] of silence, its death, or the player's
-    /// end. Tells the liquid it is calm when no frame comes.
+    /// Stays while stream `s` is needed: until [`IDLE_MS`] of silence, its death, a restart or the
+    /// player's end. Tells the liquid it is calm when no frame comes.
     fn watch(&self, s: jlong) {
         let mut last = now_ms();
         loop {
@@ -238,7 +240,7 @@ impl GelSound {
             if st & 1 != 0 || a.play {
                 last = now;
             }
-            if a.quit || st & 2 != 0 || now - last > IDLE_MS {
+            if a.quit || a.restart || st & 2 != 0 || now - last > IDLE_MS {
                 return;
             }
             a.play = false;
@@ -379,6 +381,20 @@ pub fn sound_wake(h: jlong) {
         if lock(&t.player).setup().click.on {
             t.wake();
         }
+    }
+}
+
+/// The player and the mixer made anew, set up as they were, on a stream opened anew. The keeper
+/// closes one that is open, so the call doesn't wait for it; what is asked from now on sounds on
+/// the next.
+pub fn sound_restart(h: jlong) {
+    if let Some(t) = shared::<GelSound>(h) {
+        let mut p = lock(&t.player);
+        p.restart();
+        if t.mixer.restart() {
+            lock(&t.asked).restart = true;
+        }
+        t.settings(&p);
     }
 }
 
@@ -598,6 +614,7 @@ pub extern "system" fn sound_audition(
 mod tests {
     use super::*;
     use engine::feedback::event;
+    use engine::sound::Output;
 
     #[test]
     fn a_click_reaches_the_mixer_and_sounds() {
@@ -733,6 +750,34 @@ mod tests {
             "the chime is heard"
         );
         assert_eq!(p.sounding(), 1);
+    }
+
+    #[test]
+    fn a_restart_silences_what_sounds_and_the_next_sound_is_heard_on_a_new_stream() {
+        let p = Playing::new(out::fake::open, CHIME);
+        sound_output(p.h, 1);
+        // With no stream open: at once.
+        sound_restart(p.h);
+        sound_event(p.h, event::GLINT, 0.0, 1.0, 0.0);
+        let s = p.stream(true);
+        assert!(out::fake::play(s, 5, BLOCK) > 1e-3, "heard, as set up");
+        // Mid-sound: the old stream closes, and a sound asked for right after isn't lost.
+        sound_output(p.h, 0);
+        sound_output(p.h, 1);
+        sound_restart(p.h);
+        sound_event(p.h, event::GLINT, 0.0, 1.0, 0.0);
+        // (A new stream may come where the old one was: the keeper took the restart once it closed.)
+        for _ in 0..400 {
+            if !lock(&p.sound().asked).restart {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!lock(&p.sound().asked).restart, "the old one closed");
+        let new = p.stream(true);
+        assert!(out::fake::play(new, 20, BLOCK) > 1e-3, "heard");
+        assert_eq!(p.sounding(), 1, "the old one is gone");
+        assert!(p.sound().mixer.mixer().output == Output::PhoneSpeaker);
     }
 
     #[test]

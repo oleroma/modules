@@ -48,6 +48,7 @@
 // @host uniform float2 fxF        the finger, px
 // @host uniform float glowOver    1: the skin's glow is drawn by another pass
 // @host optional uniform float shoal       Shallows to the pixel: how high the floor under a shape stands (in the map's depth, 2 · thickness; the map's blue is the water's surface), its dip drawn at each pixel; 0 off (an app may leave it out)
+// @host optional uniform float4 film     the goo's film: its colour (sRGB) and in alpha how solid it is, 0 none (an app may leave it out)
 // @host optional float shoalAt(float2 p)   Shallows' cover at p (px), 0..1, from the app's shapes, exact at every pixel; an app may leave it out (0)
 // @host optional uniform float wdy       1: the dye map holds the water's liquids mixed (alpha: their dye, 0 clear water to 1 full ink; rgb: their colours times it, a straight blend) and the flow map's blue how much they glow for their dye, a quarter (the liquid on the graphics chip); 0: the map holds the dye itself (an app may leave it out)
 // @host optional uniform float mapSmooth   1: the flow and height maps read smooth (liqSmooth, hgtSmooth), 0: straight; an app may leave it out (0)
@@ -79,6 +80,9 @@ static const float GLOW_DYE = 1.0;
 // The share of the liquid's light a milky skin catches that it gives on toward the eye (liquidLight):
 // it scatters most of what it stops rather than swallowing it.
 static const float LIQ_CATCH = 0.8;
+// How deep (1 the even depth) the liquid must be to have a surface that tilts the light, and to glow in
+// full where its glow doesn't follow its depth: thinner, both fade out, to none where it is dry.
+static const float THIN_FILM = 0.04;
 
 
 // How much of a pixel at distance d from an edge is inside it: antialiased, or blurred over s px.
@@ -530,21 +534,23 @@ float domeAt(float d, float wl) {
 // In Clear when Thick (thk) it is the dye's thickness: the depth mirrored about the even fill (2 - depth, down to the
 // same 0.04 as See-through's thinnest), so the dye per area is what was there and the deep parts hold the least of it.
 // [dep].y is Flow clearness's share of the dye's thickness here (flowClearAt, already faded out toward the limb), 1 none:
-// the dye's depth (the liquid's, or its mirror) is taken that much thicker or thinner, kept within the same 0.04 to 2.
+// the dye's depth (the liquid's, or its mirror) is taken that much thicker or thinner, never past 2 nor
+// under the least flowLeast leaves it (raised into [dep].x where the two are put together, in look).
 float thickAt(float hgt, float2 dep) {
     float up = (1.0 - EDGE) * fullness;
     float dd = thk.x > 0.5 ? max(2.0 - dep.x, 0.04) : dep.x;
-    if (dep.y != 1.0) dd = clamp(dd * dep.y, 0.04, 2.0);
+    if (dep.y != 1.0) dd = min(dd * dep.y, 2.0);
     return (EDGE + up * hgt) / (EDGE + up) * dd;
 }
 
 // What gets through water [th] thick (thickAt) whose dye is [a] solid through the dot's middle:
 // Beer and Lambert, e^(-q th) with the dye's amount q = -ln(1 - a), so (1 - a)^th. The one law of
-// how much the water covers: an alpha of 1 is dye without end, solid however thin the water (it is
-// never nothing thick); anything less is clearer where thin and more solid where thick or deep.
+// how much the water covers: an alpha of 1 is dye without end, solid however thin the water, and
+// no water (0 thick, where the liquid has run dry) covers nothing whatever its dye; anything less is clearer where thin and more solid where thick or deep.
 // (Past 0.999 it is solid: the dye map's 8 bits hold nothing between that and 1.)
 float passAt(float a, float th) {
     float t = 1.0 - a;
+    if (th <= 0.0) return 1.0;
     if (t < 0.001) return 0.0;
     return exp(th * log(t));
 }
@@ -963,6 +969,16 @@ float flowClearAt(float s) {
     return pow(FLOW_CLEAR_MIN, abs(thk.y) * (thk.y > 0.0 ? u : 1.0 - u));
 }
 
+// The least thickness Flow clearness leaves the dye, however thin the liquid: FLOW_CLEAR_MIN at 100 %, in
+// proportion below that and none at 0, where dry is dry. So calm water, already that thin, runs dry with
+// no line and no clear ring beside a shallows (Oryx's look). [land] is how far the app's shallows take the
+// water away (0..1): from FLOW_CLEAR_LAND of the depth left down to dry land that least goes too, so
+// nothing shows over Shallows at Depth 0.
+static const float FLOW_CLEAR_LAND = 0.25;
+float flowLeast(float land) {
+    return FLOW_CLEAR_MIN * abs(thk.y) * clamp((1.0 - land) / FLOW_CLEAR_LAND, 0.0, 1.0);
+}
+
 // A light [v] (display colour times its strength) as the screen can show it: what a channel has
 // past its brightest spills into the others, so too much light burns toward white. The hot edge.
 float3 burn(float3 v) {
@@ -1007,6 +1023,7 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
     float dep = 1.0;
     // The liquid's own depth for its glow (Liquid glow): 1 even.
     float gdep = 1.0;
+    float land = 0.0;
     // Flow glow's share of the liquid's light here (flowStirAt): 1 none.
     float fgl = 1.0;
     // How much of the water's dye here is the inks', not the liquid's own (Ink's glow, glw.w).
@@ -1090,11 +1107,10 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
                     if (glw.z != glw.w) inkShare = ow * inkShareAt(g, ca.rgb, ca.a);
                 }
                 // The flat colour is the liquid's own dye alone: what the dye holds past it is ink.
-                // Over the app's shallows only as much water stands as their depth leaves ([shoal]),
-                // and the ink shows as much as the water it is in: none where they leave none, so ink
-                // held in cells there never shows as the grid's squares (Olex 2026-12-17, Goo lab).
-                float wet = clamp(1.0 - shoal * shoalAt(p), 0.0, 1.0);
-                ca = lerp(ca, float4(dy.rgb, dy.a * pa), ow * wet);
+                // Thin water, over the app's shallows or where the liquid has drained away, is the same
+                // water: its colour stays its own and its depth alone (below) says how much shows, none
+                // where it is dry. (Until 0.60.0 the flat colour came back there.)
+                ca = lerp(ca, float4(dy.rgb, dy.a * pa), ow);
             }
             if (liqK.y > 0.0) {
                 // Flakes line up with the flow: they catch the light along one way, in silky streaks.
@@ -1116,12 +1132,18 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
             // this very pixel from its zone ([shoalAt]), never from the grid's cells, so its edge
             // is as sharp or as soft as the zone (Olex 2026-12-17: "it must work like swipely").
             float bd = 2.0 * clamp((b * 255.0 - 64.0) / 191.0, 0.0, 1.0);
+            // Over it the water heaps at most as high above its rest as it could anywhere, in the
+            // share of the depth the dip leaves: at depth 0 none, whatever wave stands beside it.
             if (shoal > 0.0) {
-                bd = bd - shoal * shoalAt(p) * inside;
+                float dip = shoal * shoalAt(p) * inside;
+                land = dip;
+                bd = clamp(bd - dip, 0.0, 2.0 * (1.0 - dip));
             }
             if (hgtK.x > 0.0) {
                 // The liquid's own surface joins the pattern's: one slope, one strength, for every light.
-                float2 hs = (hm.rg * 255.0 - 128.0) / 127.0 * 2.0 * inside;
+                // (Dry, there is no surface: the film shows as it is.)
+                float skim = min(bd / THIN_FILM, 1.0);
+                float2 hs = (hm.rg * 255.0 - 128.0) / 127.0 * 2.0 * inside * skim;
                 float s0 = ss;
                 ss = max(s0, hgtK.x);
                 sf = float3((sf.xy * s0 + hs * hgtK.x) / ss, sf.z * s0 / ss);
@@ -1141,25 +1163,26 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
                     float i3 = inside;
                     float i4 = inside;
                     float2 ha = h1.rg * i1 + h2.rg * i2 + h3.rg * i3 + h4.rg * i4;
-                    float2 hq = (hs + (ha * 255.0 - 128.0 * (i1 + i2 + i3 + i4)) / 127.0 * 2.0) * 0.2;
+                    float2 hq = (hs + (ha * 255.0 - 128.0 * (i1 + i2 + i3 + i4)) / 127.0 * 2.0 * skim) * 0.2;
                     float kh = skinK.y * 3.1416;
                     kr = (kr * s0 + hq * hgtK.x / (1.0 + kh * kh)) / ss;
                 }
             }
             if (hgtK.y > 0.0 && inside > 0.0) {
                 // See-through where thin: that share of the water's thickness is the liquid's own depth, as the
-                // map holds it: 1 even, down to a film where it has run thin and up to twice where it piles up.
+                // map holds it: 1 even, down to none where it has run dry and up to twice where it piles up.
                 // The water covers as that thickness says (thickAt, passAt), and everything that reads a
                 // thickness reads this one. Its dye is thinned with it (to four fifths of the body's at most),
                 // so a solid colour is water with a depth too. Only the dye: the skin's light is the lamp's, whatever is under it.
                 float w = hgtK.y * inside;
-                dep = lerp(1.0, max(bd, 0.04), w);
+                dep = lerp(1.0, bd, w);
                 ca = float4(ca.rgb, ca.a * (1.0 - 0.2 * w));
                 cf = float4(cf.rgb, cf.a * (1.0 - 0.2 * w));
             }
             // The liquid's glow comes from all the dye along the way, so it follows the liquid's own depth
             // always (brighter where Compressibility piles it up), whatever See-through where thin says of the body's cover.
-            if (lqG.x > 0.0) gdep = lerp(1.0, max(bd, 0.04), inside * (1.0 - clamp(glw.x, 0.0, 1.0)));
+            // (Glow from depth 0 is even down to a film THIN_FILM deep and fades out below it: no dye, no glow.)
+            if (lqG.x > 0.0) gdep = lerp(1.0, bd, inside * (1.0 - clamp(glw.x, 0.0, 1.0))) * lerp(1.0, min(bd / THIN_FILM, 1.0), inside * clamp(glw.x, 0.0, 1.0));
             // Only the liquid's own shapes ([ow]) take its flow's light and clearness; any other dot's liquid is as it is.
             // How hard it is stirred is read once for both.
             bool fGlow = lqG.x > 0.0 && (lqG.w > 0.0 || glw.y > 0.0);
@@ -1182,6 +1205,11 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
         float fw = lerp(1.0, fcl, smoothstep(HGT_CLEAR, 1.0, domeAt(da, wl)));
         tdp.y = fw;
         tgd.y = fw;
+    }
+    if (thk.y != 0.0) {
+        float least = flowLeast(land) / tdp.y;
+        tdp.x = max(tdp.x, least);
+        tgd.x = max(tgd.x, least);
     }
     // The skin glow is the light the gel skin itself gives off, in the Emission colour ([ga]; the
     // lamp is no part of it). The skin is a thin
@@ -1300,6 +1328,15 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
         float3 fk = ((float3)(1.0));
         if (GLOW_DYE > 0.0 && sp > 0.0) fk = dyeFilter(ca, cf, pa, 0.5, domeAt(da, wl), tdp);
         cs = gelLit(ca, p, da, rr, wl, ce, r, sf, ss, kr, sp, lq, pa, fk, tdp);
+    }
+    // The film the liquid lies on, over all the goo's own shape ([ow]): its colour as it is, lit by
+    // nothing, seen as far as the water over it lets it through, and alone where the liquid is dry. The
+    // two are one body to the edge ([ac] once), so the film never shows as a line round the goo.
+    float fa = clamp(film.w, 0.0, 1.0) * pa * ow;
+    if (fa > 0.0) {
+        float under = fa * (1.0 - cs.a);
+        float a = cs.a + under;
+        cs = float4((cs.rgb * cs.a + film.rgb * under) / a, a);
     }
     o = over(o, cs, ac);
     // The skin over it: what it covers of all that, then its own light and the flakes', added.

@@ -17,6 +17,7 @@ pub const OUT: usize = 25;
 
 pub struct GelSlosh {
     s: Slosh,
+    seed: i64,
     io: Io<IN, OUT>,
 }
 
@@ -91,9 +92,17 @@ pub fn slosh_step(h: jlong, switches: jlong) {
     t.publish();
 }
 
+pub fn slosh_restart(h: jlong) {
+    if let Some(t) = obj::<GelSlosh>(h) {
+        t.s = Slosh::new(t.seed);
+        t.publish();
+    }
+}
+
 pub extern "system" fn slosh_new(_env: JNIEnv, _c: JClass, seed: jlong) -> jlong {
     new(GelSlosh {
         s: Slosh::new(seed),
+        seed,
         io: Io::default(),
     })
 }

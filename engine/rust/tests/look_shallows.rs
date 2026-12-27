@@ -1,5 +1,5 @@
-//! The text's dip as the look draws it (engine::look::goo, made from goo.look as the apps' shaders
-//! are): one edge, never a second.
+//! The liquid's depth as the look draws it (engine::look::goo, made from goo.look as the apps' shaders
+//! are): the text's dip has one edge, never a second, and a dry spot shows only the film under it.
 
 use engine::look::golden::{self, Map, Scene};
 use engine::look::goo::Goo;
@@ -41,13 +41,13 @@ impl Box {
         );
         d.x.max(0.0).hypot(d.y.max(0.0)) + d.x.max(d.y).min(0.0) - r
     }
-    /// The pixel at p over black, its light (the channels' mean), 0..255.
-    fn light(&self, p: V2) -> f32 {
+    /// The pixel at p over nothing, premultiplied.
+    fn pixel(&self, p: V2) -> V4 {
         let da = self.field(p);
         let ac = self.cover(da, 0.0);
         let ce = V2::new(W / 2.0, H / 2.0);
         let r = H / 2.0 - 4.0;
-        let o = self.look(
+        self.look(
             p,
             V4::default(),
             da,
@@ -65,7 +65,11 @@ impl Box {
             10.0,
             ce,
             false,
-        );
+        )
+    }
+    /// The pixel at p over black, its light (the channels' mean), 0..255.
+    fn light(&self, p: V2) -> f32 {
+        let o = self.pixel(p);
         (o.x + o.y + o.z).clamp(0.0, 3.0) / 3.0 * 255.0
     }
 }
@@ -141,6 +145,12 @@ impl Goo for Box {
     fn shoal(&self) -> f32 {
         self.shoal
     }
+    fn film(&self) -> V4 {
+        self.f4("film")
+    }
+    fn wdy(&self) -> f32 {
+        self.f("wdy")
+    }
     fn shoalAt(&self, p: V2) -> f32 {
         zone(p)
     }
@@ -148,18 +158,26 @@ impl Goo for Box {
 
 /// Oryx's look with Olex's Text settings, at rest, its liquid magenta.
 fn oryx(shoal: f32) -> Box {
+    look_with("oryx-win", shoal, &[])
+}
+
+/// App `app`'s look, its text as Olex's Text settings have it, at rest, its liquid magenta, with
+/// `set` besides.
+fn look_with(app: &str, shoal: f32, set: &[(&str, f32)]) -> Box {
     let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec/look/scenes.txt");
     let mut v = golden::scenes(&std::fs::read_to_string(spec).unwrap()).remove(0);
     let mut host = engine::host::Host::default();
-    host.vals = engine::host::profile::values("oryx-win").expect("Oryx's profile");
-    for (k, x) in [
+    host.vals = engine::host::profile::values(app).expect("the app's profile");
+    host.gpu = true;
+    let text = [
         ("shallow", 0.0),
         ("shallow_merge", 0.0),
         ("shallow_margin", 4.5),
         ("shallow_soft", 0.31),
         ("liquid_hue", 300.0),
         ("liquid_saturation", 1.0),
-    ] {
+    ];
+    for &(k, x) in text.iter().chain(set) {
         assert!(host.set(k, x), "{k}");
     }
     let b = engine::host::Shape {
@@ -183,6 +201,8 @@ fn oryx(shoal: f32) -> Box {
     for (k, n) in names.iter().enumerate() {
         v.vals.insert(n.to_string(), out[k * 4..k * 4 + 4].to_vec());
     }
+    // The grid reaches 2.6 radii each way, as the golden scenes' does (the chip tells the app its own).
+    v.vals.get_mut("flowS").unwrap()[2] = 2.6;
     let body = host.body();
     v.vals.insert(
         "shape.ca".into(),
@@ -271,4 +291,175 @@ fn ink_in_the_cells_under_a_zone_at_depth_0_never_shows() {
             p.y
         );
     }
+}
+
+/// Every cell of the height map this deep (blue; 64 dry, 160 even), the slope flat, and the liquid
+/// full of solid ink, its skin dark.
+fn full_of_ink(look: &mut Box, blue: u8) {
+    // (The scene's own skin glow, off.)
+    look.v.vals.insert("shape.sa".into(), vec![0.0]);
+    look.v.vals.insert("shape.ia".into(), vec![0.0]);
+    look.maps[2].px.fill([128, 128, blue, 255]);
+    look.maps[1].px.fill([200, 30, 160, 255]);
+}
+
+/// No light but the room's: nothing mirrored, no skin glow, no glow from the liquid.
+const UNLIT: [(&str, f32); 5] = [
+    ("lamp", 0.0),
+    ("ambient", 100.0),
+    ("glow", 0.0),
+    ("glow_liquid", 0.0),
+    ("sparkles", 0.0),
+];
+/// Flow clearness off: with it on, dry liquid keeps its least tint.
+const DRY: (&str, f32) = ("flow_clear", 0.0);
+const APPS: [&str; 2] = ["swipely", "oryx-win"];
+
+fn near(a: V4, b: [f32; 4], off: f32) -> bool {
+    [a.x, a.y, a.z, a.w]
+        .iter()
+        .zip(b)
+        .all(|(a, b)| (a - b).abs() < off)
+}
+
+#[test]
+fn a_dry_spot_is_clear_at_any_dye_and_shows_the_film_alone() {
+    // Olex's Swipely, 2026-12-27: "the goo's shell to be a thin film": where the liquid's depth
+    // is 0 you see only the film in its own colour, or straight through it. Depth stopped at 0.04
+    // of the even one, so a dry spot kept some colour.
+    let p = V2::new(W / 2.0 + 0.5, 12.5);
+    for app in APPS {
+        for clear in [0.0, 3.0] {
+            let dry = |film: f32| {
+                let mut set = UNLIT.to_vec();
+                set.extend([
+                    ("liquid_dye", 100.0),
+                    ("clear_thin", clear),
+                    DRY,
+                    ("film_opacity", film),
+                    ("film_hue", 120.0),
+                    ("film_saturation", 1.0),
+                    ("film_brightness", 0.5),
+                ]);
+                let mut look = look_with(app, 0.0, &set);
+                full_of_ink(&mut look, 64);
+                look.pixel(p)
+            };
+            let none = dry(0.0);
+            assert!(near(none, [0.0; 4], 0.001), "{app}: {none:?}");
+            let solid = dry(100.0);
+            assert!(near(solid, [0.0, 0.5, 0.0, 1.0], 0.003), "{app}: {solid:?}");
+            let half = dry(50.0);
+            assert!(near(half, [0.0, 0.25, 0.0, 0.5], 0.003), "{app}: {half:?}");
+        }
+    }
+}
+
+#[test]
+fn a_dry_spot_gives_off_no_light_even_where_glow_does_not_follow_depth() {
+    let mut set = UNLIT.to_vec();
+    set.extend([("glow_liquid", 2.0), ("glow_depth", 0.0), DRY]);
+    let mut look = look_with("oryx-win", 0.0, &set);
+    // (The flow map's blue is how much the liquids glow, a quarter.)
+    look.maps[0].px.fill([128, 128, 127, 255]);
+    let p = V2::new(W / 2.0 + 0.5, 12.5);
+    full_of_ink(&mut look, 160);
+    assert!(look.light(p) > 20.0, "it glows: {}", look.light(p));
+    full_of_ink(&mut look, 64);
+    let o = look.pixel(p);
+    assert!(near(o, [0.0; 4], 0.001), "{o:?}");
+}
+
+#[test]
+fn the_film_lies_under_the_liquid_and_never_widens_the_edge() {
+    for app in APPS {
+        let with = |film: f32, blue: u8| {
+            let mut set = UNLIT.to_vec();
+            set.extend([
+                ("liquid_dye", 60.0),
+                ("film_opacity", film),
+                ("film_hue", 120.0),
+                ("film_saturation", 1.0),
+            ]);
+            let mut look = look_with(app, 0.0, &set);
+            full_of_ink(&mut look, blue);
+            look
+        };
+        let p = V2::new(W / 2.0 + 0.5, 12.5);
+        for blue in [64, 90, 160, 255] {
+            // liquid + film x (1 - the liquid's opacity)
+            let (bare, over) = (with(0.0, blue).pixel(p), with(80.0, blue).pixel(p));
+            let film = 0.8 * (1.0 - bare.w);
+            let want = [bare.x, bare.y + film, bare.z, bare.w + film];
+            assert!(near(over, want, 0.003), "{app} {blue}: {over:?}, {want:?}");
+        }
+        // On the outline, half in the pixel: half covered by the two together.
+        let edge = with(100.0, 200).pixel(V2::new(W / 2.0, 4.0));
+        assert!((edge.w - 0.5).abs() < 0.01, "{app}: {edge:?}");
+    }
+}
+
+#[test]
+fn a_wave_beside_a_zone_at_depth_0_leaves_it_dry_and_a_shallow_one_keeps_the_inks_colour() {
+    let zoned = |depth: f32, blue: u8| {
+        let mut set = UNLIT.to_vec();
+        set.push(("liquid_dye", 60.0));
+        let mut look = look_with("swipely", engine::sdf::shoal(depth), &set);
+        full_of_ink(&mut look, blue);
+        look.pixel(V2::new(72.5, H / 2.0))
+    };
+    let heaped = zoned(0.0, 255);
+    assert!(near(heaped, [0.0; 4], 0.001), "{heaped:?}");
+    // The liquid's own colour is magenta (red as strong as blue); this ink is red over blue. Over
+    // a half deep zone it is thinner, never mixed with the liquid's own colour.
+    let (deep, shallow) = (zoned(1.0, 160), zoned(0.5, 160));
+    assert!(shallow.w < deep.w, "{shallow:?} {deep:?}");
+    for o in [deep, shallow] {
+        assert!((o.z / o.x - 160.0 / 200.0).abs() < 0.02, "{o:?}");
+    }
+}
+
+#[test]
+fn a_dry_spot_has_no_surface_for_the_lamp_to_light() {
+    // The first film pictures (2026-12-27): faint marks on the film over an icon at Depth 0, the
+    // slope of liquid that isn't there.
+    let mut set = UNLIT.to_vec();
+    set.extend([("lamp", 100.0), ("film_opacity", 100.0)]);
+    let p = V2::new(W / 2.0 + 0.5, H / 2.0 + 0.5);
+    let sloped = |rg: [u8; 2], blue: u8| {
+        let mut look = look_with("swipely", 0.0, &set);
+        full_of_ink(&mut look, blue);
+        look.maps[2].px.fill([rg[0], rg[1], blue, 255]);
+        look.light(p)
+    };
+    let (still, steep) = ([128, 128], [40, 30]);
+    assert!((sloped(still, 160) - sloped(steep, 160)).abs() > 5.0);
+    let (a, b) = (sloped(still, 64), sloped(steep, 64));
+    assert!((a - b).abs() < 0.1, "{a} {b}");
+}
+
+#[test]
+fn flow_clearness_holds_its_least_tint_where_the_water_runs_out() {
+    // Olex's test page on a dark background (2026-12-27), Oryx's look: a clear ring beside the icon,
+    // where the calm water, already at the least Flow clearness leaves it, ran on down to none. From
+    // dry to a twentieth of the depth the look doesn't change, and at Flow clearness 0 dry is clear.
+    let p = V2::new(W / 2.0 + 0.5, H / 2.0 + 0.5);
+    let solid = |clear: f32| -> Vec<f32> {
+        let mut look = look_with("oryx-win", 0.0, &[("flow_clear", clear)]);
+        look.v.vals.insert("shape.sa".into(), vec![0.0]);
+        look.maps[0].px.fill([128, 128, 80, 0]);
+        (64..=68u8)
+            .map(|blue| {
+                look.maps[2].px.fill([128, 128, blue, 255]);
+                look.pixel(p).w * 255.0
+            })
+            .collect()
+    };
+    let calm = solid(-1.0);
+    assert!(calm[0] > 5.0, "{calm:.1?}");
+    assert!(calm.iter().all(|a| (a - calm[0]).abs() < 0.5), "{calm:.1?}");
+    // It grows with the setting, from none.
+    let some = [0.0, -0.001, -0.1, -1.0].map(|c| solid(c)[0]);
+    assert!(some[0] < 0.001 && some[1] < 2.0, "{some:.2?}");
+    assert!(some.windows(2).all(|w| w[0] < w[1]), "{some:.2?}");
 }

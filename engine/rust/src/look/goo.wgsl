@@ -30,6 +30,7 @@ struct Goo {
     fxF: vec4f, // float2
     glowOver: vec4f, // float
     shoal: vec4f, // float
+    film: vec4f, // float4
     wdy: vec4f, // float
     mapSmooth: vec4f, // float
 };
@@ -40,6 +41,7 @@ const DYE_SHARE: f32 = 0.99752125;
 const EDGE: f32 = 0.08;
 const GLOW_DYE: f32 = 1.0;
 const LIQ_CATCH: f32 = 0.8;
+const THIN_FILM: f32 = 0.04;
 
 fn cover(d_in: f32, s_in: f32) -> f32 {
     var d = d_in;
@@ -463,7 +465,7 @@ fn thickAt(hgt_in: f32, dep_in: vec2f) -> f32 {
     var up: f32 = (1.0 - EDGE) * U.fullness.x;
     var dd: f32 = select(dep.x, max(2.0 - dep.x, 0.04), U.thk.xy.x > 0.5);
     if (dep.y != 1.0) {
-        dd = clamp(dd * dep.y, 0.04, 2.0);
+        dd = min(dd * dep.y, 2.0);
     }
     return (EDGE + up * hgt) / (EDGE + up) * dd;
 }
@@ -472,6 +474,9 @@ fn passAt(a_in: f32, th_in: f32) -> f32 {
     var a = a_in;
     var th = th_in;
     var t: f32 = 1.0 - a;
+    if (th <= 0.0) {
+        return 1.0;
+    }
     if (t < 0.001) {
         return 0.0;
     }
@@ -769,6 +774,12 @@ fn flowClearAt(s_in: f32) -> f32 {
     var u: f32 = smoothstep(0.0, FLOW_CLEAR_FULL, s / sqrt(1.0 + s * s));
     return pow(FLOW_CLEAR_MIN, abs(U.thk.xy.y) * select(1.0 - u, u, U.thk.xy.y > 0.0));
 }
+const FLOW_CLEAR_LAND: f32 = 0.25;
+
+fn flowLeast(land_in: f32) -> f32 {
+    var land = land_in;
+    return FLOW_CLEAR_MIN * abs(U.thk.xy.y) * clamp((1.0 - land) / FLOW_CLEAR_LAND, 0.0, 1.0);
+}
 
 fn burn(v_in: vec3f) -> vec3f {
     var v = v_in;
@@ -814,6 +825,7 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
     var shed: f32 = 0.0;
     var dep: f32 = 1.0;
     var gdep: f32 = 1.0;
+    var land: f32 = 0.0;
     var fgl: f32 = 1.0;
     var inkShare: f32 = 0.0;
     var mixGlow: f32 = -1.0;
@@ -872,8 +884,7 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
                         inkShare = ow * inkShareAt(g, ca.rgb, ca.a);
                     }
                 }
-                var wet: f32 = clamp(1.0 - U.shoal.x * shoalAt(p), 0.0, 1.0);
-                ca = mix(ca, vec4f(dy.rgb, dy.a * pa), vec4f(ow * wet));
+                ca = mix(ca, vec4f(dy.rgb, dy.a * pa), vec4f(ow));
             }
             if (U.liqK.xy.y > 0.0) {
                 var align: f32 = smoothstep(0.03, 0.9, spd);
@@ -889,10 +900,13 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
             var inside: f32 = ow * step(0.1, b);
             var bd: f32 = 2.0 * clamp((b * 255.0 - 64.0) / 191.0, 0.0, 1.0);
             if (U.shoal.x > 0.0) {
-                bd = bd - U.shoal.x * shoalAt(p) * inside;
+                var dip: f32 = U.shoal.x * shoalAt(p) * inside;
+                land = dip;
+                bd = clamp(bd - dip, 0.0, 2.0 * (1.0 - dip));
             }
             if (U.hgtK.xy.x > 0.0) {
-                var hs: vec2f = (hm.rg * 255.0 - 128.0) / 127.0 * 2.0 * inside;
+                var skim: f32 = min(bd / THIN_FILM, 1.0);
+                var hs: vec2f = (hm.rg * 255.0 - 128.0) / 127.0 * 2.0 * inside * skim;
                 var s0: f32 = ss;
                 ss = max(s0, U.hgtK.xy.x);
                 sf = vec3f((sf.xy * s0 + hs * U.hgtK.xy.x) / ss, sf.z * s0 / ss);
@@ -909,19 +923,19 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
                     var i3: f32 = inside;
                     var i4: f32 = inside;
                     var ha: vec2f = h1.rg * i1 + h2.rg * i2 + h3.rg * i3 + h4.rg * i4;
-                    var hq: vec2f = (hs + (ha * 255.0 - 128.0 * (i1 + i2 + i3 + i4)) / 127.0 * 2.0) * 0.2;
+                    var hq: vec2f = (hs + (ha * 255.0 - 128.0 * (i1 + i2 + i3 + i4)) / 127.0 * 2.0 * skim) * 0.2;
                     var kh: f32 = U.skinK.xy.y * 3.1416;
                     kr = (kr * s0 + hq * U.hgtK.xy.x / (1.0 + kh * kh)) / ss;
                 }
             }
             if (U.hgtK.xy.y > 0.0 && inside > 0.0) {
                 var w: f32 = U.hgtK.xy.y * inside;
-                dep = mix(1.0, max(bd, 0.04), w);
+                dep = mix(1.0, bd, w);
                 ca = vec4f(ca.rgb, ca.a * (1.0 - 0.2 * w));
                 cf = vec4f(cf.rgb, cf.a * (1.0 - 0.2 * w));
             }
             if (U.lqG.x > 0.0) {
-                gdep = mix(1.0, max(bd, 0.04), inside * (1.0 - clamp(U.glw.x, 0.0, 1.0)));
+                gdep = mix(1.0, bd, inside * (1.0 - clamp(U.glw.x, 0.0, 1.0))) * mix(1.0, min(bd / THIN_FILM, 1.0), inside * clamp(U.glw.x, 0.0, 1.0));
             }
             var fGlow: bool = U.lqG.x > 0.0 && (U.lqG.w > 0.0 || U.glw.y > 0.0);
             if ((fGlow || U.thk.xy.y != 0.0) && ow > 0.0) {
@@ -942,6 +956,11 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
         var fw: f32 = mix(1.0, fcl, smoothstep(HGT_CLEAR, 1.0, domeAt(da, wl)));
         tdp.y = fw;
         tgd.y = fw;
+    }
+    if (U.thk.xy.y != 0.0) {
+        var least: f32 = flowLeast(land) / tdp.y;
+        tdp.x = max(tdp.x, least);
+        tgd.x = max(tgd.x, least);
     }
     var fe: f32 = select(0.0, min(U.flake.xyz.z, 1.0) * (0.6 * min(sp0 * sp0, 1.0) + 0.5 * U.flowS.xyz.x * shed * (1.0 - exp(-2.0 * U.cloud.x * U.fullness.x))), U.flake.xyz.z > 0.0);
     var gS: vec3f = vec3f(0.0);
@@ -1017,6 +1036,12 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
             fk = dyeFilter(ca, cf, pa, 0.5, domeAt(da, wl), tdp);
         }
         cs = gelLit(ca, p, da, rr, wl, ce, r, sf, ss, kr, sp, lq, pa, fk, tdp);
+    }
+    var fa: f32 = clamp(U.film.w, 0.0, 1.0) * pa * ow;
+    if (fa > 0.0) {
+        var under: f32 = fa * (1.0 - cs.a);
+        var a: f32 = cs.a + under;
+        cs = vec4f((cs.rgb * cs.a + U.film.rgb * under) / a, a);
     }
     o = over(o, cs, ac);
     if (U.glowOver.x < 0.5 && (gT > 0.0 || gS.r + gS.g + gS.b > 0.0)) {
