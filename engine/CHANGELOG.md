@@ -12,7 +12,6 @@
     thread that calls it. `Engine.API` stays 27: an app built before it came still takes this
     engine (`optional_table`), and with an engine file older than this it returns false.
   - `Host::restart`, `Governor::restart`, `Feedback::restart`, `play::Player::restart`.
-- Goo lab has a "Restart engine" button on both scenes.
 - What an app must change: nothing has to. For the button, beside "Update engine": Wall and Oryx call
   `engine::link::restart()`; Swipely calls `Engine.restart()`, then `fluid.chip()` on the liquid's
   thread. Each needs this engine built in once.

@@ -80,17 +80,6 @@ impl Goo {
     /// The liquid anew, settings and text kept.
     pub fn reset(&mut self) {
         self.host.reset();
-        self.settle();
-    }
-
-    /// The engine's part made anew ([`Host::restart`]), settings and text kept.
-    pub fn restart(&mut self) {
-        self.host.restart();
-        self.settle();
-    }
-
-    /// The shape back in its place, nothing poured.
-    fn settle(&mut self) {
         let (host, size) = (std::mem::take(&mut self.host), self.size);
         *self = Goo {
             host,

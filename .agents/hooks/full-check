@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Full checks: every module's shared test cases against each of its implementations, with
 # warnings as errors. Run once per feature before the merge by agent-check (on the PC,
-# or the fallback with checks). The build hook builds Goo lab (engine/lab) only; these are the full tests.
+# or the fallback with checks).
 # FULL_CHECK_PART splits them over several machines, as the fallback does, whose software graphics
 # chip is slow: "gpu:2/4" is the second quarter of the graphics chip's tests alone, "rest" is all
 # but those tests. Without it, everything runs.
@@ -59,8 +59,6 @@ bash tools/check-versions.sh
 bash tools/tests/release.sh
 # The phone's engine: signed, and refused when changed.
 bash tools/tests/phone.sh
-# Goo lab's install restarts it only if it was running.
-bash tools/tests/install.sh
 ran=0
 for m in */; do
   m="${m%/}"

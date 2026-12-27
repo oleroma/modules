@@ -1129,8 +1129,8 @@ fn gas_poured_partly_coloured_is_that_much_coloured_and_no_colour_costs_nothing(
     );
 }
 
-/// Goo lab's Gas scene: Vinyl's jets round a disc (engine/lab/src/gas_jets.wgsl).
-const LAB_JETS: &str = include_str!("../../lab/src/gas_jets.wgsl");
+/// Vinyl's jets round a disc (tests/gas_jets.wgsl), as Goo lab, the old test app, ran them.
+const LAB_JETS: &str = include_str!("gas_jets.wgsl");
 
 /// Goo lab's Gas scene at Olex's settings (2026-12-12: Cell size 2, Drag 2, Spread 0, 51 jets) on
 /// its 890 × 676 stage, stepped `gap` seconds a frame: how much gas there is, and whether all of it

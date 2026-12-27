@@ -56,7 +56,12 @@ When Olex says "sup", reply with one line per piece of current work, the ones th
 
 # modules: rules for this repo
 
-A library repo: shared code for Olex's apps. Its one app is Goo lab (`engine/lab`): `agent-build` builds and installs it like any app's build (`.agents/hooks/quick-test`, `build`, `install`). These rules add to the shared ones above.
+A library repo: shared code for Olex's apps, with no app of its own. These rules add to the shared ones above.
+
+## Build
+- The build (step 3) is the engine alone: `bash engine/build.sh <branch>`. It builds the engine for the phone and Windows in CI and publishes it, and Olex tries it with "Update engine" in the apps. `agent-build` ends `no-build` here, and `agent-merge` needs only the full checks.
+- A branch that doesn't change what the engine ships has no build.
+- To show Olex an effect or what a setting does, make him a test page in the thread: films the branch's engine rendered in the cloud, the same moves in every take, with a control to compare them. Say which engine version made it.
 
 ## Check
 - Before a commit that changes code: `cd engine/rust && cargo test` (seconds to minutes).
@@ -76,7 +81,7 @@ A library repo: shared code for Olex's apps. Its one app is Goo lab (`engine/lab
 
 ## Versions and releases
 - A PR that changes what a module ships bumps its `VERSION` (semver), adds its entry at the top of the module's `CHANGELOG.md`, and updates its row in `MODULES.md`. The full checks fail when these disagree.
-- Testing an engine change before its merge: never build the apps or suggest it. Start `phone-engine.yml` on the branch and Olex taps "Update engine" in the app. Apps are built only in their own projects.
+- Testing an engine change before its merge: never build the apps or suggest it. Run `engine/build.sh` on the branch (Build, above) and Olex taps "Update engine" in the app. Apps are built only in their own projects.
 - Prefer additive changes. A breaking change bumps the major version, and its `CHANGELOG.md` entry says what each app must change.
 - Apps never fetch this repo and never edit their copy of a module: they download each release with "Update engine". A release opens no PR and starts no build in any app. The engine built into an app changes only through an "Engine <version>" PR, sent only when Olex asks. After a merge that bumps the engine's `VERSION`, release it with the `engine-release` skill.
 - After each merge, run `bash tools/module-status.sh` and post its lines: each module's release and the apps with an older one built in.
