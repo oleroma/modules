@@ -42,8 +42,8 @@ settings! {
         "1 plain (as water or oil); more thickens when stirred hard (as wet starch), less thins (as paint).";
     DEPTH = "Liquid" "depth" "Layer depth" 1.5, 0.2, 30.0, 0.1,
         "How deep the liquid is at rest, mm: the glass under it slows a thin layer (by 3 × viscosity / depth², and a liquid that thickens when stirred the harder the faster it slides), and its own eddies are as big as it is deep (Turbulence). A gas has no layer under it.";
-    WAVE = "Liquid" "wave" "Wave speed" 6.64, 0.1, 5000.0, 0.0,
-        "How fast its pressure waves run, mm a second: where the flow gathers it piles up and pushes back, the higher the slower they run. A liquid layer's run at √(g × depth): a real 1.5 mm layer's 121, a soft one's 6.6 (heaping high where pushed, sloshing slowly); a gas's at its speed of sound. At the slider's end (5000), sealed: it never piles up; past a few thousand a layer this thin looks sealed anyway.";
+    WAVE = "Liquid" "wave" "Wave speed" 6.64, 2.0, 500.0, 0.0,
+        "How fast its pressure waves run, mm a second. Slow: the fluid piles up where the flow gathers it, opens holes and sloshes. Fast: it pushes back at once and stays level. Oryx's liquid runs at 6.6, Swipely's at 21, a real layer 1.5 mm deep at √(g × depth) = 121. The slider's last stop is incompressible (endlessly fast waves): it never piles up. Past 120 the two look nearly alike.";
     TURBULENCE = "Liquid" "turbulence" "Turbulence" 1.0, 0.0, 5.0, 0.01,
         "How hard the layer's own 3D eddies (as big as it is deep) break its flow up, so big swirls fray instead of living on: 1 is real physics (the textbook model, Elder's), 0 a purely 2D flow, more is a cheat.";
     BACKSCATTER = "Liquid" "backscatter" "Backscatter" 0.3, 0.0, 2.0, 0.01,
@@ -387,6 +387,12 @@ pub fn options(name: &str) -> Option<&'static [&'static str]> {
     }
 }
 
+/// What the slider's last stop is called, where it stands for more than its number: apps write it in
+/// place of the value there.
+pub fn last_stop(name: &str) -> Option<&'static str> {
+    (name == "wave").then_some("Incompressible")
+}
+
 /// The settings a liquid layer has no use for: nothing it carries settles onto a solid inside
 /// it (Cling: it has none, only its vessel's walls), and its colours are its buckets' own, mixed
 /// by Spread (Colour mixing is a gas's: its colour rides apart from how much gas there is). A
@@ -394,8 +400,8 @@ pub fn options(name: &str) -> Option<&'static [&'static str]> {
 /// "nothing that controls simulation should be app specific").
 pub const NOT_LIQUID: [S; 2] = [S::CLING, S::COLOUR_MIX];
 
-/// Waves this fast or faster are a sealed fluid's (Liquid › Wave speed at its slider's end): it
-/// never piles up.
+/// Waves this fast or faster are an incompressible fluid's (Liquid › Wave speed at its slider's last
+/// stop, [`last_stop`]; a value saved when the slider ran to 5000 too): it never piles up.
 pub fn wave_of(mm_a_second: f32) -> f32 {
     let most = SETTINGS[S::WAVE as usize].max;
     if mm_a_second >= most {
@@ -478,7 +484,8 @@ pub fn log_scale(name: &str) -> bool {
 }
 
 /// Every setting as JSON: a list of {group, name, label, default, min, max, step, about, log
-/// (its slider runs over its logarithm), lab (one of Goo lab's own controls: [`lab_only`])}.
+/// (its slider runs over its logarithm), lab (one of Goo lab's own controls: [`lab_only`]), and
+/// where it has them options ([`options`]) and last ([`last_stop`])}.
 pub fn json() -> String {
     let defaults: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
     json_with(&defaults)
@@ -493,7 +500,7 @@ pub fn json_with(defaults: &[f32]) -> String {
         .zip(defaults)
         .map(|(s, d)| {
             format!(
-                "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"log\":{},\"lab\":{}{}}}",
+                "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"log\":{},\"lab\":{}{}{}}}",
                 esc(s.group),
                 esc(s.name),
                 esc(s.label),
@@ -507,7 +514,8 @@ pub fn json_with(defaults: &[f32]) -> String {
                 options(s.name).map_or(String::new(), |o| format!(
                     ",\"options\":[{}]",
                     o.iter().map(|x| format!("\"{}\"", esc(x))).collect::<Vec<_>>().join(",")
-                ))
+                )),
+                last_stop(s.name).map_or(String::new(), |l| format!(",\"last\":\"{}\"", esc(l)))
             )
         })
         .collect();
