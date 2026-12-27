@@ -907,12 +907,23 @@ impl Host {
         }
     }
 
-    /// The water's own dye (sRGB): Liquid hue and saturation, as a swipely item's colour.
+    /// The colour (sRGB) of the settings `hue` (degrees), `vivid` and `bright`.
+    fn colour_of(&self, hue: S, vivid: S, bright: S) -> [f32; 3] {
+        let v = self.get(bright).clamp(0.0, 1.0);
+        hsv(self.get(hue) / 360.0, self.get(vivid)).map(|c| c * v)
+    }
+
+    /// The water's own dye (sRGB): Liquid hue, saturation and brightness, as a swipely item's colour.
     pub fn body(&self) -> [f32; 3] {
-        hsv(
-            self.get(S::LIQUID_HUE) / 360.0,
-            self.get(S::LIQUID_SATURATION),
-        )
+        self.colour_of(S::LIQUID_HUE, S::LIQUID_SATURATION, S::LIQUID_BRIGHTNESS)
+    }
+
+    /// The skin's film under the liquid (the look's `film`): its colour (sRGB) and how solid it
+    /// is, 0 (none) to 1.
+    pub fn film(&self) -> [f32; 4] {
+        let [r, g, b] = self.colour_of(S::FILM_HUE, S::FILM_SATURATION, S::FILM_BRIGHTNESS);
+        let solid = (self.get(S::FILM_OPACITY) / 100.0).clamp(0.0, 1.0);
+        [r, g, b, solid]
     }
 
     /// How much dye the base liquid holds, 0 (clear water) to 1 (full ink).
@@ -939,9 +950,9 @@ impl Host {
         };
         let hue = hue.unwrap_or(at(0) / 360.0);
         Bucket {
-            colour: hsv(hue, at(1)),
-            dye: at(2) / 100.0,
-            glow: at(3),
+            colour: hsv(hue, at(1)).map(|c| c * at(2)),
+            dye: at(3) / 100.0,
+            glow: at(4),
         }
     }
 
@@ -1624,6 +1635,7 @@ impl Host {
             "glowOver" => [0.0; 4],
             // The maps read smooth: no crease at a cell's edge.
             "mapSmooth" => [1.0, 0.0, 0.0, 0.0],
+            "film" => self.film(),
             // Shallows to the pixel: how much thinner the water over the text is, in the
             // height map's depth (2 · its thickness, which moves 0.8 for each 1 of depth), as
             // Oryx has it.

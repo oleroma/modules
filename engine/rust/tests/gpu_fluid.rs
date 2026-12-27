@@ -3890,6 +3890,25 @@ mod liquid {
     }
 
     #[test]
+    fn a_spot_run_dry_reads_as_no_depth_at_all() {
+        // Olex's Swipely, 2026-12-27: where the liquid's depth is 0 only the film under it shows.
+        // The map's limit eased toward no depth without reaching it, so dry cells kept a sliver.
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[("wave", 2.0), ("nu", 0.005), ("shallow", 1.0)]);
+        run.shake = 60.0;
+        run.go(&device, &queue, 1.5, |_| None);
+        let height = run.map(&device, &queue, 2);
+        let blues: Vec<u8> = height.iter().flatten().map(|t| t[2]).collect();
+        let dry = blues.iter().filter(|b| **b == 64).count();
+        eprintln!(
+            "{dry} dry of {}, {} nearly",
+            blues.len(),
+            blues.iter().filter(|b| (65..=70).contains(*b)).count()
+        );
+        assert!(dry > 0, "the torn liquid's dry spots hold no depth");
+    }
+
+    #[test]
     fn a_small_label_at_margin_0_is_land_to_its_edge() {
         // Olex 2026-12-15: "with margin 0 it seem our shallow area suddenly disappears". Land
         // took the water of the nearest open cell within three cells, as the shape's walls do,

@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.59.0. Each part names the code it describes; the code's own comments
+As of engine 0.60.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
@@ -165,7 +165,7 @@ The liquid steps on a fixed clock so it looks and moves the same at any frame ra
 | `host.maps` | On the processor: flow, dye, surface, sparkles (`make_maps` makes them); on both: the text map, `maps[4]`, and the shape's dome, `maps[5]`. |
 | `host.shape_dome(&shape)`, `look::dome` | The dome over a shape, which the look lights (its `domeHeight` and `domeDepth` read the map): a membrane held at the outline, smooth over any shape. `shape_dome` for the host's rounded box, `dome::map` for any outline from its distances; made once a shape, a few milliseconds. |
 | `host.out()`, `host.slosh()` | What the liquid measured last step (for sound and the app's own reactions); the surface motion. |
-| `host.skin_glow()`, `host.body()`, `host.dye()` | The skin's glow, the water's colour and dye, as the settings make them. |
+| `host.skin_glow()`, `host.body()`, `host.dye()`, `host.film()` | The skin's glow, the water's colour and dye, and the film under it (its colour, and how solid it is), as the settings make them. The look takes the film as its uniform `film`; an app with a shader of its own asks for it by that name (Swipely: `GelFluid.look(vals, …, "film")`), and one that doesn't draws none. |
 | `look::WGSL` (and `goo.agsl`, `goo.hlsl`) | The look's shader, one source (`shader/goo.look`) for every app. |
 
 ### Performance

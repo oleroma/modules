@@ -8,11 +8,13 @@ pub const DYE_SHARE: f32 = 0.99752125f32;
 pub const EDGE: f32 = 0.08f32;
 pub const GLOW_DYE: f32 = 1.0f32;
 pub const LIQ_CATCH: f32 = 0.8f32;
+pub const GLOW_FILM: f32 = 0.04f32;
 pub const SKY_FLAT: f32 = 0.2925f32;
 pub const LAMP_Z0: f32 = 0.66063f32;
 pub const LAMP_FLAT: f32 = 0.75071f32;
 pub const DOME_CELLS: f32 = 40.0f32;
 pub const DOME_LOW: f32 = 0.25f32;
+pub const FLOW_CLEAR_LEAST: f32 = 0.04f32;
 pub const HGT_CLEAR: f32 = 0.35f32;
 pub const FLOW_FAST: f32 = 3.0f32;
 pub const FLOW_SHEAR: f32 = 20.0f32;
@@ -54,6 +56,7 @@ pub trait Goo {
     fn fxF(&self) -> V2;
     fn glowOver(&self) -> f32;
     fn shoal(&self) -> f32 { 0.0 }
+    fn film(&self) -> V4 { Default::default() }
     fn wdy(&self) -> f32 { 0.0 }
     fn mapSmooth(&self) -> f32 { 0.0 }
     fn shoalAt(&self, p: V2) -> f32 { 0.0 }
@@ -463,7 +466,7 @@ pub trait Goo {
         let mut up: f32 = (1.0f32 - EDGE) * self.fullness();
         let mut dd: f32 = if self.thk().x > 0.5f32 { max(2.0f32 - dep.x, 0.04f32) } else { dep.x };
         if dep.y != 1.0f32 {
-            dd = clamp(dd * dep.y, 0.04f32, 2.0f32);
+            dd = clamp(dd * dep.y, min(dd, FLOW_CLEAR_LEAST), 2.0f32);
         }
         return (EDGE + up * hgt) / (EDGE + up) * dd;
     }
@@ -471,6 +474,9 @@ pub trait Goo {
     #[inline]
     fn passAt(&self, mut a: f32, mut th: f32) -> f32 {
         let mut t: f32 = 1.0f32 - a;
+        if th <= 0.0f32 {
+            return 1.0f32;
+        }
         if t < 0.001f32 {
             return 0.0f32;
         }
@@ -811,8 +817,7 @@ pub trait Goo {
                             inkShare = ow * self.inkShareAt(g, ca.xyz(), ca.w);
                         }
                     }
-                    let mut wet: f32 = clamp(1.0f32 - self.shoal() * self.shoalAt(p), 0.0f32, 1.0f32);
-                    ca = mix(ca, V4::make((dy.xyz(), dy.w * pa)), ow * wet);
+                    ca = mix(ca, V4::make((dy.xyz(), dy.w * pa)), ow);
                 }
                 if self.liqK().y > 0.0f32 {
                     let mut align: f32 = smoothstep(0.03f32, 0.9f32, spd);
@@ -828,7 +833,8 @@ pub trait Goo {
                 let mut inside: f32 = ow * step(0.1f32, b);
                 let mut bd: f32 = 2.0f32 * clamp((b * 255.0f32 - 64.0f32) / 191.0f32, 0.0f32, 1.0f32);
                 if self.shoal() > 0.0f32 {
-                    bd = bd - self.shoal() * self.shoalAt(p) * inside;
+                    let mut dip: f32 = self.shoal() * self.shoalAt(p) * inside;
+                    bd = clamp(bd - dip, 0.0f32, 2.0f32 * (1.0f32 - dip));
                 }
                 if self.hgtK().x > 0.0f32 {
                     let mut hs: V2 = (hm.xy() * 255.0f32 - 128.0f32) / 127.0f32 * 2.0f32 * inside;
@@ -855,12 +861,12 @@ pub trait Goo {
                 }
                 if self.hgtK().y > 0.0f32 && inside > 0.0f32 {
                     let mut w: f32 = self.hgtK().y * inside;
-                    dep = mix(1.0f32, max(bd, 0.04f32), w);
+                    dep = mix(1.0f32, bd, w);
                     ca = V4::make((ca.xyz(), ca.w * (1.0f32 - 0.2f32 * w)));
                     cf = V4::make((cf.xyz(), cf.w * (1.0f32 - 0.2f32 * w)));
                 }
                 if self.lqG().x > 0.0f32 {
-                    gdep = mix(1.0f32, max(bd, 0.04f32), inside * (1.0f32 - clamp(self.glw().x, 0.0f32, 1.0f32)));
+                    gdep = mix(1.0f32, bd, inside * (1.0f32 - clamp(self.glw().x, 0.0f32, 1.0f32))) * mix(1.0f32, min(bd / GLOW_FILM, 1.0f32), inside * clamp(self.glw().x, 0.0f32, 1.0f32));
                 }
                 let mut fGlow: bool = self.lqG().x > 0.0f32 && (self.lqG().w > 0.0f32 || self.glw().y > 0.0f32);
                 if (fGlow || self.thk().y != 0.0f32) && ow > 0.0f32 {
@@ -956,6 +962,12 @@ pub trait Goo {
                 fk = self.dyeFilter(ca, cf, pa, 0.5f32, self.domeAt(da, wl), tdp);
             }
             cs = self.gelLit(ca, p, da, rr, wl, ce, r, sf, ss, kr, sp, lq, pa, fk, tdp);
+        }
+        let mut fa: f32 = clamp(self.film().w, 0.0f32, 1.0f32) * pa * ow;
+        if fa > 0.0f32 {
+            let mut under: f32 = fa * (1.0f32 - cs.w);
+            let mut a: f32 = cs.w + under;
+            cs = V4::make(((cs.xyz() * cs.w + self.film().xyz() * under) / a, a));
         }
         o = self.over(o, cs, ac);
         if self.glowOver() < 0.5f32 && (gT > 0.0f32 || gS.x + gS.y + gS.z > 0.0f32) {

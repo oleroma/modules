@@ -1,5 +1,28 @@
 # engine changelog
 
+## 0.60.0
+
+- The goo's shell can be a thin film (Olex's Swipely, 2026-12-27): where the liquid is dry you see only
+  the film in its own colour, or straight through it. New settings, in Skin: Film opacity
+  (`film_opacity`, 0 to 100 %, 0 by default: no film), Film hue, Film vividness and Film brightness
+  (`film_hue`, `film_saturation`, `film_brightness`). It lies under the liquid over the whole shape;
+  no light changes its colour, and reflections and glow lie over it.
+- Dry is dry. The liquid's depth reaches 0 (the look stopped at 0.04 of the even depth and the map a
+  hair above none), and there it covers nothing and glows not at all, whatever its dye.
+- Liquid brightness (`liquid_brightness`, Base liquid › Brightness, 1 by default): dark colours, down to
+  black. The buckets have it too.
+- What looks different with the settings as they were:
+  - the thinnest spots, below 0.04 of the even depth, are clear instead of faintly coloured;
+  - liquid poured over a shallow text or icon keeps its colour, only thinner: the base liquid's
+    colour no longer mixes back in there;
+  - a wave beside a text or icon at Shallows › Depth 0 no longer spills colour over it, and over any
+    shallows it heaps less.
+- Clear where thin stays: it also clears liquid at its even depth, which Oryx's look is built on.
+- `@host optional` uniforms in goo.look may be a float4.
+- What an app must change: Wall and Oryx nothing. Swipely's own shader takes the film when Swipely asks
+  `GelFluid.look` for `film` beside its other names and sets that uniform (the look declares it);
+  until then it draws none. The other changes come with the engine.
+
 ## 0.59.0
 
 - The engine can be started afresh while the app runs (Olex 2026-12-27: "we should be able to restart

@@ -25,6 +25,15 @@ app: swipely's phone (AGSL), oryx-win's graphics card (HLSL) and processor (Rust
   (distance, colour, skin glow, middle, radius, coverage) and gives it, by the `@host` lines at the top
   of goo.look, its uniforms and how to read the liquid's maps and grids.
 
+## Dry spots and the film
+
+The liquid's depth runs from 0 (dry) through 1 (even) to 2. Where it is 0 the liquid covers nothing
+and gives off no light, whatever its dye, a solid one too; its colour is its own however thin it is.
+Under it lies the film (`film`: colour, and in alpha how solid; Skin › Film opacity, 0 by default),
+over all the goo's own shape: `result = liquid + film × (1 − the liquid's opacity)`, premultiplied,
+one body to the antialiased edge. The film's colour is as set, lit by nothing; what the skin mirrors
+and every glow lie over it. (`tests/look_shallows.rs`)
+
 ## How it is made
 
 `engine/shader/gen` reads goo.look and writes `engine/rust/src/look/`: `goo.agsl` (the source itself),
@@ -32,16 +41,17 @@ app: swipely's phone (AGSL), oryx-win's graphics card (HLSL) and processor (Rust
 vector from one number a cast) and `goo.rs` (a trait, `Goo`: the app's uniforms and functions are its
 required methods, the shader's functions its provided ones). Each app's shader has a line `// @look`
 where the look goes in when the shader is compiled (`engine::look::splice`, `oleroma.engine.GooLook`).
-An `@host optional uniform float <name>` line is a uniform an app may leave out: `goo.agsl` declares it
+An `@host optional uniform float <name>` line (or `float4`) is a uniform an app may leave out: `goo.agsl` declares it
 itself (so swipely's shader needn't, and it reads 0 there), an HLSL app defines it as its other
 uniforms, and in `goo.rs` its method gives 0 unless the app gives it. Today: `mapSmooth`, which reads
 the flow and height maps through a cubic B-spline (`liqSmooth`, `hgtSmooth`: four linear reads each)
 instead of straight between cells, so the light on the liquid's slopes has no crease at a cell's edge
 and the grid never shows; 0 reads them straight, as the golden pictures do. And `shoal`, Shallows to
 the pixel: the liquid's depth (the height map's blue, as `bd`, 1 even) takes away
-`shoal · (shoalAt(p) − (1 − hgt.a))` where the liquid is, the cell's own share of the shallows (the
-height map's alpha, 1 less it) swapped for the app's shapes' cover at the pixel, so the water's edge
-over a letter is as sharp as the letter. 0 leaves the depth as it was.
+`shoal · shoalAt(p)` where the liquid is, the app's shapes' cover at the pixel, so the water's edge
+over a letter is as sharp as the letter, and is never more there than `2 · (1 − shoal · shoalAt(p))`,
+so at Depth 0 it is dry whatever wave stands beside it. 0 leaves the depth as it was. And `film`, the
+goo's film (below).
 An `@host optional <float> <name>(<params>)` line is a function an app may leave out: `goo.agsl`
 defines it giving 0 (swipely's shader needn't), an HLSL app defines it as its other functions, and in
 `goo.rs` its method gives 0 unless the app gives it. Today: `shoalAt`.

@@ -82,6 +82,8 @@ settings! {
         "The colour of the liquid the shape holds, degrees round the colour wheel (Oryx's pink 303; swipely: each item's colour). The base liquid is a bucket like the others: what you pour takes its place by its share of the water, and what is left of it changes as you change it.";
     LIQUID_SATURATION = "Base liquid" "liquid_saturation" "Vividness" 0.584, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue (Oryx's pink 0.58).";
+    LIQUID_BRIGHTNESS = "Base liquid" "liquid_brightness" "Brightness" 1.0, 0.0, 1.0, 0.01,
+        "How bright its colour is: 1 the colour in full, less darker, 0 black.";
     LIQUID_DYE = "Base liquid" "liquid_dye" "Dye" 46.0, 0.0, 100.0, 1.0,
         "How much dye it holds, %: 0 clear water, 100 full ink (its colour, solid).";
     GLOW_LIQUID = "Base liquid" "glow_liquid" "Glow" 1.29, 0.0, 4.0, 0.01,
@@ -90,6 +92,8 @@ settings! {
         "Bucket 1's colour, degrees round the colour wheel. As made: Plain ink.";
     B1_VIVID = "Bucket 1" "b1_vivid" "Vividness" 0.8, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue.";
+    B1_BRIGHT = "Bucket 1" "b1_bright" "Brightness" 1.0, 0.0, 1.0, 0.01,
+        "How bright its colour is: 1 the colour in full, less darker, 0 black.";
     B1_DYE = "Bucket 1" "b1_dye" "Dye" 70.0, 0.0, 100.0, 1.0,
         "How much dye it holds, %: 0 clear water, 100 full ink.";
     B1_GLOW = "Bucket 1" "b1_glow" "Glow" 1.3, 0.0, 4.0, 0.01,
@@ -100,6 +104,8 @@ settings! {
         "Bucket 2's colour, degrees round the colour wheel. As made: Amber ink.";
     B2_VIVID = "Bucket 2" "b2_vivid" "Vividness" 0.9, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue.";
+    B2_BRIGHT = "Bucket 2" "b2_bright" "Brightness" 1.0, 0.0, 1.0, 0.01,
+        "How bright its colour is: 1 the colour in full, less darker, 0 black.";
     B2_DYE = "Bucket 2" "b2_dye" "Dye" 85.0, 0.0, 100.0, 1.0,
         "How much dye it holds, %: 0 clear water, 100 full ink.";
     B2_GLOW = "Bucket 2" "b2_glow" "Glow" 0.4, 0.0, 4.0, 0.01,
@@ -110,6 +116,8 @@ settings! {
         "Bucket 3's colour, degrees round the colour wheel. As made: Green ink.";
     B3_VIVID = "Bucket 3" "b3_vivid" "Vividness" 0.75, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue.";
+    B3_BRIGHT = "Bucket 3" "b3_bright" "Brightness" 1.0, 0.0, 1.0, 0.01,
+        "How bright its colour is: 1 the colour in full, less darker, 0 black.";
     B3_DYE = "Bucket 3" "b3_dye" "Dye" 55.0, 0.0, 100.0, 1.0,
         "How much dye it holds, %: 0 clear water, 100 full ink.";
     B3_GLOW = "Bucket 3" "b3_glow" "Glow" 2.2, 0.0, 4.0, 0.01,
@@ -120,6 +128,8 @@ settings! {
         "Bucket 4's colour, degrees round the colour wheel. As made: Violet ink.";
     B4_VIVID = "Bucket 4" "b4_vivid" "Vividness" 0.6, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue.";
+    B4_BRIGHT = "Bucket 4" "b4_bright" "Brightness" 1.0, 0.0, 1.0, 0.01,
+        "How bright its colour is: 1 the colour in full, less darker, 0 black.";
     B4_DYE = "Bucket 4" "b4_dye" "Dye" 40.0, 0.0, 100.0, 1.0,
         "How much dye it holds, %: 0 clear water, 100 full ink.";
     B4_GLOW = "Bucket 4" "b4_glow" "Glow" 1.0, 0.0, 4.0, 0.01,
@@ -130,6 +140,8 @@ settings! {
         "Bucket 5's colour, degrees round the colour wheel. As made: Red ink.";
     B5_VIVID = "Bucket 5" "b5_vivid" "Vividness" 0.85, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue.";
+    B5_BRIGHT = "Bucket 5" "b5_bright" "Brightness" 1.0, 0.0, 1.0, 0.01,
+        "How bright its colour is: 1 the colour in full, less darker, 0 black.";
     B5_DYE = "Bucket 5" "b5_dye" "Dye" 70.0, 0.0, 100.0, 1.0,
         "How much dye it holds, %: 0 clear water, 100 full ink.";
     B5_GLOW = "Bucket 5" "b5_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
@@ -140,6 +152,8 @@ settings! {
         "Bucket 6's colour, degrees round the colour wheel. As made: Green ink.";
     B6_VIVID = "Bucket 6" "b6_vivid" "Vividness" 0.75, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue.";
+    B6_BRIGHT = "Bucket 6" "b6_bright" "Brightness" 1.0, 0.0, 1.0, 0.01,
+        "How bright its colour is: 1 the colour in full, less darker, 0 black.";
     B6_DYE = "Bucket 6" "b6_dye" "Dye" 70.0, 0.0, 100.0, 1.0,
         "How much dye it holds, %: 0 clear water, 100 full ink.";
     B6_GLOW = "Bucket 6" "b6_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
@@ -150,6 +164,8 @@ settings! {
         "Bucket 7's colour, degrees round the colour wheel. As made: Blue ink.";
     B7_VIVID = "Bucket 7" "b7_vivid" "Vividness" 0.8, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue.";
+    B7_BRIGHT = "Bucket 7" "b7_bright" "Brightness" 1.0, 0.0, 1.0, 0.01,
+        "How bright its colour is: 1 the colour in full, less darker, 0 black.";
     B7_DYE = "Bucket 7" "b7_dye" "Dye" 70.0, 0.0, 100.0, 1.0,
         "How much dye it holds, %: 0 clear water, 100 full ink.";
     B7_GLOW = "Bucket 7" "b7_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
@@ -160,6 +176,8 @@ settings! {
         "Bucket 8's colour, degrees round the colour wheel. As made: Yellow ink.";
     B8_VIVID = "Bucket 8" "b8_vivid" "Vividness" 0.9, 0.0, 1.0, 0.01,
         "How vivid its colour is: 0 white, 1 the pure hue.";
+    B8_BRIGHT = "Bucket 8" "b8_bright" "Brightness" 1.0, 0.0, 1.0, 0.01,
+        "How bright its colour is: 1 the colour in full, less darker, 0 black.";
     B8_DYE = "Bucket 8" "b8_dye" "Dye" 70.0, 0.0, 100.0, 1.0,
         "How much dye it holds, %: 0 clear water, 100 full ink.";
     B8_GLOW = "Bucket 8" "b8_glow" "Glow" 0.5, 0.0, 4.0, 0.01,
@@ -196,6 +214,14 @@ settings! {
         "How see-through the gel is where it is thin, in the lamp's light (needs Lamp).";
     SKIN_TIGHT = "Skin" "skin_tight" "Tightness" 0.5, 0.0, 1.0, 0.01,
         "How tight the membrane over the gel is. It adds to Gel body's Surface tension, as a real skin does.";
+    FILM_OPACITY = "Skin" "film_opacity" "Film opacity" 0.0, 0.0, 100.0, 1.0,
+        "How solid the skin's own film is, %: it lies under the liquid over the whole shape, so it shows as far as the liquid lets it through, and alone where the liquid is dry. 0 no film, you see straight through; 100 solid.";
+    FILM_HUE = "Skin" "film_hue" "Film hue" 303.2, 0.0, 360.0, 1.0,
+        "The film's colour, degrees round the colour wheel. No light changes it; reflections and glow lie over it.";
+    FILM_SATURATION = "Skin" "film_saturation" "Film vividness" 0.584, 0.0, 1.0, 0.01,
+        "How vivid the film's colour is: 0 white (or grey, by Film brightness), 1 the pure hue.";
+    FILM_BRIGHTNESS = "Skin" "film_brightness" "Film brightness" 1.0, 0.0, 1.0, 0.01,
+        "How bright the film's colour is: 1 in full, less darker, 0 black.";
     GLOW = "Skin" "glow" "Skin glow" 0.88, 0.0, 2.0, 0.01,
         "How bright the glowing shell at the skin is.";
     GLOW_THICKNESS = "Skin" "glow_thickness" "Skin glow thickness" 0.005, 0.001, 0.1, 0.001,
@@ -341,9 +367,9 @@ settings! {
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
-pub const BUCKET_SETTINGS: usize = 5;
+pub const BUCKET_SETTINGS: usize = 6;
 /// Where a bucket's Random colours sits among its settings (after its Hue).
-pub const RANDOM: usize = 4;
+pub const RANDOM: usize = 5;
 /// The most buckets there may be (each has its settings, Bucket 1 to 8).
 pub const MOST_BUCKETS: usize = 8;
 
@@ -523,8 +549,8 @@ pub fn json_with(defaults: &[f32]) -> String {
 }
 
 /// Whether setting `i` does anything with the settings `vals`, wherever the liquid runs: what
-/// only shows in the lamp's light is hidden while the lamp is off, and a surface pattern's
-/// strength, size and rings while there's no pattern.
+/// only shows in the lamp's light is hidden while the lamp is off, a surface pattern's
+/// strength, size and rings while there's no pattern, and the film's colour while there's no film.
 pub fn shown(i: usize, vals: &[f32]) -> bool {
     if !SETTINGS.get(i).is_some_and(|d| liquid_uses(d.name)) {
         return false;
@@ -541,6 +567,7 @@ pub fn shown(i: usize, vals: &[f32]) -> bool {
     }
     match SETTINGS[i].name {
         "lamp_direction" | "lamp_height" | "reflect" | "flake_reflect" | "clear_thin" => lamp,
+        "film_hue" | "film_saturation" | "film_brightness" => vals[S::FILM_OPACITY as usize] > 0.0,
         "surface_strength" | "surface_size" | "surface_finger" => pattern,
         _ => true,
     }

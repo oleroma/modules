@@ -585,7 +585,13 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     // cell's mass is of the thinner water there, so what it holds past its rest raises the
     // surface only that share as high.
     let room = 1.0 - cover_at(s) * u.k3.z;
-    let thick = 0.5 + soft_limit((r.x - 1.0) * room * 0.8, 0.5, soft);
+    let past = (r.x - 1.0) * room;
+    var thick = 0.5 + soft_limit(past * 0.8, 0.5, soft);
+    // Never above the water that is there, so a cell run dry reads as dry, not as soft_limit's last
+    // sliver of depth.
+    if (past < 0.0) {
+        thick = min(thick, 0.5 + 0.5 * past);
+    }
     let b = clamp(floor(64.0 + 191.0 * thick), 64.0, 255.0) / 255.0;
     // Alpha: always whole. The look draws the shallows' dip from the app's own zone (`shoal`),
     // and an app's bitmap scales every colour by its alpha (Android's `setPixels` premultiplies):
