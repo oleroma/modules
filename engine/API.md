@@ -17,7 +17,6 @@ are the fine print.
 
 | App | How | Liquid runs on |
 |---|---|---|
-| Goo lab (`engine/lab`) | `Host` in Rust | graphics chip, run by `Host::run_chip` |
 | Oryx (Rune, `oleroma/oryx-win` `rune/`) | `Host` in Rust, wrapped by `EngineGoo` (`src/liquid.rs`) | graphics chip (`rune/src/chip.rs`, to move to `Host::run_chip`) |
 | Swipely (Android) | `oleroma.engine.GelChip` (`engine/android/src/chip.rs`, which holds a `Host`) | graphics chip, run by `Host::run_chip`, drawn by the engine onto the app's `Surface` |
 | Wall (Android, Rune) | not yet: drives `engine::gpu::Fluid` (the gas) itself | graphics chip |
@@ -31,7 +30,7 @@ use engine::host::{Host, Shape, Shown, profile, settings};
 // Once.
 let mut host = Host::default();
 host.use_device(&device);                          // the liquid runs on this graphics chip
-if let Some(v) = profile::values("oryx-win") {     // the app's defaults, set in Goo lab
+if let Some(v) = profile::values("oryx-win") {     // the app's defaults
     host.set_vals(&v);
 }
 host.dpr = 1.25;                                   // device px a CSS px
@@ -74,7 +73,7 @@ Colours are argb `i32` (`host::argb`, `host::hsv`).
 | `host.use_device(&device)` | The liquid runs on that graphics chip (made there now, unless it already is). Sets `host.gpu`: a step then only works out its input. Without a chip it runs on the processor (tests, reference scenes). |
 | `host.dpr`, `host.back` | Device px a CSS px; what's behind the shape (sRGB), which the look blends the thin edge into. |
 | `host.reset()` | The liquid anew; settings and text kept. |
-| `profile::values(app)` | The app's defaults (`host/profiles/<app>.json`, written by Goo lab's app tabs). An untouched setting follows these, so a new engine brings new defaults. |
+| `profile::values(app)` | The app's defaults (`host/profiles/<app>.json`). An untouched setting follows these, so a new engine brings new defaults. |
 
 ### Settings
 
@@ -92,7 +91,7 @@ Skin, Light, Shape, Gel body, Moving, Surface, Text, Shallows, Performance.
 | `host.set_vals(&vals)` | Every setting at once, as an app's settings page saved them. Notices a bucket taken away and turns its liquid back into base liquid. |
 | `settings::json_with(&defaults)` | The whole list as JSON with the app's defaults: what an app builds its settings page from (`GelChip.settings(app)` on Android). |
 | `settings::shown(i, &vals)` | Whether setting `i` is shown now (a bucket past the count, a part switched off). |
-| `settings::lab_only(name)` | Goo lab's own controls, not shown in apps. |
+| `settings::lab_only(name)` | The test tools' own controls (the playground's), not shown in apps. |
 | `settings::FeatureSize::saved(get)`, `.carry(get, cell, shape, vals)` | The Feature size an app saved (before 0.54.0), turned into the settings that do its work now, at the Cell size it was used with. |
 | `settings::IN_CELLS` | The settings counted in cells of the grid: Finger width, Pour width, Snap swirl size. |
 | `settings::log_scale(name)` | Its slider runs over the logarithm (Viscosity, Wave speed). |
@@ -208,7 +207,7 @@ and counts, not energy: only the phone's own battery readings know that.
 
 ### Gel body
 
-The springy bag of liquid an app's goo is (Swipely's dot, Oryx's tab, Goo lab's box as it springs
+The springy bag of liquid an app's goo is (Swipely's dot, Oryx's tab, the playground's box as it springs
 back): the Gel body group (Stiffness, Softness, Elasticity, Damping, Density, Surface tension,
 Throw from finger speed, Momentum, Max build-up, Rim wobble, Liquid pushes rim), with the liquid's
 own Viscosity, Wave speed and Skin › Tightness.
@@ -231,7 +230,7 @@ a tilt pushing its mass), the Solid group's Grip and Spin act on a liquid's vess
 gas's solids. Only what needs a solid inside the fluid (Solid › Cling) or a dyed gas's colours
 mixing (Pouring › Colour mixing) does nothing on a liquid layer; `settings::shown` hides them from
 a liquid's page (`settings::NOT_LIQUID`). What a gas runs on is `gas::USES` (`gas::uses(name)`):
-Wall's sliders and Goo lab's Gas panel are made from it and the settings' own labels, groups and
+Wall's sliders are made from it and the settings' own labels, groups and
 ranges. Its grid's cells are a Performance level's Cell size (`gas::cell_of`).
 
 | Call | What it does |
@@ -240,7 +239,7 @@ ranges. Its grid's cells are a Performance level's Cell size (`gas::cell_of`).
 | `gases.picture(device, queue, key, picture)` | The picture its source reads. |
 | `gases.step(device, queue, key, wgsl, &GasPlace { uniforms, rect, ring, cells, body, mm, colour }, t)` | Steps it up to `t`, poured by the app's WGSL source, where it lies (`mm`: millimetres a design unit; `colour`: its source pours colour). |
 | `gas::cell_of(detail, mm)` | A Performance level's Cell size as a cell's size in design units. |
-| `gas::effects_of(vals, mm)`, `gas::fade_of(vals)` | What the settings make of the fluid's effects (Goo lab's Gas scene uses them). |
+| `gas::effects_of(vals, mm)`, `gas::fade_of(vals)` | What the settings make of the fluid's effects. |
 | `gases.read(key)`, `gases.colour(key)`, `gases.status()` | What shaders read: its grid and the colour it carries. |
 
 ### Sound
@@ -296,11 +295,11 @@ honest answer to whether it has to stay that way.
 | 1 | The goo's motion parts as their own bridge classes: `GelBody`, `GelTrail`, `GelTaps`, `GelFeedback`, `GelDrive`, `GelSlosh`, `GelFrame` | Swipely | Swipely's Rust/Kotlin debug switch swaps each part with its Kotlin twin, the reference they match bit for bit (Olex's decision to keep it) | Yes, while the switch stays. Their settings come from `Host` (`physics`, the Gel body group) and the sound goes through `GelSound`; `GelGovernor` goes once Swipely paces through `GelChip.power`/`pace`. |
 | 2 | Old processor liquid, `GelFluid` without `chip()` | tests | The dot before the chip liquid | No: since 0.48.0 Swipely runs only the chip liquid (its own Kotlin liquid and the processor fallback are gone); the bridge's processor path stays only for its reference tests. |
 | 3 | Wall's scene files name the gas's props their own way (`viscosity` for `nu`, `spread`, `fade`, `wave`…) | Wall | They are its wallpaper packages' format | Partly: since 0.48.0 they take the engine's units and Vinyl's sliders show the engine's names and groups; Wall maps each prop to the engine's name (`Gases::set`). |
-| 11 | Cling and Colour mixing do nothing on a liquid layer; Layer depth, Shallows, buckets and the finger nothing on a gas | Wall, Goo lab's Gas scene; Swipely, Oryx | Cling needs a solid inside the fluid; a layer's depth and floor need a layer | Yes: one fluid model since 0.48.0 (Wave speed for both, Gravity gone); each app shows what does something in it. |
+| 11 | Cling and Colour mixing do nothing on a liquid layer; Layer depth, Shallows, buckets and the finger nothing on a gas | Wall; Swipely, Oryx | Cling needs a solid inside the fluid; a layer's depth and floor need a layer | Yes: one fluid model since 0.48.0 (Wave speed for both, Gravity gone); each app shows what does something in it. |
 | 4 | Oryx runs its chip on the frame's thread, its host on the goo's | Oryx (`rune/src/chip.rs`) | Its host and its graphics device live on different threads | Fixed in 0.46.0: it runs `host::Chip::run` and hands the read-back to `Host::take_out`, the same output as `run_chip`'s; its own liquid loop, read-back and measures are gone. |
 | 5 | Reading the system's power mode and screen rate | Swipely, Oryx | Operating-system calls (Android's power saver and the phone maker's modes; Windows' power mode) | Yes: only that. The governor, its ladder and the brake are the host's (`set_power`, `frame_time`). |
 | 6 | Zones: Swipely's icons fixed (`set_icons`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |
-| 7 | Swipely's Finger pull | Swipely | Only Swipely's goo is touched by a finger (Oryx's tab and Goo lab's box are not) | Yes, while no other app has a finger on its goo. Finger grip is the engine's since 0.48.0 (Moving › Finger grip); Oryx's Tab knobs are the Gel body group and its tab margin Shallows › Margin. |
+| 7 | Swipely's Finger pull | Swipely | Only Swipely's goo is touched by a finger (Oryx's tab is not) | Yes, while no other app has a finger on its goo. Finger grip is the engine's since 0.48.0 (Moving › Finger grip); Oryx's Tab knobs are the Gel body group and its tab margin Shallows › Margin. |
 | 8 | Old app setting names (`profile::ORYX`, `profile::SWIPELY` key tables, `appValues`) | Oryx, Swipely | To carry settings users saved before the one list | Only until saved settings have moved over; then they go. |
 | 9 | Processor liquid still in `Host` (`gpu = false`) | tests, reference scenes | The reference scenes are on the processor | For tests only, until the chip has its own reference. |
 | 10 | The audio stream: AAudio (`GelSound`) on Android, WASAPI on Windows | Swipely, Oryx | Operating-system calls | Yes: only that. What plays, the mixer and its commands are the engine's (`play`). |

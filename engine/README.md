@@ -64,8 +64,9 @@ than the app's install and speaks the same calls.
 
 **On the phone alone** (no PC, no app build): CI builds, signs and publishes the phone's library
 (`phone-engine.yml`), and Swipely's "Update engine" downloads it, checks it and restarts with it. Every
-release starts it; start it by hand on a branch to try that branch's engine:
-`gh api -X POST repos/oleroma/modules/actions/workflows/phone-engine.yml/dispatches -f ref=<branch>`.
+release starts it. `engine/build.sh <branch>` starts it on a branch, to try that branch's engine: that is
+this repo's build. It won't replace another open branch's
+engine unless told to.
 The address, format and checks are in `engine/PHONE-UPDATES.md`.
 
 **Testing an engine in the apps before its merge:** on the branch, with `engine/VERSION` already
