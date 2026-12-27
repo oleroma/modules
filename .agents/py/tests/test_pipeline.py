@@ -26,10 +26,11 @@ import install  # noqa: E402
 import publish  # noqa: E402
 import releases  # noqa: E402
 import repo_settings  # noqa: E402
+import switches  # noqa: E402
 
 GIT_ENV = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
            for what, value in (("NAME", "Test"), ("EMAIL", "test@example.com"))}
-PIPE_VARS = [v for v in os.environ if v.startswith(("PIPE_", "AGENT_")) and v != "PIPE_BASH"]
+PIPE_VARS = [v for v in os.environ if v.startswith("PIPE_") and v != "PIPE_BASH"]
 
 
 def pr(number, ref, sha="b" * 40, repo="olex/app", **more):
@@ -127,7 +128,7 @@ class OtherBuild(RepoCase):
         c = self.ctx("agent-build")
         b = build.Build(c, ["pc"])
         c.build_tags = lambda: [(6, "f" * 40), (5, "a" * 40)][6 - newest:]
-        c.published_numbers = lambda: published
+        c.published_builds = lambda: {n: ["app.apk"] for n in published} if isinstance(published, set) else published
         c.api = lambda path, **_: [pr(1, "theirs")]
         owners = {"a" * 40: "b" * 40, "f" * 40: "b" * 40}
         b.contains = lambda old, new: owners[old] == new
@@ -139,6 +140,15 @@ class OtherBuild(RepoCase):
     def test_a_failed_build_doesnt_count(self):
         self.assertIn("build/5", self.ends("other-build", lambda: self.guard({5})).lines[0])
         self.assertIsNone(self.guard(set()))
+
+    def test_only_a_build_of_the_same_app_counts(self):
+        parts = self.repo / ".agents" / "hooks" / "parts"
+        parts.parent.mkdir(parents=True, exist_ok=True)
+        parts.write_text("echo exe\n")
+        self.assertIsNone(self.guard({6: ["app.apk"]}))
+        self.assertIn("build/5", self.ends("other-build", lambda: self.guard({6: ["app.apk"], 5: ["app.exe"]})).lines[0])
+        parts.write_text("echo exe\necho apk\n")
+        self.assertIn("build/6", self.ends("other-build", lambda: self.guard({6: ["app.apk"]})).lines[0])
 
     def test_an_installed_build_still_uploading_counts(self):
         builds = self.repo / "build" / "builds"
@@ -289,7 +299,7 @@ class Artifacts(RepoCase):
         with mock.patch.object(releases, "api", lambda path, **_: {"artifacts": [artifact(7, sha)]}), \
                 mock.patch.object(c, "api", lambda path, **_: [] if "per_page" in path else None), mock.patch.object(c, "gh", gh):
             self.assertTrue(c.published_build(sha))
-            self.assertEqual(c.published_numbers(), {7})
+            self.assertEqual(list(c.published_builds()), [7])
             self.assertEqual(c.release(7)["name"], "0.1-7")
             self.assertTrue(c.build_url(7, c.release(7)).endswith("/actions/runs/2007"))
             self.assertTrue(c.download_build(7, "out"))
@@ -327,6 +337,19 @@ class Artifacts(RepoCase):
         self.assertEqual(self.place({"ci_builds": "releases"}), "release")
         self.assertEqual(self.place({}, ref="main"), "release")
         self.assertEqual(self.place(None), "release")
+
+    def test_ci_marks_the_commit(self):
+        sent = []
+        env = {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7",
+               "GITHUB_SHA": "abc"}
+        with mock.patch.object(releases, "api", lambda path, method, fields: sent.append((path, fields)) or {}), \
+                mock.patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(releases.ci_mark(["built", "0.1.5"]), 0)
+            self.assertEqual(releases.ci_mark(["checked"]), 0)
+            self.assertEqual(releases.ci_mark(["built", ""]), 2)
+        self.assertEqual([(p, f["context"], f["description"]) for p, f in sent],
+                         [("repos/o/r/statuses/abc", "ci-build", "Built in CI: version 0.1.5"),
+                          ("repos/o/r/statuses/abc", "full-check", "Passed in CI")])
 
     def test_saving_on_the_pc_keeps_the_phones_choice(self):
         put = []
@@ -476,7 +499,7 @@ class OnTheGo(RepoCase):
         self.git("push", "-q", "origin", "main")
         self.git("push", "-q", "origin", "main:feature")
         with contextlib.redirect_stdout(io.StringIO()):
-            self.ends("done", lambda: publish.on_the_go(self.ctx("agent-on-the-go"), ["on"]))
+            self.ends("done", lambda: switches.on_the_go(self.ctx("agent-on-the-go"), ["on"]))
 
     def build(self, *args):
         return build.Build(self.ctx("agent-build"), ["pc", "feature", *args])
@@ -519,7 +542,7 @@ class OnTheGo(RepoCase):
 
     def test_off_builds_on_the_pc_again(self):
         with contextlib.redirect_stdout(io.StringIO()):
-            self.ends("done", lambda: publish.on_the_go(self.ctx("agent-on-the-go"), ["off"]))
+            self.ends("done", lambda: switches.on_the_go(self.ctx("agent-on-the-go"), ["off"]))
         self.goes_on(self.build().run)
 
 
@@ -622,6 +645,13 @@ class Settings(RepoCase):
     def test_no_answer_isnt_no_settings(self):
         self.assertIn("error", self.get(lambda path, **_: None))
         self.assertEqual(self.get(lambda path, **_: [])["settings"], {})
+
+    def test_targets_of_builds_with_one_app_each_are_all_listed(self):
+        def api(path, **_):
+            return [{"tag_name": "build/8", "assets": [{"name": "app-0.1.8.apk"}]},
+                    {"tag_name": "build/7", "assets": [{"name": "App.exe"}]}] if "/releases" in path else []
+
+        self.assertEqual(self.get(api)["targets"], ["App.exe", "app.apk"])
 
     def test_a_target_not_in_the_newest_build_stays_listed(self):
         saved = {"targets": {"driver.zip": {"install": False}}}
@@ -804,6 +834,25 @@ class HandOn(RepoCase):
         self.assertEqual(len(reports), 1)
 
 
+    def test_a_branch_from_before_the_pipeline_says_what_to_do(self):
+        c = self.ctx("agent-build")
+        c.branch = "old"
+        self.assertIn("merge main into it", self.ends("failed", lambda: c.hand_on("build", "pc")).lines[0])
+
+
+class BuildNumber(RepoCase):
+    def test_counts_on_from_the_newest_tag(self):
+        def claim():
+            out = io.StringIO()
+            with mock.patch.object(releases, "REPO", self.repo), contextlib.redirect_stdout(out):
+                self.assertEqual(releases.build_number([]), 0)
+            return out.getvalue().strip()
+
+        self.assertEqual(claim(), "1")
+        self.git("push", "-q", "origin", "HEAD:refs/tags/build/99", "HEAD:refs/tags/build/100")
+        self.assertEqual(claim(), "101")
+
+
 class ReportPr(RepoCase):
     def test_posts_on_the_branchs_own_pr_when_the_branch_moved_on(self):
         c = self.ctx()
@@ -943,6 +992,8 @@ class LocalBuilds(RepoCase):
 
 class MergeUnbuilt(RepoCase):
     def merge(self, file):
+        self.commit(".agents/hooks/build", "")
+        self.git("push", "-q", "origin", "main")
         self.git("switch", "-q", "-c", "feature")
         self.commit(file, "new")
         c = self.ctx("agent-merge")
@@ -1012,6 +1063,37 @@ class MergeUnbuilt(RepoCase):
         self.assertEqual(repo_settings.clean({"merge": "free"}), {"merge": "free"})
         self.assertEqual(repo_settings.clean({"merge": "ask"}), {})
         self.assertEqual(repo_settings._describe({}, {"merge": "free"}), "merge without a build or checks")
+
+
+class LibraryMerge(RepoCase):
+    """A repo without a build hook: its merge can skip the checks, but there's no build to miss."""
+
+    def merge(self, *args):
+        self.git("switch", "-q", "-c", "feature")
+        self.commit("app.txt", "new")
+        c = self.ctx("agent-merge")
+        c.own_prs = lambda: []
+        c.checked = lambda sha: False
+        m = branch.Merge(c, list(args))
+        m.merge_into_main = lambda: core.die("reached the merge")
+        return m
+
+    def test_skipping_its_checks_doesnt_list_it_as_unbuilt(self):
+        m = self.merge("--unbuilt")
+        self.ends("failed", m.run)
+        self.assertEqual((m.unbuilt, m.unchecked), (False, True))
+        self.assertIn("full checks skipped", m.build_line())
+
+    def test_it_still_asks_for_its_checks(self):
+        self.ends("needs-checks", self.merge().run)
+
+    def test_an_old_list_of_unbuilt_merges_goes(self):
+        self.commit(".agents/unbuilt", f"{'a' * 40} all 71 wave-speed\n")
+        self.git("push", "-q", "origin", "main")
+        m = self.merge()
+        m.c.known_tags = lambda: []
+        m.track_unbuilt("72")
+        self.assertFalse((self.repo / ".agents" / "unbuilt").exists())
 
 
 class OncePerRun(RepoCase):
