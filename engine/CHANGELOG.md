@@ -1,5 +1,22 @@
 # engine changelog
 
+## 0.58.0
+
+- The engine counts how much it works, so an app can show what its effects ask of the battery (Olex
+  2026-12-27: "see how intense it working, how much it draws"). `engine::work`: steps taken and steps
+  a resting liquid didn't need, cells stepped, the graphics chip's time (one step in eight is timed,
+  the rest reckoned from those), the processor's time handing steps over and mixing sound, and how
+  long the sound output was open. Totals since the engine loaded; an app compares two readings.
+  Rust apps call `link::tools::work()`, Android apps `oleroma.engine.Work.now()`.
+- The thread that watches the tune file sleeps while the engine is idle. Until now it woke the
+  processor twice a second for as long as the app ran. A tune file changed meanwhile is taken as
+  the engine next works.
+- The engine opens its graphics device with timestamps on, where the chip has them.
+- `Engine.API` stays 27: an app built before `Work` came still takes this engine (`optional_table`
+  in `engine/android/src/lib.rs`).
+- What an app must change: nothing has to. Swipely and Wall get a battery page from these counts,
+  and Swipely's own look for tuned values once a second can go: a look each frame is enough.
+
 ## 0.57.0
 
 - Wall can take a new engine without an app build (Olex 2026-12-25: "Wall should also support engine

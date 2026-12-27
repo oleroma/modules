@@ -99,7 +99,7 @@ and the app's repo in the token's repository list.
   wait for it, and the app's garbage collector waits with a critical call. `stubs/` holds compile-time stand-ins for Android's annotations (not in
   the jar); `proguard.txt` in the `.aar` keeps the classes and marks through R8.
 - `java/oleroma/engine/`: `Engine` (loads the library lazily; `available()`, so an app can fall back;
-  `fastCalls()`), `GelBody` (swipely's `GooBody`: same methods and values, plus `step(now, hz, settleMs,
+  `fastCalls()`), `Work` (how much the engine has worked, for a battery page), `GelBody` (swipely's `GooBody`: same methods and values, plus `step(now, hz, settleMs,
   tension, modeDamp, skin)`: a frame's configure, rimSprings and advanceTo in one call), `GelTrail`
   (`GooTrail`; its body is a `GelBody` view, freed with it), `GelPhysics` (`GooPhysics`, a value),
   `GelTaps` (`BounceTaps`, one per app instead of a global), `GelFeedback` (`FeedbackEngine`: the app hands its signals and events on to

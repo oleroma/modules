@@ -12,8 +12,10 @@
 //! { "physics": { "ring_hz": 6.0 }, "liquid": { "wall_grip": 8.0 } }
 //! ```
 //!
-//! [`watch`] starts a thread that looks at the file about twice a second; when it changes, the new
-//! values take over at once and [`generation`] goes up. Apps poll `generation` once a frame and,
+//! [`watch`] starts a thread that looks at the file about twice a second while the engine works (reads
+//! knobs), and sleeps when it doesn't: an idle app isn't woken for it, and a change made meanwhile is
+//! taken as the engine next works. When the file changes, the new values take over at once and
+//! [`generation`] goes up. Apps poll `generation` once a frame and,
 //! when it moved, redo whatever they worked out from their settings (a knob read only when settings
 //! are applied, such as `physics.ring_hz`, takes effect then). A file with a mistake changes
 //! nothing: the last good values stay and [`status`] says what was wrong. No file means every
@@ -27,8 +29,9 @@ use crate::physics::GooPhysics;
 use crate::slosh::Slosh;
 use crate::sound::{fx, LowCut, SynthMixer, Voice};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::thread::Thread;
 use std::time::{Duration, SystemTime};
 
 /// One tunable number.
@@ -147,10 +150,27 @@ static STATUS: Mutex<String> = Mutex::new(String::new());
 /// The knob's value now: what the tune file set, or its built-in value.
 #[inline]
 pub fn get(k: K) -> f32 {
+    if !USED.load(Ordering::Relaxed) {
+        used();
+    }
     let i = k as usize;
     match VALUES[i].load(Ordering::Relaxed) {
         UNSET => KNOBS[i].default,
         bits => f32::from_bits(bits),
+    }
+}
+
+/// A knob was read since the watcher last looked: the engine works.
+static USED: AtomicBool = AtomicBool::new(false);
+/// The thread [`watch`] started.
+static WATCHER: OnceLock<Thread> = OnceLock::new();
+
+/// Notes that the engine works, and wakes the watcher if it sleeps.
+#[cold]
+fn used() {
+    USED.store(true, Ordering::Release);
+    if let Some(t) = WATCHER.get() {
+        t.unpark();
     }
 }
 
@@ -281,10 +301,11 @@ pub fn watched() -> Option<PathBuf> {
     WATCHED.lock().ok().and_then(|w| w.clone())
 }
 
-/// How often the watcher looks at the file.
+/// How often the watcher looks at the file while the engine works.
 pub const LOOK_EVERY: Duration = Duration::from_millis(500);
 
-/// Starts looking at the tune file at `path` about twice a second, on a thread of its own, and
+/// Starts looking at the tune file at `path`, now and then about twice a second while the engine
+/// works, on a thread of its own, and
 /// writes the knob list next to it. Calling it again only changes the file it looks at.
 pub fn watch(path: &Path) {
     let first = {
@@ -294,7 +315,7 @@ pub fn watch(path: &Path) {
         first
     };
     if first {
-        let _ = std::thread::Builder::new()
+        let watcher = std::thread::Builder::new()
             .name("engine-tune".into())
             .spawn(|| {
                 let mut seen: Option<(Option<SystemTime>, u64)> = None;
@@ -312,9 +333,16 @@ pub fn watch(path: &Path) {
                         look(p, &mut seen);
                     }
                     std::thread::sleep(LOOK_EVERY);
+                    while !USED.swap(false, Ordering::Acquire) {
+                        std::thread::park();
+                    }
                 }
             });
+        if let Ok(w) = watcher {
+            let _ = WATCHER.set(w.thread().clone());
+        }
     }
+    used(); // The file named is looked at now, whatever the engine does.
 }
 
 /// Writes `tune-knobs.json` next to the tune file at `path` (when watching starts, and after each

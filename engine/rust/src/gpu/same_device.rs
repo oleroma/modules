@@ -93,6 +93,8 @@ pub unsafe fn open(on: &Handles) -> Result<(wgpu::Device, wgpu::Queue), String> 
             .ok_or("the app's graphics chip can't run the engine")?;
         let desc = wgpu::DeviceDescriptor {
             label: Some("the engine, on the app's device"),
+            // Vulkan has it with no feature turned on: the app's device needn't have asked for it.
+            required_features: exposed.features & wgpu::Features::TIMESTAMP_QUERY,
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         };

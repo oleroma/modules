@@ -16,6 +16,7 @@ use super::rest::{Asked, Rest};
 use super::{Effects, Fluid, Step};
 use crate::fluid::{Bucket, Feed, FluidCore, FluidInput, FluidOutput};
 use crate::material::{Layer, MM_PER_DIP};
+use crate::work::{self, Count, Timing};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -199,6 +200,7 @@ impl Fastest {
         passes: &Passes,
         views: [&wgpu::TextureView; 2],
         size: [u32; 2],
+        times: Option<wgpu::ComputePassTimestampWrites>,
     ) {
         self.state.store(1, Ordering::Release);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -227,7 +229,7 @@ impl Fastest {
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("liquid fastest"),
-                timestamp_writes: None,
+                timestamp_writes: times,
             });
             pass.set_pipeline(&passes.fastest);
             pass.set_bind_group(0, &group, &[]);
@@ -755,6 +757,7 @@ impl Liquid {
         i: &FluidInput,
         layer: &Layer,
     ) -> Result<(), String> {
+        let _timing = Timing::of(Count::StepNs);
         // The last step's held commands go before this step's.
         self.submit_held(queue);
         // One design unit (a ripple) is `i.r` px on the screen.
@@ -826,8 +829,11 @@ impl Liquid {
         let stirred = fresh || moved.is_some() || !i.removed.is_empty() || pours(i);
         self.rests = self.rest.rests(&asked, self.sparkles.read(), dt, stirred);
         if self.rests {
+            work::add(Count::Rests, 1);
             return Ok(());
         }
+        work::add(Count::Steps, 1);
+        self.fluid.begin_step(device, queue);
         self.fluid.feed(KEY, size, asked.cells);
         let step = stepped_by(layer, &place);
         // One part's commands go with the maps' in one submission ([`Liquid::submit_held`]);
@@ -916,8 +922,8 @@ impl Liquid {
         }
         let faded = self.ink_in(i, dt, fresh);
         let (Some(read), Some(fed), Some(g)) = (
-            self.fluid.read(KEY),
-            self.fluid.fed(KEY),
+            self.fluid.read(KEY).cloned(),
+            self.fluid.fed(KEY).cloned(),
             self.grids.as_mut(),
         ) else {
             return;
@@ -960,12 +966,12 @@ impl Liquid {
             &self.passes,
             &mut self.binds,
             g,
-            [read, fed],
+            [&read, &fed],
             substeps,
         );
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let mut encoder = device.create_command_encoder(&Default::default());
-        run(&mut encoder, &steps, size);
+        run(&mut encoder, &steps, size, self.fluid.clock().pass());
         drop(steps);
         // The fields this step left are where the last substep carried them.
         if at != now {
@@ -979,12 +985,13 @@ impl Liquid {
             device,
             queue,
             &mut encoder,
-            [&view(read), &view(fed), &view(&g.maps[1])],
+            [&view(&read), &view(&fed), &view(&g.maps[1])],
             size,
             h,
             [self.grid[0], self.grid[1]],
             dt,
             &plan,
+            self.fluid.clock().pass(),
         );
         // The fastest it flows, read back for the next frame's parts (one reading at a time).
         let asking = self.fastest.state.load(Ordering::Acquire) == 0;
@@ -993,11 +1000,15 @@ impl Liquid {
                 device,
                 &mut encoder,
                 &self.passes,
-                [&view(read), &view(fed)],
+                [&view(&read), &view(&fed)],
                 size,
+                self.fluid.clock().pass(),
             );
         }
         g.now = now;
+        if let Some(c) = self.fluid.clock().running() {
+            c.end(&mut encoder);
+        }
         self.held = Some((encoder, asking));
         if !self.hold {
             self.submit_held(queue);
@@ -1042,6 +1053,7 @@ impl Liquid {
 
     /// Submits the last step's commands, if held, and asks for what it reads back.
     pub fn submit_held(&mut self, queue: &wgpu::Queue) {
+        let _timing = Timing::of(Count::StepNs);
         let Some((encoder, asking)) = self.held.take() else {
             let fluid: Vec<_> = self.fluid.take_held().collect();
             if !fluid.is_empty() {
@@ -1054,6 +1066,9 @@ impl Liquid {
             self.fastest.ask();
         }
         self.sparkles.ask();
+        if let Some(c) = self.fluid.clock().running() {
+            c.ask();
+        }
     }
 
     /// The maps the look reads, as `engine::host` lays them out: flow, ink (premultiplied),
@@ -1133,10 +1148,11 @@ fn run(
     encoder: &mut wgpu::CommandEncoder,
     steps: &[(&wgpu::ComputePipeline, wgpu::BindGroup)],
     size: [u32; 2],
+    times: Option<wgpu::ComputePassTimestampWrites>,
 ) {
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
         label: Some("liquid"),
-        timestamp_writes: None,
+        timestamp_writes: times,
     });
     for (pipeline, group) in steps {
         pass.set_pipeline(pipeline);

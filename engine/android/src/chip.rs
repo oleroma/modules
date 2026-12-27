@@ -221,8 +221,9 @@ impl GelChip {
                     apply_limit_buckets: false,
                 }))
                 .map_err(|e| format!("adapter: {e}"))?;
-            let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
-                .map_err(|e| format!("device: {e}"))?;
+            let (device, queue) =
+                pollster::block_on(adapter.request_device(&engine::gpu::clock::timed(&adapter)))
+                    .map_err(|e| format!("device: {e}"))?;
             self.host.use_device(&device);
             self.card = Some(Card::new(device, queue, adapter, self.names.len() * 4));
         }
@@ -497,8 +498,9 @@ impl Card {
             apply_limit_buckets: false,
         }))
         .map_err(|e| format!("adapter: {e}"))?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
-            .map_err(|e| format!("device: {e}"))?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&engine::gpu::clock::timed(&adapter)))
+                .map_err(|e| format!("device: {e}"))?;
         let mut card = Card::new(device, queue, adapter, look_floats);
         card.pipeline_for(wgpu::TextureFormat::Rgba8Unorm);
         let mut chip = Chip::new(&card.device);

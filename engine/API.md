@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.57.0. Each part names the code it describes; the code's own comments
+As of engine 0.58.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
@@ -189,6 +189,22 @@ The engine keeps the frame rate up itself. The app hands in what only the operat
 
 Android: `GelChip.power(mode, cap, screenHz)` (`BATTERY`, `NORMAL`, `PERFORMANCE`, `CUSTOM`),
 `GelChip.pace(workMs, intervalMs)` (gives the frame rate), `getFps()`, `isBraked()`, `GelChip.budget(vals, mode, out)` (the level and what it spends, from the settings alone).
+
+### How much it works
+
+What the app's effects ask of the battery: the engine adds up its work from the moment it is loaded,
+and the app takes the difference between two readings, such as from the screen going off to it
+coming on. Reading costs nothing to speak of and counting wakes nothing. These are measured times
+and counts, not energy: only the phone's own battery readings know that.
+
+| Call | What it does |
+|---|---|
+| `link::tools::work()` (Android `Work.now()`) | The totals so far, of the engine in use. On Android null without an engine, or with an engine file older than 0.58.0 (in Rust all none). |
+| `w.since(&before)` (`since`) | What was added since an earlier reading. |
+| `Count::Steps`, `Rests`, `Cells` (`steps`, `rests`, `cells`) | Steps taken on the graphics chip, steps a liquid at rest was asked for and didn't need, cells stepped. |
+| `w.gpu_ms_a_step()`, `w.gpu_s()` (`gpuMsAStep`, `gpuSeconds`) | The graphics chip's time a step and over all of them, reckoned from one step in eight (`work::TIMED_EVERY`); none until one was timed, or on a chip that gives no times. The app's own drawing isn't in it, nor copying the maps to where the app draws them. |
+| `w.cpu_s()` (`cpuSeconds`) | Time the app's threads spent handing over steps and mixing sound. The whole app's processor time is the system's to give (Android `Process.getElapsedCpuTime`). |
+| `w.sound_s()` (`soundSeconds`) | How long the app's sound output was open, playing or silent. |
 
 ### Gel body
 

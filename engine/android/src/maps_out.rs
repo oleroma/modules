@@ -472,7 +472,7 @@ pub unsafe fn open_device(adapter: &wgpu::Adapter) -> Option<(wgpu::Device, wgpu
         ash::android::external_memory_android_hardware_buffer::NAME,
         ash::ext::queue_family_foreign::NAME,
     ];
-    let desc = wgpu::DeviceDescriptor::default();
+    let desc = engine::gpu::clock::timed(adapter);
     // SAFETY: wgpu's own adapter, opened once with its own features and limits.
     let open = unsafe {
         let hal = adapter.as_hal::<Vulkan>()?;

@@ -33,6 +33,7 @@ mod slosh;
 mod sound;
 mod trail;
 mod tune;
+mod work;
 
 use engine::body::GelBody;
 use engine::physics::GooPhysics;
@@ -271,6 +272,17 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
         frame_calls(),
     ]
     .concat()
+}
+
+/// Calls an app may do without: one built before they came has no class for them, and still takes
+/// this library (they aren't in [`fingerprint`]); a newer app with an older library finds them not
+/// bound, and its class says so.
+fn optional_table() -> Vec<(&'static str, Vec<Native>)> {
+    let f = |p: *const ()| p as *mut c_void;
+    vec![(
+        "oleroma/engine/Work",
+        vec![("nRead", "([J)I", f(work::work_read as *const ()))],
+    )]
 }
 
 /// The engine's own: its look, live tuning and profiles.
@@ -594,6 +606,14 @@ fn register(env: &mut JNIEnv) -> jni::errors::Result<()> {
         let calls: Vec<_> = calls.iter().map(|&(n, s, f)| method(n, s, f)).collect();
         env.register_native_methods(format!("{class}$J"), &calls)?;
     }
+    for (class, calls) in optional_table() {
+        let Ok(class) = env.find_class(format!("{class}$J")) else {
+            env.exception_clear()?;
+            continue;
+        };
+        let calls: Vec<_> = calls.iter().map(|&(n, s, f)| method(n, s, f)).collect();
+        env.register_native_methods(&class, &calls)?;
+    }
     Ok(())
 }
 
@@ -629,7 +649,7 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut RawVm, _reserved: *mut c_void)
 }
 
 /// What an engine file and an app must agree on, as one number: every class, name and signature the
-/// bridge binds, and all the look needs from the app (its "@host" lines, but for the optional ones).
+/// bridge binds (but [`optional_table`]'s), and all the look needs from the app (its "@host" lines, but for the optional ones).
 /// A pushed or downloaded engine runs with the app's own classes and shader, so when this changes,
 /// `API` (and `Engine.API` in java/) must go up: the test below says so.
 pub fn fingerprint() -> u64 {

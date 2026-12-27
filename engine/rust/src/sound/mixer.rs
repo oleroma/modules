@@ -1,6 +1,7 @@
 //! The live synth's mixer: voices started by the goo's events, mixed a block at a time.
 
 use super::*;
+use crate::work::{self, Count, Timing};
 
 /// How a sound plays: struck once, or held as its drone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -899,6 +900,8 @@ impl SynthMixer {
 
     /// Mixes one block into [`out`](Self::out), the voices' brightness opened `filter_k` of the way; true while anything sounds.
     pub fn render(&mut self, filter_k: f32) -> bool {
+        let _timing = Timing::of(Count::SoundNs);
+        work::add(Count::SoundFrames, self.block as u64);
         let k = self.liquid_k;
         self.stir += (self.stir_to - self.stir) * k;
         self.flow += (self.flow_to - self.flow) * k;

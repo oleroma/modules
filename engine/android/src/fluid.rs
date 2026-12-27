@@ -143,8 +143,10 @@ impl OnChip {
         let imports = opened.is_some();
         let (device, queue) = match opened {
             Some(d) => d,
-            None => pollster::block_on(adapter.request_device(&Default::default()))
-                .map_err(|e| format!("device: {e}"))?,
+            None => {
+                pollster::block_on(adapter.request_device(&engine::gpu::clock::timed(&adapter)))
+                    .map_err(|e| format!("device: {e}"))?
+            }
         };
         let refused = Arc::new(Mutex::new(Vec::new()));
         let kept = refused.clone();
