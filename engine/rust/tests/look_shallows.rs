@@ -415,3 +415,22 @@ fn a_wave_beside_a_zone_at_depth_0_leaves_it_dry_and_a_shallow_one_keeps_the_ink
         assert!((o.z / o.x - 160.0 / 200.0).abs() < 0.02, "{o:?}");
     }
 }
+
+#[test]
+fn a_dry_spot_has_no_surface_for_the_lamp_to_light() {
+    // The first film pictures (2026-12-27): faint marks on the film over an icon at Depth 0, the
+    // slope of liquid that isn't there.
+    let mut set = UNLIT.to_vec();
+    set.extend([("lamp", 100.0), ("film_opacity", 100.0)]);
+    let p = V2::new(W / 2.0 + 0.5, H / 2.0 + 0.5);
+    let sloped = |rg: [u8; 2], blue: u8| {
+        let mut look = look_with("swipely", 0.0, &set);
+        full_of_ink(&mut look, blue);
+        look.maps[2].px.fill([rg[0], rg[1], blue, 255]);
+        look.light(p)
+    };
+    let (still, steep) = ([128, 128], [40, 30]);
+    assert!((sloped(still, 160) - sloped(steep, 160)).abs() > 5.0);
+    let (a, b) = (sloped(still, 64), sloped(steep, 64));
+    assert!((a - b).abs() < 0.1, "{a} {b}");
+}

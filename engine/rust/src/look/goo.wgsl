@@ -41,7 +41,7 @@ const DYE_SHARE: f32 = 0.99752125;
 const EDGE: f32 = 0.08;
 const GLOW_DYE: f32 = 1.0;
 const LIQ_CATCH: f32 = 0.8;
-const GLOW_FILM: f32 = 0.04;
+const THIN_FILM: f32 = 0.04;
 
 fn cover(d_in: f32, s_in: f32) -> f32 {
     var d = d_in;
@@ -898,7 +898,8 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
                 bd = clamp(bd - dip, 0.0, 2.0 * (1.0 - dip));
             }
             if (U.hgtK.xy.x > 0.0) {
-                var hs: vec2f = (hm.rg * 255.0 - 128.0) / 127.0 * 2.0 * inside;
+                var skim: f32 = min(bd / THIN_FILM, 1.0);
+                var hs: vec2f = (hm.rg * 255.0 - 128.0) / 127.0 * 2.0 * inside * skim;
                 var s0: f32 = ss;
                 ss = max(s0, U.hgtK.xy.x);
                 sf = vec3f((sf.xy * s0 + hs * U.hgtK.xy.x) / ss, sf.z * s0 / ss);
@@ -915,7 +916,7 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
                     var i3: f32 = inside;
                     var i4: f32 = inside;
                     var ha: vec2f = h1.rg * i1 + h2.rg * i2 + h3.rg * i3 + h4.rg * i4;
-                    var hq: vec2f = (hs + (ha * 255.0 - 128.0 * (i1 + i2 + i3 + i4)) / 127.0 * 2.0) * 0.2;
+                    var hq: vec2f = (hs + (ha * 255.0 - 128.0 * (i1 + i2 + i3 + i4)) / 127.0 * 2.0 * skim) * 0.2;
                     var kh: f32 = U.skinK.xy.y * 3.1416;
                     kr = (kr * s0 + hq * U.hgtK.xy.x / (1.0 + kh * kh)) / ss;
                 }
@@ -927,7 +928,7 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
                 cf = vec4f(cf.rgb, cf.a * (1.0 - 0.2 * w));
             }
             if (U.lqG.x > 0.0) {
-                gdep = mix(1.0, bd, inside * (1.0 - clamp(U.glw.x, 0.0, 1.0))) * mix(1.0, min(bd / GLOW_FILM, 1.0), inside * clamp(U.glw.x, 0.0, 1.0));
+                gdep = mix(1.0, bd, inside * (1.0 - clamp(U.glw.x, 0.0, 1.0))) * mix(1.0, min(bd / THIN_FILM, 1.0), inside * clamp(U.glw.x, 0.0, 1.0));
             }
             var fGlow: bool = U.lqG.x > 0.0 && (U.lqG.w > 0.0 || U.glw.y > 0.0);
             if ((fGlow || U.thk.xy.y != 0.0) && ow > 0.0) {

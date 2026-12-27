@@ -85,8 +85,9 @@ const float GLOW_DYE = 1.0;
 // The share of the liquid's light a milky skin catches that it gives on toward the eye (liquidLight):
 // it scatters most of what it stops rather than swallowing it.
 const float LIQ_CATCH = 0.8;
-// How deep (1 the even depth) the liquid must be to glow in full where its glow doesn't follow its depth.
-const float GLOW_FILM = 0.04;
+// How deep (1 the even depth) the liquid must be to have a surface that tilts the light, and to glow in
+// full where its glow doesn't follow its depth: thinner, both fade out, to none where it is dry.
+const float THIN_FILM = 0.04;
 
 
 // How much of a pixel at distance d from an edge is inside it: antialiased, or blurred over s px.
@@ -1134,7 +1135,9 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
             }
             if (hgtK.x > 0.0) {
                 // The liquid's own surface joins the pattern's: one slope, one strength, for every light.
-                float2 hs = (hm.rg * 255.0 - 128.0) / 127.0 * 2.0 * inside;
+                // (Dry, there is no surface: the film shows as it is.)
+                float skim = min(bd / THIN_FILM, 1.0);
+                float2 hs = (hm.rg * 255.0 - 128.0) / 127.0 * 2.0 * inside * skim;
                 float s0 = ss;
                 ss = max(s0, hgtK.x);
                 sf = float3((sf.xy * s0 + hs * hgtK.x) / ss, sf.z * s0 / ss);
@@ -1154,7 +1157,7 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
                     float i3 = inside;
                     float i4 = inside;
                     float2 ha = h1.rg * i1 + h2.rg * i2 + h3.rg * i3 + h4.rg * i4;
-                    float2 hq = (hs + (ha * 255.0 - 128.0 * (i1 + i2 + i3 + i4)) / 127.0 * 2.0) * 0.2;
+                    float2 hq = (hs + (ha * 255.0 - 128.0 * (i1 + i2 + i3 + i4)) / 127.0 * 2.0 * skim) * 0.2;
                     float kh = skinK.y * 3.1416;
                     kr = (kr * s0 + hq * hgtK.x / (1.0 + kh * kh)) / ss;
                 }
@@ -1172,8 +1175,8 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
             }
             // The liquid's glow comes from all the dye along the way, so it follows the liquid's own depth
             // always (brighter where Compressibility piles it up), whatever See-through where thin says of the body's cover.
-            // (Glow from depth 0 is even down to a film GLOW_FILM deep and fades out below it: no dye, no glow.)
-            if (lqG.x > 0.0) gdep = mix(1.0, bd, inside * (1.0 - clamp(glw.x, 0.0, 1.0))) * mix(1.0, min(bd / GLOW_FILM, 1.0), inside * clamp(glw.x, 0.0, 1.0));
+            // (Glow from depth 0 is even down to a film THIN_FILM deep and fades out below it: no dye, no glow.)
+            if (lqG.x > 0.0) gdep = mix(1.0, bd, inside * (1.0 - clamp(glw.x, 0.0, 1.0))) * mix(1.0, min(bd / THIN_FILM, 1.0), inside * clamp(glw.x, 0.0, 1.0));
             // Only the liquid's own shapes ([ow]) take its flow's light and clearness; any other dot's liquid is as it is.
             // How hard it is stirred is read once for both.
             bool fGlow = lqG.x > 0.0 && (lqG.w > 0.0 || glw.y > 0.0);

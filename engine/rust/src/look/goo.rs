@@ -8,7 +8,7 @@ pub const DYE_SHARE: f32 = 0.99752125f32;
 pub const EDGE: f32 = 0.08f32;
 pub const GLOW_DYE: f32 = 1.0f32;
 pub const LIQ_CATCH: f32 = 0.8f32;
-pub const GLOW_FILM: f32 = 0.04f32;
+pub const THIN_FILM: f32 = 0.04f32;
 pub const SKY_FLAT: f32 = 0.2925f32;
 pub const LAMP_Z0: f32 = 0.66063f32;
 pub const LAMP_FLAT: f32 = 0.75071f32;
@@ -837,7 +837,8 @@ pub trait Goo {
                     bd = clamp(bd - dip, 0.0f32, 2.0f32 * (1.0f32 - dip));
                 }
                 if self.hgtK().x > 0.0f32 {
-                    let mut hs: V2 = (hm.xy() * 255.0f32 - 128.0f32) / 127.0f32 * 2.0f32 * inside;
+                    let mut skim: f32 = min(bd / THIN_FILM, 1.0f32);
+                    let mut hs: V2 = (hm.xy() * 255.0f32 - 128.0f32) / 127.0f32 * 2.0f32 * inside * skim;
                     let mut s0: f32 = ss;
                     ss = max(s0, self.hgtK().x);
                     sf = V3::make(((sf.xy() * s0 + hs * self.hgtK().x) / ss, sf.z * s0 / ss));
@@ -854,7 +855,7 @@ pub trait Goo {
                         let mut i3: f32 = inside;
                         let mut i4: f32 = inside;
                         let mut ha: V2 = h1.xy() * i1 + h2.xy() * i2 + h3.xy() * i3 + h4.xy() * i4;
-                        let mut hq: V2 = (hs + (ha * 255.0f32 - 128.0f32 * (i1 + i2 + i3 + i4)) / 127.0f32 * 2.0f32) * 0.2f32;
+                        let mut hq: V2 = (hs + (ha * 255.0f32 - 128.0f32 * (i1 + i2 + i3 + i4)) / 127.0f32 * 2.0f32 * skim) * 0.2f32;
                         let mut kh: f32 = self.skinK().y * 3.1416f32;
                         kr = (kr * s0 + hq * self.hgtK().x / (1.0f32 + kh * kh)) / ss;
                     }
@@ -866,7 +867,7 @@ pub trait Goo {
                     cf = V4::make((cf.xyz(), cf.w * (1.0f32 - 0.2f32 * w)));
                 }
                 if self.lqG().x > 0.0f32 {
-                    gdep = mix(1.0f32, bd, inside * (1.0f32 - clamp(self.glw().x, 0.0f32, 1.0f32))) * mix(1.0f32, min(bd / GLOW_FILM, 1.0f32), inside * clamp(self.glw().x, 0.0f32, 1.0f32));
+                    gdep = mix(1.0f32, bd, inside * (1.0f32 - clamp(self.glw().x, 0.0f32, 1.0f32))) * mix(1.0f32, min(bd / THIN_FILM, 1.0f32), inside * clamp(self.glw().x, 0.0f32, 1.0f32));
                 }
                 let mut fGlow: bool = self.lqG().x > 0.0f32 && (self.lqG().w > 0.0f32 || self.glw().y > 0.0f32);
                 if (fGlow || self.thk().y != 0.0f32) && ow > 0.0f32 {

@@ -8,7 +8,8 @@
   (`film_hue`, `film_saturation`, `film_brightness`). It lies under the liquid over the whole shape;
   no light changes its colour, and reflections and glow lie over it.
 - Dry is dry. The liquid's depth reaches 0 (the look stopped at 0.04 of the even depth and the map a
-  hair above none), and there it covers nothing and glows not at all, whatever its dye.
+  hair above none), and there it covers nothing, glows not at all and has no
+  slope to light, whatever its dye.
 - Liquid brightness (`liquid_brightness`, Base liquid › Brightness, 1 by default): dark colours, down to
   black. The buckets have it too.
 - What looks different with the settings as they were:
