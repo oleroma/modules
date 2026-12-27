@@ -1,529 +1,523 @@
-<title>Goo Playground</title>
-<meta name="claude:viewport-fit-sides" content="cover">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Goo lab</title>
+<meta name="claude:search" content="Goo lab: a live fluid simulation in the browser. Drag a glowing liquid shape or a vinyl record, stir ink or smoke with the mouse or a finger, and change every physical setting on sliders. Dark page, a big picture beside a settings panel. Also known as the fluid playground or physics sandbox.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap">
 <style>
-/* Layout: the liquid fills the stage; settings sit in a side panel (below the stage on a phone). One dark look: the goo glows on black. */
-:root {
-  --ground: #0a0a0d;
-  --panel: #121217;
-  --line: #24242c;
-  --ink: #e9e7ef;
-  --muted: #8d8a99;
-  --accent: #ff6af7;
-  --accent-soft: #ff6af74d;
-  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Menlo, monospace;
-  color-scheme: dark;
-}
-html, body { height: 100%; }
+:root { color-scheme: dark; --ground: #09090b; --panel: #111115; --raised: #1c1c22; --line: #2a2a32; --ink: #ecebf0; --muted: #9b99a6; --pink: #ff6af7; }
+* { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
-body { background: var(--ground); color: var(--ink); font-family: var(--sans); overflow: hidden; }
-.app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
-.stage { position: relative; min-width: 0; min-height: 0; touch-action: none; overflow: hidden; }
-#view { position: absolute; left: 0; top: 0; display: block; image-rendering: pixelated; }
-.bar { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); bottom: 16px; right: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; pointer-events: none; }
-.bar > * { pointer-events: auto; }
-button { font: 500 13px/1 var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; cursor: pointer; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.45 "Hanken Grotesk", system-ui, sans-serif; overflow: hidden; }
+main { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 380px; }
+#stage { position: relative; overflow: hidden; touch-action: none; }
+canvas { position: absolute; left: 0; top: 0; image-rendering: pixelated; cursor: grab; touch-action: none; }
+canvas:active { cursor: grabbing; }
+#words { position: absolute; margin: 0; padding: 0; border: 0; outline: 0; background: none; color: #fffffff0; caret-color: #fff; font-family: inherit; font-weight: 500; text-align: center; text-shadow: 0 1px 2px #0006; }
+#bar { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; pointer-events: none; }
+#bar button { pointer-events: auto; }
+#stats { position: absolute; left: 16px; top: 14px; right: 16px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; pointer-events: none; }
+#hint { color: var(--muted); font-size: 13px; }
+#note { position: absolute; inset: 0; display: grid; place-items: center; padding: 32px; text-align: center; color: var(--ink); background: #09090bd9; white-space: pre-line; overflow-wrap: anywhere; }
+button, input[type=search], input[type=text], textarea { font: inherit; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
+button { min-height: 40px; padding: 0 14px; font-weight: 500; font-size: 14px; cursor: pointer; touch-action: manipulation; }
 button:hover { border-color: var(--muted); }
-button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button.primary { border-color: var(--accent-soft); }
-.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
-.seg button { padding: 7px 6px; }
-.seg button[aria-checked="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
-#view { cursor: grab; touch-action: none; }
-.words { position: absolute; left: 0; top: 0; margin: 0; padding: 0; border: 0; outline: none; background: transparent; color: rgba(255, 255, 255, 0.92); caret-color: #fff; font-family: var(--sans); font-weight: 500; text-align: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
-#view:active { cursor: grabbing; }
-.hint { font-size: 12px; color: var(--muted); padding-inline: 4px; }
-.stats { margin-left: auto; font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
-.side { min-width: 0; min-height: 0; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding-block: 16px 24px; padding-left: 16px; padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 12px; }
-h1 { font: 600 17px/1.2 var(--sans); margin: 0; letter-spacing: 0.01em; }
-.lede { font-size: 12.5px; line-height: 1.5; color: var(--muted); margin: 0; }
-details { border-top: 1px solid var(--line); padding-top: 10px; }
-summary { cursor: pointer; font: 600 11px/1.4 var(--sans); text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); list-style: none; display: flex; justify-content: space-between; }
-summary::after { content: "+"; font-family: var(--mono); }
-details[open] summary::after { content: "−"; }
-.rows { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
-.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: baseline; }
-.row label { font-size: 13px; cursor: default; overflow-wrap: anywhere; }
-.row.changed label::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; }
-.row output { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
-.row input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 2px 0 0; }
-.row small { grid-column: 1 / -1; font-size: 11.5px; color: var(--muted); line-height: 1.4; }
-.part { font: 500 11px var(--mono); color: var(--muted); padding-top: 4px; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
-.status { font: 11.5px/1.4 var(--mono); color: var(--muted); min-height: 1.4em; overflow-wrap: anywhere; }
-textarea#copied { width: 100%; height: 120px; font: 11.5px var(--mono); color: var(--ink); background: var(--ground); border: 1px solid var(--line); border-radius: 6px; }
-.nogpu { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); font-size: 14px; line-height: 1.5; }
-@media (max-width: 760px) {
-  body { overflow: auto; }
-  .app { height: auto; grid-template-columns: minmax(0, 1fr); }
-  .stage { height: 62vh; min-height: 320px; }
-  .side { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
-  .hint { display: none; }
+:focus-visible { outline: 2px solid var(--pink); outline-offset: 2px; }
+#words:focus-visible { outline: 0; }
+aside { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+#top { padding: 16px 16px 12px; display: grid; gap: 12px; border-bottom: 1px solid var(--line); }
+h1 { margin: 0; font-size: 20px; line-height: 1.1; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; }
+h1 small { font-size: 13px; font-weight: 400; color: var(--muted); }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; background: var(--ground); border-radius: 10px; padding: 4px; }
+.seg button { background: none; border-color: transparent; padding: 0 6px; min-height: 36px; }
+.seg button[aria-checked=true] { background: var(--ink); color: #111; }
+.wrap { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#find { display: flex; gap: 8px; }
+#search { flex: 1; min-height: 40px; padding: 0 12px; }
+#only[aria-pressed=true] { background: var(--pink); color: #1b0419; border-color: var(--pink); }
+#list { overflow-y: auto; flex: 1; padding: 0 16px 24px; }
+details { border-bottom: 1px solid var(--line); }
+summary { cursor: pointer; padding: 12px 0; font-weight: 600; display: flex; justify-content: space-between; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary span { color: var(--muted); font-weight: 400; font-size: 13px; }
+.idle > summary { color: var(--muted); }
+.row { padding: 6px 0 10px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; }
+.row label { font-size: 14px; }
+.row.changed label::after { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--pink); margin-left: 7px; vertical-align: 1px; }
+.row.idle label, .row.idle .val { color: var(--muted); }
+.row.idle input[type=range], .row.idle .seg { opacity: .4; }
+.val { width: 112px; text-align: right; padding: 3px 8px; font-size: 14px; background: none; border-color: transparent; font-variant-numeric: tabular-nums; }
+.val:hover, .val:focus { background: var(--raised); border-color: var(--line); }
+.row input[type=range], .row .seg, .row p { grid-column: 1 / -1; }
+.row input[type=range] { width: 100%; margin: 0; height: 24px; accent-color: var(--pink); }
+.row p { margin: 0; font-size: 13px; color: var(--muted); }
+.row p button { min-height: 32px; margin-top: 6px; font-size: 13px; display: block; }
+.name { background: none; border: 0; padding: 0; min-height: 28px; text-align: left; font-weight: 400; }
+.tests { display: grid; gap: 8px; padding-bottom: 14px; }
+.tests button { text-align: left; padding: 10px 14px; line-height: 1.35; }
+.tests button span { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
+#foot { border-top: 1px solid var(--line); padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px; }
+#said { flex-basis: 100%; font-size: 13px; color: var(--muted); }
+#said:empty { display: none; }
+textarea { width: 100%; height: 110px; font-size: 13px; padding: 8px; }
+@media (max-width: 820px) {
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 52% minmax(0, 1fr); }
+  aside { border-left: 0; border-top: 1px solid var(--line); }
+  #hint, h1 small { display: none; }
+  #top { padding: 10px 16px; gap: 8px; }
+  h1 { display: none; }
+  #bar { left: 10px; right: 10px; bottom: 10px; }
+  input[type=search], .val { font-size: 16px; }
+  #foot { padding: 8px 16px; }
 }
-@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
 </style>
-
-<div class="app">
-  <div class="stage" id="stage">
-    <canvas id="view" aria-label="The liquid shape: drag to throw it, right button for a stream of ink, tap to pour a colour"></canvas>
-    <input id="words" class="words" type="text" value="" maxlength="60" spellcheck="false" autocomplete="off" aria-label="Text in the shape">
-    <div class="nogpu" id="nogpu" hidden></div>
-    <div class="bar">
-      <button id="play" class="primary" type="button">Pause</button>
-      <button id="reset" type="button">Reset liquid</button>
+</head>
+<body>
+<main>
+  <div id="stage">
+    <canvas id="view" aria-label="The live fluid: drag the shape or the record, stir beside it"></canvas>
+    <input id="words" type="text" maxlength="60" spellcheck="false" autocomplete="off" aria-label="Text in the shape" hidden>
+    <div id="stats" role="status"></div>
+    <div id="bar">
+      <button id="play" type="button">Pause</button>
+      <button id="reset" type="button">Start afresh</button>
       <button id="shake" type="button">Shake</button>
-      <span class="hint">Drag to throw · right button: stream of ink · tap to pour · type in the shape</span>
-      <span class="stats" id="stats"></span>
+      <button id="compare" type="button">Hold for the app's values</button>
+      <span id="hint"></span>
     </div>
+    <div id="note">Starting the engine…</div>
   </div>
-  <aside class="side">
-    <h1>Goo Playground</h1>
-    <p class="lede">The shared engine's liquid, running here as it runs in swipely and Oryx, drawn with the same look. Drag the shape and let go to throw the liquid, as an Oryx window does; hold the right button (or a second finger) for a stream of ink; tap to pour a colour. Type in the shape: the water over the letters goes shallow, and the liquid flows round them. A dot next to a name means it differs from the apps' value; double-click a name to put it back.</p>
-    <div id="groups"></div>
-    <div class="actions">
-      <button id="copyTune" type="button">Copy tune.json</button>
-      <button id="copySettings" type="button">Copy settings</button>
-      <button id="defaults" type="button">All back to the apps' values</button>
+  <aside>
+    <div id="top">
+      <h1>Goo lab <small id="version"></small></h1>
+      <div class="seg" id="looks" role="radiogroup" aria-label="Start from"></div>
+      <div class="seg" id="starts" role="radiogroup" aria-label="Start from these values"></div>
+      <div id="find">
+        <input id="search" type="search" placeholder="Find a setting" aria-label="Find a setting">
+        <button id="only" type="button" aria-pressed="false">Changed</button>
+      </div>
     </div>
-    <div class="status" id="status" role="status"></div>
-    <textarea id="copied" aria-label="Copied text" readonly hidden></textarea>
+    <div id="list"></div>
+    <div id="foot">
+      <button id="copy" type="button">Copy what I changed</button>
+      <button id="back" type="button">All back to the app's</button>
+      <div id="said" role="status"></div>
+      <textarea id="copied" aria-label="What you changed" readonly hidden></textarea>
+    </div>
   </aside>
-</div>
+</main>
+<script id="tests" type="application/json">__TESTS__</script>
+<script type="module">
+import init, { open as openLab, engine_version } from "./goolab.js";
 
-<script id="host-wgsl" type="text/plain">__HOST_WGSL__</script>
-<script>
-const WASM = "__WASM_B64__";
 const $ = (id) => document.getElementById(id);
-const status = (s) => { $("status").textContent = s; };
-const store = {
-  get(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+const say = (s) => { $("said").textContent = s; };
+const stop = (s) => { $("note").hidden = false; $("note").textContent = s; };
+const el = (tag, set = {}, ...kids) => { const e = Object.assign(document.createElement(tag), set); e.append(...kids); return e; };
+
+// The looks, in the engine's order (src/looks.rs), with what the pointer does in each.
+const LIQUID_HINT = "Drag to throw it · right button (or a second finger): stream of ink · tap: pour a colour · type in it";
+const LOOKS = [
+  { name: "Swipely", text: "", hint: LIQUID_HINT },
+  { name: "Oryx win", text: "oryx", hint: LIQUID_HINT },
+  { name: "Vinyl", hint: "Drag the record through the gas · drag beside it to stir · tap it: play or stop · wheel: its size" },
+];
+// Named sets of values (web/tests.json): those with `start` are buttons under the looks, the rest
+// the list's Tests; the one with `opens` is what its look opens with in a new browser.
+const TESTS = JSON.parse($("tests").textContent);
+
+// What this browser remembers: the look, and in each what differs from the app and its text.
+const KEY = "goo-lab";
+const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } })();
+saved.changed ??= {};
+saved.text ??= {};
+let saving = 0;
+const save = () => { clearTimeout(saving); saving = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} }, 200); };
+
+// (`waiting`: for the look's first picture.)
+let lab, waiting = false, look = 0, settings = [], rows = new Map();
+const changed = () => (saved.changed[LOOKS[look].name] ??= {});
+const valueOf = (s) => changed()[s.name] ?? s.default;
+
+// ---- The settings panel --------------------------------------------------------------------
+
+const digits = (s, v) => (s.step >= 1 ? 0 : s.log ? Math.max(0, 3 - Math.floor(Math.log10(Math.max(Math.abs(v), 1e-3)) + 1)) : s.step >= 0.1 ? 1 : s.step >= 0.01 ? 2 : 3);
+const written = (s, v) => (s.last && v >= s.max ? s.last : String(+v.toFixed(Math.min(digits(s, v), 4))));
+// Where value `v` is on its slider, 0 to 1000, and back (log ones run over the logarithm).
+const place = (s, v) => 1000 * (s.log ? Math.log(v / s.min) / Math.log(s.max / s.min) : (v - s.min) / (s.max - s.min));
+const at = (s, p) => {
+  const v = s.log ? s.min * (s.max / s.min) ** (p / 1000) : s.min + (s.max - s.min) * p / 1000;
+  return s.step && p < 1000 ? Math.min(s.max, s.min + Math.round((v - s.min) / s.step) * s.step) : p >= 1000 ? s.max : v;
 };
 
-async function main() {
-  const bytes = Uint8Array.from(atob(WASM), (c) => c.charCodeAt(0));
-  const { instance } = await WebAssembly.instantiate(bytes, {});
-  const X = instance.exports;
-  const mem = () => X.memory.buffer;
-  const text = (len) => new TextDecoder().decode(new Uint8Array(mem(), X.pg_text(), len));
-  const send = (fn, s) => {
-    const b = new TextEncoder().encode(s);
-    const p = X.pg_alloc(b.length);
-    new Uint8Array(mem(), p, b.length).set(b);
-    const n = fn(p, b.length);
-    X.pg_free(p, b.length);
-    return n;
-  };
-
-  // ---- Settings and knobs -------------------------------------------------------------
-  const settings = JSON.parse(text(X.pg_settings()));
-  const knobs = JSON.parse(text(X.pg_knobs()));
-  const saved = store.get("goo-playground") || {};
-  $("words").value = typeof saved.text === "string" ? saved.text : "oryx";
-  const vals = settings.map((s) => (saved.settings && s.name in saved.settings ? saved.settings[s.name] : s.default));
-  const tune = { liquid: {}, look: {} };
-  for (const part of Object.keys(tune)) Object.assign(tune[part], (saved.tune || {})[part] || {});
-
-  const fmt = (v, step) => (step >= 1 ? String(Math.round(v)) : step >= 0.01 ? v.toFixed(2) : v.toFixed(3));
-  const groups = $("groups");
-  const section = (title, open) => {
-    const d = document.createElement("details");
-    d.open = open;
-    d.innerHTML = `<summary>${title}</summary><div class="rows"></div>`;
-    groups.append(d);
-    return d.querySelector(".rows");
-  };
-  const row = (rows, id, label, about, min, max, step, value, def, onInput) => {
-    const r = document.createElement("div");
-    r.className = "row";
-    r.innerHTML = `<label for="${id}" title="${about.replace(/"/g, "&quot;")}"></label><output for="${id}"></output>` +
-      `<input id="${id}" type="range" min="${min}" max="${max}" step="${step || "any"}">`;
-    r.querySelector("label").textContent = label;
-    const input = r.querySelector("input");
-    const out = r.querySelector("output");
-    const show = (v) => { out.textContent = fmt(v, step); r.classList.toggle("changed", Math.abs(v - def) > 1e-6); };
-    input.value = value;
-    show(value);
-    input.addEventListener("input", () => { const v = parseFloat(input.value); show(v); onInput(v); });
-    r.querySelector("label").addEventListener("dblclick", () => { input.value = def; show(def); onInput(def); });
-    rows.append(r);
-    return { set(v) { input.value = v; show(v); } };
-  };
-
-  // A setting with named options: one button each.
-  const choice = (rows, s, i) => {
-    const r = document.createElement("div");
-    r.className = "seg";
-    r.setAttribute("role", "radiogroup");
-    r.setAttribute("aria-label", s.label);
-    r.title = s.about;
-    const buttons = s.options.map((name, k) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = name;
-      b.setAttribute("role", "radio");
-      b.onclick = () => { vals[i] = k; X.pg_set(i, k); show(k); save(); };
-      r.append(b);
-      return b;
-    });
-    const show = (v) => buttons.forEach((b, k) => b.setAttribute("aria-checked", String(k === Math.round(v))));
-    show(vals[i]);
-    rows.append(r);
-    return { set(v) { show(v); } };
-  };
-
-  const save = () => store.set("goo-playground", {
-    settings: Object.fromEntries(settings.map((s, i) => [s.name, vals[i]]).filter(([, v], i) => v !== settings[i].default)),
-    tune,
-    text: $("words").value,
-  });
-  const settingRows = [];
-  const byGroup = {};
-  settings.forEach((s, i) => { (byGroup[s.group] ||= []).push(i); });
-  Object.entries(byGroup).forEach(([g, list], gi) => {
-    const rows = section(g, gi === 0);
-    for (const i of list) {
-      const s = settings[i];
-      X.pg_set(i, vals[i]);
-      if (s.options) { settingRows[i] = choice(rows, s, i); continue; }
-      settingRows[i] = row(rows, "s-" + s.name, s.label, s.about, s.min, s.max, s.step, vals[i], s.default, (v) => {
-        vals[i] = v; X.pg_set(i, v); save();
-      });
-    }
-  });
-
-  const tuneText = () => {
-    const t = {};
-    for (const [part, m] of Object.entries(tune)) if (Object.keys(m).length) t[part] = m;
-    return JSON.stringify(t, null, 2);
-  };
-  const applyTune = () => { status(text(send(X.pg_tune, tuneText()))); save(); };
-  const knobRows = [];
-  const krows = section("Engine knobs (tune.json)", false);
-  for (const part of ["liquid", "look"]) {
-    const p = document.createElement("div");
-    p.className = "part";
-    p.textContent = part;
-    krows.append(p);
-    for (const [name, k] of Object.entries(knobs[part] || {})) {
-      const range = k.max - k.min;
-      const step = range <= 1 ? 0.001 : range <= 10 ? 0.01 : range <= 100 ? 0.1 : 1;
-      const v = name in tune[part] ? tune[part][name] : k.built_in;
-      knobRows.push({ part, name, k, r: row(krows, `k-${part}-${name}`, name.replace(/_/g, " "), k.about, k.min, k.max, step, v, k.built_in, (x) => {
-        if (Math.abs(x - k.built_in) < 1e-9) delete tune[part][name]; else tune[part][name] = x;
-        applyTune();
-      }) });
-    }
-  }
-  applyTune();
-
-  const copy = async (s, what) => {
-    try { await navigator.clipboard.writeText(s); status(`${what} copied.`); $("copied").hidden = true; }
-    catch { const t = $("copied"); t.hidden = false; t.value = s; t.select(); status(`Select and copy ${what} below.`); }
-  };
-  $("copyTune").onclick = () => copy(tuneText(), "tune.json");
-  $("copySettings").onclick = () => copy(JSON.stringify(Object.fromEntries(settings.map((s, i) => [s.name, vals[i]])), null, 2), "Settings");
-  $("defaults").onclick = () => {
-    settings.forEach((s, i) => { vals[i] = s.default; X.pg_set(i, s.default); settingRows[i]?.set(s.default); });
-    for (const part of Object.keys(tune)) tune[part] = {};
-    for (const kr of knobRows) kr.r.set(kr.k.built_in);
-    applyTune();
-  };
-
-  // ---- Graphics card -------------------------------------------------------------------
-  const fail = (msg) => { const n = $("nogpu"); n.hidden = false; n.textContent = msg; };
-  if (!navigator.gpu) return fail("This browser can't draw with WebGPU. Open the playground in Chrome or Edge, on a computer or an Android phone.");
-  const canvas = $("view");
-  const look = text(X.pg_look());
-  const code = $("host-wgsl").textContent.replace("\n// @look\n", "\n" + look + "\n");
-  X.pg_uniforms();
-  const lookFloats = X.pg_look_floats();
-  const allFloats = X.pg_uniforms_len();
-
-  // Everything on the card, made anew if the card is lost (a driver reset, a phone putting the
-  // tab to sleep): the liquid itself lives in the engine and carries on.
-  let card = null;
-  let restarts = 0;
-  let textDirty = true;
-  const startCard = async () => {
-    const adapter = await navigator.gpu.requestAdapter();
-    if (!adapter) return fail("WebGPU is switched off or this graphics card isn't supported. Try Chrome or Edge, with hardware acceleration on.");
-    const device = await adapter.requestDevice();
-    device.addEventListener("uncapturederror", (e) => console.error("WebGPU:", e.error.message));
-    const ctx = canvas.getContext("webgpu");
-    const format = navigator.gpu.getPreferredCanvasFormat();
-    ctx.configure({ device, format, alphaMode: "opaque" });
-    const module = device.createShaderModule({ code });
-    const errs = (await module.getCompilationInfo()).messages.filter((m) => m.type === "error");
-    if (errs.length) return fail("The shader didn't compile: " + errs.map((m) => `line ${m.lineNum}: ${m.message}`).join("; "));
-    const F = GPUShaderStage.FRAGMENT;
-    const layout = device.createBindGroupLayout({ entries: [
-      { binding: 0, visibility: F, buffer: {} },
-      { binding: 1, visibility: F, buffer: {} },
-      ...[2, 3, 4, 5].map((b) => ({ binding: b, visibility: F, texture: {} })),
-      { binding: 6, visibility: F, sampler: {} },
-      { binding: 7, visibility: F, texture: {} },
-      { binding: 8, visibility: F, texture: {} },
-    ] });
-    const pipeline = device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      vertex: { module, entryPoint: "vs" },
-      fragment: { module, entryPoint: "fs", targets: [{ format }] },
-      primitive: { topology: "triangle-list" },
-    });
-    const lookBuf = device.createBuffer({ size: lookFloats * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const dotBuf = device.createBuffer({ size: (allFloats - lookFloats) * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-    const tex = [null, null, null, null, null, null];
-    let group = null;
-    const c = {
-      // The engine's maps, onto the card.
-      upload() {
-        let fresh = false;
-        for (let k = 0; k < 6; k++) {
-          const w = X.pg_map_w(k), h = X.pg_map_h(k);
-          const remake = !tex[k] || tex[k].width !== w || tex[k].height !== h;
-          // The text's picture changes only as the text does.
-          if (k === 4 && !remake && !textDirty) continue;
-          if (remake) {
-            if (tex[k]) tex[k].destroy();
-            tex[k] = device.createTexture({ size: [w, h], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-            fresh = true;
-          }
-          device.queue.writeTexture({ texture: tex[k] }, new Uint8Array(mem(), X.pg_map(k), w * h * 4), { bytesPerRow: w * 4 }, [w, h]);
-        }
-        textDirty = false;
-        if (fresh || !group) {
-          group = device.createBindGroup({ layout, entries: [
-            { binding: 0, resource: { buffer: lookBuf } },
-            { binding: 1, resource: { buffer: dotBuf } },
-            ...tex.slice(0, 4).map((t, i) => ({ binding: 2 + i, resource: t.createView() })),
-            { binding: 6, resource: sampler },
-            { binding: 7, resource: tex[4].createView() },
-            { binding: 8, resource: tex[5].createView() },
-          ] });
-        }
-      },
-      // One picture with the uniforms now, into `view` (the canvas's, when none is given).
-      draw(view) {
-        const u = new Float32Array(mem(), X.pg_uniforms(), allFloats);
-        device.queue.writeBuffer(lookBuf, 0, u, 0, lookFloats);
-        device.queue.writeBuffer(dotBuf, 0, u, lookFloats, allFloats - lookFloats);
-        const enc = device.createCommandEncoder();
-        const pass = enc.beginRenderPass({ colorAttachments: [{ view: view || ctx.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] });
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(0, group);
-        pass.draw(3);
-        pass.end();
-        return enc;
-      },
-      // The picture as the card draws it, read back (for checking the page in a test).
-      async snapshot() {
-        const [w, h] = [canvas.width, canvas.height];
-        const t = device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
-        const row = Math.ceil(w * 4 / 256) * 256;
-        const buf = device.createBuffer({ size: row * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-        const enc = c.draw(t.createView());
-        enc.copyTextureToBuffer({ texture: t }, { buffer: buf, bytesPerRow: row }, [w, h]);
-        device.queue.submit([enc.finish()]);
-        await buf.mapAsync(GPUMapMode.READ);
-        const src = new Uint8Array(buf.getMappedRange());
-        const out = new Uint8Array(w * h * 4);
-        const bgr = format === "bgra8unorm";
-        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-          const i = y * row + x * 4, o = (y * w + x) * 4;
-          out[o] = src[i + (bgr ? 2 : 0)]; out[o + 1] = src[i + 1]; out[o + 2] = src[i + (bgr ? 0 : 2)]; out[o + 3] = 255;
-        }
-        buf.unmap(); t.destroy(); buf.destroy();
-        return { w, h, rgba: out };
-      },
-      submit(enc) { device.queue.submit([enc.finish()]); },
-    };
-    c.upload();
-    device.lost.then((i) => {
-      if (card === c) card = null;
-      if (restarts++ < 3) setTimeout(startCard, 500);
-      else fail("The graphics card stopped drawing (" + (i.message || i.reason) + "). Reload the page to start again.");
-    });
-    card = c;
-  };
-  await startCard();
-  if (!card) return;
-
-  // ---- Size and finger -----------------------------------------------------------------
-  const stage = $("stage");
-  // Zoom: the picture is made at real size (CSS px as Oryx's DIPs, at the screen's own pixels)
-  // and each of its pixels shown as a square `zoom` screen pixels across, unsmoothed, as a photo
-  // editor zooms. The engine, its grid and the picture don't change with it.
-  const zoomAt = settings.findIndex((s) => s.name === "zoom");
-  let zoom = 1, dpr = 1;
-  const fit = () => {
-    const r = stage.getBoundingClientRect();
-    zoom = Math.max(1, Math.round(vals[zoomAt]));
-    dpr = Math.min(window.devicePixelRatio || 1, 3);
-    canvas.width = Math.max(1, Math.ceil(r.width * dpr / zoom));
-    canvas.height = Math.max(1, Math.ceil(r.height * dpr / zoom));
-    canvas.style.width = `${canvas.width * zoom / dpr}px`;
-    canvas.style.height = `${canvas.height * zoom / dpr}px`;
-    X.pg_size(canvas.width / dpr, canvas.height / dpr, dpr);
-  };
-  new ResizeObserver(fit).observe(stage);
-  fit();
-
-  // ---- The text in the shape --------------------------------------------------------------
-  // A text box rides on the shape; the page draws its letters into a picture (device px,
-  // centred on the shape) that the engine raises the liquid's floor under (Shallows) and the
-  // look thins the water over, to the pixel.
-  const words = $("words");
-  const maskCanvas = document.createElement("canvas");
-  const mctx = maskCanvas.getContext("2d", { willReadFrequently: true });
-  const textSize = settings.findIndex((s) => s.name === "text_size");
-  let textKey = "";
-  const placeText = () => {
-    const [cx, cy, hx, hy] = new Float32Array(mem(), X.pg_box(), 5);
-    const family = getComputedStyle(words).fontFamily;
-    const font = (px) => `500 ${px}px ${family}`;
-    // As big as Text size, smaller when it wouldn't fit across the shape.
-    let size = vals[textSize];
-    mctx.font = font(size);
-    const room = 2 * hx * 0.86, wide = mctx.measureText(words.value).width;
-    if (wide > room) size = Math.max(6, size * room / wide);
-    // The box only as wide as its text and a little room to type, so the rest of the shape
-    // still drags.
-    const boxW = Math.min(2 * hx, Math.max(wide * size / vals[textSize] + 2 * size, 4 * size));
-    const line = Math.ceil(size * 1.4);
-    // The box on the page, zoomed as the picture is.
-    const st = words.style;
-    st.left = `${(cx - boxW / 2) * zoom}px`; st.top = `${(cy - line / 2) * zoom}px`; st.width = `${boxW * zoom}px`;
-    st.height = st.lineHeight = `${line * zoom}px`; st.fontSize = `${size * zoom}px`;
-    const key = [words.value, size, hx, hy, dpr, family].join("|");
-    if (key === textKey) return;
-    textKey = key;
-    const W = Math.max(1, Math.ceil(2 * hx * dpr)), H = Math.max(1, Math.ceil(2 * hy * dpr));
-    maskCanvas.width = W; maskCanvas.height = H;
-    mctx.clearRect(0, 0, W, H);
-    mctx.font = font(size * dpr);
-    mctx.textAlign = "center";
-    mctx.textBaseline = "alphabetic";
-    mctx.fillStyle = "#fff";
-    // On the box's baseline: its line's middle, moved by half the font's ascent less its descent.
-    const m = mctx.measureText(words.value);
-    mctx.fillText(words.value, W / 2, H / 2 + (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2);
-    const px = mctx.getImageData(0, 0, W, H).data;
-    const p = X.pg_alloc(W * H);
-    const a = new Uint8Array(mem(), p, W * H);
-    for (let i = 0; i < W * H; i++) a[i] = px[i * 4 + 3];
-    X.pg_set_text(p, W, H);
-    X.pg_free(p, W * H);
-    textDirty = true;
-  };
-  words.addEventListener("input", () => { placeText(); save(); });
-  words.addEventListener("pointerdown", (e) => e.stopPropagation());
-  document.fonts.ready.then(() => { textKey = ""; });
-
-  // Left button (or a finger): drags the shape; a quick tap pours a colour. Right button (or a
-  // second finger): a stream of ink that follows the pointer.
-  const drag = { on: false, id: null, x: 0, y: 0, x0: 0, y0: 0, t0: 0, moved: 0 };
-  const ink = { on: false, id: null, x: 0, y: 0, vx: 0, vy: 0, t: 0 };
-  const at = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / zoom, (e.clientY - r.top) / zoom]; };
-  const dragStart = (id, x, y, t) => { Object.assign(drag, { on: true, id, x, y, x0: x, y0: y, t0: t, moved: 0 }); X.pg_grab(); };
-  const dragMove = (x, y) => {
-    X.pg_drag(x - drag.x, y - drag.y);
-    drag.moved = Math.max(drag.moved, Math.hypot(x - drag.x0, y - drag.y0));
-    drag.x = x; drag.y = y;
-  };
-  const dragEnd = (t, tap) => {
-    if (!drag.on) return;
-    drag.on = false; drag.id = null;
-    X.pg_release();
-    if (tap && t - drag.t0 < 300 && drag.moved < 8) X.pg_pour(drag.x, drag.y);
-  };
-  const inkStart = (id, x, y, t) => Object.assign(ink, { on: true, id, x, y, vx: 0, vy: 0, t });
-  const inkMove = (x, y, t) => {
-    const dt = (t - ink.t) / 1000;
-    if (dt > 0.001) {
-      const a = Math.min(1, dt / 0.03);
-      ink.vx += ((x - ink.x) / dt - ink.vx) * a;
-      ink.vy += ((y - ink.y) / dt - ink.vy) * a;
-    }
-    Object.assign(ink, { x, y, t });
-  };
-  const inkEnd = () => { if (!ink.on) return; ink.on = false; ink.id = null; X.pg_stream(0, 0, 0, 0, 0); };
-  // A mouse is one pointer whose buttons go down and up: follow both from its buttons.
-  const mouse = (e) => {
-    const [x, y] = at(e);
-    const left = (e.buttons & 1) !== 0, right = (e.buttons & 2) !== 0;
-    if (left && !drag.on) dragStart(e.pointerId, x, y, e.timeStamp);
-    else if (left) dragMove(x, y);
-    else if (drag.on) { dragMove(x, y); dragEnd(e.timeStamp, e.type === "pointerup"); }
-    if (right && !ink.on) inkStart(e.pointerId, x, y, e.timeStamp);
-    else if (right) inkMove(x, y, e.timeStamp);
-    else inkEnd();
-  };
-  canvas.addEventListener("pointerdown", (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    if (e.pointerType === "mouse") return mouse(e);
-    const [x, y] = at(e);
-    if (!drag.on) dragStart(e.pointerId, x, y, e.timeStamp);
-    else if (!ink.on) inkStart(e.pointerId, x, y, e.timeStamp);
-  });
-  canvas.addEventListener("pointermove", (e) => {
-    if (e.pointerType === "mouse") { if (drag.on || ink.on || e.buttons) mouse(e); return; }
-    const [x, y] = at(e);
-    if (e.pointerId === drag.id) dragMove(x, y);
-    else if (e.pointerId === ink.id) inkMove(x, y, e.timeStamp);
-  });
-  const up = (e) => {
-    if (e.pointerType === "mouse" && e.type === "pointerup") return mouse(e);
-    if (e.pointerType === "mouse") { dragEnd(e.timeStamp, false); inkEnd(); return; }
-    if (e.pointerId === drag.id) dragEnd(e.timeStamp, e.type === "pointerup");
-    if (e.pointerId === ink.id) inkEnd();
-  };
-  canvas.addEventListener("pointerup", up);
-  canvas.addEventListener("pointercancel", up);
-  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-
-  // ---- Controls and the frame loop -----------------------------------------------------
-  let running = true;
-  $("play").onclick = () => { running = !running; $("play").textContent = running ? "Pause" : "Play"; };
-  $("reset").onclick = () => { X.pg_reset(); fit(); };
-  $("shake").onclick = () => X.pg_shake();
-
-  window.goo = { engine: X, snapshot: () => card.snapshot() };
-
-  let last = performance.now(), frames = 0, since = last, stepsThen = X.pg_steps(), engineMs = 0;
-  const frame = (now) => {
-    const dt = Math.min((now - last) / 1000, 0.1);
-    last = now;
-    // A stream that stopped moving pushes only with its own jet.
-    if (ink.on) {
-      if (now - ink.t > 40) { ink.vx *= 0.7; ink.vy *= 0.7; }
-      X.pg_stream(ink.x, ink.y, ink.vx, ink.vy, 1);
-    }
-    if (Math.round(vals[zoomAt]) !== zoom) fit();
-    placeText();
-    // The engine's own time (its steps and the maps it makes), for comparing with Oryx's log.
-    const t0 = performance.now();
-    const stepped = running && X.pg_advance(dt);
-    engineMs += performance.now() - t0;
-    if (card) {
-      if (stepped) card.upload();
-      card.submit(card.draw());
-    }
-    frames++;
-    if (now - since > 1000) {
-      const steps = X.pg_steps();
-      const n = steps - stepsThen;
-      const per = n > 0 ? ` · ${(engineMs / n).toFixed(2)} ms a step` : "";
-      $("stats").textContent = `${Math.round(frames * 1000 / (now - since))} fps · ${Math.round(n * 1000 / (now - since))} steps/s${per}`;
-      frames = 0; since = now; stepsThen = steps; engineMs = 0;
-    }
-    requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
+function set(s, v) {
+  v = Math.min(s.max, Math.max(s.min, v));
+  if (Math.abs(v - s.default) < 1e-6 * Math.max(1, Math.abs(s.default))) delete changed()[s.name];
+  else changed()[s.name] = +v.toPrecision(7);
+  lab.set(s.name, valueOf(s));
+  rows.get(s.name).show();
+  refresh();
+  if (s.name === "zoom") fit();
+  save();
 }
 
-main().catch((e) => { const n = $("nogpu"); n.hidden = false; n.textContent = "The playground stopped: " + (e && e.message ? e.message : e); console.error(e); });
+// Which settings do nothing as the others are, how many each group changed, and what the search
+// and "Changed" leave.
+function refresh() {
+  starts();
+  const idle = new Set(JSON.parse(lab.idle()));
+  const words = $("search").value.trim().toLowerCase();
+  const only = $("only").getAttribute("aria-pressed") === "true";
+  for (const group of $("list").querySelectorAll("details[data-group]")) {
+    let shown = 0, differ = 0, acting = 0;
+    for (const { s, row } of group.rows) {
+      const off = s.name in changed();
+      const hit = !words || `${s.label} ${s.group} ${s.name}`.toLowerCase().includes(words);
+      row.hidden = !hit || (only && !off);
+      row.classList.toggle("idle", idle.has(s.name));
+      shown += !row.hidden; differ += off; acting += !idle.has(s.name);
+    }
+    group.hidden = !shown;
+    group.classList.toggle("idle", !acting);
+    group.count.textContent = differ ? `${differ} changed` : "";
+    group.open = words || only ? true : group.wanted;
+  }
+}
+
+function rowOf(s) {
+  const row = el("div", { className: "row" });
+  const about = el("p", { hidden: true }, s.about);
+  const back = el("button", { type: "button", onclick: () => set(s, s.default) });
+  about.append(back);
+  // The name opens what the setting is and the way back to the app's value.
+  const name = el("button", { type: "button", className: "name", onclick: () => { about.hidden = !about.hidden; } }, el("label", {}, s.label));
+  row.append(name);
+  const controls = [];
+  if (s.options) {
+    const seg = el("div", { className: "seg wrap" });
+    seg.setAttribute("role", "radiogroup");
+    seg.setAttribute("aria-label", s.label);
+    s.options.forEach((o, k) => {
+      const b = el("button", { type: "button", onclick: () => set(s, k) }, o);
+      b.setAttribute("role", "radio");
+      controls.push((v) => b.setAttribute("aria-checked", String(Math.round(v) === k)));
+      seg.append(b);
+    });
+    back.textContent = `Back to ${s.options[Math.round(s.default)]}`;
+    row.append(el("span"), seg);
+  } else {
+    const val = el("input", { type: "text", className: "val", inputMode: "decimal", id: `v-${s.name}` });
+    val.setAttribute("aria-label", `${s.label}, number`);
+    val.onchange = () => { const v = parseFloat(val.value); if (Number.isFinite(v)) set(s, v); else val.value = written(s, valueOf(s)); };
+    val.onfocus = () => val.select();
+    const slide = el("input", { type: "range", min: 0, max: 1000, step: "any", id: `s-${s.name}` });
+    slide.setAttribute("aria-label", s.label);
+    slide.oninput = () => set(s, at(s, +slide.value));
+    controls.push((v) => { val.value = written(s, v); if (document.activeElement !== slide) slide.value = place(s, v); slide.setAttribute("aria-valuetext", written(s, v)); });
+    back.textContent = `Back to ${written(s, s.default)}`;
+    row.append(val, slide);
+  }
+  row.append(about);
+  const show = () => { controls.forEach((c) => c(valueOf(s))); row.classList.toggle("changed", s.name in changed()); };
+  rows.set(s.name, { show });
+  show();
+  return row;
+}
+
+function group(name, count, body) {
+  const d = el("details", {}, el("summary", {}, name, count), ...body);
+  d.wanted = d.open = (saved.open ??= ["Tests", "Jets", "Liquid"]).includes(name);
+  d.querySelector("summary").onclick = () => {
+    if ($("search").value || $("only").getAttribute("aria-pressed") === "true") return;
+    d.wanted = !d.open;
+    saved.open = saved.open.filter((n) => n !== name).concat(d.wanted ? [name] : []);
+    save();
+  };
+  return d;
+}
+
+function panel() {
+  rows = new Map();
+  const list = $("list");
+  list.replaceChildren();
+  const tests = TESTS.filter((t) => !t.start && LOOKS.some((l) => l.name === t.look));
+  if (tests.length) {
+    list.append(group("Tests", el("span", {}, String(tests.length)), [el("div", { className: "tests" }, ...tests.map((t) =>
+      el("button", { type: "button", onclick: () => startTest(t) }, t.name, el("span", {}, t.note))))]));
+  }
+  const groups = new Map();
+  for (const s of settings) groups.set(s.group, [...(groups.get(s.group) || []), s]);
+  for (const [name, of] of groups) {
+    const made = of.map((s) => ({ s, row: rowOf(s) }));
+    const count = el("span");
+    const d = group(name, count, made.map((m) => m.row));
+    d.dataset.group = name;
+    Object.assign(d, { rows: made, count });
+    list.append(d);
+  }
+  refresh();
+}
+
+// Every setting handed to the engine: the changed ones as they are, or all as the app has them.
+const hand = (apps) => { for (const s of settings) lab.set(s.name, apps ? s.default : valueOf(s)); };
+
+// The look's starting values as buttons, and which of them is in use.
+function starts() {
+  const of = TESTS.filter((t) => t.start && t.look === LOOKS[look].name), box = $("starts");
+  box.hidden = !of.length;
+  if (box.dataset.look !== LOOKS[look].name) {
+    box.dataset.look = LOOKS[look].name;
+    box.replaceChildren(...of.map((t) => {
+      const b = el("button", { type: "button", onclick: () => startTest(t) }, t.name);
+      b.setAttribute("role", "radio");
+      return b;
+    }));
+  }
+  const now = changed(), count = Object.keys(now).length;
+  of.forEach(({ set }, i) => {
+    const names = Object.keys(set);
+    box.children[i].setAttribute("aria-checked", String(names.length === count && names.every((n) => Math.abs(now[n] - set[n]) < 1e-6)));
+  });
+}
+
+function startLook(k) {
+  look = k;
+  saved.look = LOOKS[k].name;
+  lab.start(k);
+  waiting = true;
+  stop("Getting the graphics card ready…\nThe first time takes a few seconds.");
+  const all = JSON.parse(lab.settings());
+  const used = new Set(all.used);
+  settings = [...all.own, ...all.engine.filter((s) => used.has(s.name))];
+  // (A setting an older lab saved that the engine has no more.)
+  for (const n of Object.keys(changed())) if (!settings.some((s) => s.name === n)) delete changed()[n];
+  hand(false);
+  [...$("looks").children].forEach((b, i) => b.setAttribute("aria-checked", String(i === k)));
+  $("hint").textContent = LOOKS[k].hint;
+  const liquid = "text" in LOOKS[k];
+  $("shake").hidden = !liquid;
+  $("words").value = liquid ? saved.text[LOOKS[k].name] ?? LOOKS[k].text : "";
+  textKey = "";
+  panel();
+  fit();
+  save();
+}
+
+function startTest(t) {
+  saved.changed[t.look] = { ...t.set };
+  startLook(LOOKS.findIndex((l) => l.name === t.look));
+  // Held in range, and what is the app's already not counted as changed.
+  for (const s of settings) if (s.name in t.set) set(s, t.set[s.name]);
+  say(`${t.name}: ${t.note}`);
+}
+
+// ---- The page's size and the text in the shape ----------------------------------------------
+
+const canvas = $("view"), stage = $("stage"), words = $("words");
+// Zoom: the picture is made at real size and each of its pixels shown `zoom` across, unsmoothed.
+let zoom = 1, dpr = 1, textKey = "";
+function fit() {
+  if (!lab) return;
+  const r = stage.getBoundingClientRect();
+  const z = settings.find((s) => s.name === "zoom");
+  zoom = z ? Math.max(1, Math.round(valueOf(z))) : 1;
+  dpr = Math.min(devicePixelRatio || 1, 3);
+  const w = Math.max(1, Math.ceil(r.width * dpr / zoom)), h = Math.max(1, Math.ceil(r.height * dpr / zoom));
+  if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
+  canvas.style.width = `${w * zoom / dpr}px`;
+  canvas.style.height = `${h * zoom / dpr}px`;
+  lab.size(w, h, dpr);
+}
+
+const mask = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+// The text box rides on the shape; its letters go to the engine as a picture, whose liquid is held
+// shallow over them.
+function placeText() {
+  const box = lab.words();
+  words.hidden = !box.length;
+  if (!box.length) return;
+  const [cx, cy, hx, hy, , asked] = box;
+  const family = getComputedStyle(words).fontFamily;
+  const font = (px) => `500 ${px}px ${family}`;
+  mask.font = font(asked);
+  const wide = mask.measureText(words.value).width, room = 2 * hx * 0.86;
+  const size = wide > room ? Math.max(6, asked * room / wide) : asked;
+  const boxW = Math.min(2 * hx, Math.max(wide * size / asked + 2 * size, 4 * size)), line = Math.ceil(size * 1.4);
+  Object.assign(words.style, {
+    left: `${(cx - boxW / 2) * zoom}px`, top: `${(cy - line / 2) * zoom}px`, width: `${boxW * zoom}px`,
+    height: `${line * zoom}px`, lineHeight: `${line * zoom}px`, fontSize: `${size * zoom}px`,
+  });
+  const key = [words.value, size, hx, hy, dpr, family].join("|");
+  if (key === textKey) return;
+  textKey = key;
+  const w = Math.max(1, Math.ceil(2 * hx * dpr)), h = Math.max(1, Math.ceil(2 * hy * dpr));
+  Object.assign(mask.canvas, { width: w, height: h });
+  Object.assign(mask, { font: font(size * dpr), textAlign: "center", fillStyle: "#fff" });
+  const m = mask.measureText(words.value);
+  mask.fillText(words.value, w / 2, h / 2 + (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2);
+  const px = mask.getImageData(0, 0, w, h).data;
+  lab.text(w, h, Uint8Array.from({ length: w * h }, (_, i) => px[i * 4 + 3]));
+}
+words.oninput = (e) => {
+  saved.text[LOOKS[look].name] = words.value;
+  const [cx, cy] = lab.words();
+  mask.font = getComputedStyle(words).font;
+  const wide = (t) => mask.measureText(t).width / zoom;
+  const caret = cx - wide(words.value) / 2 + wide(words.value.slice(0, words.selectionStart));
+  lab.typed(caret, cy, !e.inputType?.startsWith("delete"));
+  save();
+};
+
+// ---- The pointer: one drags the shape or the record, another stirs ----------------------------
+
+const TAP_MS = 300, TAP_PX = 8, STILL_MS = 40;
+const drag = { id: null }, stir = { id: null };
+const where = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / zoom, (e.clientY - r.top) / zoom]; };
+const start = (p, e, id) => { const [x, y] = where(e); Object.assign(p, { id, x, y, x0: x, y0: y, t0: e.timeStamp, t: e.timeStamp, vx: 0, vy: 0, far: 0 }); return p; };
+function dragTo(e) {
+  const [x, y] = where(e);
+  lab.drag(x - drag.x, y - drag.y);
+  Object.assign(drag, { x, y, far: Math.max(drag.far, Math.hypot(x - drag.x0, y - drag.y0)) });
+}
+function stirTo(e) {
+  const [x, y] = where(e), dt = (e.timeStamp - stir.t) / 1000;
+  if (dt > 0.001) {
+    const a = Math.min(1, dt / 0.03);
+    stir.vx += ((x - stir.x) / dt - stir.vx) * a;
+    stir.vy += ((y - stir.y) / dt - stir.vy) * a;
+    Object.assign(stir, { x, y, t: e.timeStamp });
+  }
+}
+function letGo(e, tapped) {
+  drag.id = null;
+  lab.release();
+  if (tapped && e.timeStamp - drag.t0 < TAP_MS && drag.far < TAP_PX) lab.tap(drag.x, drag.y);
+}
+const stirEnd = () => { stir.id = null; lab.stir_end(); };
+const LEFT = "left", RIGHT = "right";
+function down(e, id) {
+  const [x, y] = where(e);
+  if (id !== RIGHT && drag.id === null && lab.grab(x, y)) start(drag, e, id);
+  else if (stir.id === null) start(stir, e, id);
+}
+const move = (e, id) => { if (drag.id === id) dragTo(e); if (stir.id === id) stirTo(e); };
+const up = (e, id, tapped) => { if (drag.id === id) letGo(e, tapped); if (stir.id === id) stirEnd(); };
+// A mouse is one pointer whose buttons go down and up while it moves.
+const held = { [LEFT]: false, [RIGHT]: false };
+function mouse(e, buttons, tapped) {
+  for (const [id, bit] of [[LEFT, 1], [RIGHT, 2]]) {
+    const on = (buttons & bit) !== 0;
+    if (on && !held[id]) down(e, id);
+    else if (on) move(e, id);
+    else if (held[id]) up(e, id, tapped);
+    held[id] = on;
+  }
+}
+canvas.onpointerdown = (e) => {
+  if (!lab) return;
+  canvas.setPointerCapture(e.pointerId);
+  words.blur();
+  if (e.pointerType === "mouse") mouse(e, e.buttons, false); else down(e, e.pointerId);
+};
+canvas.onpointermove = (e) => { if (lab) { if (e.pointerType === "mouse") mouse(e, e.buttons, true); else move(e, e.pointerId); } };
+canvas.onpointerup = (e) => { if (lab) { if (e.pointerType === "mouse") mouse(e, e.buttons, true); else up(e, e.pointerId, true); } };
+canvas.onpointercancel = (e) => { if (lab) { if (e.pointerType === "mouse") mouse(e, 0, false); else up(e, e.pointerId, false); } };
+canvas.oncontextmenu = (e) => e.preventDefault();
+canvas.addEventListener("wheel", (e) => {
+  const s = settings.find((s) => s.name === "record_size" || s.name === "pool");
+  e.preventDefault();
+  if (s) set(s, valueOf(s) * Math.exp(-e.deltaY * 0.001));
+}, { passive: false });
+
+// ---- The buttons ------------------------------------------------------------------------------
+
+let moves = true;
+$("play").onclick = () => { moves = !moves; $("play").textContent = moves ? "Pause" : "Go on"; };
+$("reset").onclick = () => { lab.reset(); textKey = ""; fit(); };
+$("shake").onclick = () => lab.shake();
+const compare = $("compare");
+const comparing = (on) => { if (lab) { hand(on); compare.textContent = on ? "The app's values" : "Hold for the app's values"; } };
+compare.onpointerdown = (e) => { compare.setPointerCapture(e.pointerId); comparing(true); };
+compare.onpointerup = compare.onpointercancel = () => comparing(false);
+compare.onkeydown = (e) => { if (e.key === " " && !e.repeat) comparing(true); };
+compare.onkeyup = (e) => { if (e.key === " ") comparing(false); };
+compare.oncontextmenu = (e) => e.preventDefault();
+$("search").oninput = refresh;
+$("only").onclick = () => { const b = $("only"); b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true")); refresh(); };
+$("back").onclick = () => { saved.changed[LOOKS[look].name] = {}; hand(false); for (const r of rows.values()) r.show(); refresh(); fit(); save(); say("Every setting is the app's again."); };
+$("copy").onclick = async () => {
+  const text = JSON.stringify({ look: LOOKS[look].name, engine: engine_version(), set: changed() }, null, 2);
+  try { await navigator.clipboard.writeText(text); $("copied").hidden = true; say("Copied. Paste it to Claude to use these values."); }
+  catch { $("copied").hidden = false; $("copied").value = text; $("copied").select(); say("Copy it from here:"); }
+};
+
+// ---- The frames -------------------------------------------------------------------------------
+
+// The graphics card taken away (a driver starting again, a phone saving power) is asked for again,
+// a few times; the liquid starts afresh with the same settings.
+const REOPEN_MOST = 5;
+let reopened = 0;
+async function reopen(why) {
+  if (reopened++ >= REOPEN_MOST) return stop(`The browser keeps taking the graphics card away: ${why}\nReload the page to try again.`);
+  lab = null;
+  drag.id = stir.id = null;
+  await new Promise((go) => setTimeout(go, 500));
+  lab = await openLab(canvas);
+  window.gooLab = lab;
+  startLook(look);
+}
+
+let last = 0, hz = 60, gaps = [], drawn = 0, since = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!lab) return;
+  const lost = lab.lost();
+  if (lost) return void reopen(lost).catch((e) => stop(`The graphics card didn't come back: ${e?.message ?? e}`));
+  const gap = last ? now - last : 1000 / 60;
+  last = now;
+  // The screen's rate: the middle one of the last second's gaps.
+  gaps.push(gap);
+  if (gaps.length === 61) { hz = Math.min(360, 1000 / Math.max(1, gaps.sort((a, b) => a - b)[30])); gaps = []; }
+  if (stir.id !== null) {
+    // A pointer held still pushes no more.
+    if (now - stir.t > STILL_MS) { stir.vx *= 0.7; stir.vy *= 0.7; }
+    lab.stir(stir.x, stir.y, stir.vx, stir.vy);
+  }
+  placeText();
+  drawn += lab.frame(Math.min(gap / 1000, 0.1), hz, moves);
+  if (waiting && lab.ready()) { waiting = false; $("note").hidden = true; }
+  const wrong = lab.error();
+  if (wrong) stop(`The engine stopped: ${wrong}`);
+  if (now - since > 1000) {
+    const [across, high, cell, steps, ms] = lab.stats();
+    const each = 1000 / (now - since);
+    const cost = ms >= 0 ? ` · ${ms.toFixed(1)} ms a step on the graphics card` : "";
+    $("stats").textContent = `${Math.round(drawn * each)} fps · ${Math.round(steps * each)} steps a second${cost} · grid ${across} × ${high}, cells ${cell.toFixed(2)} px`;
+    drawn = 0; since = now;
+  }
+}
+
+async function main() {
+  if (!navigator.gpu) return stop("This browser can't run the engine: it has no WebGPU.\nOpen the page in Chrome or Edge, on the PC or an Android phone.");
+  await init();
+  $("version").textContent = `engine ${engine_version()}`;
+  lab = await openLab(canvas);
+  LOOKS.forEach((l, k) => {
+    const b = el("button", { type: "button", onclick: () => { say(""); startLook(k); } }, l.name);
+    b.setAttribute("role", "radio");
+    $("looks").append(b);
+  });
+  for (const t of TESTS) if (t.opens) saved.changed[t.look] ??= { ...t.set };
+  startLook(Math.max(0, LOOKS.findIndex((l) => l.name === (saved.look ?? TESTS.find((t) => t.opens)?.look))));
+  new ResizeObserver(fit).observe(stage);
+  document.fonts.ready.then(() => { textKey = ""; });
+  window.gooLab = lab;
+  requestAnimationFrame(frame);
+}
+main().catch((e) => { stop(`The lab couldn't start: ${e?.message ?? e}`); console.error(e); });
 </script>
+</body>
+</html>

@@ -1,0 +1,156 @@
+//! The lab as the page runs it, on this computer's graphics device (Linux without one: Mesa's
+//! lavapipe): each look steps, answers the pointer and draws. Pictures (PPM) go to
+//! build/playground/check when LAB_PICTURES is set; LAB_SET ("nu=0.1,jets=12") changes settings and
+//! LAB_SECONDS how long each runs.
+
+use playground::goo::Stream;
+use playground::looks::Look;
+use playground::Lab;
+use std::path::Path;
+
+const SIDE: u32 = 480;
+const FRAME: f32 = 1.0 / 60.0;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+fn wait<F: std::future::Future>(f: F) -> F::Output {
+    use std::task::{Context, Poll, Waker};
+    let mut f = std::pin::pin!(f);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(out) = f.as_mut().poll(&mut cx) {
+            return out;
+        }
+        std::thread::yield_now();
+    }
+}
+
+fn device() -> (wgpu::Device, wgpu::Queue) {
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter = wait(instance.request_adapter(&Default::default())).expect("a graphics device");
+    wait(adapter.request_device(&engine::gpu::clock::timed(&adapter))).expect("a device")
+}
+
+/// The lab's picture, rgba bytes.
+fn picture(lab: &mut Lab, device: &wgpu::Device) -> Vec<u8> {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: SIDE,
+            height: SIDE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    lab.draw(&texture.create_view(&Default::default()));
+    let row = (SIDE * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let back = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(row * SIDE),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    lab.copy(&texture, &back, row);
+    back.slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.expect("the picture back"));
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("drawn");
+    let bytes = back.slice(..).get_mapped_range().expect("mapped");
+    bytes
+        .chunks(row as usize)
+        .flat_map(|r| &r[..(SIDE * 4) as usize])
+        .copied()
+        .collect()
+}
+
+fn save(look: Look, name: &str, rgba: &[u8]) {
+    if std::env::var_os("LAB_PICTURES").is_none() {
+        return;
+    }
+    let to = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/playground/check");
+    std::fs::create_dir_all(&to).expect("the folder");
+    let mut ppm = format!("P6 {SIDE} {SIDE} 255\n").into_bytes();
+    ppm.extend(rgba.chunks(4).flat_map(|p| &p[..3]));
+    std::fs::write(to.join(format!("{look:?}-{name}.ppm")), ppm).expect("saved");
+}
+
+/// How many pixels differ by more than a few steps of 8-bit colour.
+fn moved(a: &[u8], b: &[u8]) -> usize {
+    a.chunks(4)
+        .zip(b.chunks(4))
+        .filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 12))
+        .count()
+}
+
+#[test]
+fn each_look_runs_answers_the_pointer_and_draws() {
+    let (device, queue) = device();
+    let mut lab = Lab::new(device.clone(), queue, FORMAT);
+    lab.size(SIDE as f32, SIDE as f32, 1.0);
+    let set = std::env::var("LAB_SET").unwrap_or_default();
+    let seconds = std::env::var("LAB_SECONDS").map_or(0.5, |s| s.parse().expect("seconds"));
+    let frames = (seconds / FRAME) as usize;
+    let run = |lab: &mut Lab, n: usize| {
+        for _ in 0..n {
+            lab.step(FRAME);
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("stepped");
+        }
+    };
+    for look in Look::ALL {
+        lab.start(look);
+        for (name, v) in set.split(',').filter_map(|s| s.split_once('=')) {
+            lab.set(name, v.parse().expect("a number"));
+        }
+        run(&mut lab, frames);
+        let before = picture(&mut lab, &device);
+        save(look, "still", &before);
+        // Taken by its middle and thrown aside, then stirred.
+        let middle = SIDE as f32 / 2.0;
+        assert!(lab.grab(middle, middle), "{look:?}: nothing to take");
+        for _ in 0..6 {
+            lab.drag(6.0, 0.0);
+            run(&mut lab, 1);
+        }
+        lab.release();
+        lab.tap(middle, middle);
+        for k in 0..12 {
+            let x = 70.0 + 12.0 * k as f32;
+            lab.stir(Some(Stream {
+                x,
+                y: middle,
+                vx: 12.0 / FRAME,
+                vy: 0.0,
+            }));
+            run(&mut lab, 1);
+        }
+        lab.stir(None);
+        run(&mut lab, 6);
+        let after = picture(&mut lab, &device);
+        save(look, "stirred", &after);
+        assert_eq!(lab.error(), None, "{look:?}");
+        assert!(moved(&before, &after) > 500, "{look:?}: nothing moved");
+        assert!(lab.stats()[0] > 8.0, "{look:?}: no grid");
+    }
+}
+
+#[test]
+fn every_setting_on_the_page_is_one_the_look_takes() {
+    use engine::host::settings::SETTINGS;
+    let (device, queue) = device();
+    let mut lab = Lab::new(device, queue, FORMAT);
+    for look in Look::ALL {
+        lab.start(look);
+        for s in SETTINGS.iter().filter(|s| look.uses(s)) {
+            assert!(lab.set(s.name, s.default), "{look:?}: {}", s.name);
+        }
+        assert!(!lab.set("no such setting", 1.0));
+    }
+}

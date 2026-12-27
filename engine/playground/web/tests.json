@@ -1,0 +1,6 @@
+[
+  {"name": "Big even curls", "look": "Vinyl", "start": true, "opens": true, "note": "A few jets, all alike and swaying together, with nothing smoothing the curls away. Fewer jets make bigger curls; Jet evenness down brings the chance back.", "set": {"jets": 24, "jet_evenness": 100, "turbulence": 0, "ink_spread": 0.3, "swirl_size": 2, "ink_fade": 3, "drag": 0}},
+  {"name": "Long strands", "look": "Vinyl", "start": true, "note": "Fewer, stronger jets that sway wide: the biggest curls, drawn out into strands.", "set": {"jets": 14, "jet_evenness": 100, "jet_strength": 80, "jet_wobble": 80, "turbulence": 0, "ink_spread": 0.3, "swirl_size": 2, "ink_fade": 3, "drag": 0}},
+  {"name": "Vinyl's own", "look": "Vinyl", "start": true, "note": "Every setting as Vinyl has it.", "set": {}},
+  {"name": "Vinyl with a beat", "look": "Vinyl", "note": "Vinyl's own values with a beat pumping the jets, as music does.", "set": {"beat": 60}}
+]
