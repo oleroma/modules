@@ -4,6 +4,7 @@
 
 pub mod gas;
 pub mod goo;
+pub mod jets;
 pub mod looks;
 mod paint;
 #[cfg(target_arch = "wasm32")]
@@ -137,9 +138,27 @@ impl Lab {
         };
         let idle: Vec<String> = (0..SETTINGS.len())
             .filter(|&i| self.look.uses(&SETTINGS[i]) && !looks::acts(self.look, i, vals, level))
-            .map(|i| format!("\"{}\"", SETTINGS[i].name))
+            .map(|i| SETTINGS[i].name)
+            .chain(self.own().filter(|&i| !self.gas.acts(i)).map(name))
+            .map(|n| format!("\"{n}\""))
             .collect();
         format!("[{}]", idle.join(","))
+    }
+
+    /// The scene's own settings that belong to what is not chosen now, by name, as a JSON list:
+    /// the page leaves them out.
+    pub fn hidden(&self) -> String {
+        let hidden = self.own().filter(|&i| !self.gas.shown(i));
+        let names: Vec<String> = hidden.map(|i| format!("\"{}\"", name(i))).collect();
+        format!("[{}]", names.join(","))
+    }
+
+    /// The scene's own settings in this look: the gas's.
+    fn own(&self) -> std::ops::Range<usize> {
+        match self.look {
+            Look::Vinyl => 0..gas::OWN.len(),
+            Look::Swipely | Look::OryxWin => 0..0,
+        }
     }
 
     /// The pointer takes what is under it at (x, y), CSS px: the shape, or the record. False
@@ -298,9 +317,15 @@ impl Lab {
 }
 
 /// One of the scene's own settings, as `settings::json_with` writes the engine's.
+fn name(own: usize) -> &'static str {
+    gas::OWN[own].name
+}
+
 fn own_json(s: &Setting) -> String {
+    let options = gas::options(s.name).map_or(String::new(), |o| format!(",\"options\":{o:?}"));
+    let last = gas::last(s.name).map_or(String::new(), |l| format!(",\"last\":{l:?}"));
     format!(
-        "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"log\":false,\"lab\":true}}",
+        "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"log\":false,\"lab\":true{options}{last}}}",
         s.group, s.name, s.label, s.default, s.min, s.max, s.step, s.about
     )
 }

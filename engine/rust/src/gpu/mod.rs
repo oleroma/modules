@@ -385,7 +385,7 @@ const STEP_REF: f64 = 1.0 / 60.0;
 /// slower for it.
 const LONGEST_STEP: f64 = 1.0 / 20.0;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
-pub const APP_UNIFORMS_MAX: usize = 512;
+pub const APP_UNIFORMS_MAX: usize = 8704;
 /// The grid's own uniforms: fourteen `vec4<f32>`, the last a stage's of the gas's blur.
 const SIM_BYTES: usize = 224;
 /// The buffer holds them once for every pass, and once again for each stage of the gas's blur

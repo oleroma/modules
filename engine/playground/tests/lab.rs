@@ -154,3 +154,39 @@ fn every_setting_on_the_page_is_one_the_look_takes() {
         assert!(!lab.set("no such setting", 1.0));
     }
 }
+
+/// The page's named values (web/tests.json) run and draw. Pictures go beside the others.
+#[test]
+fn every_named_test_runs_with_settings_its_look_has() {
+    let tests: serde_json::Value =
+        serde_json::from_str(include_str!("../web/tests.json")).expect("JSON");
+    let seconds = std::env::var("LAB_SECONDS").map_or(0.5, |s| s.parse::<f32>().expect("seconds"));
+    let (device, queue) = device();
+    let mut lab = Lab::new(device.clone(), queue, FORMAT);
+    lab.size(SIDE as f32, SIDE as f32, 1.0);
+    for t in tests.as_array().expect("a list") {
+        let (name, look) = (t["name"].as_str().expect("a name"), &t["look"]);
+        let look = match look.as_str() {
+            Some("Swipely") => Look::Swipely,
+            Some("Oryx win") => Look::OryxWin,
+            Some("Vinyl") => Look::Vinyl,
+            other => panic!("{name}: no look {other:?}"),
+        };
+        lab.start(look);
+        lab.reset();
+        for (s, v) in t["set"].as_object().expect("settings") {
+            let v = v.as_f64().expect("a number") as f32;
+            assert!(lab.set(s, v), "{name}: no setting {s}");
+        }
+        for _ in 0..(seconds / FRAME) as usize {
+            lab.step(FRAME);
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("stepped");
+        }
+        assert_eq!(lab.error(), None, "{name}");
+        let shown = picture(&mut lab, &device);
+        save(look, &name.replace(' ', "-"), &shown);
+        assert!(shown.chunks(4).any(|p| p[0] > 100), "{name}: dark");
+    }
+}

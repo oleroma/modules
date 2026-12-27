@@ -4,6 +4,8 @@
 
 - The graphics card's fluid runs in a browser too: Goo lab, the engine live in a web page
   (`engine/playground`), takes the place of the old playground and the desktop lab.
+- A fluid's own uniforms may be up to 8,704 bytes (`gpu::APP_UNIFORMS_MAX`, 512 before): room for what
+  leaves a body's rim, worked out by the app.
 - What looks different with the settings as they were: nothing.
 - What an app must change: nothing.
 

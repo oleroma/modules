@@ -10,11 +10,12 @@ always updated at that link, never published as a new one.
 ## What's on the page
 
 - **Three looks to start from**, each with its app's values: Swipely's dot, Oryx win's bar, and Vinyl's
-  record in its gas. Under them, where a look has any, named starting values (Vinyl: Big even curls,
-  Long strands, Vinyl's own).
+  record in its gas. Under them, where a look has any, named starting values (Vinyl: Random bursts, Big
+  even curls, Long strands, Running wave, Vinyl's own).
 - **The settings are the engine's own list**, read from the engine as the page starts: a new setting
-  shows up by itself, once `settings::liquid_uses` or `gas::uses` names it. A gas also has what Vinyl
-  itself adds: its jets, the record and the light. Greyed settings do nothing at the moment.
+  shows up by itself, once `settings::liquid_uses` or `gas::uses` names it. A gas also has the
+  record, the light and its jets: Vinyl's own, or the lab's, where each jet is one of its own with a
+  setting for each thing and a randomness for each. Greyed settings do nothing at the moment.
 - **Hold for the app's values** shows the app's look while it is held. **Copy what I changed** gives the
   values to paste to Claude. The page remembers what was changed, in that browser.
 
@@ -47,6 +48,7 @@ page says which engine version it runs.
 - `src/lib.rs`: the lab on any graphics device. `src/web.rs`: what the page calls.
 - `src/looks.rs`: the looks and which settings each one uses.
 - `src/goo.rs`: the liquid's shape, on `engine::host::Goo`. `src/gas.rs`: the record and its gas, on
-  `engine::host::gas::Gases`, with Vinyl's jets (`web/jets.wgsl`).
+  `engine::host::gas::Gases`. `src/jets.rs`: the lab's jets, worked out on the processor as what leaves
+  the rim; `web/jets.wgsl` blows them into the gas, or Vinyl's own.
 - `src/paint.rs`: draws them (`web/host.wgsl` with the engine's `goo.wgsl`; `web/gas.wgsl`, `web/label.wgsl`).
 - `web/index.html`: the page.

@@ -59,6 +59,7 @@ summary span { color: var(--muted); font-weight: 400; font-size: 13px; }
 .tests { display: grid; gap: 8px; padding-bottom: 14px; }
 .tests button { text-align: left; padding: 10px 14px; line-height: 1.35; }
 .tests button span { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
+#starts { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
 #foot { border-top: 1px solid var(--line); padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px; }
 #said { flex-basis: 100%; font-size: 13px; color: var(--muted); }
 #said:empty { display: none; }
@@ -134,6 +135,18 @@ const KEY = "goo-lab";
 const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } })();
 saved.changed ??= {};
 saved.text ??= {};
+// What an older lab kept, as this one has it: Jet evenness became jets with a setting for each thing.
+const old = saved.changed.Vinyl;
+if (old && "jet_evenness" in old) {
+  const { jets = 90, jet_strength = 50, jet_thickness = 50, jet_evenness, jet_flicker = 100, jet_wobble = 40, gas_amount = 50, beat = 0, ...rest } = old;
+  const chance = 100 - jet_evenness, slow = 100 / Math.max(jet_flicker, 5);
+  saved.changed.Vinyl = {
+    ...rest, jet_system: 1, jet_count: jets, jet_power: jet_strength, jet_gas: Math.max(5, 50 + 1.25 * (gas_amount - 50)),
+    jet_width: Math.max(2, 360 / jets * (0.25 + 0.004 * jet_thickness)), jet_life: chance ? Math.min(19, 2 * slow) : 20,
+    jet_sway: 0.3 * jet_wobble, jet_sway_time: Math.min(20, 2 * slow), beat_power: beat, beat_gas: 0.8 * beat,
+    random_place: chance, random_start: chance, random_power: chance, random_sway: chance,
+  };
+}
 let saving = 0;
 const save = () => { clearTimeout(saving); saving = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} }, 200); };
 
@@ -168,15 +181,15 @@ function set(s, v) {
 // and "Changed" leave.
 function refresh() {
   starts();
-  const idle = new Set(JSON.parse(lab.idle()));
+  const idle = new Set(JSON.parse(lab.idle())), hidden = new Set(JSON.parse(lab.hidden()));
   const words = $("search").value.trim().toLowerCase();
   const only = $("only").getAttribute("aria-pressed") === "true";
   for (const group of $("list").querySelectorAll("details[data-group]")) {
     let shown = 0, differ = 0, acting = 0;
     for (const { s, row } of group.rows) {
-      const off = s.name in changed();
+      const off = s.name in changed() && !hidden.has(s.name);
       const hit = !words || `${s.label} ${s.group} ${s.name}`.toLowerCase().includes(words);
-      row.hidden = !hit || (only && !off);
+      row.hidden = hidden.has(s.name) || !hit || (only && !off);
       row.classList.toggle("idle", idle.has(s.name));
       shown += !row.hidden; differ += off; acting += !idle.has(s.name);
     }
@@ -229,7 +242,7 @@ function rowOf(s) {
 
 function group(name, count, body) {
   const d = el("details", {}, el("summary", {}, name, count), ...body);
-  d.wanted = d.open = (saved.open ??= ["Tests", "Jets", "Liquid"]).includes(name);
+  d.wanted = d.open = (saved.open ??= ["Tests", "Jets", "Jet randomness", "Liquid"]).includes(name);
   d.querySelector("summary").onclick = () => {
     if ($("search").value || $("only").getAttribute("aria-pressed") === "true") return;
     d.wanted = !d.open;
@@ -276,10 +289,9 @@ function starts() {
       return b;
     }));
   }
-  const now = changed(), count = Object.keys(now).length;
   of.forEach(({ set }, i) => {
-    const names = Object.keys(set);
-    box.children[i].setAttribute("aria-checked", String(names.length === count && names.every((n) => Math.abs(now[n] - set[n]) < 1e-6)));
+    const same = settings.every((s) => Math.abs(valueOf(s) - (set[s.name] ?? s.default)) < 1e-6 * Math.max(1, Math.abs(s.default)));
+    box.children[i].setAttribute("aria-checked", String(same));
   });
 }
 
