@@ -4,7 +4,6 @@
 
 pub mod gas;
 pub mod goo;
-pub mod jets;
 pub mod looks;
 mod paint;
 #[cfg(target_arch = "wasm32")]
@@ -112,7 +111,7 @@ impl Lab {
     }
 
     /// The look's settings as the engine lists them (`settings::json_with`), its app's values
-    /// their defaults, the scene's own first.
+    /// their defaults, the scene's own first, and the look's named values to start from.
     pub fn settings(&self) -> String {
         let engine = settings::json_with(&self.look.values());
         let own = match self.look {
@@ -124,9 +123,11 @@ impl Lab {
             .filter(|s| self.look.uses(s))
             .map(|s| format!("\"{}\"", s.name))
             .collect();
+        let starts: Vec<String> = self.look.starts().iter().map(start_json).collect();
         format!(
-            "{{\"own\":[{own}],\"engine\":{engine},\"used\":[{}]}}",
-            used.join(",")
+            "{{\"own\":[{own}],\"engine\":{engine},\"used\":[{}],\"starts\":[{}]}}",
+            used.join(","),
+            starts.join(",")
         )
     }
 
@@ -139,26 +140,9 @@ impl Lab {
         let idle: Vec<String> = (0..SETTINGS.len())
             .filter(|&i| self.look.uses(&SETTINGS[i]) && !looks::acts(self.look, i, vals, level))
             .map(|i| SETTINGS[i].name)
-            .chain(self.own().filter(|&i| !self.gas.acts(i)).map(name))
             .map(|n| format!("\"{n}\""))
             .collect();
         format!("[{}]", idle.join(","))
-    }
-
-    /// The scene's own settings that belong to what is not chosen now, by name, as a JSON list:
-    /// the page leaves them out.
-    pub fn hidden(&self) -> String {
-        let hidden = self.own().filter(|&i| !self.gas.shown(i));
-        let names: Vec<String> = hidden.map(|i| format!("\"{}\"", name(i))).collect();
-        format!("[{}]", names.join(","))
-    }
-
-    /// The scene's own settings in this look: the gas's.
-    fn own(&self) -> std::ops::Range<usize> {
-        match self.look {
-            Look::Vinyl => 0..gas::OWN.len(),
-            Look::Swipely | Look::OryxWin => 0..0,
-        }
     }
 
     /// The pointer takes what is under it at (x, y), CSS px: the shape, or the record. False
@@ -316,16 +300,22 @@ impl Lab {
     }
 }
 
-/// One of the scene's own settings, as `settings::json_with` writes the engine's.
-fn name(own: usize) -> &'static str {
-    gas::OWN[own].name
+/// A look's named values as the page takes them (as web/tests.json's), every setting a gas runs on.
+fn start_json(l: &engine::host::gas::Look) -> String {
+    let set: Vec<String> = engine::host::gas::all()
+        .map(|s| format!("\"{}\":{}", SETTINGS[s as usize].name, l.vals[s as usize]))
+        .collect();
+    let (name, note) = (&l.name, &l.note);
+    format!(
+        "{{\"name\":{name:?},\"note\":{note:?},\"set\":{{{}}}}}",
+        set.join(",")
+    )
 }
 
+/// One of the scene's own settings, as `settings::json_with` writes the engine's.
 fn own_json(s: &Setting) -> String {
-    let options = gas::options(s.name).map_or(String::new(), |o| format!(",\"options\":{o:?}"));
-    let last = gas::last(s.name).map_or(String::new(), |l| format!(",\"last\":{l:?}"));
     format!(
-        "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"log\":false,\"lab\":true{options}{last}}}",
+        "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"log\":false,\"lab\":true}}",
         s.group, s.name, s.label, s.default, s.min, s.max, s.step, s.about
     )
 }

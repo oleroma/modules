@@ -9,29 +9,9 @@ use engine::host::{gas, profile};
 pub enum Look {
     Swipely,
     OryxWin,
-    /// Wall's Vinyl: the gas.
+    /// Wall's Vinyl: the gas, as the engine's own looks have it (`gas::looks`).
     Vinyl,
 }
-
-/// Vinyl's own defaults for the engine's settings (oleroma/Wall, wallpapers/vinyl/wallpaper.ts,
-/// version 54); the rest are the engine's.
-const VINYL: [(S, f32); 14] = [
-    (S::NU, 0.005),
-    (S::FLOW, 1.0),
-    (S::WAVE, 5000.0),
-    (S::TURBULENCE, 0.6),
-    (S::BACKSCATTER, 0.0),
-    (S::DRAG, 0.1),
-    (S::SWIRL, 4.0),
-    (S::SWIRL_SIZE, 0.35),
-    (S::RISE_Y, -1.0),
-    (S::GRIP, 2.0),
-    // One turn a minute.
-    (S::SPIN, 6.0),
-    (S::INK_SPREAD, 1.7),
-    (S::INK_FADE, 1.5),
-    (S::COLOUR_MIX, 3.1),
-];
 
 /// The page's shapes (Shape › Shape's choices) for the apps with a liquid.
 const CIRCLE: f32 = 0.0;
@@ -42,16 +22,24 @@ impl Look {
 
     /// The engine's settings as the app has them, in [`SETTINGS`]' order.
     pub fn values(self) -> Vec<f32> {
-        let of_app = |app| profile::values(app).unwrap_or_else(gas::gas_defaults);
-        let (mut vals, own) = match self {
-            Look::Swipely => (of_app("swipely"), vec![(S::SHAPE, CIRCLE)]),
-            Look::OryxWin => (of_app("oryx-win"), vec![(S::SHAPE, ORYX_INPUT)]),
-            Look::Vinyl => (gas::gas_defaults(), VINYL.to_vec()),
+        let shaped = |app, shape| {
+            let mut vals = profile::values(app).unwrap_or_else(gas::gas_defaults);
+            vals[S::SHAPE as usize] = shape;
+            vals
         };
-        for (s, v) in own {
-            vals[s as usize] = v.clamp(SETTINGS[s as usize].min, SETTINGS[s as usize].max);
+        match self {
+            Look::Swipely => shaped("swipely", CIRCLE),
+            Look::OryxWin => shaped("oryx-win", ORYX_INPUT),
+            Look::Vinyl => self.starts().swap_remove(0).vals,
         }
-        vals
+    }
+
+    /// Its named values to start from, the first those it opens with ([`Look::values`]).
+    pub fn starts(self) -> Vec<gas::Look> {
+        match self {
+            Look::Swipely | Look::OryxWin => Vec::new(),
+            Look::Vinyl => gas::looks(),
+        }
     }
 
     /// Whether engine setting `s` can do anything in this look's fluid.
@@ -87,7 +75,12 @@ pub fn acts(look: Look, i: usize, vals: &[f32], level: Level) -> bool {
     // The page holds its frame rate, so what slows it down never comes in.
     name != "brake"
         && of_level.is_none_or(|l| l == level)
-        && (look == Look::Vinyl || settings::shown(i, vals))
+        && match look {
+            Look::Swipely | Look::OryxWin => settings::shown(i, vals),
+            Look::Vinyl => gas::all()
+                .find(|&s| s as usize == i)
+                .is_none_or(|s| gas::acts(s, vals)),
+        }
 }
 
 #[cfg(test)]

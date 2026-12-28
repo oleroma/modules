@@ -11,8 +11,6 @@ name = "playground"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# The jets go to the graphics card as half floats.
-half = "2"
 engine = { path = "../rust", features = ["gpu"] }
 # The engine's own version.
 wgpu = { version = "~30.0.1", default-features = false, features = ["std", "wgsl"] }

@@ -1,6 +1,6 @@
 //! The lab as the page runs it, on this computer's graphics device (Linux without one: Mesa's
 //! lavapipe): each look steps, answers the pointer and draws. Pictures (PPM) go to
-//! build/playground/check when LAB_PICTURES is set; LAB_SET ("nu=0.1,jets=12") changes settings and
+//! build/playground/check when LAB_PICTURES is set; LAB_SET ("nu=0.1,jet_count=12") changes settings and
 //! LAB_SECONDS how long each runs.
 
 use playground::goo::Stream;
@@ -155,25 +155,36 @@ fn every_setting_on_the_page_is_one_the_look_takes() {
     }
 }
 
-/// The page's named values (web/tests.json) run and draw. Pictures go beside the others.
+/// The named values run and draw: those a look starts from (the engine's) and the page's own tests
+/// (web/tests.json). Pictures go beside the others.
 #[test]
-fn every_named_test_runs_with_settings_its_look_has() {
+fn every_named_start_and_test_runs_with_settings_its_look_has() {
     let tests: serde_json::Value =
         serde_json::from_str(include_str!("../web/tests.json")).expect("JSON");
     let seconds = std::env::var("LAB_SECONDS").map_or(0.5, |s| s.parse::<f32>().expect("seconds"));
     let (device, queue) = device();
     let mut lab = Lab::new(device.clone(), queue, FORMAT);
     lab.size(SIDE as f32, SIDE as f32, 1.0);
+    let mut named = Vec::new();
+    for look in Look::ALL {
+        lab.start(look);
+        let page: serde_json::Value = serde_json::from_str(&lab.settings()).expect("JSON");
+        let starts = page["starts"].as_array().expect("a list").clone();
+        named.extend(starts.into_iter().map(|t| (look, t)));
+    }
+    assert_eq!(named.len(), 4, "Vinyl's");
     for t in tests.as_array().expect("a list") {
-        let (name, look) = (t["name"].as_str().expect("a name"), &t["look"]);
-        let look = match look.as_str() {
+        let look = match t["look"].as_str() {
             Some("Swipely") => Look::Swipely,
             Some("Oryx win") => Look::OryxWin,
             Some("Vinyl") => Look::Vinyl,
-            other => panic!("{name}: no look {other:?}"),
+            other => panic!("{t}: no look {other:?}"),
         };
+        named.push((look, t.clone()));
+    }
+    for (look, t) in &named {
+        let (look, name) = (*look, t["name"].as_str().expect("a name"));
         lab.start(look);
-        lab.reset();
         for (s, v) in t["set"].as_object().expect("settings") {
             let v = v.as_f64().expect("a number") as f32;
             assert!(lab.set(s, v), "{name}: no setting {s}");

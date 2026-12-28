@@ -1,5 +1,24 @@
 # engine changelog
 
+## 0.62.0
+
+- Jets are the engine's (Olex 2026-12-27: "each effect should be controlled separately", 2026-12-28:
+  "goolab is where we test real engine, not webpage"): the solid in a gas (Wall's record,
+  `GasPlace::body`) blows them from its rim, whatever the app's own source pours. Each jet is one of its
+  own, and each thing about it has one setting and a randomness of its own. 24 new settings, in the
+  groups Jets, Jet life, Jet place and order, Jet direction and Jet randomness (`jet_count` to
+  `jet_dice`; `engine/spec/blocks/FLUID.md`, "Jets"). They came from Goo lab's page, which had them
+  for itself in 0.61.1.
+- Jets at once (`jet_count`) is 0 by default: no jets. A liquid has none, so its pages don't show them.
+- Vinyl's looks (`gas::looks`, `host/looks/vinyl.json`): Random bursts, the default, Big even curls,
+  Long strands and Running wave.
+- `gas::all` and `gas::acts`: a gas's settings, and which of them do anything now.
+- `gpu::APP_UNIFORMS_MAX` is 512 bytes again (8,704 in 0.61.1, for the page's jets).
+- What looks different with the settings as they were: nothing.
+- What an app must change: Swipely and Oryx win nothing. Wall's Vinyl, to have them: hand the gas every
+  `jet_` setting by name (Strength, Gas and Gas between the jets times how far the record plays, 0 to 1),
+  take the noise jets out of its own source and drop their sliders, and start from the looks.
+
 ## 0.61.1
 
 - The graphics card's fluid runs in a browser too: Goo lab, the engine live in a web page

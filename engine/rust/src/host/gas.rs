@@ -6,7 +6,9 @@
 //! key. The grid's cells are a Performance level's Cell size ([`cell_of`]). The source that pours it
 //! is the app's WGSL.
 
-use super::settings::{S, SETTINGS};
+use super::jets::{self, Control, Jets};
+use super::settings::{self, S, SETTINGS};
+use crate::bank::json::Json;
 use crate::gpu::{Effects, Fluid, Step};
 use crate::work::{self, Count, Timing};
 use std::collections::HashMap;
@@ -43,14 +45,70 @@ pub const USES: [S; 19] = [
     S::COLOUR_MIX,
 ];
 
-/// Whether a gas runs on setting `name` ([`USES`]).
+/// Every setting a gas runs on, in the order an app shows them: the flow's ([`USES`]) and the jets'
+/// ([`settings::JETS`]).
+pub fn all() -> impl Iterator<Item = S> {
+    USES.into_iter().chain(settings::JETS)
+}
+
+/// Whether a gas runs on setting `name` ([`all`]).
 pub fn uses(name: &str) -> bool {
-    USES.iter().any(|s| SETTINGS[*s as usize].name == name)
+    all().any(|s| SETTINGS[s as usize].name == name)
+}
+
+/// Whether setting `s`, one a gas runs on, does anything with the settings `vals`.
+pub fn acts(s: S, vals: &[f32]) -> bool {
+    match s {
+        S::WAVE => vals[S::COMPRESSIBLE as usize] > 0.5,
+        s if settings::JETS.contains(&s) => jets::acts(s, vals),
+        _ => true,
+    }
 }
 
 /// The settings at their defaults, in [`SETTINGS`]' order.
 pub fn gas_defaults() -> Vec<f32> {
     SETTINGS.iter().map(|s| s.default).collect()
+}
+
+/// A named set of a gas's values to start from.
+#[derive(Clone, Debug)]
+pub struct Look {
+    pub name: String,
+    pub note: String,
+    /// Every setting, in [`SETTINGS`]' order.
+    pub vals: Vec<f32>,
+}
+
+/// Vinyl's looks (`looks/vinyl.json`: what every look has, and what each sets besides), the first
+/// its default: "Random bursts" (Olex 2026-12-28).
+pub fn looks() -> Vec<Look> {
+    let file = Json::parse(include_str!("looks/vinyl.json"));
+    let looks = file.as_ref().and_then(|f| f.get("looks")?.arr());
+    let every = file.as_ref().and_then(|f| f.get("every"));
+    looks
+        .unwrap_or_default()
+        .iter()
+        .map(|l| {
+            let mut vals = gas_defaults();
+            for given in [every, l.get("set")].into_iter().flatten() {
+                put(&mut vals, given);
+            }
+            Look {
+                name: l.str_or("name", "").to_owned(),
+                note: l.str_or("note", "").to_owned(),
+                vals,
+            }
+        })
+        .collect()
+}
+
+/// Puts the settings `given` by name into `vals`, held in range.
+fn put(vals: &mut [f32], given: &Json) {
+    for (v, s) in vals.iter_mut().zip(SETTINGS) {
+        if let Some(x) = given.get(s.name).and_then(Json::num) {
+            *v = (x as f32).clamp(s.min, s.max);
+        }
+    }
 }
 
 /// Where a gas lies and what pours it, a frame: the source's uniform block (binding 0, at most
@@ -80,6 +138,8 @@ pub struct Gases {
     fluid: Fluid,
     /// Each gas's settings ([`SETTINGS`]' order), as last set.
     vals: HashMap<String, Vec<f32>>,
+    /// Each gas's jets, from its body's rim.
+    jets: HashMap<String, Jets>,
 }
 
 impl Gases {
@@ -87,6 +147,7 @@ impl Gases {
         Gases {
             fluid: Fluid::new(device),
             vals: HashMap::new(),
+            jets: HashMap::new(),
         }
     }
 
@@ -129,8 +190,8 @@ impl Gases {
         self.fluid.picture(device, queue, key, picture);
     }
 
-    /// Steps gas `key` up to time `t` (s), poured by its source `wgsl`, where `at` says, as its
-    /// settings say.
+    /// Steps gas `key` up to time `t` (s), poured by its source `wgsl` and by the jets from its
+    /// body's rim, where `at` says, as its settings say.
     pub fn step(
         &mut self,
         device: &wgpu::Device,
@@ -153,6 +214,13 @@ impl Gases {
         };
         let e = self.effects(key, at.mm, at.colour);
         let _timing = Timing::of(Count::StepNs);
+        let blowing = self.vals.get(key).and_then(|v| Control::of(v));
+        let rim = blowing.map(|c| {
+            let jets = self.jets.entry(key.to_owned()).or_default();
+            jets.advance(&c, t);
+            jets.rim(&c)
+        });
+        self.fluid.rim(device, queue, key, rim.as_deref());
         let before = self.fluid.taken();
         self.fluid.begin_step(device, queue);
         self.fluid
@@ -242,6 +310,32 @@ mod tests {
                 || matches!(s, S::SWIRL | S::DRAG);
             assert!(moved, "{}", d.name);
         }
+    }
+
+    #[test]
+    fn every_look_names_all_a_gas_runs_on_and_nothing_else() {
+        let file = Json::parse(include_str!("looks/vinyl.json")).expect("JSON");
+        let named = |j: &Json| match j {
+            Json::Obj(all) => all.iter().map(|(n, _)| n.clone()).collect(),
+            _ => Vec::new(),
+        };
+        let every = named(file.get("every").expect("every"));
+        // Left at the engine's own: nothing Vinyl moves.
+        let own = [S::SWIRL_ENERGY, S::RISE, S::RISE_X, S::CLING];
+        for s in all().filter(|s| !own.contains(s)) {
+            let name = SETTINGS[s as usize].name;
+            assert!(every.iter().any(|n| n == name), "{name} is missing");
+        }
+        for l in file.get("looks").and_then(Json::arr).expect("looks") {
+            for n in named(l.get("set").expect("set")).iter().chain(&every) {
+                assert!(uses(n), "{n} is no gas setting");
+            }
+        }
+        let looks = looks();
+        assert_eq!(looks[0].name, "Random bursts");
+        assert_eq!(looks[0].vals[S::JETS as usize], 16.0);
+        assert_eq!(looks[1].vals[S::JETS as usize], 24.0);
+        assert_eq!(looks[1].vals[S::JET_RANDOM_PLACE as usize], 0.0);
     }
 
     #[test]

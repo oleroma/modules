@@ -244,7 +244,7 @@ its slider's end the fluid is sealed and never piles up); the Rise group lifts e
 a tilt pushing its mass), the Solid group's Grip and Spin act on a liquid's vessel walls as on a
 gas's solids. Only what needs a solid inside the fluid (Solid › Cling) or a dyed gas's colours
 mixing (Pouring › Colour mixing) does nothing on a liquid layer; `settings::shown` hides them from
-a liquid's page (`settings::NOT_LIQUID`). What a gas runs on is `gas::USES` (`gas::uses(name)`):
+a liquid's page (`settings::NOT_LIQUID`). What a gas runs on is `gas::all()` (`gas::uses(name)`):
 Wall's sliders are made from it and the settings' own labels, groups and
 ranges. Its grid's cells are a Performance level's Cell size (`gas::cell_of`).
 
@@ -253,6 +253,8 @@ ranges. Its grid's cells are a Performance level's Cell size (`gas::cell_of`).
 | `gases.set(key, name, v)`, `gases.get(key, name)` | A gas's setting by name, each frame as the app's scene says. |
 | `gases.picture(device, queue, key, picture)` | The picture its source reads. |
 | `gases.step(device, queue, key, wgsl, &GasPlace { uniforms, rect, ring, cells, body, mm, colour }, t)` | Steps it up to `t`, poured by the app's WGSL source, where it lies (`mm`: millimetres a design unit; `colour`: its source pours colour). |
+| `gas::looks()` | Vinyl's named values to start from, every setting of each, the first its default (`host/looks/vinyl.json`). |
+| `gas::all()`, `gas::acts(setting, vals)` | The settings a gas runs on, in the order to show them, and whether one does anything with the others as they are (an app greys or hides it). |
 | `gas::cell_of(detail, mm)` | A Performance level's Cell size as a cell's size in design units. |
 | `gas::effects_of(vals, mm)`, `gas::fade_of(vals)` | What the settings make of the fluid's effects. |
 | `gases.read(key)`, `gases.colour(key)`, `gases.status()` | What shaders read: its grid and the colour it carries. |

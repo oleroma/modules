@@ -401,6 +401,54 @@ A wall that moves pushes the liquid once, by how fast it moved (radii a second),
 moves (`FluidCore::feed`). Sloshing is held to `SLOSH_RUN` by the chip's own mean flow, read back a
 step late (`FluidCore::flows`).
 
+## Jets
+
+A solid in a gas (`Step::body`: Wall's record) blows jets from its rim (`host::jets`, 0.62.0; Olex
+2026-12-27: "each effect should be controlled separately ... dont overlap parameters and tangle them").
+They pour besides what the app's own source pours. Each jet has its own place, strength, gas, width,
+life, lean and sway; no setting moves two of these, and each has a randomness of its own.
+
+| Setting | Unit | Range | Default | What it is |
+|---|---|---|---|---|
+| Jets at once (`jet_count`) | – | 0–120 | 0 | How many jets blow at the same time out of the edge of the solid in the gas (a record's rim); 0 none. |
+| Strength (`jet_power`) | % | 0–200 | 50 | How hard each jet pushes the gas out, %. |
+| Gas (`jet_gas`) | % | 0–200 | 50 | How much gas each jet carries, %. How hard it blows stays as it is. |
+| Width (`jet_width`) | ° | 2–60 | 7 | How much of the edge each jet takes, degrees (all the way round is 360). |
+| Strands (`jet_strands`) | – | 1–6 | 1 | How many strands each jet comes out in, side by side within its width. A strand is never thinner than 1.5 degrees. |
+| Gas between the jets (`jet_haze`) | % | 0–50 | 5 | Gas that seeps from the whole edge without being blown, %. |
+| Life (`jet_life`) | s | 0.2–20 | 2 | How long a jet blows before it dies and the next one starts, seconds. At the last stop the jets never die. |
+| Swell (`jet_rise`) | % | 0–50 | 30 | How much of its life a jet takes to reach full strength, %: 0 bursts out at once. |
+| Die away (`jet_fall`) | % | 0–50 | 50 | How much of its life a jet takes to fade out at the end, %: 0 stops at once. |
+| Firing waves (`jet_waves`) | – | -8–8 | 0 | The order jets start in. 0: all together. 1: one after another, once round clockwise in one life. 3: at three places at a time. Below 0: anticlockwise. |
+| Travel (`jet_travel`) | turns/min | -60–60 | 0 | How fast the jets move along the edge while they blow, turns a minute (below 0: anticlockwise). At the solid's own speed they turn with it. |
+| Lean (`jet_lean`) | ° | -80–80 | 0 | Which way the jets point, degrees from straight out (above 0: clockwise). |
+| Sway (`jet_sway`) | ° | 0–80 | 15 | How far each jet swings to each side, degrees. |
+| Sway time (`jet_sway_time`) | s | 0.2–20 | 2 | How long one swing there and back takes, seconds. |
+| Sway offset (`jet_sway_offset`) | ° | 0–180 | 0 | How far each jet's swing is behind its neighbour's, degrees of a swing: 0 all swing together, 180 neighbours swing opposite ways. Rounded so that it closes all the way round. |
+| Random place (`jet_random_place`) | % | 0–100 | 0 | Where a new jet starts, %: 0 evenly spaced, 100 anywhere on the edge. |
+| Random start (`jet_random_start`) | % | 0–100 | 0 | When a new jet starts, %: 0 in the order Firing waves sets, 100 at any moment. |
+| Random life (`jet_random_life`) | % | 0–100 | 0 | How unlike the jets' lives are in length, %: at 100 from a tenth to nearly twice Life. |
+| Random strength (`jet_random_power`) | % | 0–100 | 0 | How unlike the jets are in strength, %: at 100 from none to twice Strength. |
+| Random gas (`jet_random_gas`) | % | 0–100 | 0 | How unlike the jets are in how much gas they carry, %: at 100 from none to twice Gas. |
+| Random width (`jet_random_width`) | % | 0–100 | 0 | How unlike the jets are in width, %: at 100 from a tenth to nearly twice Width. |
+| Random lean (`jet_random_lean`) | ° | 0–80 | 0 | How far a jet may point to either side of Lean, degrees. |
+| Random sway (`jet_random_sway`) | % | 0–100 | 0 | How far out of step the jets swing, %: 0 as Sway offset sets, 100 each on its own. |
+| Dice (`jet_dice`) | – | 1–99 | 1 | Another number throws the dice again: other places and strengths, just as random. |
+
+- **A jet's life.** A jet swells over the first Swell of its life and fades over the last Die away, both
+  as a smooth step, then the next one starts in its place, its dice thrown anew. Firing waves k starts
+  jet i of n at i k / n of a life. At Life's last stop the jets are always at full strength, so Swell,
+  Die away, Firing waves, Random start and Random life do nothing (`gas::acts`).
+- **What leaves the rim** is worked out on the processor once a frame at 1,024 places round it, clockwise
+  from the left: gas, and the push on it straight out and clockwise (`Jets::rim`). The solver
+  reads it as a texture (`Fluid::rim`, `sim_rim`) and gives it to the air just outside the rim, thinning as
+  e^(-depth / 0.035 radii), none past 1.12 radii: gas at 7 a second, push at 40 radii a second².
+- **The dice** are a hash of Dice, the jet's number and which life it is on, so the same settings give the
+  same jets in every app, on every device.
+
+Tests: `host::jets` (what each setting does to the rim), `gpu_fluid.rs`'s `jets` (none by default; as many
+as asked, on their own sides; a stronger one reaches further and carries as much).
+
 ## Safety nets removed
 
 The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)
