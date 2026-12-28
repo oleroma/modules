@@ -83,7 +83,7 @@ A library repo: shared code for Olex's apps, with no app of its own. These rules
 - A PR that changes what a module ships bumps its `VERSION` (semver), adds its entry at the top of the module's `CHANGELOG.md`, and updates its row in `MODULES.md`. The full checks fail when these disagree.
 - Testing an engine change before its merge: never build the apps or suggest it. Run `engine/build.sh` on the branch (Build, above) and Olex taps "Update engine" in the app. Apps are built only in their own projects.
 - Prefer additive changes. A breaking change bumps the major version, and its `CHANGELOG.md` entry says what each app must change.
-- Apps never fetch this repo and never edit their copy of a module: they download each release with "Update engine". A release opens no PR and starts no build in any app. The engine built into an app changes only through an "Engine <version>" PR, sent only when Olex asks. After a merge that bumps the engine's `VERSION`, release it with the `engine-release` skill.
+- Apps never fetch this repo and never edit their copy of a module: they download each release with "Update engine". After a merge that bumps the engine's `VERSION`, release it with the `engine-release` skill, which also asks Olex whether he tested it and sends it into the apps. No app is built from here.
 - After each merge, run `bash tools/module-status.sh` and post its lines: each module's release and the apps with an older one built in.
 
 ## Traps

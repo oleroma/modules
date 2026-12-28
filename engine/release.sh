@@ -118,7 +118,7 @@ build_aar() {
     "engine.aar is the shared engine from oleroma/modules (version and commit in ENGINE_VERSION), built there:" \
     "the engine and its JNI bridge for arm64-v8a, and the Java classes (oleroma.engine.*)." \
     "spec/ holds the reference scenes and swipely's own traces for them, for on-device checks (not packaged)." \
-    "Don't change it here: change the engine in modules; it comes here in a PR named \"Engine <version>\", when one is asked for." \
+    "Don't change it here: change the engine in modules; modules sends it here." \
     >"$out/README.md"
 }
 
