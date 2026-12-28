@@ -37,6 +37,8 @@ pub struct Water<'a> {
     /// Its flow, dye, height and sparkles, and a number that changes when they are made anew.
     pub maps: [&'a wgpu::Texture; 4],
     pub made: u64,
+    /// How long ago it was stepped, s: its sparkles are drawn carried on along the flow since.
+    pub age: f32,
     /// Its grid's cells across, and how far it reaches each way of the dot, radii.
     pub cells: f32,
     pub reach: f32,
@@ -53,7 +55,7 @@ struct Read {
 }
 
 /// Bytes a buffer takes.
-pub trait Plain: Copy {}
+trait Plain: Copy {}
 impl Plain for f32 {}
 impl Plain for Quad {}
 impl Plain for Tile {}
@@ -121,7 +123,6 @@ struct Layouts {
 pub struct Menu {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    cache: Option<wgpu::PipelineCache>,
     layouts: Layouts,
     modules: Modules,
     /// For dimmed levels' pictures, and for the surface when its format is another.
@@ -278,12 +279,7 @@ struct Drawn<'a> {
 }
 
 impl Pipelines {
-    fn new(
-        device: &wgpu::Device,
-        m: &Modules,
-        cache: Option<&wgpu::PipelineCache>,
-        format: wgpu::TextureFormat,
-    ) -> Pipelines {
+    fn new(device: &wgpu::Device, m: &Modules, format: wgpu::TextureFormat) -> Pipelines {
         let make = |d: &Drawn, blend: wgpu::BlendState| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("menu"),
@@ -315,7 +311,7 @@ impl Pipelines {
                     })],
                 }),
                 multiview_mask: None,
-                cache,
+                cache: None,
             })
         };
         let both =
@@ -440,14 +436,9 @@ fn read(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, texture: wgpu::Te
 }
 
 impl Menu {
-    /// On `device`, for a surface of `format`; `cache` keeps the compiled shaders. The app's own icon
+    /// On `device`, for a surface of `format`. The app's own icon
     /// outline comes with [`Menu::outline`].
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        format: wgpu::TextureFormat,
-        cache: Option<wgpu::PipelineCache>,
-    ) -> Menu {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Menu {
         let layouts = Layouts::new(device);
         let modules = Modules::new(device, &layouts);
         let blank = empty(device, 1, 1, PICTURES, wgpu::TextureUsages::empty());
@@ -485,7 +476,6 @@ impl Menu {
             pipelines: Vec::new(),
             device: device.clone(),
             queue: queue.clone(),
-            cache,
             layouts,
             modules,
         };
@@ -498,15 +488,10 @@ impl Menu {
     fn pipelines_for(&mut self, format: wgpu::TextureFormat) -> usize {
         let at = self.pipelines.iter().position(|p| p.format == format);
         at.unwrap_or_else(|| {
-            let made = Pipelines::new(&self.device, &self.modules, self.cache.as_ref(), format);
+            let made = Pipelines::new(&self.device, &self.modules, format);
             self.pipelines.push(made);
             self.pipelines.len() - 1
         })
-    }
-
-    /// The compiled shaders, to keep for the next start.
-    pub fn compiled(&self) -> Option<Vec<u8>> {
-        self.cache.as_ref()?.get_data()
     }
 
     /// The icon mask's outline (radii round its middle, a closed line; none: a circle). Slow: on a change only.
@@ -787,13 +772,13 @@ impl Menu {
 /// The look's uniform `name` where the pass says more than the settings: where its dot and finger
 /// are, and its liquid (none: still, clear and flat).
 fn seen(name: &str, p: &Pass, water: Option<&Water>, v: &mut [f32]) {
-    let water = water.filter(|_| p.liquid[2] > 0.0);
     let s = water.map_or(
         [
             0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
         ],
         |w| w.surface,
     );
+    let water = water.filter(|_| p.liquid[2] > 0.0);
     let finger = p.finger.unwrap_or_default();
     match (name, water) {
         ("surf", _) => v[3] = s[0],
@@ -810,7 +795,7 @@ fn seen(name: &str, p: &Pass, water: Option<&Water>, v: &mut [f32]) {
         ("glowOver", _) => v[0] = p.glow_over as i32 as f32,
         ("flowK", Some(_)) => v[..3].copy_from_slice(&p.liquid),
         ("flowS", Some(w)) => v[2] = w.reach,
-        ("flowAge", Some(_)) => v[0] = p.age,
+        ("flowAge", Some(w)) => v[0] = w.age,
         ("shoal", Some(w)) => v[0] = w.shoal,
         ("flowK", None) => v[..3].copy_from_slice(&[0.0, 0.0, 1.0]),
         ("flowS", None) => v[..3].copy_from_slice(&[0.0, 1.0, 2.6]),

@@ -293,6 +293,42 @@ processor liquid goes.
 | `status()`, `getSteps()`… | readouts |
 | `appValues(app, keys, vals)` | old Swipely setting names read from engine values (`profile::app_value`), for moving saved settings over |
 
+### The menu: `engine::menu`, `oleroma.engine.GelMenu`
+
+Draws an app's whole menu on one see-through surface. The app keeps the gestures, the picking, the
+layout, and its icons and text, which it hands over once as pictures. The liquid in the dot is a
+`GelFluid`'s, on whose graphics chip the menu draws.
+
+| Java | What it does |
+|---|---|
+| `GelMenu.of(liquid)` | a menu for that liquid, one each; null when the engine file is too old to have one |
+| `attach(surface, w, h)`, `detach()` | draws there from now on (again when the size changed); off it once `detach` returns |
+| `start()` | 0: the graphics chip isn't ready, nothing shows yet. Another number than before: it is a new chip, give every picture again |
+| `picture(id, w, h, pixels)`, `forget(id)` | an icon, a letter or a label, premultiplied RGBA |
+| `outline(xy)` | the icons' mask, for shapes of type `ICON` |
+| `begin()`, the entries, `show()` | a frame, back to front. Shown as soon as the screen takes it; a newer one replaces one still waiting |
+| `status()` | what it draws and how long its frames take |
+
+Colours are ARGB and places px on the surface. The entries, each a method of `GelMenu`, are 32-bit
+words in `engine::menu::Frame::read`'s list: a number for which entry it is
+(`engine::menu::list::op`), then:
+
+| Entry | Words after its number |
+|---|---|
+| 1 `shape` | type, x, y, a, b, c, d, e, f, outline width (0: filled), colour |
+| 2 `shadow` | type, x, y, a, b, c, d, e, f, blur (a Gaussian's sigma), colour |
+| 3 `line` | x0, y0, x1, y1, width, colour from, colour to |
+| 4 `glow` | type, x, y, radius, colour, squash, its angle, the rim's 4 lobes |
+| 5 `inner` | type, x, y, radius, colour, thickness, strength, focus, clarity, bloom, finger dim, finger x, y, 1 to only add light |
+| 6 `picture`, `stencil` | id, left, top, right, bottom, colour, 1 for a stencil |
+| 7 `group` | left, top, right, bottom, opacity, tint: all up to `end` as one picture |
+| 8 `end` | |
+| 9 `pass` | merge, blend, panels' edge softness, the rest's, 1 to leave the inner glow for later; the liquid's dot (x, y, r); the finger (down, x, y); the ringing dot (x, y, r, 1) and its 4 lobes; how many shapes; 20 numbers a shape (`menu/goo.wgsl`) |
+| 10 `goo` | what of the last pass draws here (0 all, 1 panels, 2 the dot, 3 its inner glow), 1 to only add light |
+
+The liquid, its look and its age come from the `GelFluid`, not from the list. A list with something
+broken in it draws what came before that.
+
 `engine/android/API` holds the bridge's call count and fingerprint; a pushed engine file is taken
 only by an app built with the same.
 

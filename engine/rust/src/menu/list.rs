@@ -119,9 +119,8 @@ pub struct Pass {
     pub glow_over: bool,
     /// Its accents' glow reaches out past them.
     pub bloom: bool,
-    /// The dot the liquid is in: its middle and radius, px (0 none); how long ago the maps were stepped, s.
+    /// The dot the liquid is in: its middle and radius, px (0 none).
     pub liquid: [f32; 3],
-    pub age: f32,
     /// The finger (x, y), and whether it is down.
     pub finger: Option<[f32; 2]>,
     /// The accent disc whose rim rings (middle, radius, 1 on), and its lobes.
@@ -133,9 +132,9 @@ pub struct Pass {
 
 impl Pass {
     /// The words before its shapes, after the op: merge, blend, edge softness, dot softness, 1 for the
-    /// glow left out, the liquid's dot (x, y, r), age, 1 for a finger, the finger (x, y), the rim's disc
+    /// glow left out, the liquid's dot (x, y, r), 1 for a finger, the finger (x, y), the rim's disc
     /// (x, y, r, on), its lobes (4), how many shapes.
-    pub const HEAD: usize = 21;
+    pub const HEAD: usize = 20;
 
     /// How far a lobed rim pushes shape `s`'s edge out (a share of it) and how much steeper its field is.
     pub fn lobes_of(&self, s: &[f32]) -> (f32, f32) {
@@ -305,8 +304,9 @@ fn extent(kind: Type, a: f32, b: f32) -> [f32; 2] {
 }
 
 impl Frame {
-    /// The words of a frame on a surface `size` px. A list cut short draws what came whole.
-    pub fn read(&mut self, words: &[u32], size: [f32; 2]) {
+    /// The words of a frame on a surface `size` px, `bloom`: the settings let a skin's glow out past its
+    /// edge. A list cut short draws what came whole.
+    pub fn read(&mut self, words: &[u32], size: [f32; 2], bloom: bool) {
         self.quads.clear();
         self.tiles.clear();
         self.steps.clear();
@@ -322,7 +322,7 @@ impl Frame {
                 op::PICTURE => self.picture(&mut w),
                 op::GROUP => self.begin(&mut w),
                 op::END => self.end(),
-                op::PASS => self.pass(&mut w),
+                op::PASS => self.pass(&mut w, bloom),
                 op::GOO => self.goo(&mut w),
                 _ => break,
             }
@@ -521,7 +521,7 @@ impl Frame {
         self.push(q, Kind::Picture, Picture::Group(k), false);
     }
 
-    fn pass(&mut self, w: &mut Words) {
+    fn pass(&mut self, w: &mut Words, bloom: bool) {
         if self.pass_n == self.passes.len() {
             self.passes.push(Pass::default());
         }
@@ -530,7 +530,7 @@ impl Frame {
         [p.merge, p.blend, p.edge_soft, p.dot_soft] = w.n();
         p.glow_over = w.on();
         p.liquid = w.n();
-        p.age = w.f();
+        p.bloom = bloom;
         let down = w.on();
         let finger = w.n();
         p.finger = down.then_some(finger);
@@ -540,7 +540,7 @@ impl Frame {
         p.count = n.min(SHAPES);
         p.shapes.clear();
         p.shapes.extend((0..p.count * FLOATS).map(|_| w.f()));
-        w.at += (n - p.count) * FLOATS;
+        w.at = w.at.saturating_add((n - p.count).saturating_mul(FLOATS));
     }
 
     fn goo(&mut self, w: &mut Words) {

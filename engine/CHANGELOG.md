@@ -1,5 +1,20 @@
 # engine changelog
 
+## 0.63.0
+
+- The engine draws an app's whole menu (`engine::menu`, on Android `GelMenu`; Olex 2026-12-28: Swipely's
+  panels all drawn in Rust): the goo of panels and fans with the liquid in its dot, backplates and their
+  shadows, icon backgrounds, icons, letters, labels, inner glows, and dimmed levels, on one surface of
+  the app's. The app says what shows as a list, back to front, each frame (`engine/API.md`, "The menu").
+- It looks as Swipely's own drawing: 36 menus checked against Swipely's unchanged shaders
+  (`engine/spec/menu`).
+- The menu draws on a thread of its own, so the app's main thread never waits for the screen or the
+  graphics chip.
+- What looks different with the settings as they were: nothing.
+- What an app must change: nothing; an installed app takes this engine as it is. Swipely, to have its
+  menu drawn: a `GelMenu` beside its `GelFluid`, on one see-through surface, in place of its shaders
+  and canvas. `GelMenu.of` is null on an older engine file.
+
 ## 0.62.0
 
 - Jets are the engine's (Olex 2026-12-27: "each effect should be controlled separately", 2026-12-28:

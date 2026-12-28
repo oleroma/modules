@@ -8,10 +8,12 @@
 //! before. The device is made on a thread of its own, and anew when the phone takes it away; until
 //! it is ready a step gives an empty liquid and waits for nothing.
 
-use crate::io::{free, new, obj};
+use crate::io::{free, new, obj, shared};
+use crate::menu::{look_from, Card, Desk, Stepped};
 use engine::fluid::Bucket;
 use engine::fluid::{FluidCore, FluidInput, FluidOutput};
 use engine::host::{Host, Icon, Shape, DIP_MOST};
+use engine::menu::draw::Dip;
 use jni::objects::JFloatArray;
 use jni::objects::{JBooleanArray, JByteArray, JByteBuffer, JClass, JObjectArray, JString};
 use jni::sys::{jboolean, jint, jlong};
@@ -96,6 +98,15 @@ pub struct Fluid {
     /// The dot's grid now: its cells across, the app's count for a dot of
     /// [`engine::host::perf::DOT_R`] they were made from ([`Fluid::dot_grid`]).
     grid: (i32, i32),
+    /// Where the app's menu ([`crate::menu`]) finds the graphics chip and what each step made.
+    desk: Arc<Desk>,
+    /// The icons' dip as the menu takes it, made anew when the host's is.
+    dip: Arc<Dip>,
+}
+
+/// The desk of the liquid behind `h`. (It is as old as the liquid, so another thread may be stepping it.)
+pub fn desk_of(h: jlong) -> Option<Arc<Desk>> {
+    shared::<Fluid>(h).map(|t| t.desk.clone())
 }
 
 /// The graphics chip: being made, made, or why it couldn't be.
@@ -125,7 +136,7 @@ struct OnChip {
 impl OnChip {
     /// A device on the first Vulkan adapter and the liquid on it, its passes compiled by one
     /// small step ([`engine::host::Chip::warm`]).
-    fn ready() -> Result<(OnChip, engine::host::Chip), String> {
+    fn ready() -> Result<(OnChip, engine::host::Chip, Card), String> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::VULKAN;
         let instance = wgpu::Instance::new(desc);
@@ -168,6 +179,12 @@ impl OnChip {
         });
         let mut chip = engine::host::Chip::new(&device);
         chip.warm(&queue)?;
+        let card = Card {
+            instance,
+            adapter,
+            device,
+            queue: queue.clone(),
+        };
         Ok((
             OnChip {
                 queue,
@@ -178,19 +195,26 @@ impl OnChip {
                 steps: 0,
             },
             chip,
+            card,
         ))
     }
+}
+
+/// A host on the swipely profile's settings.
+pub fn swipely() -> Host {
+    let mut host = Host::default();
+    if let Some(v) = engine::host::profile::values("swipely") {
+        if v.len() == host.vals.len() {
+            host.vals = v;
+        }
+    }
+    host
 }
 
 impl Fluid {
     /// A dot with no buffer yet, on the processor, its host on the swipely profile's settings.
     fn new() -> Fluid {
-        let mut host = Host::default();
-        if let Some(v) = engine::host::profile::values("swipely") {
-            if v.len() == host.vals.len() {
-                host.vals = v;
-            }
-        }
+        let host = swipely();
         Fluid {
             core: FluidCore::new(),
             input: FluidInput::default(),
@@ -206,6 +230,8 @@ impl Fluid {
             lost: (0, String::new()),
             anew: false,
             grid: (0, 0),
+            desk: Arc::default(),
+            dip: Arc::default(),
         }
     }
 
@@ -267,6 +293,9 @@ impl Fluid {
         }
         self.host.gpu = true;
         self.given = true;
+        let mut host = Host::default();
+        host.vals.clone_from(&self.host.vals);
+        self.desk.look(look_from(host));
     }
 }
 
@@ -567,23 +596,7 @@ impl Fluid {
         self.put_i(PIC, pic.map_or(-1, |(place, _)| place as i32));
         self.put_i(PIC_N, pic.map_or(0, |(_, n)| n as i32));
         if self.given {
-            let st = self.host.slosh();
-            let surface = [
-                st.time,
-                st.offset_x,
-                st.offset_y,
-                st.warp,
-                st.zoom,
-                st.clock,
-                st.m00,
-                st.m01,
-                st.m10,
-                st.m11,
-                st.w1x,
-                st.w1y,
-                st.w2x,
-                st.w2y,
-            ];
+            let surface = self.surface();
             for (k, v) in surface.iter().enumerate() {
                 self.put_f(SURFACE + k, *v);
             }
@@ -648,6 +661,58 @@ impl Fluid {
 }
 
 impl Fluid {
+    /// What the step made, on the menu's desk. Its maps are the step's own: the menu draws on the same
+    /// graphics chip, after it.
+    fn lay_out(&mut self) {
+        let Some(liquid) = self.host.chip().map(|c| c.liquid()) else {
+            return;
+        };
+        let Some(maps) = liquid.maps() else { return };
+        let d = self.host.dip();
+        if d.version != self.dip.version {
+            self.dip = Arc::new(Dip {
+                version: d.version,
+                at: [d.x0, d.y0],
+                step: d.step,
+                cols: d.cols,
+                rows: d.rows,
+                cover: d.cover.clone(),
+            });
+        }
+        let [reach, _, cells, _] = liquid.grid();
+        self.desk.water(Some(Stepped {
+            maps: maps.map(Clone::clone),
+            made: liquid.made(),
+            at: std::time::Instant::now(),
+            cells,
+            reach,
+            surface: self.surface(),
+            dip: self.dip.clone(),
+            shoal: self.host.dip_shoal(),
+        }));
+    }
+
+    /// The surface liquid now ([`SURFACE`]).
+    fn surface(&self) -> [f32; 14] {
+        let st = self.host.slosh();
+        [
+            st.time,
+            st.offset_x,
+            st.offset_y,
+            st.warp,
+            st.zoom,
+            st.clock,
+            st.m00,
+            st.m01,
+            st.m10,
+            st.m11,
+            st.w1x,
+            st.w1y,
+            st.w2x,
+            st.w2y,
+        ]
+    }
+
     /// The step's maps into the next of the app's pictures for them, if it gave any.
     fn show_maps(&mut self) {
         let later = self.i(MAPS_LATER) != 0;
@@ -815,7 +880,7 @@ impl Fluid {
 
     /// All of it made anew but what the app gave: its settings, the icons' outlines and the buffers
     /// for the maps, which the new graphics chip takes on.
-    fn restart(&mut self) {
+    pub fn restart(&mut self) {
         // (Its textures go before the host's liquid, on the same device.)
         let on_chip = self.chip.take().is_some();
         self.host.restart();
@@ -831,10 +896,16 @@ impl Fluid {
 
     fn make_chip(&mut self) {
         let (tx, rx) = channel();
+        self.desk.card(None);
+        let desk = self.desk.clone();
         let spawned = std::thread::Builder::new()
             .name("gel-fluid-chip".into())
             .spawn(move || {
-                let _ = tx.send(OnChip::ready());
+                let _ = tx.send(OnChip::ready().map(|(on, liquid, card)| {
+                    // (The menu gets ready at once, not at the first step.)
+                    desk.card(Some(card));
+                    (on, liquid)
+                }));
             });
         self.chip = Some(match spawned {
             Ok(_) => Chip::Coming(rx),
@@ -870,6 +941,9 @@ impl Fluid {
         let icons = self.icons();
         self.push(px_per_dp);
         self.settle(px_per_dp);
+        if self.input.fresh {
+            self.desk.water(None);
+        }
         if self.chip.is_some() {
             let mut i = self.input.clone();
             chip_input(&mut i, self.given.then_some(&mut *self.host));
@@ -890,6 +964,7 @@ impl Fluid {
                 let t1 = std::time::Instant::now();
                 let c1 = thread_cpu_ns();
                 self.show_maps();
+                self.lay_out();
                 self.spent[0] += (t1 - t0).as_nanos() as u64;
                 self.spent[1] += t1.elapsed().as_nanos() as u64;
                 self.spent[2] += 1;
@@ -1013,7 +1088,7 @@ pub extern "system" fn fluid_look(
 }
 
 /// [`fluid_look`]'s uniforms, from `host`'s settings.
-fn look_of(mut host: engine::host::Host, names: &[&str]) -> Vec<f32> {
+pub fn look_of(mut host: engine::host::Host, names: &[&str]) -> Vec<f32> {
     host.gpu = true;
     let mut i = FluidInput::default();
     host.settled(&mut i, 1.0, 1.0);
@@ -1216,6 +1291,19 @@ fn thread_cpu_ns() -> u64 {
     0
 }
 
+/// A plain dot on the graphics chip, 30 px round, its liquid stirred for `steps`, for tests.
+#[cfg(test)]
+pub fn stirred(words: &mut [u32], steps: usize) -> Fluid {
+    let mut t = tests::small_dot(words);
+    tests::ready_chip(&mut t);
+    for _ in 0..steps {
+        t.input.finger_vx = 400.0;
+        t.write_input();
+        t.step();
+    }
+    t
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1261,7 +1349,7 @@ mod tests {
     }
 
     /// The graphics chip asked for and waited for.
-    fn ready_chip(t: &mut Fluid) {
+    pub fn ready_chip(t: &mut Fluid) {
         t.start_chip();
         wait_for_chip(t);
     }
@@ -1317,7 +1405,7 @@ mod tests {
     }
 
     /// A plain dot of 24 cells in `words`.
-    fn small_dot(words: &mut [u32]) -> Fluid {
+    pub fn small_dot(words: &mut [u32]) -> Fluid {
         let mut t = Fluid {
             buf: words.as_mut_ptr() as *mut u8,
             ..Fluid::new()
@@ -1341,7 +1429,8 @@ mod tests {
         assert_eq!(t.i(PIC), -1, "no picture yet");
         assert_eq!(t.i(OUT + 18), 0, "nothing drawn");
         assert_eq!(t.f(OUT + 8), 0.0, "a still liquid");
-        made.send(OnChip::ready()).ok().unwrap();
+        let ready = OnChip::ready().map(|(on, liquid, _)| (on, liquid));
+        made.send(ready).ok().unwrap();
         t.step();
         let Some(Chip::Ready(c)) = &t.chip else {
             panic!("taken on once it is ready");

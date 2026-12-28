@@ -209,6 +209,9 @@ public final class GelFluid implements AutoCloseable {
         return FAST ? C.nSparkles(handle.now()) : J.nSparkles(handle.now());
     }
 
+    /** The liquid behind, for its menu ({@link GelMenu}). */
+    long handle() { return handle.now(); }
+
     @Override
     public void close() { handle.run(); }
 

@@ -27,6 +27,7 @@ mod frame;
 mod governor;
 mod io;
 mod maps_out;
+mod menu;
 mod out;
 mod play;
 mod restart;
@@ -288,6 +289,42 @@ fn optional_table() -> Vec<(&'static str, Vec<Native>)> {
         (
             "oleroma/engine/Restart",
             vec![("nRestart", "(IJ)V", f(restart::restart as *const ()))],
+        ),
+        ("oleroma/engine/GelMenu", menu_calls()),
+    ]
+}
+
+/// An app's menu drawn by the engine. `nDraw` is a plain native: it leaves the list for the menu's
+/// thread, which may be at the same place for a moment.
+fn menu_calls() -> Vec<Native> {
+    let f = |p: *const ()| p as *mut c_void;
+    vec![
+        ("nNew", "(J)J", f(menu::menu_new as *const ())),
+        ("nFree", "(J)V", f(menu::menu_free as *const ())),
+        (
+            "nBind",
+            "(JLjava/nio/ByteBuffer;)Z",
+            f(menu::menu_bind as *const ()),
+        ),
+        (
+            "nAttach",
+            "(JLandroid/view/Surface;II)Ljava/lang/String;",
+            f(menu::menu_attach as *const ()),
+        ),
+        ("nDetach", "(J)V", f(menu::menu_detach as *const ())),
+        ("nOutline", "(J[F)V", f(menu::menu_outline as *const ())),
+        (
+            "nPicture",
+            "(JIIILjava/nio/ByteBuffer;)Z",
+            f(menu::menu_picture as *const ()),
+        ),
+        ("nForget", "(JI)V", f(menu::menu_forget as *const ())),
+        ("nStart", "(J)I", f(menu::menu_start as *const ())),
+        ("nDraw", "(JI)V", f(menu::menu_draw as *const ())),
+        (
+            "nStatus",
+            "(J)Ljava/lang/String;",
+            f(menu::menu_status as *const ()),
         ),
     ]
 }

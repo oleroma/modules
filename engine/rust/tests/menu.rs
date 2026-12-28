@@ -78,6 +78,9 @@ fn scenes() -> Vec<Scene> {
 }
 
 impl Scene {
+    fn bloom(&self) -> bool {
+        self.four("fxA")[1] > 0.0
+    }
     fn four(&self, name: &str) -> [f32; 4] {
         let v = self.look.get(name).map_or(&[][..], |v| v);
         std::array::from_fn(|k| v.get(k).copied().unwrap_or(0.0))
@@ -156,7 +159,7 @@ impl Card {
         let adapter = block(wgpu::Instance::default().request_adapter(&Default::default()))
             .expect("a graphics chip (on Linux: Mesa's lavapipe)");
         let (device, queue) = block(adapter.request_device(&Default::default())).unwrap();
-        let mut menu = Menu::new(&device, &queue, FORMAT, None);
+        let mut menu = Menu::new(&device, &queue, FORMAT);
         menu.outline(&icon_mask());
         for (id, name) in [(1, "icon"), (2, "letter")] {
             let file = std::fs::read(spec(&format!("menu/picture-{name}.png"))).unwrap();
@@ -177,7 +180,7 @@ impl Card {
 
     fn draw(&mut self, scene: &Scene) -> Vec<u8> {
         let mut frame = Frame::default();
-        frame.read(&scene.words, [SIZE as f32; 2]);
+        frame.read(&scene.words, [SIZE as f32; 2], scene.bloom());
         self.show(&frame, scene)
     }
 
@@ -208,6 +211,7 @@ impl Card {
         let water = Water {
             maps: [&self.maps[0], &self.maps[1], &self.maps[2], &self.maps[3]],
             made: 1,
+            age: 0.0,
             cells: CELLS as f32,
             reach: REACH,
             surface: scene.surface(),
@@ -330,7 +334,7 @@ fn a_tile_leaves_out_only_what_it_cannot_show() {
     let mut card = Card::new();
     for scene in scenes() {
         let mut frame = Frame::default();
-        frame.read(&scene.words, [SIZE as f32; 2]);
+        frame.read(&scene.words, [SIZE as f32; 2], scene.bloom());
         if frame.tiles.is_empty() {
             continue;
         }
@@ -356,11 +360,12 @@ fn a_broken_list_draws_what_came_before() {
     let scene = scenes().into_iter().find(|s| s.name == "menu").unwrap();
     let mut frame = Frame::default();
     for n in 0..scene.words.len() {
-        frame.read(&scene.words[..n], [SIZE as f32; 2]);
+        frame.read(&scene.words[..n], [SIZE as f32; 2], true);
     }
     frame.read(
         &[op::SHAPE as u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 999],
         [SIZE as f32; 2],
+        false,
     );
     assert!(frame.steps.len() <= 1);
 }
