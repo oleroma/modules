@@ -1,7 +1,7 @@
 name: Engine
 
-# Every change to the engine: the Rust reference tests, the Java bridge against the same references,
-# and engine.aar built for Android (its contents and size are in the job's log).
+# The engine's tests: the Rust reference tests, the Java bridge against the same references, and
+# engine.dll's maps on Windows. (phone-engine.yml builds the engine the apps get.)
 # Runs only by hand (Actions -> Engine -> Run): the full checks run the same tests on the PC.
 on:
   workflow_dispatch:
@@ -22,17 +22,6 @@ jobs:
           cargo test
       - name: Java bridge against the same references
         run: bash engine/android/test-host.sh
-
-  aar:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Android toolchain
-        run: |
-          rustup target add aarch64-linux-android
-          cargo install --locked cargo-ndk
-      - name: Build engine.aar
-        run: bash engine/android/build-aar.sh "$RUNNER_TEMP/engine.aar"
 
   # engine.dll for Oryx (engine/dev.sh oryx-win <file>), its liquid's maps shared on a Direct3D 12
   # device as in the app: on the runner, Microsoft's software one.

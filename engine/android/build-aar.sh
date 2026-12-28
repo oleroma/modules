@@ -1,38 +1,23 @@
 #!/usr/bin/env bash
-# Builds engine.aar: the engine and its JNI bridge for arm64-v8a, and the Java classes apps call.
-#   engine/android/build-aar.sh [<output .aar>]      (default: engine/android/target/engine.aar)
-# Needs: cargo with the aarch64-linux-android target, cargo-ndk, an Android NDK (ANDROID_NDK_HOME
-# or ANDROID_NDK_LATEST_HOME, as GitHub's runners have it), and a JDK. No Android Gradle plugin:
-# an .aar is a zip of classes.jar, the manifest and the native library.
+# Packs engine.aar, what an Android app takes: a phone library that is built already
+# (phone-engine.yml's libengine_jni.so), and the Java classes apps call. It builds no Rust.
+#   engine/android/build-aar.sh <libengine_jni.so> <output .aar>
+# Needs a JDK. No Android Gradle plugin: an .aar is a zip of classes.jar, the manifest and the
+# native library.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-out="$(realpath -m "${1:-$here/target/engine.aar}")"
+usage="usage: engine/android/build-aar.sh <libengine_jni.so> <output .aar>"
+library="$(realpath "${1:?$usage}")"
+out="$(realpath -m "${2:?$usage}")"
 work="$here/target/aar"
-export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
-# Else the newest NDK in the Android SDK (ANDROID_HOME, or where Android Studio puts it on Windows).
-if [ -z "$ANDROID_NDK_HOME" ]; then
-  sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-${LOCALAPPDATA:+$LOCALAPPDATA/Android/Sdk}}}"
-  if [ -n "$sdk" ]; then
-    if command -v cygpath >/dev/null; then sdk="$(cygpath -u "$sdk")"; fi
-    ndk="$(ls -d "$sdk"/ndk/*/ 2>/dev/null | sort -V | tail -1)"
-    if [ -n "$ndk" ]; then
-      if command -v cygpath >/dev/null; then ndk="$(cygpath -w "$ndk")"; fi
-      export ANDROID_NDK_HOME="${ndk%[/\\]}"
-    fi
-  fi
-fi
-[ -n "$ANDROID_NDK_HOME" ] || { echo "Set ANDROID_NDK_HOME to an Android NDK." >&2; exit 1; }
-command -v cargo-ndk >/dev/null || { echo "Install cargo-ndk: cargo install cargo-ndk" >&2; exit 1; }
 
 commit="$(git -C "$here" rev-parse HEAD)"
 dirty="$(git -C "$here/.." status --porcelain -- rust android | head -1)"
 version="$commit${dirty:+ (with uncommitted changes)}"
 
-rm -rf "$work" && mkdir -p "$work/stubs" "$work/classes" "$work/aar/jni" "$work/gen/oleroma/engine"
+rm -rf "$work" && mkdir -p "$work/stubs" "$work/classes" "$work/aar/jni/arm64-v8a" "$work/gen/oleroma/engine"
 
-# The native library, release, arm64 only. Linked against API 33 (every NDK has it; it runs on
-# anything newer, swipely is minSdk 36).
-(cd "$here" && cargo ndk -t arm64-v8a -P 33 -o "$work/aar/jni" build --release)
+cp "$library" "$work/aar/jni/arm64-v8a/libengine_jni.so"
 
 # The Java side, with the engine's version compiled in.
 cat > "$work/gen/oleroma/engine/Version.java" <<JAVA
