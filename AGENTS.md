@@ -69,7 +69,7 @@ A library repo: shared code for Olex's apps, with no app of its own. These rules
 
 ## What goes here
 - Extract only what two apps already share. A module starts from code that exists in two repos, never from a guess at future reuse.
-- Models, maths and formats only. Rendering, windows, views and input stay in each app.
+- Models, maths, formats and the engine's drawing (goo, panels, and icons and text given as pictures). Windows, views, input and layout stay in each app.
 - Keep each module's API small: what the apps call today, nothing more.
 - A module that only one app still uses moves back into that app and comes off `MODULES.md`.
 - Targets: Android and Windows now, Linux later, never macOS.
