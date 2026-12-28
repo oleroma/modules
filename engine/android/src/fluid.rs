@@ -901,11 +901,17 @@ impl Fluid {
         let spawned = std::thread::Builder::new()
             .name("gel-fluid-chip".into())
             .spawn(move || {
-                let _ = tx.send(OnChip::ready().map(|(on, liquid, card)| {
-                    // (The menu gets ready at once, not at the first step.)
-                    desk.card(Some(card));
-                    (on, liquid)
-                }));
+                // (The menu gets ready at once, not at the first step.)
+                let _ = tx.send(match OnChip::ready() {
+                    Ok((on, liquid, card)) => {
+                        desk.card(Some(card));
+                        Ok((on, liquid))
+                    }
+                    Err(e) => {
+                        desk.failed(&e);
+                        Err(e)
+                    }
+                });
             });
         self.chip = Some(match spawned {
             Ok(_) => Chip::Coming(rx),

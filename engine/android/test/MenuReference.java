@@ -16,7 +16,14 @@ public final class MenuReference {
             check(menu.start() == 0, "nothing to draw on yet");
             frame(menu);
             liquid.chip();
-            for (int k = 0; k < 600 && menu.start() == 0; k++) Thread.sleep(100);
+            for (int k = 0; k < 600 && menu.start() == 0 && !menu.status().contains("failed"); k++) Thread.sleep(100);
+            if (menu.start() == 0 && menu.status().contains("failed: adapter")) {
+                // A computer without a graphics chip, such as the one that builds a release.
+                frame(menu);
+                menu.detach();
+                System.out.println("menu: says why it can't draw here (" + menu.status() + ")");
+                return;
+            }
             check(menu.start() == 1, "ready with the liquid's graphics chip, with no step taken");
             menu.outline(new float[] {1f, 0f, 0f, 1f, -1f, 0f, 0f, -1f});
             check(menu.picture(1, 2, 2, ByteBuffer.allocateDirect(16)), "a picture taken");

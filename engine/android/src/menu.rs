@@ -70,6 +70,8 @@ struct Inbox {
     leave: bool,
     closed: bool,
     status: String,
+    /// Why the liquid's graphics chip couldn't be made; empty while it may still come.
+    failed: String,
 }
 
 /// Where the liquid's thread, the app's and the menu's meet.
@@ -94,9 +96,15 @@ impl Desk {
     pub fn card(&self, card: Option<Card>) {
         let mut b = self.open();
         b.water = None;
+        b.failed.clear();
         b.cards += card.is_some() as i32;
         b.card = card;
         self.bell.notify_all();
+    }
+
+    /// The liquid's graphics chip couldn't be made: the menu's status says why.
+    pub fn failed(&self, why: &str) {
+        self.open().failed = why.into();
     }
 
     /// What the liquid's step made; None: a new liquid with no step yet.
@@ -571,7 +579,13 @@ pub extern "system" fn menu_draw(_env: JNIEnv, _c: JClass, h: jlong, n: jint) {
 }
 
 pub extern "system" fn menu_status(env: JNIEnv, _c: JClass, h: jlong) -> jstring {
-    let status = obj::<GelMenu>(h).map_or(String::new(), |t| t.desk.open().status.clone());
+    let status = obj::<GelMenu>(h).map_or(String::new(), |t| {
+        let b = t.desk.open();
+        match b.failed.as_str() {
+            "" => b.status.clone(),
+            why => format!("menu: graphics chip failed: {why}"),
+        }
+    });
     chip::string(&env, &status)
 }
 
