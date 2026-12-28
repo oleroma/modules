@@ -1,6 +1,6 @@
 # Swipely's menu drawn by the engine: what Swipely changes
 
-Engine 0.63.0 (#42). Calls and list: `engine/API.md`, "The menu". Read from swipely afd35e5.
+Engine 0.63.0 (#42). Calls and list: `engine/API.md`, "The menu". Read from swipely a2ba5dd.
 The one condition: panels, fans, sweep and swipe line look the same as now. Settings may look different.
 
 ## What Swipely does
@@ -21,6 +21,8 @@ The one condition: panels, fans, sweep and swipe line look the same as now. Sett
 | SoftAccent soft / inner | `glow` / `inner` |
 | drawBitmap, GlyphInk, drawText | `picture` / `stencil` |
 | saveLayer(Alpha) of dimmed levels, dots fading | `group` ... `end` |
+| Dots, and the edge's lines turning into them (drawRoundRect, filled or a ring, halo under it) | `shape` with `BOX`: half across, half along, corner = the smaller; a ring's width as the outline width |
+| The number in a ringed dot, with its dark halo stroke | two pictures: the stroked digits and the digits, both `stencil` |
 | IconMask's path | `outline(xy)`, when the mask changes |
 
 4. Goes away then: res/raw/goo.agsl, GooPass's shader half, SoftAccent's shaders, EngineLook's uniforms, ChipMaps,

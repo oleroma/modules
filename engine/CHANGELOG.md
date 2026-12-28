@@ -6,7 +6,7 @@
   panels all drawn in Rust): the goo of panels and fans with the liquid in its dot, backplates and their
   shadows, icon backgrounds, icons, letters, labels, inner glows, and dimmed levels, on one surface of
   the app's. The app says what shows as a list, back to front, each frame (`engine/API.md`, "The menu").
-- It looks as Swipely's own drawing: 36 menus checked against Swipely's unchanged shaders
+- It looks as Swipely's own drawing: 37 menus checked against Swipely's unchanged shaders
   (`engine/spec/menu`).
 - The menu draws on a thread of its own, so the app's main thread never waits for the screen or the
   graphics chip.
