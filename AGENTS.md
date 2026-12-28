@@ -59,13 +59,13 @@ When Olex says "sup", reply with one line per piece of current work, the ones th
 A library repo: shared code for Olex's apps, with no app of its own. These rules add to the shared ones above.
 
 ## Build
-- The build (step 3) is the engine alone: `bash engine/build.sh <branch>`. It builds the engine for the phone and Windows in CI, once: "Update engine", an app's PR and the release all take that build. Never build the same engine again for one of them. `agent-build` ends `no-build` here, and `agent-merge` needs only the full checks.
+- The build (step 3) is the engine alone: `bash engine/build.sh <branch>`. It builds the engine for the phone and Windows in CI, once: "Update engine", an app's PR and the release all take that build. Never build the same engine again for one of them. `agent-build` ends `no-build` here, and `agent-merge` asks for no build.
 - A branch that doesn't change what the engine ships has no build.
 - To show Olex an effect or what a setting does, make him a test page in the thread: films the branch's engine rendered in the cloud, the same moves in every take, with a control to compare them. Say which engine version made it.
 
 ## Check
 - Before a commit that changes code: `cd engine/rust && cargo test` (seconds to minutes).
-- Before the merge: `bash .agents/hooks/full-check` (what `agent-check` runs): every module's shared cases in each language, `cargo fmt`/`clippy -D warnings`, the Android bridge on the host, and each module's version, changelog and `MODULES.md` row agreeing.
+- The full checks run after the merge, as in every repo (step 5). `agent-check` runs `.agents/hooks/full-check`: every module's shared cases in each language, `cargo fmt`/`clippy -D warnings`, the Android bridge on the host, and each module's version, changelog and `MODULES.md` row agreeing.
 
 ## What goes here
 - Extract only what two apps already share. A module starts from code that exists in two repos, never from a guess at future reuse.
@@ -81,11 +81,15 @@ A library repo: shared code for Olex's apps, with no app of its own. These rules
 
 ## Versions and releases
 - A PR that changes what a module ships bumps its `VERSION` (semver), adds its entry at the top of the module's `CHANGELOG.md`, and updates its row in `MODULES.md`. The full checks fail when these disagree.
-- Testing an engine change before its merge: never build the apps or suggest it. Apps are built only in their own projects. "When the engine changes" in `.agents/docs/modules.md` says how the engine gets there:
+- Testing an engine change before its merge: never build the apps or suggest it. Apps are built only in their own projects.
+- **When the engine changes:**
+  - **The app must change too:** open a PR in the app with the new engine already in it, so the app isn't built with an old engine that doesn't support the change. Message the app's project the PR's link, what to change and how. The app's project does the rest. The PR's title starts with `TEST` until the engine is released.
+  - **The app stays the same:** publish the engine, and Olex gets it with the "Update engine" button. The app isn't built. Once Olex says he tested it, put that engine on the app's `main`.
+- The commands for that, before the merge:
   - The app stays the same: `engine/build.sh <branch>`.
   - The app must change too: put the line `Needs an app change: <app>` right under the version in `engine/CHANGELOG.md`, so the engine isn't published for "Update engine". Run `engine/build.sh <branch>`, then start `sync-engine.yml` on the branch with `test=true`, which opens the PR in the app.
 - Prefer additive changes. A breaking change bumps the major version, and its `CHANGELOG.md` entry says what each app must change.
-- Apps never fetch this repo and never edit their copy of a module: they download each release with "Update engine". After a merge that bumps the engine's `VERSION`, release it with the `engine-release` skill, which also asks Olex whether he tested it and sends it into the apps. No app is built from here.
+- Apps never fetch this repo and never edit their copy of a module: they download each release with "Update engine". After a merge that bumps the engine's `VERSION`, once its full checks have passed, release it with the `engine-release` skill, which also asks Olex whether he tested it and sends it into the apps. No app is built from here.
 - After each merge, run `bash tools/module-status.sh` and post its lines: each module's release and the apps with an older one built in.
 
 ## Traps

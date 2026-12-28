@@ -10,7 +10,7 @@ Releases run on the PC (`.agents/docs/pc.md`), never from the cloud, unless Olex
    ```
    bash engine/release.sh release
    ```
-   It tags the engine `engine-v<VERSION>` and starts `phone-engine.yml`, which signs and publishes the build Olex tested for each app's "Update engine" (not one that needs an app change). It changes no app. It stops when the full checks haven't passed on this engine: run them first (`agent-check`).
+   It tags the engine `engine-v<VERSION>` and starts `phone-engine.yml`, which signs and publishes the build Olex tested for each app's "Update engine" (not one that needs an app change). It changes no app. It stops when the full checks haven't passed on this engine: they run right after the merge (step 5), so wait for them.
 2. Send it into the apps (below).
 3. Run `bash tools/module-status.sh` and post its lines.
 
@@ -18,7 +18,7 @@ When Olex says "CI": run `module-tags.yml` by hand instead (`gh api -X POST repo
 
 # Send a released engine into the apps
 
-"When the engine changes" in `.agents/docs/modules.md` says which way. Neither builds the engine again.
+"When the engine changes" in `AGENTS.md` says which way. Neither builds the engine again.
 
 - **The app must change too** (its API number changed, or the changelog's `Needs an app change:` line names it): with the release's tag checked out on the PC, `bash engine/send.sh <app>` (`oryx-win`, `swipely` or `Wall`) opens or updates the "Engine <version>" PR in the app. Message the app's project the PR's link and what the app has to change: it makes the change on the PR's branch, builds it, and merges it when Olex says so there.
 - **The app stays the same**: ask Olex with a decision card, unless he already said: "Did you test engine <version> with Update engine?" One answer counts for all these apps.
