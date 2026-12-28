@@ -72,6 +72,8 @@ for m in */; do
       (cd "$m/rust" && cargo clippy --locked --all-targets --features share-vulkan,gpu-test -- -D warnings)
       # The maps handed to an app that draws on another device.
       (cd "$m/rust" && cargo test --locked --features share,gpu-test --test handoff)
+      # The menu it draws, against its golden pictures.
+      (cd "$m/rust" && cargo test --locked --features gpu-test --test menu)
       if [ "$part" = all ]; then (cd "$m/rust" && gpu_tests); fi
     fi
   fi

@@ -18,6 +18,7 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 | Sound (struck notes, the wobble they bend with, room, low cut, mixer and limiter, the phone speaker's cut, the goo's sounds and effects) | `rust/src/sound/` (`Voice`, `WobbleFollower`, `Reverb`, `LowCut`, `SpeakerCut`, `SynthMixer`, `SoundBank`, `fx`, `offline`) | `gesture/Synth.kt`, `gesture/SynthMixer.kt`, `gesture/SoundBank.kt` | `spec/sound/` | matches swipely bit for bit on all 5 mixer scenes (413 blocks, every sample's CRC) and 4 offline notes, in Rust (apps play it through `play`: Android's `GelSound`) |
 | Frame's CPU parts (the Lamp, the skin glow's shell and flare, what animates it, the engine's sleep, animation quality) | `rust/src/frame.rs` (`lamp`, `glow`, `sleep`, `quality`) | `data/Lamp.kt`, `menu/InnerFx.kt` (`InnerFx`, `GlowMotion`), `menu/EngineSleep.kt`, `menu/AnimQuality.kt` | `spec/frame/` | matches swipely bit for bit on every row (51,245 values), in Rust and through the bridge (`GelFrame`); the goo shader (`goo.agsl`) stays on the GPU, fed by these |
 | Fluid on the graphics card (Wall's gas: ring grid round a shape, jets, fading gas; #17 Fluid) | `rust/src/gpu/` (`Fluid`, `Step`; feature `gpu`, wgpu) | none: from oleroma/Wall `core/wall/src/gas.rs` | `spec/blocks/FLUID.md`, `tests/gpu_fluid.rs` | moved as is: Vinyl's `wall shot` is byte-identical through it; not in swipely's library |
+| An app's whole menu (panels, fans, goo, backplates, shadows, icon backgrounds, pictures, glows, dimmed levels) | `rust/src/menu/` (`Menu`, `Frame`; feature `gpu`) | `menu/GooPass.kt`, `res/raw/goo.agsl`, `menu/SoftAccent.kt` and the menu's canvas calls | `spec/menu/`, `tests/menu.rs` | 37 menus look as Swipely's own drawing, within `spec/menu/SPEC.md`'s tolerance |
 
 The goo's look is one source, `shader/goo.look`, made by `shader/gen` into AGSL (swipely), HLSL
 (oryx-win), WGSL (WebGPU: Goo lab) and Rust (drawing on the processor, the tests).
@@ -121,7 +122,8 @@ and the app's repo in the token's repository list.
   `GelSlosh` (`Slosh`), `GelSound` (the app's whole sound, `play`, played through Android's real-time audio stream,
   AAudio: the phone's audio thread mixes each block when the speaker needs it, behind a fixed buffer of one mixed block
   and two bursts; it measures how late a struck note reaches the speaker), `GelChip` (the host), `GelFrame` (`GlowMotion`, `EngineSleep` and `AnimQuality` in one object whose state is read with no call; `InnerFx`'s shell and flare, the sleep's energy and `Lamp.of` as statics), `GelFluid` (`FluidCore`: the input and output are slots in one shared buffer, the maps copied out
-  only when drawn; the icon mask goes in by `region()` when it changes).
+  only when drawn; the icon mask goes in by `region()` when it changes), `GelMenu` (an app's whole menu, drawn with a
+  `GelFluid`'s liquid on a thread of its own; [API.md](API.md), "The menu").
 - `test-host.sh`: builds the bridge for the PC and runs the reference scenes through the Java classes.
   The bridge matches swipely bit for bit, the same as the Rust tests, and `step()` matches its three calls.
 - `build-aar.sh`: packs the `.aar` around a library that is built already (needs a JDK).
@@ -142,6 +144,8 @@ by hand only.
 
 The parts that are more than swipely's reference scenes have a page in words:
 
+- [`SWIPELY-MENU.md`](SWIPELY-MENU.md): what Swipely changes to have its menu drawn by the engine.
+- [`spec/menu/SPEC.md`](spec/menu/SPEC.md): the menu's golden pictures.
 - [`spec/look/SPEC.md`](spec/look/SPEC.md): the goo's look (light and colour) and its golden pictures.
 - [`spec/fluid/DOMAIN.md`](spec/fluid/DOMAIN.md): the liquid in a shape of its own, not only swipely's dot.
 - [`spec/sound/SLOTS.md`](spec/sound/SLOTS.md): the sound bank v2 (sources, envelope, slots).

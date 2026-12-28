@@ -56,7 +56,6 @@ struct Card {
 struct Attached {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    #[cfg(target_os = "android")]
     _window: Window,
 }
 
@@ -65,13 +64,110 @@ struct Attached {
 struct Waiting {
     surface: wgpu::Surface<'static>,
     px: [u32; 2],
-    #[cfg(target_os = "android")]
     window: Window,
 }
 
 /// The native window under a surface, released when dropped (after the surface).
 #[cfg(target_os = "android")]
-struct Window(*mut ndk_sys::ANativeWindow);
+pub struct Window(*mut ndk_sys::ANativeWindow);
+
+/// Surfaces are Android's only: there is no window anywhere else.
+#[cfg(not(target_os = "android"))]
+pub enum Window {}
+
+// SAFETY: a native window is reference counted, and used and released from any thread.
+#[cfg(target_os = "android")]
+unsafe impl Send for Window {}
+
+impl Window {
+    /// The window under an `android.view.Surface`.
+    #[cfg(target_os = "android")]
+    pub fn of(env: &JNIEnv, surface: &JObject) -> Result<Window, String> {
+        // SAFETY: a live env and a live android.view.Surface for the call.
+        let w = unsafe {
+            ndk_sys::ANativeWindow_fromSurface(env.get_raw().cast(), surface.as_raw().cast())
+        };
+        if w.is_null() {
+            return Err("no native window for the surface".into());
+        }
+        Ok(Window(w))
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn of(_env: &JNIEnv, _surface: &JObject) -> Result<Window, String> {
+        Err("surfaces are Android's only".into())
+    }
+}
+
+/// A surface to draw on `window`, which must outlive it.
+#[cfg(target_os = "android")]
+pub fn surface_on(
+    instance: &wgpu::Instance,
+    window: &Window,
+) -> Result<wgpu::Surface<'static>, String> {
+    use wgpu::rwh::{
+        AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
+    };
+    let ptr = std::ptr::NonNull::new(window.0.cast()).ok_or("no native window")?;
+    let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+        raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+        raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(ptr)),
+    };
+    // SAFETY: the caller keeps `window` with the surface and releases it after it.
+    unsafe { instance.create_surface_unsafe(target) }.map_err(|e| format!("surface: {e}"))
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn surface_on(
+    _instance: &wgpu::Instance,
+    window: &Window,
+) -> Result<wgpu::Surface<'static>, String> {
+    match *window {}
+}
+
+/// `surface`, `px` big, made ready to draw on: see-through, plain 8 bits a channel, a picture for each
+/// of the screen's.
+pub fn configured(
+    surface: &wgpu::Surface<'static>,
+    adapter: &wgpu::Adapter,
+    device: &wgpu::Device,
+    px: [u32; 2],
+) -> Result<wgpu::SurfaceConfiguration, String> {
+    let caps = surface.get_capabilities(adapter);
+    let plain = |f: &wgpu::TextureFormat| {
+        matches!(
+            f,
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+        )
+    };
+    let formats = || caps.formats.iter().copied();
+    let format = formats()
+        .find(plain)
+        .or_else(|| formats().find(|f| !f.is_srgb()))
+        .ok_or("no plain 8-bit surface format")?;
+    // See-through: the window's own blending (Android's swapchains offer Inherit), else
+    // premultiplied.
+    let alpha = [
+        wgpu::CompositeAlphaMode::Inherit,
+        wgpu::CompositeAlphaMode::PreMultiplied,
+    ]
+    .into_iter()
+    .find(|m| caps.alpha_modes.contains(m))
+    .unwrap_or(caps.alpha_modes[0]);
+    let config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
+        width: px[0].max(1),
+        height: px[1].max(1),
+        present_mode: wgpu::PresentMode::Fifo,
+        desired_maximum_frame_latency: 2,
+        alpha_mode: alpha,
+        view_formats: Vec::new(),
+    };
+    surface.configure(device, &config);
+    Ok(config)
+}
 
 #[cfg(target_os = "android")]
 impl Drop for Window {
@@ -167,7 +263,6 @@ impl GelChip {
     /// All of it made anew but what the app gave: its settings and its surface, drawn on again once
     /// the new device is ready.
     fn restart(&mut self) {
-        #[cfg(target_os = "android")]
         let window = self.let_go();
         let had = self.card.take().is_some() || self.coming.take().is_some();
         self.host.restart();
@@ -178,7 +273,6 @@ impl GelChip {
         if had {
             self.prepare();
         }
-        #[cfg(target_os = "android")]
         if let Some((window, px)) = window {
             if let Err(e) = self.draw_on(window, px) {
                 self.error = e;
@@ -221,7 +315,6 @@ impl GelChip {
                 self.attached = Some(Attached {
                     surface: w.surface,
                     config,
-                    #[cfg(target_os = "android")]
                     _window: w.window,
                 });
             }
@@ -269,41 +362,8 @@ impl GelChip {
         px: [u32; 2],
     ) -> Result<wgpu::SurfaceConfiguration, String> {
         let card = self.card(surface)?;
-        let caps = surface.get_capabilities(&card.adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| {
-                matches!(
-                    f,
-                    wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
-                )
-            })
-            .or_else(|| caps.formats.iter().copied().find(|f| !f.is_srgb()))
-            .ok_or("no plain 8-bit surface format")?;
-        // See-through: the window's own blending (Android's swapchains offer Inherit), else
-        // premultiplied.
-        let alpha = [
-            wgpu::CompositeAlphaMode::Inherit,
-            wgpu::CompositeAlphaMode::PreMultiplied,
-        ]
-        .into_iter()
-        .find(|m| caps.alpha_modes.contains(m))
-        .unwrap_or(caps.alpha_modes[0]);
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-            width: px[0].max(1),
-            height: px[1].max(1),
-            present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: 2,
-            alpha_mode: alpha,
-            view_formats: Vec::new(),
-        };
-        surface.configure(&card.device, &config);
-        card.pipeline_for(format);
+        let config = configured(surface, &card.adapter, &card.device, px)?;
+        card.pipeline_for(config.format);
         Ok(config)
     }
 
@@ -748,7 +808,7 @@ impl Card {
 
 // ---- JNI ----
 
-fn string(env: &JNIEnv, s: &str) -> jstring {
+pub fn string(env: &JNIEnv, s: &str) -> jstring {
     env.new_string(s)
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
@@ -780,45 +840,18 @@ pub extern "system" fn chip_attach(
         return string(&env, "no chip");
     };
     t.attached = None;
-    let r = attach_surface(&env, t, &surface, [w.max(1) as u32, ht.max(1) as u32]);
+    let px = [w.max(1) as u32, ht.max(1) as u32];
+    let r = Window::of(&env, &surface).and_then(|w| t.draw_on(w, px));
     if let Err(e) = &r {
         t.error = e.clone();
     }
     string(&env, r.err().as_deref().unwrap_or(""))
 }
 
-#[cfg(target_os = "android")]
-fn attach_surface(
-    env: &JNIEnv,
-    t: &mut GelChip,
-    surface: &JObject,
-    px: [u32; 2],
-) -> Result<(), String> {
-    // SAFETY: a live env and a live android.view.Surface for the call.
-    let w = unsafe {
-        ndk_sys::ANativeWindow_fromSurface(env.get_raw().cast(), surface.as_raw().cast())
-    };
-    if w.is_null() {
-        return Err("no native window for the surface".into());
-    }
-    t.draw_on(Window(w), px)
-}
-
-#[cfg(target_os = "android")]
 impl GelChip {
     /// Draws onto `window`, `px` big, from now on, or as soon as the device being made is ready.
     fn draw_on(&mut self, window: Window, px: [u32; 2]) -> Result<(), String> {
-        use wgpu::rwh::{
-            AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
-        };
-        let ptr = std::ptr::NonNull::new(window.0.cast()).ok_or("no native window")?;
-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-            raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
-            raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(ptr)),
-        };
-        // SAFETY: `window` is kept with the surface and released after it (field order in Attached).
-        let surface = unsafe { self.instance.create_surface_unsafe(target) }
-            .map_err(|e| format!("surface: {e}"))?;
+        let surface = surface_on(&self.instance, &window)?;
         self.waiting = None;
         if self.still_coming() {
             self.waiting = Some(Waiting {
@@ -844,16 +877,6 @@ impl GelChip {
         }
         self.waiting.take().map(|w| (w.window, w.px))
     }
-}
-
-#[cfg(not(target_os = "android"))]
-fn attach_surface(
-    _env: &JNIEnv,
-    _t: &mut GelChip,
-    _surface: &JObject,
-    _px: [u32; 2],
-) -> Result<(), String> {
-    Err("surfaces are Android's only".into())
 }
 
 /// The surface is going away: stop drawing on it (the device and the liquid stay).
@@ -1158,6 +1181,38 @@ pub extern "system" fn chip_budget(
     env.set_float_array_region(&out, 0, &o[..n]).is_ok() as jboolean
 }
 
+/// A picture's pixels, RGBA, `64 * n` px wide, for tests.
+#[cfg(test)]
+pub fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::Texture) -> Vec<u8> {
+    let (w, h) = (target.width(), target.height());
+    let buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (w * h * 4) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut e = device.create_command_encoder(&Default::default());
+    e.copy_texture_to_buffer(
+        target.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: None,
+            },
+        },
+        target.size(),
+    );
+    queue.submit([e.finish()]);
+    buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("the copy");
+    let out = buf.slice(..).get_mapped_range().expect("mapped").to_vec();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1258,37 +1313,6 @@ mod tests {
         assert!(card.pipeline.is_some(), "and the look's");
     }
 
-    /// The picture's pixels, RGBA.
-    fn read(card: &Card, target: &wgpu::Texture) -> Vec<u8> {
-        let (w, h) = (target.width(), target.height());
-        let buf = card.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: (w * h * 4) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut e = card.device.create_command_encoder(&Default::default());
-        e.copy_texture_to_buffer(
-            target.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buf,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(w * 4),
-                    rows_per_image: None,
-                },
-            },
-            target.size(),
-        );
-        card.queue.submit([e.finish()]);
-        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        card.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("the copy");
-        let out = buf.slice(..).get_mapped_range().expect("mapped").to_vec();
-        out
-    }
-
     #[test]
     fn the_dot_is_drawn_round_its_middle_and_nothing_past_it() {
         let mut t = GelChip::new("swipely");
@@ -1338,7 +1362,7 @@ mod tests {
         let card = t.card.as_mut().unwrap();
         let liquid = t.host.chip().map(|c| c.liquid());
         card.render(&view, [w, h], Some((look, dot)), liquid, cut);
-        let px = read(card, &target);
+        let px = pixels(&card.device, &card.queue, &target);
         if let Ok(dir) = std::env::var("CHIP_DOT_PPM") {
             let mut ppm = format!("P6 {w} {h} 255\n").into_bytes();
             px.chunks(4).for_each(|p| ppm.extend_from_slice(&p[..3]));
