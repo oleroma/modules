@@ -16,6 +16,8 @@ pub mod jm;
 pub mod link;
 pub mod look;
 pub mod material;
+#[cfg(feature = "gpu")]
+pub mod menu;
 pub mod pack;
 pub mod physics;
 pub mod play;
