@@ -26,6 +26,6 @@ cat > "$dest/README.md" <<TXT
 
 A copy of the shared engine from \`oleroma/modules\` (\`engine/rust\`), commit in \`ENGINE_VERSION\`.
 Don't edit it here: change the engine in modules, where its reference tests live, and sync it again
-(\`engine/sync.sh\`; a PR named "Engine <version>" does it, when one is asked for).
+(\`engine/send.sh\`).
 TXT
 echo "engine $commit -> $dest"

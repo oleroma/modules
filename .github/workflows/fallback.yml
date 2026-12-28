@@ -22,6 +22,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # This job and the last one ping Pipe, once for the whole run.
+  started:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Run ping, started
+        uses: ./.agents/ci/ping
+        with:
+          state: started
+
   checks:
     # The liquid's tests take most of the time, on a software graphics chip: four machines share them
     # evenly, by how long each took (engine/rust/tests/gpu_fluid.times).
@@ -37,11 +48,18 @@ jobs:
 
   checked:
     needs: checks
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Mark the commit checked
+        if: ${{ needs.checks.result == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .agents/python ci-mark checked
+      - name: Post ping, ended
+        if: always()
+        uses: ./.agents/ci/ping
+        with:
+          state: ended
