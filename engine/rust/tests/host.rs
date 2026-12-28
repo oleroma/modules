@@ -100,7 +100,7 @@ fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
     // (Colour mixing) is a gas's alone, and a liquid's page leaves those out.
     let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
     for (i, s) in SETTINGS.iter().enumerate() {
-        let gas_only = s.name == "cling" || s.name == "colour_mix";
+        let gas_only = ["cling", "colour_mix"].contains(&s.name) || s.group.starts_with("Jet");
         assert_eq!(
             !engine::host::settings::liquid_uses(s.name),
             gas_only,

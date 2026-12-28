@@ -10,8 +10,6 @@ const built = path.resolve(__dirname, "../../build/playground");
 const page = path.join(built, "page"), out = path.join(built, "check");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
 const looks = process.argv.length > 2 ? process.argv.slice(2) : ["Swipely", "Oryx win", "Vinyl"];
-// What each look opens with (web/tests.json).
-const OPENS = Object.fromEntries(require("./web/tests.json").filter((t) => t.opens).map((t) => [t.look, t.set]));
 fs.mkdirSync(out, { recursive: true });
 
 const server = http.createServer((q, r) => {
@@ -56,7 +54,7 @@ const server = http.createServer((q, r) => {
       window.requestAnimationFrame = (f) => next(function wait(now) { if (busy > 6) next(wait); else f(now); });
     });
     // The software graphics card draws a frame in seconds: the coarsest level is enough here.
-    await p.addInitScript(([look, opens]) => localStorage.setItem("goo-lab", JSON.stringify({ look, changed: { [look]: { ...opens[look], power: 4, light_detail: 8 } } })), [look, OPENS]);
+    await p.addInitScript((look) => localStorage.setItem("goo-lab", JSON.stringify({ look, changed: { [look]: { power: 4, light_detail: 8 } }, jets: true })), look);
     const t0 = Date.now();
     await p.goto(`http://127.0.0.1:${server.address().port}/`);
     await p.waitForFunction(() => window.gooLab || !/Starting|Getting/.test(document.getElementById("note").textContent), null, { timeout: 60000, polling: 50 });

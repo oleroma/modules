@@ -1,0 +1,43 @@
+{
+  "every": {
+    "nu": 0.005, "flow": 1, "compressible": 1, "wave": 500, "turbulence": 0, "backscatter": 0,
+    "drag": 0, "swirl": 4, "swirl_size": 2, "rise_y": -1, "grip": 2, "spin": 6,
+    "ink_spread": 0.3, "ink_fade": 3, "colour_mix": 3.1,
+    "jet_count": 24, "jet_power": 50, "jet_gas": 50, "jet_width": 7, "jet_strands": 1, "jet_haze": 5,
+    "jet_life": 2, "jet_rise": 30, "jet_fall": 50, "jet_waves": 0, "jet_travel": 0,
+    "jet_lean": 0, "jet_sway": 15, "jet_sway_time": 2, "jet_sway_offset": 0,
+    "jet_random_place": 0, "jet_random_start": 0, "jet_random_life": 0, "jet_random_power": 0,
+    "jet_random_gas": 0, "jet_random_width": 0, "jet_random_lean": 0, "jet_random_sway": 0,
+    "jet_dice": 1
+  },
+  "looks": [
+    {
+      "name": "Random bursts",
+      "note": "Jets start anywhere on the rim at any moment, each of another strength, width, life and direction.",
+      "set": {
+        "jet_count": 16, "jet_width": 8, "jet_life": 2.5, "jet_sway": 10,
+        "jet_random_place": 100, "jet_random_start": 100, "jet_random_life": 60,
+        "jet_random_power": 70, "jet_random_gas": 40, "jet_random_width": 60,
+        "jet_random_lean": 25, "jet_random_sway": 100
+      }
+    },
+    {
+      "name": "Big even curls",
+      "note": "Jets all alike that never die, swaying together. Fewer jets make bigger curls.",
+      "set": { "jet_life": 20 }
+    },
+    {
+      "name": "Long strands",
+      "note": "Fewer, stronger jets that swing wide, each a little behind its neighbour: the biggest curls, drawn out into strands.",
+      "set": {
+        "jet_count": 14, "jet_power": 80, "jet_width": 10, "jet_life": 20, "jet_sway": 35,
+        "jet_sway_offset": 51
+      }
+    },
+    {
+      "name": "Running wave",
+      "note": "Jets start one after another round the rim, clockwise, at two places at a time.",
+      "set": { "jet_gas": 25, "jet_life": 3, "jet_waves": 2, "jet_sway": 0 }
+    }
+  ]
+}

@@ -126,8 +126,8 @@ const LOOKS = [
   { name: "Oryx win", text: "oryx", hint: LIQUID_HINT },
   { name: "Vinyl", hint: "Drag the record through the gas · drag beside it to stir · tap it: play or stop · wheel: its size" },
 ];
-// Named sets of values (web/tests.json): those with `start` are buttons under the looks, the rest
-// the list's Tests; the one with `opens` is what its look opens with in a new browser.
+// Named sets of values: the list's Tests (web/tests.json). Those a look starts from, the buttons
+// under the looks, are the engine's own (`begins`).
 const TESTS = JSON.parse($("tests").textContent);
 
 // What this browser remembers: the look, and in each what differs from the app and its text.
@@ -135,23 +135,19 @@ const KEY = "goo-lab";
 const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } })();
 saved.changed ??= {};
 saved.text ??= {};
-// What an older lab kept, as this one has it: Jet evenness became jets with a setting for each thing.
+// What a lab before the engine had the jets kept: they were the page's, some by other names, and the
+// look opened with other values.
 const old = saved.changed.Vinyl;
-if (old && "jet_evenness" in old) {
-  const { jets = 90, jet_strength = 50, jet_thickness = 50, jet_evenness, jet_flicker = 100, jet_wobble = 40, gas_amount = 50, beat = 0, ...rest } = old;
-  const chance = 100 - jet_evenness, slow = 100 / Math.max(jet_flicker, 5);
-  saved.changed.Vinyl = {
-    ...rest, jet_system: 1, jet_count: jets, jet_power: jet_strength, jet_gas: Math.max(5, 50 + 1.25 * (gas_amount - 50)),
-    jet_width: Math.max(2, 360 / jets * (0.25 + 0.004 * jet_thickness)), jet_life: chance ? Math.min(19, 2 * slow) : 20,
-    jet_sway: 0.3 * jet_wobble, jet_sway_time: Math.min(20, 2 * slow), beat_power: beat, beat_gas: 0.8 * beat,
-    random_place: chance, random_start: chance, random_power: chance, random_sway: chance,
-  };
-}
+if (old && "jet_system" in old) {
+  const was = { jet_count: 24, jet_width: 7, jet_life: 2, jet_sway: 15, turbulence: 0.6, ink_spread: 1.7, swirl_size: 0.35, ink_fade: 1.5, drag: 0.1, ...Object.fromEntries(["place", "start", "life", "power", "gas", "width", "lean", "sway"].map((n) => [`random_${n}`, 0])) };
+  saved.changed.Vinyl = Object.fromEntries(Object.entries({ ...was, ...old }).map(([n, v]) => [n === "random_seed" ? "jet_dice" : n.replace(/^random_/, "jet_random_"), v]));
+} else if (old && !saved.jets) delete saved.changed.Vinyl;
+saved.jets = true;
 let saving = 0;
 const save = () => { clearTimeout(saving); saving = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} }, 200); };
 
 // (`waiting`: for the look's first picture.)
-let lab, waiting = false, look = 0, settings = [], rows = new Map();
+let lab, waiting = false, look = 0, settings = [], begins = [], rows = new Map();
 const changed = () => (saved.changed[LOOKS[look].name] ??= {});
 const valueOf = (s) => changed()[s.name] ?? s.default;
 
@@ -181,15 +177,15 @@ function set(s, v) {
 // and "Changed" leave.
 function refresh() {
   starts();
-  const idle = new Set(JSON.parse(lab.idle())), hidden = new Set(JSON.parse(lab.hidden()));
+  const idle = new Set(JSON.parse(lab.idle()));
   const words = $("search").value.trim().toLowerCase();
   const only = $("only").getAttribute("aria-pressed") === "true";
   for (const group of $("list").querySelectorAll("details[data-group]")) {
     let shown = 0, differ = 0, acting = 0;
     for (const { s, row } of group.rows) {
-      const off = s.name in changed() && !hidden.has(s.name);
+      const off = s.name in changed();
       const hit = !words || `${s.label} ${s.group} ${s.name}`.toLowerCase().includes(words);
-      row.hidden = hidden.has(s.name) || !hit || (only && !off);
+      row.hidden = !hit || (only && !off);
       row.classList.toggle("idle", idle.has(s.name));
       shown += !row.hidden; differ += off; acting += !idle.has(s.name);
     }
@@ -256,7 +252,7 @@ function panel() {
   rows = new Map();
   const list = $("list");
   list.replaceChildren();
-  const tests = TESTS.filter((t) => !t.start && LOOKS.some((l) => l.name === t.look));
+  const tests = TESTS.filter((t) => LOOKS.some((l) => l.name === t.look));
   if (tests.length) {
     list.append(group("Tests", el("span", {}, String(tests.length)), [el("div", { className: "tests" }, ...tests.map((t) =>
       el("button", { type: "button", onclick: () => startTest(t) }, t.name, el("span", {}, t.note))))]));
@@ -279,12 +275,12 @@ const hand = (apps) => { for (const s of settings) lab.set(s.name, apps ? s.defa
 
 // The look's starting values as buttons, and which of them is in use.
 function starts() {
-  const of = TESTS.filter((t) => t.start && t.look === LOOKS[look].name), box = $("starts");
+  const of = begins, box = $("starts");
   box.hidden = !of.length;
   if (box.dataset.look !== LOOKS[look].name) {
     box.dataset.look = LOOKS[look].name;
     box.replaceChildren(...of.map((t) => {
-      const b = el("button", { type: "button", onclick: () => startTest(t) }, t.name);
+      const b = el("button", { type: "button", onclick: () => startTest({ ...t, look: LOOKS[look].name }) }, t.name);
       b.setAttribute("role", "radio");
       return b;
     }));
@@ -304,6 +300,7 @@ function startLook(k) {
   const all = JSON.parse(lab.settings());
   const used = new Set(all.used);
   settings = [...all.own, ...all.engine.filter((s) => used.has(s.name))];
+  begins = all.starts;
   // (A setting an older lab saved that the engine has no more.)
   for (const n of Object.keys(changed())) if (!settings.some((s) => s.name === n)) delete changed()[n];
   hand(false);
@@ -522,8 +519,7 @@ async function main() {
     b.setAttribute("role", "radio");
     $("looks").append(b);
   });
-  for (const t of TESTS) if (t.opens) saved.changed[t.look] ??= { ...t.set };
-  startLook(Math.max(0, LOOKS.findIndex((l) => l.name === (saved.look ?? TESTS.find((t) => t.opens)?.look))));
+  startLook(Math.max(0, LOOKS.findIndex((l) => l.name === (saved.look ?? "Vinyl"))));
   new ResizeObserver(fit).observe(stage);
   document.fonts.ready.then(() => { textKey = ""; });
   window.gooLab = lab;

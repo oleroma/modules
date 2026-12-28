@@ -5056,3 +5056,115 @@ mod host_chip {
         sendable::<Host>();
     }
 }
+
+/// The jets from a gas's body's rim (`host::jets`), blown by the solver whatever the app's source.
+mod jets {
+    use super::{densities, device};
+    use engine::host::gas::{GasPlace, Gases};
+
+    const SIDE: f32 = 100.0;
+    const RADIUS: f32 = 25.0;
+    /// A source that pours nothing round a solid disc.
+    const ONLY_A_DISC: &str = "fn gas_source(p: vec2<f32>) -> vec4<f32> {
+        return vec4(0.0, 0.0, 0.0, 1.0 - smoothstep(24.0, 25.0, length(p - vec2(50.0))));
+    }";
+
+    /// The gas in each cell after half a second with settings `set`.
+    fn gas(set: &[(&str, f32)]) -> Vec<Vec<f32>> {
+        let (device, queue, _turn) = device();
+        let mut gases = Gases::new(&device);
+        for (name, v) in set {
+            assert!(gases.set("k", name, *v), "{name}");
+        }
+        let at = GasPlace {
+            uniforms: vec![0; 16],
+            rect: [0.0, 0.0, SIDE, SIDE],
+            ring: None,
+            cells: 100,
+            body: Some([SIDE / 2.0, SIDE / 2.0, RADIUS]),
+            mm: 0.16,
+            colour: false,
+        };
+        for k in 1..=30 {
+            let t = f64::from(k) / 60.0;
+            gases
+                .step(&device, &queue, "k", ONLY_A_DISC, &at, t)
+                .unwrap();
+        }
+        densities(&device, &queue, gases.read("k").expect("a grid"))
+    }
+
+    /// The gas above, right of, below and left of the middle, by which it lies most towards.
+    fn sides(gas: &[Vec<f32>]) -> [f32; 4] {
+        let middle = gas.len() as f32 / 2.0;
+        let mut sums = [0.0; 4];
+        for (y, row) in gas.iter().enumerate() {
+            for (x, g) in row.iter().enumerate() {
+                let (x, y) = (x as f32 + 0.5 - middle, y as f32 + 0.5 - middle);
+                let side = match (x.abs() > y.abs(), x > 0.0, y > 0.0) {
+                    (false, _, false) => 0,
+                    (true, true, _) => 1,
+                    (false, _, true) => 2,
+                    (true, false, _) => 3,
+                };
+                sums[side] += g;
+            }
+        }
+        sums
+    }
+
+    #[test]
+    fn a_body_blows_the_jets_its_settings_ask_for_and_none_by_default() {
+        let none: f32 = sides(&gas(&[])).iter().sum();
+        assert_eq!(none, 0.0, "no jets were asked for");
+        let still = [
+            ("jet_life", 20.0),
+            ("jet_haze", 0.0),
+            ("jet_sway", 0.0),
+            ("jet_width", 20.0),
+        ];
+        let with = |more: &[(&str, f32)]| sides(&gas(&[&still[..], more].concat()));
+        // Four of them, alike: as much on every side.
+        let four = with(&[("jet_count", 4.0)]);
+        let (least, most) = (
+            four.iter().copied().fold(f32::MAX, f32::min),
+            four.iter().copied().fold(0.0, f32::max),
+        );
+        assert!(least > 1.0 && most < 1.2 * least, "uneven: {four:?}");
+        // One: all on its own side. Twice the gas is twice as much there.
+        let one = with(&[("jet_count", 1.0)]);
+        let all: f32 = one.iter().sum();
+        let most = one.iter().copied().fold(0.0, f32::max);
+        assert!(most > 0.8 * all, "one jet went every way: {one:?}");
+        let twice: f32 = with(&[("jet_count", 1.0), ("jet_gas", 100.0)]).iter().sum();
+        assert!((1.6..2.4).contains(&(twice / all)), "{twice} of {all}");
+    }
+
+    #[test]
+    fn a_stronger_jet_reaches_further_and_carries_as_much() {
+        // How far from the middle there is gas worth seeing, and how much there is in all.
+        let far = |power: f32| {
+            let g = gas(&[
+                ("jet_count", 6.0),
+                ("jet_life", 20.0),
+                ("jet_power", power),
+                ("wave", 500.0),
+                ("turbulence", 0.0),
+            ]);
+            let (middle, mut reach, mut all) = (g.len() as f32 / 2.0, 0.0f32, 0.0);
+            for (y, row) in g.iter().enumerate() {
+                for (x, v) in row.iter().enumerate() {
+                    if *v > 0.05 {
+                        reach = reach.max((x as f32 + 0.5 - middle).hypot(y as f32 + 0.5 - middle));
+                    }
+                    all += v;
+                }
+            }
+            (reach, all)
+        };
+        let ((near, soft), (further, hard)) = (far(20.0), far(150.0));
+        let past_the_rim = (further - RADIUS) / (near - RADIUS);
+        assert!(past_the_rim > 1.3, "{near} to {further}");
+        assert!((0.7..1.4).contains(&(hard / soft)), "{soft} and {hard}");
+    }
+}

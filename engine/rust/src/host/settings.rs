@@ -70,6 +70,54 @@ settings! {
         "How fast what it carries settles toward the solid, mm a second at its edge (as fog settles), gathering in a layer round it.";
     SPIN = "Solid" "spin" "Spin" 0.0, -360.0, 360.0, 1.0,
         "How fast the solid spins, degrees a second (above 0 clockwise), dragging the fluid round by Grip: a record in its gas, a liquid's vessel turning round its middle.";
+    JETS = "Jets" "jet_count" "Jets at once" 0.0, 0.0, 120.0, 1.0,
+        "How many jets blow at the same time out of the edge of the solid in the gas (a record's rim); 0 none.";
+    JET_POWER = "Jets" "jet_power" "Strength" 50.0, 0.0, 200.0, 1.0,
+        "How hard each jet pushes the gas out, %.";
+    JET_GAS = "Jets" "jet_gas" "Gas" 50.0, 0.0, 200.0, 1.0,
+        "How much gas each jet carries, %. How hard it blows stays as it is.";
+    JET_WIDTH = "Jets" "jet_width" "Width" 7.0, 2.0, 60.0, 0.5,
+        "How much of the edge each jet takes, degrees (all the way round is 360).";
+    JET_STRANDS = "Jets" "jet_strands" "Strands" 1.0, 1.0, 6.0, 1.0,
+        "How many strands each jet comes out in, side by side within its width. A strand is never thinner than 1.5 degrees.";
+    JET_HAZE = "Jets" "jet_haze" "Gas between the jets" 5.0, 0.0, 50.0, 1.0,
+        "Gas that seeps from the whole edge without being blown, %.";
+    JET_LIFE = "Jet life" "jet_life" "Life" 2.0, 0.2, 20.0, 0.1,
+        "How long a jet blows before it dies and the next one starts, seconds. At the last stop the jets never die.";
+    JET_RISE = "Jet life" "jet_rise" "Swell" 30.0, 0.0, 50.0, 1.0,
+        "How much of its life a jet takes to reach full strength, %: 0 bursts out at once.";
+    JET_FALL = "Jet life" "jet_fall" "Die away" 50.0, 0.0, 50.0, 1.0,
+        "How much of its life a jet takes to fade out at the end, %: 0 stops at once.";
+    JET_WAVES = "Jet place and order" "jet_waves" "Firing waves" 0.0, -8.0, 8.0, 1.0,
+        "The order jets start in. 0: all together. 1: one after another, once round clockwise in one life. 3: at three places at a time. Below 0: anticlockwise.";
+    JET_TRAVEL = "Jet place and order" "jet_travel" "Travel" 0.0, -60.0, 60.0, 1.0,
+        "How fast the jets move along the edge while they blow, turns a minute (below 0: anticlockwise). At the solid's own speed they turn with it.";
+    JET_LEAN = "Jet direction" "jet_lean" "Lean" 0.0, -80.0, 80.0, 1.0,
+        "Which way the jets point, degrees from straight out (above 0: clockwise).";
+    JET_SWAY = "Jet direction" "jet_sway" "Sway" 15.0, 0.0, 80.0, 1.0,
+        "How far each jet swings to each side, degrees.";
+    JET_SWAY_TIME = "Jet direction" "jet_sway_time" "Sway time" 2.0, 0.2, 20.0, 0.1,
+        "How long one swing there and back takes, seconds.";
+    JET_SWAY_OFFSET = "Jet direction" "jet_sway_offset" "Sway offset" 0.0, 0.0, 180.0, 1.0,
+        "How far each jet's swing is behind its neighbour's, degrees of a swing: 0 all swing together, 180 neighbours swing opposite ways. Rounded so that it closes all the way round.";
+    JET_RANDOM_PLACE = "Jet randomness" "jet_random_place" "Random place" 0.0, 0.0, 100.0, 1.0,
+        "Where a new jet starts, %: 0 evenly spaced, 100 anywhere on the edge.";
+    JET_RANDOM_START = "Jet randomness" "jet_random_start" "Random start" 0.0, 0.0, 100.0, 1.0,
+        "When a new jet starts, %: 0 in the order Firing waves sets, 100 at any moment.";
+    JET_RANDOM_LIFE = "Jet randomness" "jet_random_life" "Random life" 0.0, 0.0, 100.0, 1.0,
+        "How unlike the jets' lives are in length, %: at 100 from a tenth to nearly twice Life.";
+    JET_RANDOM_POWER = "Jet randomness" "jet_random_power" "Random strength" 0.0, 0.0, 100.0, 1.0,
+        "How unlike the jets are in strength, %: at 100 from none to twice Strength.";
+    JET_RANDOM_GAS = "Jet randomness" "jet_random_gas" "Random gas" 0.0, 0.0, 100.0, 1.0,
+        "How unlike the jets are in how much gas they carry, %: at 100 from none to twice Gas.";
+    JET_RANDOM_WIDTH = "Jet randomness" "jet_random_width" "Random width" 0.0, 0.0, 100.0, 1.0,
+        "How unlike the jets are in width, %: at 100 from a tenth to nearly twice Width.";
+    JET_RANDOM_LEAN = "Jet randomness" "jet_random_lean" "Random lean" 0.0, 0.0, 80.0, 1.0,
+        "How far a jet may point to either side of Lean, degrees.";
+    JET_RANDOM_SWAY = "Jet randomness" "jet_random_sway" "Random sway" 0.0, 0.0, 100.0, 1.0,
+        "How far out of step the jets swing, %: 0 as Sway offset sets, 100 each on its own.";
+    JET_DICE = "Jet randomness" "jet_dice" "Dice" 1.0, 1.0, 99.0, 1.0,
+        "Another number throws the dice again: other places and strengths, just as random.";
     SPARKLES = "Sparkles" "sparkles" "Brightness" 1.4, 0.0, 3.0, 0.01,
         "How bright the sparkles are.";
     SPARKLE_COUNT = "Sparkles" "sparkle_count" "How many" 2500.0, 0.0, 8000.0, 50.0,
@@ -418,15 +466,48 @@ pub fn options(name: &str) -> Option<&'static [&'static str]> {
 /// What the slider's last stop is called, where it stands for more than its number: apps write it in
 /// place of the value there.
 pub fn last_stop(name: &str) -> Option<&'static str> {
-    (name == "wave").then_some("Incompressible")
+    match name {
+        "wave" => Some("Incompressible"),
+        "jet_life" => Some("For ever"),
+        _ => None,
+    }
 }
 
 /// The settings a liquid layer has no use for: nothing it carries settles onto a solid inside
 /// it (Cling: it has none, only its vessel's walls), and its colours are its buckets' own, mixed
-/// by Spread (Colour mixing is a gas's: its colour rides apart from how much gas there is). A
+/// by Spread (Colour mixing is a gas's: its colour rides apart from how much gas there is), nor
+/// are there jets, which blow from that solid ([`JETS`]). A
 /// gas uses them ([`super::gas`]). Every other setting works the same in both (Olex 2026-12-18:
 /// "nothing that controls simulation should be app specific").
 pub const NOT_LIQUID: [S; 2] = [S::CLING, S::COLOUR_MIX];
+
+/// The jets' settings ([`super::jets`]), as an app shows them.
+pub const JETS: [S; 24] = [
+    S::JETS,
+    S::JET_POWER,
+    S::JET_GAS,
+    S::JET_WIDTH,
+    S::JET_STRANDS,
+    S::JET_HAZE,
+    S::JET_LIFE,
+    S::JET_RISE,
+    S::JET_FALL,
+    S::JET_WAVES,
+    S::JET_TRAVEL,
+    S::JET_LEAN,
+    S::JET_SWAY,
+    S::JET_SWAY_TIME,
+    S::JET_SWAY_OFFSET,
+    S::JET_RANDOM_PLACE,
+    S::JET_RANDOM_START,
+    S::JET_RANDOM_LIFE,
+    S::JET_RANDOM_POWER,
+    S::JET_RANDOM_GAS,
+    S::JET_RANDOM_WIDTH,
+    S::JET_RANDOM_LEAN,
+    S::JET_RANDOM_SWAY,
+    S::JET_DICE,
+];
 
 /// Waves this fast or faster are an incompressible fluid's (Liquid › Wave speed at its slider's last
 /// stop, [`last_stop`]; a value saved when the slider ran to 5000 too): it never piles up.
@@ -449,10 +530,11 @@ pub fn waves(get: impl Fn(S) -> f32) -> f32 {
     }
 }
 
-/// Whether the liquid layer uses setting `name` (all but [`NOT_LIQUID`]).
+/// Whether the liquid layer uses setting `name` (all but [`NOT_LIQUID`] and [`JETS`]).
 pub fn liquid_uses(name: &str) -> bool {
     !NOT_LIQUID
         .iter()
+        .chain(&JETS)
         .any(|s| SETTINGS[*s as usize].name == name)
 }
 

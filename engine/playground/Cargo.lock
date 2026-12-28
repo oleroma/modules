@@ -145,7 +145,6 @@ name = "engine-playground"
 version = "0.2.0"
 dependencies = [
  "engine",
- "half",
  "js-sys",
  "serde_json",
  "wasm-bindgen",

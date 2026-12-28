@@ -121,10 +121,6 @@ impl WebLab {
         self.lab.idle()
     }
 
-    pub fn hidden(&self) -> String {
-        self.lab.hidden()
-    }
-
     pub fn set(&mut self, name: &str, v: f32) -> bool {
         self.lab.set(name, v)
     }
