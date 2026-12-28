@@ -141,7 +141,7 @@ branch() {
   echo "$3" >"$root/modules/engine/rust/src/lib.rs"
   printf '# engine changelog\n\n## %s\n%s\n- Next.\n\n## 1.0.0\n\n- First.\n' "$2" "${4:+Needs an app change: $4}" >"$root/modules/engine/CHANGELOG.md"
   # As long as a real one: more than a pipe holds.
-  yes "An older entry's line." | head -n 20000 >>"$root/modules/engine/CHANGELOG.md"
+  printf "An older entry's line %s.\n" {1..20000} >>"$root/modules/engine/CHANGELOG.md"
   commit_all "$root/modules" "Engine $2"
   checked_and_built
 }
