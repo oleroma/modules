@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
-# Sends an engine to one app: tests it, builds what the app takes (the Rust source or engine.aar),
-# puts it in the app on branch engine-sync, pushes, opens or updates that branch's PR, and starts the
-# app's own CI build of it. Nothing runs it by itself, a release neither: only when Olex wants that
-# app to build a newer engine in. The PC runs it; sync-engine.yml does in CI, with --built.
+# Sends an engine to one app: tests it, builds what the app takes (the Rust source or engine.aar) and
+# puts it in the app: on its main with --tested, or, when the app has to change for it, on branch
+# engine-sync with a PR, which the app's own project builds. It starts no build. Nothing runs it by itself, a release neither: the
+# engine-release skill says when. The PC runs it; sync-engine.yml does in CI, with --built.
 # A released engine's PR is named "Engine <version>". With --test it is an engine that isn't merged here yet,
 # for Olex to test in the app: "TEST Engine <version>: don't merge" (agent-merge refuses a TEST PR).
 # Sending the release then takes the TEST off, and leaves the PR's commits alone if the engine is the one
 # tested, so the build Olex tested is the one he merges.
-#   engine/send.sh [--test] [--built <folder>] <app> [<app checkout>]
+#   engine/send.sh [--tested | --test] [--built <folder>] <app> [<app checkout>]
 #     <app>           oryx-win, swipely or Wall (its row in engine/apps.json gives the kind and folder)
 #     <app checkout>  a clone of the app; default ../<app> next to this repo. It is only fetched:
 #                     the work happens in a worktree in its build/engine-sync, so the checkout's
 #                     own branch and changes are never touched.
+#     --tested        Olex tested this released engine with "Update engine": it goes straight to the app's
+#                     main. When the API number changed since the app's engine, the app couldn't have
+#                     taken the download, so it gets the PR all the same
 #     --test          send this branch's engine for a test, before its merge. Without it,
 #                     only a released version is sent (engine/release.sh release)
 #     --built         send what engine/release.sh build made in <folder>, already tested
 # This repo must be on the commit to send: for a release, one of main's own, and the one its version's
 # tag is on (engine/release.sh checks both).
 # One engine at a time in an app: a PR that holds a release, or another branch's test, isn't replaced.
-# gh needs push, PR and Actions rights in the app: in CI the sync token (GH_TOKEN), on the PC Olex's login.
+# gh needs push and PR rights in the app: in CI the sync token (GH_TOKEN), on the PC Olex's login.
 # Never force-pushes: an old engine-sync with no open PR is kept as history under the new one.
 set -euo pipefail
 # A step that fails says which, rather than the script stopping without a word.
@@ -27,17 +30,20 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 
 test=""
+tested=""
 built=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --test) test=--test ;;
+    --tested) tested=1 ;;
     --built) built="$(cd "${2:?--built needs a folder}" && pwd)"; shift ;;
     -*) echo "Unknown option $1" >&2; exit 2 ;;
     *) break ;;
   esac
   shift
 done
-app="${1:?usage: engine/send.sh [--test] [--built <folder>] <oryx-win|swipely|Wall> [<app checkout>]}"
+[ -z "$test" ] || [ -z "$tested" ] || { echo "--test is for an engine before its release, --tested for a released one." >&2; exit 2; }
+app="${1:?usage: engine/send.sh [--tested | --test] [--built <folder>] <oryx-win|swipely|Wall> [<app checkout>]}"
 checkout="$(cd "${2:-$repo/../$app}" && pwd)"
 
 row="$(bash "$repo/tools/apps.sh" engine | grep "^[^ ]*/$app ")" || { echo "$app isn't in engine/apps.json" >&2; exit 1; }
@@ -64,18 +70,7 @@ else
   title="Engine $version"
   what="The shared engine $tag from oleroma/modules@$sha."
 fi
-body="$what It is in \`$dest\`, sent by modules' engine/send.sh; don't edit it here. If the app needs changes for it, add them to this PR as commits: the next sync adds on top of them. Its CI build starts by itself; test and merge it as any feature."
-
-# Starts the app's CI build of engine-sync, unless one of its newest commit has passed or is running.
-start_build() {
-  local ci="repos/$slug/actions/workflows/fallback.yml" runs
-  if ! runs="$(gh api "$ci/runs?head_sha=$(git rev-parse HEAD)" --jq '[.workflow_runs[] | select(.status != "completed" or .conclusion == "success")] | length')" ||
-    { [ "$runs" = 0 ] && ! gh api -X POST "$ci/dispatches" -f ref=engine-sync >/dev/null; }; then
-    echo "The PR is open, but $app's CI build couldn't be started: the token needs Actions read and write there. Then run this again." >&2
-    exit 1
-  fi
-  echo "status: 🔨☁️ $app builds Engine $version in its CI: [builds](https://github.com/$slug/actions/workflows/fallback.yml)"
-}
+body="$what It is in \`$dest\`, sent by modules' engine/send.sh; don't edit it here. If the app needs changes for it, add them to this PR as commits: the next sync adds on top of them. Build, test and merge it here, as any feature."
 
 # The app's side, in a worktree under its build/ folder.
 work="$checkout/build/engine-sync"
@@ -90,6 +85,10 @@ if [ -n "$test" ] && [ -n "$open" ] && [[ "${pr#* }" != TEST* ]]; then
   echo "$app's PR #$open (${pr#* }) isn't merged yet: merge or close it, then send the test." >&2
   exit 1
 fi
+if [ -n "$tested" ] && [ -n "$open" ]; then
+  echo "$app's PR #$open (${pr#* }) isn't merged yet: merge or close it, then send this one." >&2
+  exit 1
+fi
 has_branch=0
 git -C "$checkout" fetch -q origin engine-sync 2>/dev/null && has_branch=1
 if [ ! -d "$work/.git" ] && [ ! -f "$work/.git" ]; then
@@ -99,6 +98,14 @@ fi
 cd "$work"
 git reset -q --hard
 git clean -fdq
+# The number the app and its engine agree on, at a modules commit; empty when this clone lacks it.
+api_at() {
+  if [ "$kind" = aar ]; then
+    git -C "$repo" show "$1:engine/android/API" 2>/dev/null | sed -nE 's/^([0-9]+) .*/\1/p'
+  else
+    git -C "$repo" show "$1:engine/rust/src/pack.rs" 2>/dev/null | sed -nE 's/^pub const API: u32 = ([0-9]+);.*/\1/p'
+  fi
+}
 if [ -n "$open" ]; then
   # A sync PR is open: the app's thread may have added its own commits to it. Build on it.
   git checkout -q --detach origin/engine-sync
@@ -128,6 +135,18 @@ else
   cp -rT "$new" "$dest"
   git add -A "$dest"
   git commit -q -m "Engine $version: ${test:+test, }sync from oleroma/modules ($sha)"
+  if [ -n "$tested" ]; then
+    api="$(api_at "$sha" || true)"
+    if [ -n "$api" ] && [ "$(api_at "${had:-none}" || true)" = "$api" ]; then
+      # From the app's own main, without the old engine-sync's history. Refused when main moved
+      # meanwhile: then run this again.
+      git push -q origin "$(git commit-tree "HEAD^{tree}" -p origin/main -m "Engine $version, tested by Olex: sync from oleroma/modules ($sha)"):refs/heads/main"
+      echo "status: 📦 Engine $version is on $app's main"
+      echo "result: done"
+      exit 0
+    fi
+    echo "The API number changed since $app's engine, so \"Update engine\" couldn't test this one there: it goes in a PR."
+  fi
   git push -q origin HEAD:refs/heads/engine-sync
 fi
 
@@ -138,5 +157,5 @@ else
   url="$(gh api "repos/$slug/pulls" -f title="$title" -f head=engine-sync -f base=main -f body="$body" --jq .html_url)"
 fi
 echo "$app has $tag on engine-sync: $url"
-start_build
+echo "status: 📦 Engine $version waits in $app: [PR]($url)"
 echo "result: done"
