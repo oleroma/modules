@@ -4,15 +4,14 @@ name: Release engine
 # test and build this commit, unless its branch's engine was (engine/release.sh ready), then tag it engine-v<version>, which publishes the apps' downloads
 # (phone-engine.yml). module-tags.yml starts it on main for a new version. On anything but a commit
 # of main, it stops at the build.
-# It opens no PR in an app unless it is started by hand for that (engine/send.sh):
+# It changes no app unless it is started by hand for that (engine/send.sh):
 # - apps="swipely Wall": send the released engine to these apps, each as a PR named "Engine <version>"
 #   on branch engine-sync (opened, or updated while one is open). Start it on the release's tag.
+#   With tested=true, Olex tested it with "Update engine": it goes to their main instead.
 # - test=true: send a branch's engine before its merge, as TEST PRs: no tag. Without apps, to every
 #   app in engine/apps.json.
-# Each PR's own CI build in the app starts by itself.
-# The apps never fetch this repo, so their builds and CI need no access to it. Their main
-# changes only when Olex merges that PR, after the app's thread has built and he has tested it.
-# Like sync-to-grip.yml in the Blender add-ons, but a PR instead of a push to main.
+# The app's own project builds each PR, and Olex merges it there.
+# The apps never fetch this repo, so their builds and CI need no access to it.
 #
 # Each job has only the rights it needs. The build runs tools from outside (Rust crates, cargo-ndk),
 # so it gets no key; the send job has the key to the apps, and runs only git, gh and this repo's scripts.
@@ -27,6 +26,10 @@ on:
         description: Send it to these apps, such as "swipely Wall" (empty for none, or for all with test)
         type: string
         default: ""
+      tested:
+        description: Olex tested this released engine with "Update engine" (goes to the apps' main)
+        type: boolean
+        default: false
 
 concurrency:
   group: sync-engine
@@ -139,4 +142,4 @@ jobs:
         run: |
           git -C app config user.name "github-actions[bot]"
           git -C app config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          bash engine/send.sh ${{ inputs.test && '--test' || '' }} --built "$RUNNER_TEMP/engine" "${MATRIX_REPO#*/}" app
+          bash engine/send.sh ${{ inputs.test && '--test' || inputs.tested && '--tested' || '' }} --built "$RUNNER_TEMP/engine" "${MATRIX_REPO#*/}" app
