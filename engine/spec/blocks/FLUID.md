@@ -96,6 +96,13 @@ equations with different materials; the plan is the doc "Physically based fluid 
   sources' kick counted too: a step crosses at most 2.5 cells, the kick it gives in the step
   included. Sealed, a gas carries no mass and takes one step. (Until 0.58.1 a gas took one step a
   frame whatever its speed; test `strong_jets_never_tear_the_gas_on_a_slow_screen`.)
+- **A gas's push is shared round the carry** (`Effects::halved`, 0.64.0). A gas's steps are long (30
+  a second, one a frame), and its sources push hard. Half of what they push goes in before the flow is
+  carried and half after, and with the first half goes half the last step's pressure, so the gas is
+  carried by the flow halfway through the step. (All of it pushed before, not yet answered by the
+  pressure, a jet's gas ran together at its foot and left in knots, the thicker the longer the step.
+  All of it after, the strands were smooth but blurred.) A liquid takes it all before: it is stepped
+  in parts when it runs fast.
 - **What the pressure solve leaves is mass.** A step's unsettled pressure is fluid packed or thinned
   that shouldn't be, and with stiff waves it grows step by step unless each cycle settles every
   length: so the coarser grids' answers are read between their cells' true middles (an odd count's

@@ -1,4 +1,5 @@
 [
   {"name": "Jets on a beat", "look": "Vinyl", "note": "Random bursts, each jet harder and thicker twice a second, as music does it.", "set": {"beat_power": 60, "beat_gas": 50}},
-  {"name": "One jet", "look": "Vinyl", "note": "One steady jet, straight out: the simplest thing to try a jet's settings on.", "set": {"jet_count": 1, "jet_width": 12, "jet_life": 20, "jet_sway": 0, "jet_random_place": 0, "jet_random_power": 0, "jet_random_gas": 0, "jet_random_width": 0, "jet_random_lean": 0}}
+  {"name": "One jet", "look": "Vinyl", "note": "One steady jet, straight out: the simplest thing to try a jet's settings on.", "set": {"jet_count": 1, "jet_width": 12, "jet_life": 20, "jet_sway": 0, "jet_random_place": 0, "jet_random_power": 0, "jet_random_gas": 0, "jet_random_width": 0, "jet_random_lean": 0}},
+  {"name": "Few steps", "look": "Vinyl", "note": "Strong jets at 30 steps a second: the strands stay smooth, with no knots at the jets' feet. Set Balanced: frame rate to 60 to compare.", "set": {"jet_power": 150, "balanced_fps": 30}}
 ]

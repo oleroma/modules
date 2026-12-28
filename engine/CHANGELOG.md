@@ -1,5 +1,18 @@
 # engine changelog
 
+## 0.64.0
+
+- A gas's strands stay smooth when it takes few steps a second (Olex 2026-12-28: "why swirl strands
+  become jagged when it's low"). What the sources push now goes in half before the gas is carried and
+  half after, with half the last step's pressure before (`Effects::halved`). Pushed all before, the
+  gas ran together at a jet's foot and left in knots, one a step: 58 % too thick at 30 steps a second
+  where it is now 9 % (test `a_strong_jet_is_as_thick_in_few_long_steps_as_in_many`). A step takes as
+  many passes as before.
+- What looks different with the settings as they were: every gas with jets or a push, at any rate of
+  steps. Jets are a little wider and less glaring at the foot, as they already came out in very short
+  steps. Liquids: nothing.
+- What an app must change: nothing.
+
 ## 0.63.0
 
 Needs an app change: swipely
