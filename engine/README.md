@@ -20,14 +20,14 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 | Fluid on the graphics card (Wall's gas: ring grid round a shape, jets, fading gas; #17 Fluid) | `rust/src/gpu/` (`Fluid`, `Step`; feature `gpu`, wgpu) | none: from oleroma/Wall `core/wall/src/gas.rs` | `spec/blocks/FLUID.md`, `tests/gpu_fluid.rs` | moved as is: Vinyl's `wall shot` is byte-identical through it; not in swipely's library |
 
 The goo's look is one source, `shader/goo.look`, made by `shader/gen` into AGSL (swipely), HLSL
-(oryx-win), WGSL (WebGPU: the playground) and Rust (drawing on the processor, the tests).
+(oryx-win), WGSL (WebGPU: Goo lab) and Rust (drawing on the processor, the tests).
 
 The host part, `rust/src/host/` (`engine::host`), is the engine's API: the one door every app uses
 to run the liquid and draw it (settings by name, shape and zones, inputs, the clock, the look's maps
 and uniforms). [API.md](API.md) is its reference and guide, with where each app still departs from it.
 
-[`playground/`](playground/README.md) runs the engine in a web page (WebAssembly and WebGPU): the
-liquid in a shape dragged as Oryx's window is, a stream of ink, every setting and knob on a slider.
+[`playground/`](playground/README.md) is Goo lab: the engine live in a web page (WebAssembly and
+WebGPU), liquid and gas, with each app's look, every setting and named tests. Tests are shown there.
 
 Everything else in PLAN.md is still to come.
 
@@ -38,13 +38,18 @@ Apps never fetch this repo. Each engine release (`engine/release.sh release` on 
 `engine-v<version>` and publishes the signed downloads for each app's "Update engine"
 ([PHONE-UPDATES.md](PHONE-UPDATES.md)). They are the files built and tested on the branch, before the merge.
 Only when what the engine ships changed since, or it was never built or checked, the release tests and
-builds it first. It opens no PR and starts no build in any app.
+builds it first. It changes no app.
 
-The engine built into an app changes only when Olex asks for it: when the API number changed, so the app
-can't take the download, or to give an app build a newer engine of its own. `engine/send.sh <app>` on the PC (or
-`sync-engine.yml` with `apps="<app>"`, started on the release's tag) sends the released engine as a PR
-named "Engine `<version>`" on branch `engine-sync` (opened, or updated while one is open, on top of any commits the app's thread
-added to it). The app's own CI build of that PR starts by itself:
+Then `engine/send.sh` on the PC (or `sync-engine.yml` with `apps="<app>"`, started on the release's tag) puts
+the released engine into each app, so its next build doesn't go back to an older one:
+
+- **Olex tested it** with "Update engine": `engine/send.sh --tested <app>` puts it on the app's `main`, without a build.
+  An engine he hasn't tested waits until he has.
+- **The app has to change for it** (its API number changed, or the changelog says so):
+  `engine/send.sh <app>` opens a PR named "Engine `<version>`" on branch `engine-sync` (or updates the open one, on top
+  of any commits the app's thread added). The app's own project makes its changes there, builds it and merges it.
+
+What each app gets:
 
 | App | Gets | Where | Built how |
 |---|---|---|---|
@@ -53,15 +58,13 @@ added to it). The app's own CI build of that PR starts by itself:
 | Wall (Android, Rune) | the engine's source (`engine/sync.sh`), with feature `gpu` for its gas | `core/engine/` | with the app, as a path dependency |
 
 Each copy carries `ENGINE_VERSION` (the modules commit); in the `.aar`, also `oleroma.engine.Version.COMMIT`.
-The app's `main` changes only when Olex merges that PR. Never edit the copy in an app: change the engine
+Never edit the copy in an app: change the engine
 here. During work on a branch, a thread runs the same scripts by hand (`engine/sync.sh <app>/engine`,
 or `build-aar.sh` and copy the file) and commits the result.
 
 **Engine-only builds** (no app build): `engine/dev.sh <app>` on the PC builds only the engine from this
 checkout and hands it to the running app. Swipely takes a pushed `libengine_jni.so` and restarts;
-Wall takes a pushed `libwallcore.so` (its core built with this engine, in a copy under `build/`) and
-Android restarts the wallpaper with it (Wall's `core/NativeLib.kt`, its calls' number in
-`core/android/API`); Oryx (Rune) swaps `engine.dll` while it runs (`engine/dll/README.md`). Each takes the file only while it is newer
+Oryx (Rune) swaps `engine.dll` while it runs (`engine/dll/README.md`). Each takes the file only while it is newer
 than the app's install and speaks the same calls.
 
 **On the phone alone** (no PC, no app build): CI builds, signs and publishes the phone's library
@@ -73,8 +76,8 @@ The address, format and checks are in `engine/PHONE-UPDATES.md`.
 
 **Testing an engine in the apps before its merge:** on the branch, with `engine/VERSION` already
 bumped, start `sync-engine.yml` with `test=true` (and `apps="swipely Wall"` for only some), or run
-`engine/send.sh --test <app>` on the PC. Each app gets a PR named "TEST Engine `<version>`: don't merge" and
-builds it in its own CI. Nothing is tagged. A new commit is tested by sending it again: it goes on the
+`engine/send.sh --test <app>` on the PC. Each app gets a PR named "TEST Engine `<version>`: don't merge" which its
+own project builds. Nothing is tagged. A new commit is tested by sending it again: it goes on the
 same PR. After the merge here, the release leaves that PR as it is: close it, or send the released engine
 to that app, which takes TEST off the title. If the engine is still the one tested, sending leaves the PR's
 commits alone, so the build that was tested is the one that gets merged
@@ -84,7 +87,7 @@ another branch's test, isn't replaced. To drop a test, close its PR.
 The apps are listed in `engine/apps.json`, one line each: `repo`, `kind` (`source` for a Rust app,
 `aar` for an Android app) and `dest` (the folder in the app).
 
-Setup, once: a token with **Contents**, **Pull requests** and **Actions** read and write on the apps in that list only,
+Setup, once: a token with **Contents** and **Pull requests** read and write on the apps in that list only,
 saved in this repo as the Actions secret `ENGINE_SYNC_TOKEN` (only `sync-engine.yml`'s send job gets it, which
 builds nothing). **To add an app:** a line in `engine/apps.json`,
 and the app's repo in the token's repository list.

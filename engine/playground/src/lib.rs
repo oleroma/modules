@@ -1,233 +1,331 @@
-//! The engine in a web page (WebAssembly): the liquid shape, dragged by the mouse, every setting on a
-//! slider, the engine's hidden numbers (tune.json) too. The page (web/) calls these functions; the
-//! picture is drawn by the shared look on the graphics card (WebGPU, engine::look::WGSL).
-//!
-//! One playground a page: its state lives here. Strings go in and out through the module's
-//! memory: the page asks [`pg_alloc`] for room, writes UTF-8 there and passes its pointer and
-//! length; a string given back is at [`pg_text`]'s pointer, [`pg_text_len`] bytes long.
+//! Goo lab in a web page (WebAssembly and WebGPU): the engine's liquid and gas, live on the
+//! graphics card as the apps run them, every setting of the engine on a slider, starting from each
+//! app's look. [`Lab`] is the lab on any device; `web` is what the page (web/index.html) calls.
 
-pub mod cpu;
+pub mod gas;
 pub mod goo;
-pub use engine::host::settings;
+pub mod jets;
+pub mod looks;
+mod paint;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
-use goo::Goo;
-use settings::S;
+use engine::governor::Mode;
+use engine::host::gas::Gases;
+use engine::host::settings::{self, Setting, S, SETTINGS};
+use engine::work::{self, Count, Work};
+use gas::GasScene;
+use goo::{Goo, Stream};
+use looks::Look;
+use paint::Paint;
 
-struct Pg {
-    goo: Goo,
-    names: Vec<&'static str>,
-    uniforms: Vec<f32>,
-    text: String,
-    boxed: [f32; 5],
+/// The engine this lab runs.
+pub const ENGINE: &str = include_str!("../../VERSION");
+
+pub struct Lab {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    look: Look,
+    pub goo: Goo,
+    pub gas: GasScene,
+    gases: Gases,
+    paint: Paint,
+    dpr: f32,
+    /// Time since the last picture, s: a level's frame rate may be under the screen's.
+    waited: f32,
+    /// What the gas last failed with.
+    error: Option<String>,
+    /// The engine's work when [`Lab::stats`] last read it.
+    counted: Work,
 }
 
-static mut PG: Option<Pg> = None;
+impl Lab {
+    /// The lab on `device`, its pictures drawn in `format` (not an sRGB one: they are encoded).
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat) -> Lab {
+        let mut goo = Goo::default();
+        goo.host.use_device(&device);
+        let mut lab = Lab {
+            look: Look::Swipely,
+            goo,
+            gas: GasScene::default(),
+            gases: Gases::new(&device),
+            paint: Paint::new(&device, format),
+            dpr: 1.0,
+            waited: 0.0,
+            error: None,
+            counted: work::now(),
+            device,
+            queue,
+        };
+        lab.start(Look::Swipely);
+        lab
+    }
 
-fn pg() -> &'static mut Pg {
-    // SAFETY: a page's WebAssembly runs on one thread, and no call holds this across another.
-    let pg = unsafe { &mut *std::ptr::addr_of_mut!(PG) };
-    pg.get_or_insert_with(|| Pg {
-        goo: Goo::default(),
-        names: engine::look::wgsl_uniforms(),
-        uniforms: Vec::new(),
-        text: String::new(),
-        boxed: [0.0; 5],
-    })
-}
+    /// Starts `look` afresh with its app's values.
+    pub fn start(&mut self, look: Look) {
+        self.look = look;
+        match look {
+            Look::Swipely | Look::OryxWin => self.goo.host.set_vals(&look.values()),
+            Look::Vinyl => {
+                let size = self.gas.size;
+                self.gas = GasScene::default();
+                self.gas.size = size;
+            }
+        }
+        self.reset();
+    }
 
-/// Room for `len` bytes, for the page to write a string into.
-#[no_mangle]
-pub extern "C" fn pg_alloc(len: usize) -> *mut u8 {
-    let mut v = Vec::<u8>::with_capacity(len.max(1));
-    let p = v.as_mut_ptr();
-    std::mem::forget(v);
-    p
-}
+    /// The fluid anew, its settings kept.
+    pub fn reset(&mut self) {
+        self.error = None;
+        match self.look {
+            Look::Swipely | Look::OryxWin => {
+                self.goo.reset();
+                self.goo.host.use_device(&self.device);
+            }
+            Look::Vinyl => {
+                self.gases = Gases::new(&self.device);
+                self.gas.reset();
+            }
+        }
+    }
 
-/// Gives back room [`pg_alloc`] gave.
-///
-/// # Safety
-/// `p` and `len` are what [`pg_alloc`] gave and took.
-#[no_mangle]
-pub unsafe extern "C" fn pg_free(p: *mut u8, len: usize) {
-    // SAFETY: `p` came from pg_alloc(len).
-    unsafe { drop(Vec::from_raw_parts(p, 0, len.max(1))) }
-}
+    /// The page's size, CSS px, and device px a CSS px.
+    pub fn size(&mut self, w: f32, h: f32, dpr: f32) {
+        self.dpr = dpr.max(0.5);
+        self.goo.size = (w.max(1.0), h.max(1.0));
+        self.goo.host.dpr = self.dpr;
+        self.gas.size = self.goo.size;
+    }
 
-fn read(p: *const u8, len: usize) -> String {
-    // SAFETY: the page wrote `len` bytes at `p`, which pg_alloc gave it.
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, len) }).into_owned()
-}
+    /// Sets a setting by its name; false when the look has none of that name.
+    pub fn set(&mut self, name: &str, v: f32) -> bool {
+        match self.look {
+            Look::Vinyl => self.gas.set(name, v),
+            Look::Swipely | Look::OryxWin => {
+                let Some(s) = SETTINGS.iter().find(|s| s.name == name) else {
+                    return false;
+                };
+                self.goo.host.set(name, v.clamp(s.min, s.max))
+            }
+        }
+    }
 
-fn give(s: String) -> usize {
-    let pg = pg();
-    pg.text = s;
-    pg.text.len()
-}
+    /// The look's settings as the engine lists them (`settings::json_with`), its app's values
+    /// their defaults, the scene's own first.
+    pub fn settings(&self) -> String {
+        let engine = settings::json_with(&self.look.values());
+        let own = match self.look {
+            Look::Vinyl => gas::OWN.iter().map(own_json).collect::<Vec<_>>().join(","),
+            Look::Swipely | Look::OryxWin => String::new(),
+        };
+        let used: Vec<String> = SETTINGS
+            .iter()
+            .filter(|s| self.look.uses(s))
+            .map(|s| format!("\"{}\"", s.name))
+            .collect();
+        format!(
+            "{{\"own\":[{own}],\"engine\":{engine},\"used\":[{}]}}",
+            used.join(",")
+        )
+    }
 
-#[no_mangle]
-pub extern "C" fn pg_text() -> *const u8 {
-    pg().text.as_ptr()
-}
+    /// The engine's settings that do nothing as the others are now, by name, as a JSON list.
+    pub fn idle(&self) -> String {
+        let (vals, level) = match self.look {
+            Look::Vinyl => (&self.gas.vals, self.gas.budget().level),
+            Look::Swipely | Look::OryxWin => (&self.goo.host.vals, self.goo.host.level()),
+        };
+        let idle: Vec<String> = (0..SETTINGS.len())
+            .filter(|&i| self.look.uses(&SETTINGS[i]) && !looks::acts(self.look, i, vals, level))
+            .map(|i| SETTINGS[i].name)
+            .chain(self.own().filter(|&i| !self.gas.acts(i)).map(name))
+            .map(|n| format!("\"{n}\""))
+            .collect();
+        format!("[{}]", idle.join(","))
+    }
 
-#[no_mangle]
-pub extern "C" fn pg_text_len() -> usize {
-    pg().text.len()
-}
+    /// The scene's own settings that belong to what is not chosen now, by name, as a JSON list:
+    /// the page leaves them out.
+    pub fn hidden(&self) -> String {
+        let hidden = self.own().filter(|&i| !self.gas.shown(i));
+        let names: Vec<String> = hidden.map(|i| format!("\"{}\"", name(i))).collect();
+        format!("[{}]", names.join(","))
+    }
 
-/// The page's size, CSS px, and device pixels a CSS px.
-#[no_mangle]
-pub extern "C" fn pg_size(w: f32, h: f32, dpr: f32) {
-    let g = &mut pg().goo;
-    g.size = (w.max(1.0), h.max(1.0));
-    g.dpr = dpr.max(0.5);
-}
+    /// The scene's own settings in this look: the gas's.
+    fn own(&self) -> std::ops::Range<usize> {
+        match self.look {
+            Look::Vinyl => 0..gas::OWN.len(),
+            Look::Swipely | Look::OryxWin => 0..0,
+        }
+    }
 
-/// The left button takes the shape.
-#[no_mangle]
-pub extern "C" fn pg_grab() {
-    pg().goo.grab();
-}
+    /// The pointer takes what is under it at (x, y), CSS px: the shape, or the record. False
+    /// when there is only air.
+    pub fn grab(&mut self, x: f32, y: f32) -> bool {
+        match self.look {
+            Look::Vinyl => self.gas.on_record(x, y),
+            Look::Swipely | Look::OryxWin => {
+                self.goo.grab();
+                true
+            }
+        }
+    }
 
-/// The shape dragged by (dx, dy), CSS px.
-#[no_mangle]
-pub extern "C" fn pg_drag(dx: f32, dy: f32) {
-    pg().goo.drag(dx, dy);
-}
+    pub fn drag(&mut self, dx: f32, dy: f32) {
+        match self.look {
+            Look::Vinyl => self.gas.drag(dx, dy),
+            Look::Swipely | Look::OryxWin => self.goo.drag(dx, dy),
+        }
+    }
 
-/// The left button lets go: the shape springs back and throws the liquid.
-#[no_mangle]
-pub extern "C" fn pg_release() {
-    pg().goo.release();
-}
+    pub fn release(&mut self) {
+        if self.look != Look::Vinyl {
+            self.goo.release();
+        }
+    }
 
-/// The right button's stream of ink: where (CSS px), how fast it moves (px a second), on (1) or
-/// off (0).
-#[no_mangle]
-pub extern "C" fn pg_stream(x: f32, y: f32, vx: f32, vy: f32, on: i32) {
-    pg().goo
-        .stream_at((on != 0).then_some(goo::Stream { x, y, vx, vy }));
-}
+    /// The stirring pointer: a stream of ink in the liquid, a hand in the air.
+    pub fn stir(&mut self, at: Option<Stream>) {
+        match self.look {
+            Look::Vinyl => {
+                self.gas.hand = at.map(|Stream { x, y, vx, vy }| gas::Hand { x, y, vx, vy })
+            }
+            Look::Swipely | Look::OryxWin => self.goo.stream_at(at),
+        }
+    }
 
-/// A tap: a new colour pours in at (x, y), CSS px.
-#[no_mangle]
-pub extern "C" fn pg_pour(x: f32, y: f32) {
-    pg().goo.pour(x, y);
-}
+    /// A tap at (x, y), CSS px: a new colour poured, or the record played or stopped.
+    pub fn tap(&mut self, x: f32, y: f32) {
+        match self.look {
+            Look::Vinyl => self.gas.playing = !self.gas.playing,
+            Look::Swipely | Look::OryxWin => self.goo.pour(x, y),
+        }
+    }
 
-#[no_mangle]
-pub extern "C" fn pg_shake() {
-    pg().goo.shake();
-}
+    /// Whether a picture is due `dt` seconds after the last call, on a screen of `hz`: as often as
+    /// the running level's frame rate asks, on the screen's own frames. The time to draw it for.
+    pub fn due(&mut self, dt: f32, hz: f32) -> Option<f32> {
+        self.goo.host.set_power(Mode::Normal, hz.round() as i32);
+        self.goo.host.hold_pace(true);
+        self.waited += dt;
+        let fps = match self.look {
+            Look::Vinyl => self.gas.budget().fps,
+            Look::Swipely | Look::OryxWin => self.goo.host.fps(),
+        };
+        // (Half a screen frame early is the nearest one.)
+        let due = fps as f32 >= hz || self.waited + 0.5 / hz >= 1.0 / fps as f32;
+        due.then(|| std::mem::take(&mut self.waited))
+    }
 
-/// The liquid anew, settings kept.
-#[no_mangle]
-pub extern "C" fn pg_reset() {
-    pg().goo.reset();
-}
+    /// Moves the scene on by `dt` seconds.
+    pub fn step(&mut self, dt: f32) {
+        match self.look {
+            Look::Vinyl => {
+                let stepped = self
+                    .gas
+                    .advance(&mut self.gases, &self.device, &self.queue, dt);
+                if let Err(e) = stepped {
+                    self.error.get_or_insert(e);
+                }
+            }
+            Look::Swipely | Look::OryxWin => {
+                self.goo.advance(dt);
+                self.goo.host.run_chip(&self.queue);
+            }
+        }
+    }
 
-/// Moves on by `dt` seconds; 1 when it stepped (the maps are new).
-#[no_mangle]
-pub extern "C" fn pg_advance(dt: f32) -> i32 {
-    pg().goo.advance(dt) as i32
-}
+    /// Draws the scene as it is into `target`.
+    pub fn draw(&mut self, target: &wgpu::TextureView) {
+        let (device, queue) = (&self.device, &self.queue);
+        match self.look {
+            Look::Vinyl => {
+                if let Some(grids) = gas::grids(&self.gases) {
+                    let show = self.gas.show(self.dpr);
+                    self.paint.gas(device, queue, grids, &show, target);
+                }
+            }
+            Look::Swipely | Look::OryxWin => self.paint.goo(device, queue, &mut self.goo, target),
+        }
+    }
 
-/// The steps made so far.
-#[no_mangle]
-pub extern "C" fn pg_steps() -> f64 {
-    pg().goo.steps as f64
-}
+    /// Shows a surface's picture, once drawn.
+    pub fn present(&self, shown: wgpu::SurfaceTexture) {
+        self.queue.present(shown);
+    }
 
-/// Every setting as JSON (see `settings::json`); the length, the text at [`pg_text`].
-#[no_mangle]
-pub extern "C" fn pg_settings() -> usize {
-    give(settings::json())
-}
+    /// Calls `then` once the graphics card has done all it was asked so far.
+    pub fn when_drawn(&self, then: impl FnOnce() + Send + 'static) {
+        self.queue.on_submitted_work_done(then);
+    }
 
-/// Sets setting `i` (its place in the list) to `v`, held in its range.
-#[no_mangle]
-pub extern "C" fn pg_set(i: usize, v: f32) {
-    if let Some(s) = S::of(i) {
-        let d = &settings::SETTINGS[i];
-        pg().goo.vals[s as usize] = v.clamp(d.min, d.max);
+    /// Copies a picture into `back`, `row` bytes a row, to be read.
+    pub fn copy(&self, picture: &wgpu::Texture, back: &wgpu::Buffer, row: u32) {
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(row),
+            rows_per_image: None,
+        };
+        let into = wgpu::TexelCopyBufferInfo {
+            buffer: back,
+            layout,
+        };
+        encoder.copy_texture_to_buffer(picture.as_image_copy(), into, picture.size());
+        self.queue.submit([encoder.finish()]);
+    }
+
+    /// The first thing the engine failed with since the scene started, if anything did.
+    pub fn error(&self) -> Option<&str> {
+        let chip = self.goo.host.chip().and_then(|c| c.error());
+        self.error.as_deref().or(chip)
+    }
+
+    /// The grid in use, and since the last call the steps taken and what one cost the graphics
+    /// card (ms; -1 while it gives no times): cells across, down, a cell's size (CSS px), steps, ms.
+    pub fn stats(&mut self) -> [f32; 5] {
+        let now = work::now();
+        let since = now.since(&self.counted);
+        self.counted = now;
+        let (cells, cell) = match self.look {
+            Look::Vinyl => {
+                let size = gas::grids(&self.gases)
+                    .map_or([0.0; 2], |(g, _)| [g.width() as f32, g.height() as f32]);
+                (size, self.gas.size.0 / size[0].max(1.0))
+            }
+            Look::Swipely | Look::OryxWin => {
+                let grid = self.goo.host.chip().map_or([0.0; 4], |c| c.liquid().grid());
+                ([grid[2], grid[3]], self.goo.cell_in_use())
+            }
+        };
+        let ms = since.gpu_ms_a_step().map_or(-1.0, |ms| ms as f32);
+        let steps = since.get(Count::Steps) as f32;
+        [cells[0], cells[1], cell, steps, ms]
+    }
+
+    /// The text box's place on the liquid's shape: its middle, half its width and height, its
+    /// corners (CSS px), and the text's size; `None` where there is no shape to write on.
+    pub fn words(&self) -> Option<[f32; 6]> {
+        if self.look == Look::Vinyl {
+            return None;
+        }
+        let [x, y, hx, hy, rc] = self.goo.shown_box();
+        Some([x, y, hx, hy, rc, self.goo.get(S::TEXT_SIZE)])
     }
 }
 
-/// Every engine knob (tune.json's) with its value now, as `engine::tune::knobs_json` lists it.
-#[no_mangle]
-pub extern "C" fn pg_knobs() -> usize {
-    give(engine::tune::knobs_json())
+/// One of the scene's own settings, as `settings::json_with` writes the engine's.
+fn name(own: usize) -> &'static str {
+    gas::OWN[own].name
 }
 
-/// Applies a tune.json text (`len` bytes at `p`): the knobs it names take its values, the rest
-/// their built-in ones. The status, the text at [`pg_text`].
-///
-/// # Safety
-/// `p` holds `len` bytes the page wrote into room from [`pg_alloc`].
-#[no_mangle]
-pub unsafe extern "C" fn pg_tune(p: *const u8, len: usize) -> usize {
-    let text = read(p, len);
-    give(engine::tune::apply_text(&text))
-}
-
-/// The text in the shape: `w` × `h` device px of cover (0..255) at `p` (room from
-/// [`pg_alloc`]), centred on the shape.
-///
-/// # Safety
-/// `p` holds `w * h` bytes the page wrote into room from [`pg_alloc`].
-#[no_mangle]
-pub unsafe extern "C" fn pg_set_text(p: *const u8, w: u32, h: u32) {
-    // SAFETY: the page wrote w * h bytes at p.
-    let cover = unsafe { std::slice::from_raw_parts(p, (w * h) as usize) };
-    pg().goo.set_text(w, h, cover);
-}
-
-/// The shape as shown (see `goo::Goo::shown_box`): a pointer to 5 floats.
-#[no_mangle]
-pub extern "C" fn pg_box() -> *const f32 {
-    let pg = pg();
-    pg.boxed = pg.goo.shown_box();
-    pg.boxed.as_ptr()
-}
-
-/// The look's WGSL, spliced into the page's own shader by the page; the text at [`pg_text`].
-#[no_mangle]
-pub extern "C" fn pg_look() -> usize {
-    give(engine::look::WGSL.to_string())
-}
-
-/// The uniforms now (the look's block, then the dot's: see `goo::Goo::uniforms`): a pointer to
-/// [`pg_uniforms_len`] floats.
-#[no_mangle]
-pub extern "C" fn pg_uniforms() -> *const f32 {
-    let pg = pg();
-    pg.goo.uniforms(&pg.names, &mut pg.uniforms);
-    pg.uniforms.as_ptr()
-}
-
-#[no_mangle]
-pub extern "C" fn pg_uniforms_len() -> usize {
-    pg().uniforms.len()
-}
-
-/// How many floats of the uniforms are the look's (the rest are the dot's).
-#[no_mangle]
-pub extern "C" fn pg_look_floats() -> usize {
-    pg().names.len() * 4
-}
-
-/// Map `k` (0 flow, 1 dye, 2 surface, 3 sparkles, 4 text): its RGBA bytes, width and height.
-#[no_mangle]
-pub extern "C" fn pg_map(k: usize) -> *const u8 {
-    pg().goo.maps[k.min(5)].rgba.as_ptr()
-}
-
-#[no_mangle]
-pub extern "C" fn pg_map_w(k: usize) -> u32 {
-    pg().goo.maps[k.min(5)].w
-}
-
-#[no_mangle]
-pub extern "C" fn pg_map_h(k: usize) -> u32 {
-    pg().goo.maps[k.min(5)].h
+fn own_json(s: &Setting) -> String {
+    let options = gas::options(s.name).map_or(String::new(), |o| format!(",\"options\":{o:?}"));
+    let last = gas::last(s.name).map_or(String::new(), |l| format!(",\"last\":{l:?}"));
+    format!(
+        "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"log\":false,\"lab\":true{options}{last}}}",
+        s.group, s.name, s.label, s.default, s.min, s.max, s.step, s.about
+    )
 }

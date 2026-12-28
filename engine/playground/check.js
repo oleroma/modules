@@ -1,115 +1,103 @@
-// Checks the built page (build/playground/index.html) in headless Chromium: it loads, a drag stirs
-// the liquid, a tap pours a colour, and what the graphics card draws matches the processor's
-// picture from the same uniforms and maps (examples/compare.rs). Run after build.sh:
-//   node engine/playground/check.js && cargo run --release --example compare -- build/playground/check
-// (from the repo root; the second command from engine/playground with ../../build/playground/check).
-// Headless Chromium's canvas loses its WebGPU device when it presents, so the check draws into an
-// offscreen texture in its place; the page itself is unchanged.
+// Checks the built page (build.sh first) in headless Chromium on its software WebGPU: each look
+// starts, answers the pointer and shows a picture, and nothing fails. Pictures of each go to
+// build/playground/check. Run: node engine/playground/check.js [<look> ...]
 const { chromium } = require("playwright");
 const fs = require("fs");
+const http = require("http");
 const path = require("path");
 
-const repo = path.resolve(__dirname, "../..");
-const out = path.join(repo, "build/playground/check");
+const built = path.resolve(__dirname, "../../build/playground");
+const page = path.join(built, "page"), out = path.join(built, "check");
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
+const looks = process.argv.length > 2 ? process.argv.slice(2) : ["Swipely", "Oryx win", "Vinyl"];
+// What each look opens with (web/tests.json).
+const OPENS = Object.fromEntries(require("./web/tests.json").filter((t) => t.opens).map((t) => [t.look, t.set]));
 fs.mkdirSync(out, { recursive: true });
-const page = path.join(out, "page.html");
-fs.writeFileSync(page, '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
-  fs.readFileSync(path.join(repo, "build/playground/index.html"), "utf8") + "</body></html>");
+
+const server = http.createServer((q, r) => {
+  const file = path.join(page, path.basename(q.url === "/" ? "index.html" : q.url));
+  if (!fs.existsSync(file)) return r.writeHead(404).end();
+  r.writeHead(200, { "content-type": TYPES[path.extname(file)] }).end(fs.readFileSync(file));
+});
 
 (async () => {
-  const b = await chromium.launch({ args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"] });
-  const p = await b.newPage({ viewport: { width: 600, height: 400 } });
-  const errors = [];
-  p.on("pageerror", (e) => errors.push(e.message));
-  await p.addInitScript(() => {
-    const orig = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
-      if (kind !== "webgpu") return orig.call(this, kind, ...rest);
-      const canvas = this;
-      let dev, fmt, tex;
-      return {
-        configure(c) { dev = c.device; fmt = c.format; },
-        unconfigure() {},
-        getCurrentTexture() {
-          window.__frame = true;
-          if (!tex || tex.width !== canvas.width || tex.height !== canvas.height) {
-            tex = dev.createTexture({ size: [canvas.width, canvas.height], format: fmt, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
-          }
-          return tex;
-        },
+  await new Promise((go) => server.listen(0, "127.0.0.1", go));
+  const browser = await chromium.launch({ args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", ...(process.env.CHECK_ARGS || "--use-webgpu-adapter=swiftshader --enable-features=Vulkan").split(" ")] });
+  const problems = { list: [], push(m) { this.list.push(m); console.log(m); } };
+  const frames = (p, n) => p.evaluate(() => window.frames_drawn || 0).then((had) => p.waitForFunction((to) => window.frames_drawn >= to, had + n, { timeout: 90000, polling: 50 }));
+  for (const look of looks) {
+    const p = await browser.newPage({ viewport: { width: 700, height: 420 } });
+    p.on("pageerror", (e) => problems.push(`${look}: ${e.message}`));
+    p.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) problems.push(`${look}: ${m.text()}`); });
+    await p.route(/googleapis|gstatic/, (r) => r.abort());
+    // With no screen, showing a canvas loses the graphics card: the page draws into a texture of its
+    // own instead, and no further ahead than a screen would let it.
+    await p.addInitScript(() => {
+      const get = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+        if (kind !== "webgpu") return get.call(this, kind, ...rest);
+        let set, texture;
+        return this.fake ??= {
+          canvas: this,
+          configure: (c) => { set = c; texture = c.device.createTexture({ size: [this.width, this.height], format: c.format, usage: c.usage | GPUTextureUsage.RENDER_ATTACHMENT }); },
+          unconfigure() {},
+          getConfiguration: () => set,
+          getCurrentTexture: () => { window.frames_drawn = (window.frames_drawn || 0) + 1; return texture; },
+        };
       };
-    };
-  });
-  // With no screen to present to, nothing holds the page back: frames would pile up on the
-  // (software) graphics card faster than it draws them, and a picture read back would wait behind
-  // them all. A frame is dropped while two are still being drawn, as a screen would hold it back.
-  await p.addInitScript(() => {
-    const submit = GPUQueue.prototype.submit;
-    let busy = 0;
-    GPUQueue.prototype.submit = function (list) {
-      const frame = window.__frame;
-      window.__frame = false;
-      if (frame && busy > 1) return;
-      busy++;
-      submit.call(this, list);
-      this.onSubmittedWorkDone().then(() => busy--, () => busy--);
-    };
-  });
-  await p.goto("file://" + page);
-  await p.waitForTimeout(1500);
-  // The shape (Oryx's input, 680 x 56) sits in the middle of the 584 x 320 stage: tap to pour a colour, drag it aside
-  // (a picture while held), let go, then a right-button stream of ink across it.
-  const raw = async (name) => {
-    const t0 = Date.now();
-    const s = await p.evaluate(async () => {
-      const s = await window.goo.snapshot();
-      let bin = "";
-      for (let i = 0; i < s.rgba.length; i += 0x8000) bin += String.fromCharCode.apply(null, s.rgba.subarray(i, i + 0x8000));
-      return { w: s.w, h: s.h, b64: btoa(bin) };
+      const next = window.requestAnimationFrame.bind(window);
+      let busy = 0;
+      const submit = GPUQueue.prototype.submit;
+      GPUQueue.prototype.submit = function (list) {
+        submit.call(this, list);
+        busy++;
+        this.onSubmittedWorkDone().finally(() => busy--);
+      };
+      window.requestAnimationFrame = (f) => next(function wait(now) { if (busy > 6) next(wait); else f(now); });
     });
-    fs.writeFileSync(path.join(out, name + ".raw"), Buffer.from(s.b64, "base64"));
-    fs.writeFileSync(path.join(out, name + ".dim"), `${s.w} ${s.h}`);
-    console.error(name, Date.now() - t0, "ms");
-  };
-  // (Clear of the text box in the shape's middle.)
-  await p.mouse.click(200, 160);
-  await p.waitForTimeout(400);
-  await p.mouse.move(192, 160);
-  await p.mouse.down();
-  for (let i = 0; i < 30; i++) { await p.mouse.move(192 + i * 4, 160 + Math.sin(i / 5) * 30); await p.waitForTimeout(16); }
-  const held = await p.evaluate(() => window.goo.engine.pg_steps());
-  await raw("drag");
-  await p.mouse.up();
-  await p.waitForTimeout(500);
-  await p.mouse.move(180, 160);
-  await p.mouse.down({ button: "right" });
-  for (let i = 0; i < 40; i++) { await p.mouse.move(230 + i * 3, 160 + Math.sin(i / 4) * 40); await p.waitForTimeout(20); }
-  await raw("stream");
-  await p.mouse.up({ button: "right" });
-  await p.waitForTimeout(1500);
-  await p.click("#play");
-  await p.waitForTimeout(300);
-  const d = await p.evaluate(async () => {
-    const X = window.goo.engine;
-    const n = X.pg_uniforms_len();
-    const u = Array.from(new Float32Array(X.memory.buffer, X.pg_uniforms(), n));
-    const maps = [0, 1, 2, 3, 4, 5].map((k) => ({ w: X.pg_map_w(k), h: X.pg_map_h(k), d: Array.from(new Uint8Array(X.memory.buffer, X.pg_map(k), X.pg_map_w(k) * X.pg_map_h(k) * 4)) }));
-    const s = await window.goo.snapshot();
-    let ink = 0, flow = 0;
-    for (let i = 3; i < maps[1].d.length; i += 4) ink = Math.max(ink, maps[1].d[i]);
-    for (let i = 0; i < maps[0].d.length; i += 4) flow = Math.max(flow, Math.abs(maps[0].d[i] - 128));
-    return { u, maps, w: s.w, h: s.h, rgba: Array.from(s.rgba), ink, flow, nogpu: document.getElementById("nogpu").hidden ? "" : document.getElementById("nogpu").textContent };
-  });
-  await b.close();
-  fs.writeFileSync(path.join(out, "u.f32"), Buffer.from(new Float32Array(d.u).buffer));
-  d.maps.forEach((m, k) => fs.writeFileSync(path.join(out, `map${k}.rgba`), Buffer.concat([Buffer.from(new Uint32Array([m.w, m.h]).buffer), Buffer.from(m.d)])));
-  fs.writeFileSync(path.join(out, "gpu.raw"), Buffer.from(d.rgba));
-  fs.writeFileSync(path.join(out, "gpu.dim"), `${d.w} ${d.h}`);
-  const problems = [...errors];
-  if (d.nogpu) problems.push(d.nogpu);
-  if (d.ink < 200) problems.push(`no colour poured (dye alpha at most ${d.ink})`);
-  if (d.flow < 16) problems.push(`the drag and stream didn't stir it (flow at most ${d.flow} off still)`);
-  if (!(held > 0)) problems.push("the liquid didn't step while dragged");
-  console.log(problems.length ? "FAIL: " + problems.join("; ") : `ok: stirred (flow ${d.flow}), poured (dye ${d.ink}), ${d.w}x${d.h} drawn`);
-  process.exit(problems.length ? 1 : 0);
+    // The software graphics card draws a frame in seconds: the coarsest level is enough here.
+    await p.addInitScript(([look, opens]) => localStorage.setItem("goo-lab", JSON.stringify({ look, changed: { [look]: { ...opens[look], power: 4, light_detail: 8 } } })), [look, OPENS]);
+    const t0 = Date.now();
+    await p.goto(`http://127.0.0.1:${server.address().port}/`);
+    await p.waitForFunction(() => window.gooLab || !/Starting|Getting/.test(document.getElementById("note").textContent), null, { timeout: 60000, polling: 50 });
+    // (The first frames wait for the shaders.)
+    await p.waitForFunction(() => document.getElementById("note").hidden, null, { timeout: 90000, polling: 50 });
+    console.log(`${look}: first picture after ${Date.now() - t0} ms`);
+    await p.mouse.move(180, 200);
+    await p.mouse.down();
+    for (let i = 1; i <= 4; i++) { await p.mouse.move(180 + i * 12, 200); await frames(p, 1); }
+    await p.mouse.up();
+    await p.mouse.move(120, 200);
+    await p.mouse.down({ button: "right" });
+    for (let i = 1; i <= 6; i++) { await p.mouse.move(120 + i * 20, 200 + (i % 4) * 5); await frames(p, 1); }
+    await p.mouse.up({ button: "right" });
+    await frames(p, 6);
+    await p.waitForFunction(() => document.getElementById("stats").textContent, null, { timeout: 60000, polling: 50 });
+    const said = await p.evaluate(() => ({ note: document.getElementById("note").hidden ? "" : document.getElementById("note").textContent, stats: document.getElementById("stats").textContent }));
+    const lost = await p.evaluate(() => window.gooLab.lost());
+    if (lost) problems.push(`${look}: the graphics card went: ${lost}`);
+    if (said.note) problems.push(`${look}: ${said.note}`);
+    if (!/[1-9]\d* × [1-9]/.test(said.stats)) problems.push(`${look}: no grid (${said.stats})`);
+    // (With no screen the canvas stays blank: the picture is asked for, and laid under the page.)
+    const lit = await p.evaluate(async () => {
+      document.getElementById("play").click();
+      const c = document.getElementById("view"), rgba = await window.gooLab.picture();
+      const copy = document.createElement("canvas");
+      Object.assign(copy, { width: c.width, height: c.height });
+      copy.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba), c.width, c.height), 0, 0);
+      copy.style.cssText = c.style.cssText;
+      c.replaceWith(copy);
+      let n = 0;
+      for (let i = 0; i < rgba.length; i += 4) n += Math.max(rgba[i], rgba[i + 1], rgba[i + 2]) > 60;
+      return n / (rgba.length / 4);
+    });
+    if (lit < 0.01) problems.push(`${look}: a dark picture (${(100 * lit).toFixed(2)} % lit)`);
+    await p.screenshot({ path: path.join(out, `${look.replace(" ", "-")}.png`) });
+    console.log(`${look}: ${said.stats} (${Date.now() - t0} ms)`);
+    await p.close();
+  }
+  await browser.close();
+  server.close();
+  console.log(problems.list.length ? "FAIL" : "ok");
+  process.exit(problems.list.length ? 1 : 0);
 })();

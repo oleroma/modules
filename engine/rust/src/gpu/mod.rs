@@ -385,7 +385,7 @@ const STEP_REF: f64 = 1.0 / 60.0;
 /// slower for it.
 const LONGEST_STEP: f64 = 1.0 / 20.0;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
-pub const APP_UNIFORMS_MAX: usize = 512;
+pub const APP_UNIFORMS_MAX: usize = 8704;
 /// The grid's own uniforms: fourteen `vec4<f32>`, the last a stage's of the gas's blur.
 const SIM_BYTES: usize = 224;
 /// The buffer holds them once for every pass, and once again for each stage of the gas's blur
@@ -1656,24 +1656,16 @@ impl Fluid {
             "{HEAD}\n{wgsl}\n{no_colour}\n{no_thickness}\n{SOLVER}\n{}",
             entry_points()
         );
-        let checked = |make: &dyn Fn() -> wgpu::ComputePipeline| {
-            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let made = make();
-            match pollster_block_on(scope.pop()) {
-                Some(e) => Err(format!("fluid {key} didn't compile: {e}")),
-                None => Ok(made),
-            }
-        };
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(key),
-            source: wgpu::ShaderSource::Wgsl(code.into()),
-        });
-        if let Some(e) = pollster_block_on(scope.pop()) {
-            return Err(format!("fluid {key} didn't compile: {e}"));
-        }
+        let failed = |e: wgpu::Error| format!("fluid {key} didn't compile: {e}");
+        let module = checked(device, || {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(key),
+                source: wgpu::ShaderSource::Wgsl(code.into()),
+            })
+        })
+        .map_err(failed)?;
         let pipelines = side_by_side(&Pass::ALL, |&pass| {
-            checked(&|| self.pipeline(device, &module, pass))
+            checked(device, || self.pipeline(device, &module, pass)).map_err(failed)
         });
         let pipelines = pipelines.into_iter().collect::<Result<Vec<_>, _>>()?;
         self.compiled += 1;
@@ -1866,6 +1858,21 @@ fn all_of<T: Sync, M: Send, const N: usize>(
     let made = side_by_side(&items, make);
     made.try_into()
         .unwrap_or_else(|_| unreachable!("one for each"))
+}
+
+/// What `make` makes on `device`, or what the device found wrong with it.
+#[cfg(not(target_arch = "wasm32"))]
+fn checked<T>(device: &wgpu::Device, make: impl FnOnce() -> T) -> Result<T, wgpu::Error> {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let made = make();
+    pollster_block_on(scope.pop()).map_or(Ok(made), Err)
+}
+
+/// What `make` makes on `device`. A web page can't wait for the browser's answer, so what is wrong
+/// with it comes later, to the device's own error handler.
+#[cfg(target_arch = "wasm32")]
+fn checked<T>(_: &wgpu::Device, make: impl FnOnce() -> T) -> Result<T, wgpu::Error> {
+    Ok(make())
 }
 
 /// Waits for a future that is ready at once (wgpu's error scopes on native).
