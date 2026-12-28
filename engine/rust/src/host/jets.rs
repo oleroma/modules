@@ -24,6 +24,13 @@ const STRAND_LEAST: f32 = 1.5;
 const LEAN_MOST: f32 = 80.0;
 /// How much of a life's length and of a jet's width the dice may take or add at 100 %: never all.
 const DICE_MOST: f32 = 0.9;
+/// The most a chance strength or gas gets, times the mean ([`uneven`]).
+const UNEVEN_MOST: f32 = 4.0;
+/// How far from its turn chance moves a jet's start at 100 %, lives to each side: so far that turns no
+/// longer show, and jets start as rain falls, some moments several and some none.
+const START_FAR: f32 = 6.0;
+/// The share of [`START_FAR`] a little chance uses: half a life to each side at most, its own turn.
+const START_NEAR: f32 = 0.5;
 
 /// What the jets are to be. Shares and randomness are 0..1.
 #[derive(Clone, Copy, Debug)]
@@ -180,6 +187,19 @@ fn dice(seed: u32, slot: usize, k: i64, die: Die) -> f32 {
     (v >> 40) as f32 / (1u32 << 23) as f32 - 1.0
 }
 
+/// How many times the mean one of many bursts is, by chance `d` (-1 to 1, any as likely) as far as
+/// `random` lets it (0: all alike, 1). Bursts in nature aren't even: most are small and a few are
+/// many times as big (an exponential's share at `random` 1), with the same mean.
+fn uneven(random: f32, d: f32) -> f32 {
+    let chance = -(0.5 * (1.0 - d)).max(f32::MIN_POSITIVE).ln();
+    (1.0 + random * (chance - 1.0)).min(UNEVEN_MOST)
+}
+
+/// How far a jet's start may be from its turn, lives to each side, as `random` (0..1) lets it.
+fn start_reach(random: f32) -> f32 {
+    START_NEAR * random + (START_FAR - START_NEAR) * random.powi(4)
+}
+
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
@@ -199,6 +219,9 @@ impl Jets {
 
     fn jets(&self, c: &Control) -> Vec<Jet> {
         let mut jets = Vec::with_capacity(c.count * 2);
+        let reach = start_reach(c.random.start);
+        // The lives that may be blowing now: as far as a start may move, and half the longest life (1.9).
+        let far = (reach + 0.95).ceil() as i64 + 1;
         for slot in 0..c.count {
             let turn = slot as f32 / c.count as f32;
             let Some(_) = c.life else {
@@ -207,9 +230,9 @@ impl Jets {
             };
             let behind = f64::from(c.waves * turn);
             let near = (self.lives - behind).floor() as i64;
-            for k in near - 2..=near + 2 {
+            for k in near - far..=near + far {
                 let length = 1.0 + DICE_MOST * c.random.life * dice(c.seed, slot, k, Die::Life);
-                let late = 0.5 * c.random.start * dice(c.seed, slot, k, Die::Start);
+                let late = reach * dice(c.seed, slot, k, Die::Start);
                 // (A longer life starts earlier and ends later, so as many blow at once.)
                 let start = k as f64 + behind + f64::from(late + 0.5 * (1.0 - length));
                 let age = (self.lives - start) as f32 / length;
@@ -243,8 +266,8 @@ impl Jets {
         let lean = c.lean + c.random.lean * d(Die::Lean) + c.sway * (TAU * swing).sin();
         Jet {
             at: (place + self.turns as f32).rem_euclid(1.0),
-            strength: alive * c.strength * (1.0 + c.random.strength * d(Die::Strength)),
-            gas: alive * c.gas * (1.0 + c.random.gas * d(Die::Gas)),
+            strength: alive * c.strength * uneven(c.random.strength, d(Die::Strength)),
+            gas: alive * c.gas * uneven(c.random.gas, d(Die::Gas)),
             width: c.width * (1.0 + DICE_MOST * c.random.width * d(Die::Width)),
             lean: lean.clamp(-LEAN_MOST, LEAN_MOST),
         }
@@ -429,6 +452,54 @@ mod tests {
         }
         let mean = sum as f32 / 2000.0;
         assert!((mean - 12.0).abs() < 0.6, "{mean}");
+    }
+
+    /// At any moment means at times many and at times few, as rain falls: for starts that know nothing
+    /// of each other, the count strays from its mean by the mean's square root (Poisson).
+    #[test]
+    fn random_starts_come_in_clusters_and_lulls() {
+        let strays = |start: f32| {
+            let c = Control {
+                random: Random {
+                    start,
+                    ..Random::default()
+                },
+                ..EVEN
+            };
+            let mut jets = Jets::default();
+            let counts: Vec<f32> = (0..8000)
+                .map(|step| {
+                    jets.advance(&c, 0.0437 * step as f64);
+                    jets.jets(&c).len() as f32
+                })
+                .collect();
+            let mean = counts.iter().sum::<f32>() / counts.len() as f32;
+            (counts.iter().map(|n| (n - mean).powi(2)).sum::<f32>() / counts.len() as f32).sqrt()
+        };
+        let chance = 12f32.sqrt();
+        assert!(strays(0.0) < 0.1, "{}", strays(0.0));
+        assert!(
+            (strays(1.0) - chance).abs() < 0.15 * chance,
+            "{}",
+            strays(1.0)
+        );
+    }
+
+    /// Most bursts are small and a few are big, and the mean stays as set.
+    #[test]
+    fn random_strengths_are_mostly_small_with_a_few_big() {
+        let n = 10_000;
+        let all: Vec<f32> = (0..n)
+            .map(|k| uneven(1.0, dice(1, 0, k, Die::Strength)))
+            .collect();
+        let share =
+            |most: fn(f32) -> bool| all.iter().filter(|v| most(**v)).count() as f32 / n as f32;
+        let mean = all.iter().sum::<f32>() / n as f32;
+        assert!((mean - 1.0).abs() < 0.05, "{mean}");
+        assert!(share(|v| v < 1.0) > 0.58);
+        assert!((0.03..0.08).contains(&share(|v| v > 3.0)));
+        assert!(all.iter().all(|v| (0.0..=UNEVEN_MOST).contains(v)));
+        assert_eq!(uneven(0.0, 0.9), 1.0);
     }
 
     #[test]

@@ -1,5 +1,17 @@
 # engine changelog
 
+## 0.65.0
+
+- A gas's jets come truly at random where their randomness says so (Olex 2026-12-28: "they don't produce
+  random bursts in different places around rim organically, it looks somewhat stable"). A jet's start
+  strayed half a life from its turn at most, so nearly as many always blew, all about as strong. Now, at
+  Random start 100, they start at any moment, now several at once and now few; and with Random strength
+  and Random gas most jets are small and a few are big (up to 4 times the mean). How many blow and how
+  hard stays the same on average.
+- What looks different with the settings as they were: gases with Random start, Random strength or
+  Random gas above 0 (Vinyl's "Random bursts"). The looks with those at 0 are the same to the bit.
+- What an app must change: nothing. No new settings.
+
 ## 0.64.0
 
 - A gas's strands stay smooth when it takes few steps a second (Olex 2026-12-28: "why swirl strands
