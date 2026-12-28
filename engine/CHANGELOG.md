@@ -2,6 +2,8 @@
 
 ## 0.63.0
 
+Needs an app change: swipely
+
 - The engine draws an app's whole menu (`engine::menu`, on Android `GelMenu`; Olex 2026-12-28: Swipely's
   panels all drawn in Rust): the goo of panels and fans with the liquid in its dot, backplates and their
   shadows, icon backgrounds, icons, letters, labels, inner glows, and dimmed levels, on one surface of
