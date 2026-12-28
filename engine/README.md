@@ -136,6 +136,7 @@ by hand only (the `.aar` is about 160 KB, its library 300 KB unpacked). To try a
 
 The parts that are more than swipely's reference scenes have a page in words:
 
+- [`SWIPELY-MENU.md`](SWIPELY-MENU.md): what Swipely changes to have its menu drawn by the engine.
 - [`spec/menu/SPEC.md`](spec/menu/SPEC.md): the menu's golden pictures.
 - [`spec/look/SPEC.md`](spec/look/SPEC.md): the goo's look (light and colour) and its golden pictures.
 - [`spec/fluid/DOMAIN.md`](spec/fluid/DOMAIN.md): the liquid in a shape of its own, not only swipely's dot.
