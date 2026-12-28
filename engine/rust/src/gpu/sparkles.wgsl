@@ -203,7 +203,7 @@ fn hash(x: u32) -> u32 {
 }
 // A random number 0..1 for flake `k`, draw `n` of this step.
 fn rnd(k: u32, n: u32) -> f32 {
-    return f32(hash(hash(k * 7919u + n) ^ bitcast<u32>(u.reach.w) * 2654435761u) >> 8u) / 16777216.0;
+    return f32(hash(hash(k * 7919u + n) ^ (bitcast<u32>(u.reach.w) * 2654435761u)) >> 8u) / 16777216.0;
 }
 
 // A grid each cell holds a value of, between cells as the processor's `sample` reads it, at

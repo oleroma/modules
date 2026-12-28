@@ -20,14 +20,14 @@ first and swipely later (see [PLAN.md](PLAN.md)).
 | Fluid on the graphics card (Wall's gas: ring grid round a shape, jets, fading gas; #17 Fluid) | `rust/src/gpu/` (`Fluid`, `Step`; feature `gpu`, wgpu) | none: from oleroma/Wall `core/wall/src/gas.rs` | `spec/blocks/FLUID.md`, `tests/gpu_fluid.rs` | moved as is: Vinyl's `wall shot` is byte-identical through it; not in swipely's library |
 
 The goo's look is one source, `shader/goo.look`, made by `shader/gen` into AGSL (swipely), HLSL
-(oryx-win), WGSL (WebGPU: the playground) and Rust (drawing on the processor, the tests).
+(oryx-win), WGSL (WebGPU: Goo lab) and Rust (drawing on the processor, the tests).
 
 The host part, `rust/src/host/` (`engine::host`), is the engine's API: the one door every app uses
 to run the liquid and draw it (settings by name, shape and zones, inputs, the clock, the look's maps
 and uniforms). [API.md](API.md) is its reference and guide, with where each app still departs from it.
 
-[`playground/`](playground/README.md) runs the engine in a web page (WebAssembly and WebGPU): the
-liquid in a shape dragged as Oryx's window is, a stream of ink, every setting and knob on a slider.
+[`playground/`](playground/README.md) is Goo lab: the engine live in a web page (WebAssembly and
+WebGPU), liquid and gas, with each app's look, every setting and named tests. Tests are shown there.
 
 Everything else in PLAN.md is still to come.
 
