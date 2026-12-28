@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
-# This repo's build: the engine alone, from a feature branch, for "Update engine" in the apps, with
-# no app build. It starts phone-engine.yml in CI on what's pushed, and waits for it.
+# This repo's build: the engine alone, once, from a feature branch. It starts phone-engine.yml in CI on
+# what's pushed, and waits for it; an engine built before is taken as it is. The apps' "Update engine"
+# gets it, and engine/send.sh and the release take the same build.
 #   engine/build.sh <branch> [--replace]
+# An engine that shows nothing until an app's own code changes (tools/app-change.sh) is built, not
+# published: it only goes to that app, as a PR.
 # The apps take the newest engine published, whichever branch it came from. So it stops with
 # "other-engine" when that one is another open branch's, which Olex may still be trying, unless this
 # branch holds it too. --replace, when Olex says so, publishes anyway.
+#   engine/build.sh main --only-build        engine/release.sh's: main's engine, not published yet
 set -Eeuo pipefail
 trap 'echo "build.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
-usage="usage: engine/build.sh <branch> [--replace]"
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/.." && pwd)"
+usage="usage: engine/build.sh <branch> [--replace | --only-build]"
 branch="${1:?$usage}"
-replace="${2:-}"
-[ -z "$replace" ] || [ "$replace" = --replace ] || { echo "$usage" >&2; exit 2; }
+option="${2:-}"
+case "$option" in "" | --replace | --only-build) ;; *) echo "$usage" >&2; exit 2 ;; esac
 SLUG=oleroma/modules
 WORKFLOW="repos/$SLUG/actions/workflows/phone-engine.yml"
 ENGINE_TXT="https://github.com/$SLUG/releases/download/engine-live/engine.txt"
@@ -22,9 +28,14 @@ finish() { # finish <result> <summary> <next>
   exit 0
 }
 
-[ "$branch" != main ] ||
+[ "$branch" != main ] || [ "$option" = --only-build ] ||
   finish failed "main's engine is published by its release." "use the engine-release skill"
-sha="$(gh api "repos/$SLUG/commits/$branch" --jq .sha)"
+git -C "$repo" fetch -q origin "$branch"
+sha="$(git -C "$repo" rev-parse FETCH_HEAD)"
+version="$(git -C "$repo" show "$sha:engine/VERSION" | tr -d ' \r\n')"
+apps="$(bash "$repo/tools/app-change.sh" "$sha")"
+publish=true
+if [ -n "$apps" ] || [ "$option" = --only-build ]; then publish=false; fi
 
 # other_branch <ref> <commit>: is it another branch, with an open PR, whose engine this one doesn't hold?
 other_branch() {
@@ -36,11 +47,11 @@ other_branch() {
   [ "$held" != ahead ] && [ "$held" != identical ]
 }
 
-if [ -z "$replace" ]; then
+if [ "$publish" = true ] && [ "$option" != --replace ]; then
   # The one published, and those being built, which would be published before this one.
   published="$(curl -sSfL --retry 3 "$ENGINE_TXT" | sed -n 1p | jq -r '"\(.ref) \(.commit)"')"
   running="$(gh api "$WORKFLOW/runs?per_page=20" \
-    --jq '.workflow_runs[] | select(.status != "completed") | "\(.head_branch) \(.head_sha)"')"
+    --jq '.workflow_runs[] | select(.status != "completed" and .display_title != "Phone engine, not published") | "\(.head_branch) \(.head_sha)"')"
   while read -r ref commit; do
     [ -n "$ref" ] || continue
     if other_branch "$ref" "$commit"; then
@@ -51,7 +62,7 @@ if [ -z "$replace" ]; then
 fi
 
 since="$(date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%SZ)"
-gh api -X POST "$WORKFLOW/dispatches" -f ref="$branch" >/dev/null
+gh api -X POST "$WORKFLOW/dispatches" -f ref="$branch" -F "inputs[publish]=$publish" >/dev/null
 run=""
 for _ in $(seq 20); do
   run="$(gh api "$WORKFLOW/runs?per_page=20" \
@@ -72,6 +83,10 @@ if [ "$state" != "completed success" ]; then
   echo "status: ❌ Engine build failed: [CI run]($url)"
   finish checks-failed "The engine build failed: $url" "fix it, commit (agent-commit), and run this again"
 fi
-version="$(gh api "repos/$SLUG/contents/engine/VERSION?ref=$sha" -H 'Accept: application/vnd.github.raw' | tr -d ' \r\n')"
+if [ "$publish" = false ]; then
+  echo "status: 📦 Engine $version built${apps:+, only for ${apps//$'\n'/, }: not in \"Update engine\"}"
+  finish "done" "Engine $version of ${sha:0:7} built, not published: $url" \
+    "send it to ${apps:-the app} as a TEST PR (engine/README.md, \"Testing an engine in the apps before its merge\")"
+fi
 echo "status: 📦 Engine $version published: tap \"Update engine\" in the app."
 finish "done" "Engine $version of ${sha:0:7} published: $url" "wait for Olex"

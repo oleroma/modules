@@ -5,7 +5,7 @@
 #   engine/phone.sh build-windows <folder>               builds Windows' engine_dll.dll into it
 #   engine/phone.sh built <phone|windows>                prints the phone-engine.yml run that already built this
 #                                                        very engine, nothing without one. Its library is
-#                                                        published again instead of building a new one
+#                                                        published, or sent to an app, instead of building one
 #   engine/phone.sh sign <folder> <build number> <ref>   names each library there after the build, and writes
 #                                                        its text (engine.txt, engine-windows.txt): what
 #                                                        it is, and the signature. The private key (PEM)
@@ -44,19 +44,23 @@ build_windows() {
 }
 
 # built <phone|windows>: the engine of a commit this one holds counts while what the library is made of is
-# the same in both. When GitHub can't say, there is none.
+# the same in both. When GitHub can't say, it fails: "none" would build the engine again.
 built() {
-  local kind="$1" runs run commit
+  local kind="$1" runs run commit workflow passed
   runs="$(gh api "repos/$SLUG/actions/artifacts?name=engine-$kind&per_page=100" --jq '.artifacts[]
     | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
-    | "\(.workflow_run.id) \(.workflow_run.head_sha)"' 2>/dev/null)" || return 0
+    | "\(.workflow_run.id) \(.workflow_run.head_sha)"')" || { echo "GitHub can't say what is built: try again." >&2; return 1; }
   while read -r run commit; do
     [ -n "$run" ] || continue
     git -C "$repo" merge-base --is-ancestor "$commit" HEAD 2>/dev/null || continue
     same_library "$kind" "$commit" || continue
-    # The run passed its tests and published: a file of the same name from another workflow doesn't count.
-    [ "$(gh api "repos/$SLUG/actions/runs/$run" --jq '"\(.path) \(.conclusion)"' 2>/dev/null)" = \
-      ".github/workflows/phone-engine.yml success" ] || continue
+    # A file of the same name from another workflow doesn't count, nor one whose tests failed. One that was
+    # only not published does.
+    workflow="$(gh api "repos/$SLUG/actions/runs/$run" --jq .path)"
+    [ "$workflow" = .github/workflows/phone-engine.yml ] || continue
+    passed="$(gh api "repos/$SLUG/actions/runs/$run/jobs" \
+      --jq '[.jobs[] | select(.name != "publish") | .conclusion] | all(. == "success" or . == "skipped")')"
+    [ "$passed" = true ] || continue
     echo "$run"
     return
   done <<<"$runs"

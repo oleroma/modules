@@ -36,16 +36,24 @@ Everything else in PLAN.md is still to come.
 Apps never fetch this repo. Each engine release (`engine/release.sh release` on the PC, or
 `sync-engine.yml` when Olex says "CI") starts from a commit of `main`, marks it with its tag
 `engine-v<version>` and publishes the signed downloads for each app's "Update engine"
-([PHONE-UPDATES.md](PHONE-UPDATES.md)). They are the files built and tested on the branch, before the merge.
-Only when what the engine ships changed since, or it was never built or checked, the release tests and
-builds it first. It changes no app.
+([PHONE-UPDATES.md](PHONE-UPDATES.md)). It changes no app.
+
+**An engine is built once**, by `phone-engine.yml` (`engine/build.sh <branch>`). "Update engine", an app's PR
+and the release all take that build; only a change to what the engine ships makes a new one
+(`tools/same-module.sh`: docs, scripts and tests don't count). Sending and releasing never build or test. A
+release needs the full checks passed on the same engine; one that was never built is built first.
+
+**An engine that needs an app change** has a line of its own right under its version in `CHANGELOG.md`:
+`Needs an app change: swipely` (or several, with commas). It then goes only to those apps, as a PR.
+`engine/build.sh` and the release don't publish it for "Update engine", and `engine/send.sh --tested` opens a PR
+there too (`tools/app-change.sh` reads the line). The next version without the line is published as usual.
 
 Then `engine/send.sh` on the PC (or `sync-engine.yml` with `apps="<app>"`, started on the release's tag) puts
 the released engine into each app, so its next build doesn't go back to an older one:
 
 - **Olex tested it** with "Update engine": `engine/send.sh --tested <app>` puts it on the app's `main`, without a build.
   An engine he hasn't tested waits until he has.
-- **The app has to change for it** (its API number changed, or the changelog says so):
+- **The app has to change for it** (its API number changed, or the line above names it):
   `engine/send.sh <app>` opens a PR named "Engine `<version>`" on branch `engine-sync` (or updates the open one, on top
   of any commits the app's thread added). The app's own project makes its changes there, builds it and merges it.
 
@@ -54,13 +62,12 @@ What each app gets:
 | App | Gets | Where | Built how |
 |---|---|---|---|
 | oryx-win (Rust) | the engine's source (`engine/sync.sh`) | `engine/` | with the app, as a path dependency |
-| swipely (Android) | `engine.aar` (`engine/android/build-aar.sh`) | `app/libs/engine/` | here: the engine and its JNI bridge for arm64-v8a, and the Java classes `oleroma.engine.*` |
+| swipely (Android) | `engine.aar` (`engine/android/build-aar.sh`) | `app/libs/engine/` | here, around the library `phone-engine.yml` built: the engine and its JNI bridge for arm64-v8a, and the Java classes `oleroma.engine.*` |
 | Wall (Android, Rune) | the engine's source (`engine/sync.sh`), with feature `gpu` for its gas | `core/engine/` | with the app, as a path dependency |
 
 Each copy carries `ENGINE_VERSION` (the modules commit); in the `.aar`, also `oleroma.engine.Version.COMMIT`.
 Never edit the copy in an app: change the engine
-here. During work on a branch, a thread runs the same scripts by hand (`engine/sync.sh <app>/engine`,
-or `build-aar.sh` and copy the file) and commits the result.
+here.
 
 **Engine-only builds** (no app build): `engine/dev.sh <app>` on the PC builds only the engine from this
 checkout and hands it to the running app. Swipely takes a pushed `libengine_jni.so` and restarts;
@@ -69,13 +76,14 @@ than the app's install and speaks the same calls.
 
 **On the phone alone** (no PC, no app build): CI builds, signs and publishes the phone's library
 (`phone-engine.yml`), and Swipely's "Update engine" downloads it, checks it and restarts with it. Every
-release starts it. `engine/build.sh <branch>` starts it on a branch, to try that branch's engine: that is
+release starts it, unless the engine needs an app change. `engine/build.sh <branch>` starts it on a branch, to try that branch's engine: that is
 this repo's build. It won't replace another open branch's
 engine unless told to.
 The address, format and checks are in `engine/PHONE-UPDATES.md`.
 
 **Testing an engine in the apps before its merge:** on the branch, with `engine/VERSION` already
-bumped, start `sync-engine.yml` with `test=true` (and `apps="swipely Wall"` for only some), or run
+bumped and `engine/build.sh` done, start `sync-engine.yml` with `test=true` (for the apps its changelog line
+names, or else all; `apps="swipely Wall"` for others), or run
 `engine/send.sh --test <app>` on the PC. Each app gets a PR named "TEST Engine `<version>`: don't merge" which its
 own project builds. Nothing is tagged. A new commit is tested by sending it again: it goes on the
 same PR. After the merge here, the release leaves that PR as it is: close it, or send the released engine
@@ -116,10 +124,10 @@ and the app's repo in the token's repository list.
   only when drawn; the icon mask goes in by `region()` when it changes).
 - `test-host.sh`: builds the bridge for the PC and runs the reference scenes through the Java classes.
   The bridge matches swipely bit for bit, the same as the Rust tests, and `step()` matches its three calls.
-- `build-aar.sh`: the `.aar` (needs cargo-ndk and an NDK; CI has both).
+- `build-aar.sh`: packs the `.aar` around a library that is built already (needs a JDK).
 
 The full checks (`.agents/hooks/full-check`) run all of it; `.github/workflows/engine.yml` does the same in CI,
-by hand only (the `.aar` is about 160 KB, its library 300 KB unpacked). To try a branch on the phone before it merges, build the `.aar` locally and copy it into the app.
+by hand only.
 
 ## How the reference works
 

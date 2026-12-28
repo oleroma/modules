@@ -1,10 +1,13 @@
 name: Phone engine
+run-name: Phone engine${{ inputs.publish == false && ', not published' || '' }}
 
-# Builds the engine's libraries for the phone and for Windows from the ref it's started on, signs them,
+# The only place an engine is built, and once: "Update engine", a release and what engine/send.sh puts in
+# an app all take this build. Builds the engine's libraries for the phone and for Windows from the ref it's started on, signs them,
 # and publishes them for the apps' "Update engine" (engine/PHONE-UPDATES.md): no app build, no PC. A release starts it on its
 # tag (engine/release.sh tag); start it by hand on a branch to try that branch's engine in the apps, or in one kind of them
 # (`only`). An engine it built before is published again as it is: a merge or a release builds nothing, unless
-# what the library is made of changed since (engine/phone.sh built).
+# what the library is made of changed since (engine/phone.sh built). Without `publish`, or when the engine
+# needs an app change (tools/app-change.sh), it is only built, for engine/send.sh.
 #
 # The build runs tools from outside (Rust crates, cargo-ndk), so it gets no key; the publish job has
 # the signing key, and runs only openssl, gh and this repo's script.
@@ -16,6 +19,10 @@ on:
         type: choice
         options: [both, phone, windows]
         default: both
+      publish:
+        description: Publish it for "Update engine" (off, it is only built)
+        type: boolean
+        default: true
 
 # One at a time and in order, so the newest build number is the one published last.
 concurrency:
@@ -32,7 +39,10 @@ jobs:
     permissions:
       contents: read
       actions: read # the earlier runs and their files
+      statuses: read # whether the full checks passed
     outputs:
+      tested: ${{ steps.built.outputs.tested }}
+      publish: ${{ steps.built.outputs.publish }}
       phone: ${{ steps.built.outputs.phone }}
       windows: ${{ steps.built.outputs.windows }}
     steps:
@@ -46,7 +56,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ONLY: ${{ inputs.only }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
+          apps="$(bash tools/app-change.sh HEAD)"
+          [ -z "$apps" ] || { echo "Not published: it needs a change in" $apps; PUBLISH=false; }
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "tested=$(bash engine/release.sh tested)" >> "$GITHUB_OUTPUT"
           for kind in phone windows; do
             case "$ONLY" in both | "$kind") ;; *) continue ;; esac
             run="$(bash engine/phone.sh built "$kind")"
@@ -54,10 +69,10 @@ jobs:
             echo "$kind=$run" >> "$GITHUB_OUTPUT"
           done
 
-  # (Its tests ran before that build.)
+  # (A built one's tests ran with that build; the full checks run them too.)
   test:
     needs: built
-    if: (inputs.only != 'windows' && !needs.built.outputs.phone) || (inputs.only != 'phone' && !needs.built.outputs.windows)
+    if: needs.built.outputs.tested != 'yes' && ((inputs.only != 'windows' && !needs.built.outputs.phone) || (inputs.only != 'phone' && !needs.built.outputs.windows))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -94,6 +109,9 @@ jobs:
           command -v cargo-ndk || cargo install --locked cargo-ndk@4.1.2
       - name: Build
         run: bash engine/phone.sh build "$RUNNER_TEMP/phone"
+      # So a fault in it shows here, not at the send. The send packs it again, naming its own commit.
+      - name: It packs into the .aar
+        run: bash engine/android/build-aar.sh "$RUNNER_TEMP/phone/libengine_jni.so" "$RUNNER_TEMP/engine.aar"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: engine-phone
@@ -124,7 +142,7 @@ jobs:
   publish:
     needs: [built, test, build, build-windows]
     # (One left out by `only`, or built already, is skipped, which would skip this too.)
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && needs.built.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

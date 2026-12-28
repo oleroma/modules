@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
-# Sends an engine to one app: tests it, builds what the app takes (the Rust source or engine.aar) and
-# puts it in the app: on its main with --tested, or, when the app has to change for it, on branch
-# engine-sync with a PR, which the app's own project builds. It starts no build. Nothing runs it by itself, a release neither: the
-# engine-release skill says when. The PC runs it; sync-engine.yml does in CI, with --built.
+# Sends an engine to one app: puts what the app takes (the Rust source or engine.aar) in it: on its
+# main with --tested, or, when the app has to change for it, on branch engine-sync with a PR, which the
+# app's own project builds. It never builds or tests: the library comes from the engine's one build
+# (phone-engine.yml), the same "Update engine" gets. Nothing runs it by itself, a release neither: the
+# engine-release skill says when. The PC runs it; sync-engine.yml does in CI.
 # A released engine's PR is named "Engine <version>". With --test it is an engine that isn't merged here yet,
 # for Olex to test in the app: "TEST Engine <version>: don't merge" (agent-merge refuses a TEST PR).
 # Sending the release then takes the TEST off, and leaves the PR's commits alone if the engine is the one
 # tested, so the build Olex tested is the one he merges.
-#   engine/send.sh [--tested | --test] [--built <folder>] <app> [<app checkout>]
+#   engine/send.sh [--tested | --test] <app> [<app checkout>]
 #     <app>           oryx-win, swipely or Wall (its row in engine/apps.json gives the kind and folder)
 #     <app checkout>  a clone of the app; default ../<app> next to this repo. It is only fetched:
 #                     the work happens in a worktree in its build/engine-sync, so the checkout's
 #                     own branch and changes are never touched.
 #     --tested        Olex tested this released engine with "Update engine": it goes straight to the app's
-#                     main. When the API number changed since the app's engine, the app couldn't have
-#                     taken the download, so it gets the PR all the same
-#     --test          send this branch's engine for a test, before its merge. Without it,
-#                     only a released version is sent (engine/release.sh release)
-#     --built         send what engine/release.sh build made in <folder>, already tested
+#                     main. When the app has to change for it (the API number changed since the app's
+#                     engine, or tools/app-change.sh names the app), he couldn't have tested it that way,
+#                     so it gets the PR all the same
+#     --test          send this branch's engine for a test, before its merge, once engine/build.sh built
+#                     it. Without it, only a released version is sent (engine/release.sh release)
 # This repo must be on the commit to send: for a release, one of main's own, and the one its version's
 # tag is on (engine/release.sh checks both).
 # One engine at a time in an app: a PR that holds a release, or another branch's test, isn't replaced.
@@ -31,19 +32,17 @@ repo="$(cd "$here/.." && pwd)"
 
 test=""
 tested=""
-built=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --test) test=--test ;;
     --tested) tested=1 ;;
-    --built) built="$(cd "${2:?--built needs a folder}" && pwd)"; shift ;;
     -*) echo "Unknown option $1" >&2; exit 2 ;;
     *) break ;;
   esac
   shift
 done
 [ -z "$test" ] || [ -z "$tested" ] || { echo "--test is for an engine before its release, --tested for a released one." >&2; exit 2; }
-app="${1:?usage: engine/send.sh [--tested | --test] [--built <folder>] <oryx-win|swipely|Wall> [<app checkout>]}"
+app="${1:?usage: engine/send.sh [--tested | --test] <oryx-win|swipely|Wall> [<app checkout>]}"
 checkout="$(cd "${2:-$repo/../$app}" && pwd)"
 
 row="$(bash "$repo/tools/apps.sh" engine | grep "^[^ ]*/$app ")" || { echo "$app isn't in engine/apps.json" >&2; exit 1; }
@@ -54,14 +53,6 @@ version="$(tr -d ' \r\n' <"$here/VERSION")"
 tag="engine-v$version"
 state="$(bash "$here/release.sh" check $test)"
 [ "$state" != new ] || { echo "$tag isn't released yet: engine/release.sh release does that." >&2; exit 1; }
-
-if [ -z "$built" ]; then
-  built="$(mktemp -d)"
-  trap 'rm -rf "$built"' EXIT
-  bash "$here/release.sh" build $test "$built" "$kind"
-fi
-new="$built/$kind"
-[ -d "$new" ] || { echo "$built has no $kind for $app." >&2; exit 1; }
 
 if [ -n "$test" ]; then
   title="TEST Engine $version: don't merge"
@@ -130,14 +121,19 @@ if [ -n "$had" ] && bash "$repo/tools/same-module.sh" engine "$had" "$sha"; then
     exit 0
   fi
 else
+  # Made here only, so an app that has this engine needs nothing made.
+  new="$(mktemp -d)"
+  trap 'rm -rf "$new"' EXIT
+  bash "$here/release.sh" pack "$new/engine" "$kind"
   rm -rf "$dest"
   mkdir -p "$dest"
-  cp -rT "$new" "$dest"
+  cp -rT "$new/engine" "$dest"
   git add -A "$dest"
   git commit -q -m "Engine $version: ${test:+test, }sync from oleroma/modules ($sha)"
   if [ -n "$tested" ]; then
     api="$(api_at "$sha" || true)"
-    if [ -n "$api" ] && [ "$(api_at "${had:-none}" || true)" = "$api" ]; then
+    changes="$(bash "$repo/tools/app-change.sh" "$sha" "${had:-none}")"
+    if [ -n "$api" ] && [ "$(api_at "${had:-none}" || true)" = "$api" ] && ! grep -qx "$app" <<<"$changes"; then
       # From the app's own main, without the old engine-sync's history. Refused when main moved
       # meanwhile: then run this again.
       git push -q origin "$(git commit-tree "HEAD^{tree}" -p origin/main -m "Engine $version, tested by Olex: sync from oleroma/modules ($sha)"):refs/heads/main"
@@ -145,7 +141,7 @@ else
       echo "result: done"
       exit 0
     fi
-    echo "The API number changed since $app's engine, so \"Update engine\" couldn't test this one there: it goes in a PR."
+    echo "$app has to change for this engine, so \"Update engine\" couldn't test it there: it goes in a PR."
   fi
   git push -q origin HEAD:refs/heads/engine-sync
 fi
