@@ -1,20 +1,21 @@
 name: Release engine
 
-# A release of the engine in CI, with the steps the PC runs (engine/release.sh release):
-# test and build this commit, unless its branch's engine was (engine/release.sh ready), then tag it engine-v<version>, which publishes the apps' downloads
-# (phone-engine.yml). module-tags.yml starts it on main for a new version. On anything but a commit
-# of main, it stops at the build.
+# A release of the engine in CI, with the steps the PC runs (engine/release.sh release): tag this commit
+# engine-v<version>, which publishes the apps' downloads (phone-engine.yml). module-tags.yml starts it on
+# main for a new version. On anything but a commit of main whose full checks passed, it stops.
 # It changes no app unless it is started by hand for that (engine/send.sh):
 # - apps="swipely Wall": send the released engine to these apps, each as a PR named "Engine <version>"
 #   on branch engine-sync (opened, or updated while one is open). Start it on the release's tag.
 #   With tested=true, Olex tested it with "Update engine": it goes to their main instead.
-# - test=true: send a branch's engine before its merge, as TEST PRs: no tag. Without apps, to every
-#   app in engine/apps.json.
+# - test=true: send a branch's engine before its merge, as TEST PRs: no tag. Without apps, to those that
+#   must change for it (tools/app-change.sh), or else to every app in engine/apps.json.
 # The app's own project builds each PR, and Olex merges it there.
 # The apps never fetch this repo, so their builds and CI need no access to it.
 #
-# Each job has only the rights it needs. The build runs tools from outside (Rust crates, cargo-ndk),
-# so it gets no key; the send job has the key to the apps, and runs only git, gh and this repo's scripts.
+# It never builds or tests an engine: phone-engine.yml does, once, and all of this takes that build
+# (a release of an engine that isn't built yet has it do so, and waits).
+# Each job has only the rights it needs: only the send job has the key to the apps, and it runs nothing
+# from outside: git, gh, the JDK and this repo's scripts.
 on:
   workflow_dispatch:
     inputs:
@@ -23,7 +24,7 @@ on:
         type: boolean
         default: false
       apps:
-        description: Send it to these apps, such as "swipely Wall" (empty for none, or for all with test)
+        description: Send it to these apps, such as "swipely Wall" (empty for none; with test, for those it needs)
         type: string
         default: ""
       tested:
@@ -39,87 +40,58 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  apps:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      statuses: read # whether the full checks passed
-      actions: read # whether the engine is built already
+    timeout-minutes: 5
     outputs:
       apps: ${{ steps.apps.outputs.apps }}
     steps:
-      # All of main's history: a release is checked to be one of its commits.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
           persist-credentials: false
       - name: List the apps
         id: apps
         env:
           ONLY: ${{ inputs.apps }}
         run: |
+          [ -n "$ONLY" ] || ONLY="$(bash tools/app-change.sh HEAD | tr '\n' ' ')"
           apps="$(jq -c --arg only "$ONLY" '($only | split(" ") | map(select(. != ""))) as $names
             | map(.repo) as $all
             | if $names == [] then $all
               else $names | map(. as $n | first($all[] | select(endswith("/" + $n))) // error("no app " + $n)) end' engine/apps.json)"
           echo "apps=$apps" >> "$GITHUB_OUTPUT"
-      # Asked in a step of its own: the build after it gets no key.
-      - name: Is this engine tested and built already?
-        id: engine
-        env:
-          GH_TOKEN: ${{ github.token }}
-          # What goes into an app is made here in any case.
-          FOR_APPS: ${{ inputs.test || inputs.apps != '' }}
-        run: |
-          bash engine/release.sh check ${{ inputs.test && '--test' || '' }}
-          tested="$(bash engine/release.sh tested)"
-          make=yes
-          if [ "$FOR_APPS" = false ] && [ "$(ENGINE_TESTED="$tested" bash engine/release.sh ready)" = yes ]; then
-            make=no
-            echo "Tested and built already: releasing that build."
-          fi
-          printf 'tested=%s\nmake=%s\n' "$tested" "$make" >> "$GITHUB_OUTPUT"
-      - name: Tools for the .aar
-        if: steps.engine.outputs.make == 'yes'
-        run: |
-          rustup target add aarch64-linux-android
-          cargo install --locked cargo-ndk@4.1.2
-      - name: Test and build
-        if: steps.engine.outputs.make == 'yes'
-        env:
-          ENGINE_TESTED: ${{ steps.engine.outputs.tested }}
-        run: bash engine/release.sh build ${{ inputs.test && '--test' || '' }} "$RUNNER_TEMP/engine"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: steps.engine.outputs.make == 'yes'
-        with:
-          name: engine
-          path: ${{ runner.temp }}/engine
-          if-no-files-found: error
 
-  tag:
-    needs: build
+  release:
+    needs: apps
     if: ${{ !inputs.test }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 60 # a build, when there is none yet
     permissions:
       contents: write # pushes the tag
-      actions: write # starts phone-engine.yml on it
+      actions: write # looks for the build, and starts phone-engine.yml
+      statuses: read # whether the full checks passed
     steps:
+      # All of main's history: a release is checked to be one of its commits.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: bash engine/release.sh tag "$GITHUB_SHA"
+        run: bash engine/release.sh release
 
   send:
-    needs: [build, tag]
-    if: ${{ !cancelled() && (inputs.test || inputs.apps != '') && needs.build.result == 'success' && (inputs.test || needs.tag.result == 'success') }}
+    needs: [apps, release]
+    if: ${{ !cancelled() && (inputs.test || inputs.apps != '') && needs.apps.result == 'success' && (inputs.test || needs.release.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # the engine's build
+      statuses: read # whether the full checks passed
     strategy:
       fail-fast: false
       matrix:
-        repo: ${{ fromJSON(needs.build.outputs.apps) }}
+        repo: ${{ fromJSON(needs.apps.outputs.apps) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -131,15 +103,12 @@ jobs:
           path: app
           token: ${{ secrets.ENGINE_SYNC_TOKEN }}
           lfs: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: engine
-          path: ${{ runner.temp }}/engine
       - name: Send the engine
         env:
           GH_TOKEN: ${{ secrets.ENGINE_SYNC_TOKEN }}
+          MODULES_TOKEN: ${{ github.token }}
           MATRIX_REPO: ${{ matrix.repo }}
         run: |
           git -C app config user.name "github-actions[bot]"
           git -C app config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          bash engine/send.sh ${{ inputs.test && '--test' || inputs.tested && '--tested' || '' }} --built "$RUNNER_TEMP/engine" "${MATRIX_REPO#*/}" app
+          bash engine/send.sh ${{ inputs.test && '--test' || inputs.tested && '--tested' || '' }} "${MATRIX_REPO#*/}" app
