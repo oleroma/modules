@@ -17,6 +17,9 @@ const CORNERS: f32 = 1.42;
 const BLOOM: f32 = 1.5;
 const BLOOM_PX: f32 = 8.0;
 
+/// Where a background says it sits in the panel and melts only near it (goo.wgsl's `add_background`).
+const SEAT: usize = 16;
+
 /// A tile as the shader takes it: left, top, right, bottom (px), its shapes a bit each, its part.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -214,6 +217,12 @@ fn shows(part: Part, group: Group, glows: bool, blend: f32) -> bool {
     }
 }
 
+/// The shapes `is` says yes to, a bit each.
+fn bits(all: &[Option<Shape>], is: impl Fn(&Shape) -> bool) -> u64 {
+    let on = |s: &Option<Shape>| s.as_ref().is_some_and(&is) as u64;
+    all.iter().enumerate().fold(0, |m, (i, s)| m | on(s) << i)
+}
+
 /// The tiles `part` of `pass` draws on a surface `size` px, added to `out`.
 pub fn tiles(pass: &Pass, part: Part, size: [f32; 2], out: &mut Vec<Tile>) {
     let shapes = (0..pass.count).filter_map(|i| {
@@ -254,6 +263,8 @@ pub fn tiles(pass: &Pass, part: Part, size: [f32; 2], out: &mut Vec<Tile>) {
         (b[2].min(size[0]) / TILE).ceil(),
         (b[3].min(size[1]) / TILE).ceil(),
     ];
+    let panels = bits(&all, |s| s.group == Group::Panel);
+    let free = bits(&all, |s| s.group == Group::Background && s.s[SEAT] < 0.5);
     // A tile's corners from its middle.
     let half = TILE * std::f32::consts::FRAC_1_SQRT_2;
     for row in first[1] as i32..last[1] as i32 {
@@ -266,6 +277,10 @@ pub fn tiles(pass: &Pass, part: Part, size: [f32; 2], out: &mut Vec<Tile>) {
                 let low = s.low(l + TILE / 2.0, t + TILE / 2.0, half, pass.merge) - half;
                 near |= ((low <= pads.felt[accent]) as u64) << i;
                 drawn |= low <= pads.shown[accent] && show(s);
+            }
+            // A background of its own is drawn in the panel's colour underneath, however far that is.
+            if near & free != 0 {
+                near |= panels;
             }
             if drawn {
                 out.push(Tile {
