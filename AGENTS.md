@@ -61,7 +61,7 @@ When Olex says "sup", reply with one line per piece of current work, the ones th
 A library repo: shared code for Olex's apps, with no app of its own. These rules add to the shared ones above.
 
 ## Build
-- The build (step 3) is the engine alone: `bash engine/build.sh <branch>`. It builds the engine for the phone and Windows in CI and publishes it, and Olex tries it with "Update engine" in the apps. `agent-build` ends `no-build` here, and `agent-merge` needs only the full checks.
+- The build (step 3) is the engine alone: `bash engine/build.sh <branch>`. It builds the engine for the phone and Windows in CI, once: "Update engine", an app's PR and the release all take that build. Never build the same engine again for one of them. `agent-build` ends `no-build` here, and `agent-merge` needs only the full checks.
 - A branch that doesn't change what the engine ships has no build.
 - To show Olex an effect or what a setting does, make him a test page in the thread: films the branch's engine rendered in the cloud, the same moves in every take, with a control to compare them. Say which engine version made it.
 
@@ -83,7 +83,9 @@ A library repo: shared code for Olex's apps, with no app of its own. These rules
 
 ## Versions and releases
 - A PR that changes what a module ships bumps its `VERSION` (semver), adds its entry at the top of the module's `CHANGELOG.md`, and updates its row in `MODULES.md`. The full checks fail when these disagree.
-- Testing an engine change before its merge: never build the apps or suggest it. Run `engine/build.sh` on the branch (Build, above) and Olex taps "Update engine" in the app. Apps are built only in their own projects.
+- Testing an engine change before its merge: never build the apps or suggest it. Apps are built only in their own projects. "When the engine changes" in `.agents/docs/modules.md` says how the engine gets there:
+  - The app stays the same: `engine/build.sh <branch>`.
+  - The app must change too: put the line `Needs an app change: <app>` right under the version in `engine/CHANGELOG.md`, so the engine isn't published for "Update engine". Run `engine/build.sh <branch>`, then start `sync-engine.yml` on the branch with `test=true`, which opens the PR in the app.
 - Prefer additive changes. A breaking change bumps the major version, and its `CHANGELOG.md` entry says what each app must change.
 - Apps never fetch this repo and never edit their copy of a module: they download each release with "Update engine". After a merge that bumps the engine's `VERSION`, release it with the `engine-release` skill, which also asks Olex whether he tested it and sends it into the apps. No app is built from here.
 - After each merge, run `bash tools/module-status.sh` and post its lines: each module's release and the apps with an older one built in.

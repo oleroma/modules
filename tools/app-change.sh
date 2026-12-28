@@ -11,12 +11,13 @@ cd "$(dirname "$0")/.."
 commit="${1:?usage: tools/app-change.sh <commit> [<older commit>]}"
 since=""
 [ -z "${2:-}" ] || since="$(git show "$2:engine/VERSION" 2>/dev/null | tr -d ' \r\n')" || true
+# (awk reads to the end: stopping early would fail the pipe.)
 names="$(git show "$commit:engine/CHANGELOG.md" | tr -d '\r' | awk -v since="$since" '
-  /^## / { entries++; if (since == "" ? entries > 1 : $2 == since) exit }
-  sub(/^Needs an app change: */, "") { gsub(/[ ,]+/, "\n"); print }' | sed '/^$/d' | sort -u)"
+  /^## / { entries++; if (since == "" ? entries > 1 : $2 == since) past = 1 }
+  !past && sub(/^Needs an app change: */, "") { gsub(/[ ,]+/, "\n"); print }' | sed '/^$/d' | sort -u)"
 while read -r app; do
   [ -n "$app" ] || continue
-  bash tools/apps.sh engine | grep -q "^[^ ]*/$app " ||
+  bash tools/apps.sh engine | grep "^[^ ]*/$app " >/dev/null ||
     { echo "engine/CHANGELOG.md: \"$app\" isn't an app of engine/apps.json." >&2; exit 1; }
   echo "$app"
 done <<<"$names"

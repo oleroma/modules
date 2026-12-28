@@ -10,7 +10,7 @@ Releases run on the PC (`.agents/docs/pc.md`), never from the cloud, unless Olex
    ```
    bash engine/release.sh release
    ```
-   It tests and builds the engine, tags it `engine-v<VERSION>`, and starts `phone-engine.yml`, which signs and publishes the downloads for each app's "Update engine". It changes no app.
+   It tags the engine `engine-v<VERSION>` and starts `phone-engine.yml`, which signs and publishes the build Olex tested for each app's "Update engine" (not one that needs an app change). It changes no app. It stops when the full checks haven't passed on this engine: run them first (`agent-check`).
 2. Send it into the apps (below).
 3. Run `bash tools/module-status.sh` and post its lines.
 
@@ -18,9 +18,11 @@ When Olex says "CI": run `module-tags.yml` by hand instead (`gh api -X POST repo
 
 # Send a released engine into the apps
 
-- **An app has to change for it** (its API number changed, or the changelog says so): with the release's tag checked out on the PC, `bash engine/send.sh <app>` (`oryx-win`, `swipely` or `Wall`) opens or updates the "Engine <version>" PR in the app. Message the app's project the PR's link and what the app has to change: it makes the change on the PR's branch, builds it, and merges it when Olex says so there.
-- **Every other app**: ask Olex with a decision card, unless he already said: "Did you test engine <version> with Update engine?" One answer counts for all these apps.
-  - Tested: `bash engine/send.sh --tested <app>` for each. It goes straight to the app's main, without a build. If the API number changed after all, the script opens a PR instead.
+"When the engine changes" in `.agents/docs/modules.md` says which way. Neither builds the engine again.
+
+- **The app must change too** (its API number changed, or the changelog's `Needs an app change:` line names it): with the release's tag checked out on the PC, `bash engine/send.sh <app>` (`oryx-win`, `swipely` or `Wall`) opens or updates the "Engine <version>" PR in the app. Message the app's project the PR's link and what the app has to change: it makes the change on the PR's branch, builds it, and merges it when Olex says so there.
+- **The app stays the same**: ask Olex with a decision card, unless he already said: "Did you test engine <version> with Update engine?" One answer counts for all these apps.
+  - Tested: `bash engine/send.sh --tested <app>` for each. It goes straight to the app's main, without a build. If the app has to change after all, the script opens a PR instead.
   - Not tested: ask him to tap "Update engine" and try it, and wait. Send it once he says it's good.
 
 Never build an app from here. When Olex says "CI", start `sync-engine.yml` instead of `send.sh`: `gh api -X POST repos/oleroma/modules/actions/workflows/sync-engine.yml/dispatches -f ref=engine-v<version> -f "inputs[apps]=<app> <app>" -F "inputs[tested]=true"` (without `tested` for a PR).
