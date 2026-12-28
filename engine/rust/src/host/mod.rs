@@ -12,6 +12,7 @@ mod chip;
 pub mod gas;
 pub mod gel;
 mod icons;
+pub mod jets;
 mod pace;
 pub mod perf;
 pub mod profile;

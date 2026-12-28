@@ -280,6 +280,8 @@ const PICTURE_BINDING: u32 = 10;
 const PICTURE_SAMPLER_BINDING: u32 = 11;
 /// The binding of what the app's fluid is made of, cell by cell ([`Fluid::mixture`]).
 const MIXTURE_BINDING: u32 = 12;
+/// What leaves the body's rim ([`Fluid::rim`]).
+const RIM_BINDING: u32 = 13;
 /// What `gas_thickness` is where the app's WGSL has none: as thick as the fluid's viscosity says.
 const NO_THICKNESS: &str = "fn gas_thickness(c: vec2<i32>) -> f32 {\n    return 1.0;\n}\n";
 /// What `gas_colour` is where the app's WGSL has none: no colour.
@@ -385,7 +387,7 @@ const STEP_REF: f64 = 1.0 / 60.0;
 /// slower for it.
 const LONGEST_STEP: f64 = 1.0 / 20.0;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
-pub const APP_UNIFORMS_MAX: usize = 8704;
+pub const APP_UNIFORMS_MAX: usize = 512;
 /// The grid's own uniforms: fourteen `vec4<f32>`, the last a stage's of the gas's blur.
 const SIM_BYTES: usize = 224;
 /// The buffer holds them once for every pass, and once again for each stage of the gas's blur
@@ -988,6 +990,12 @@ impl Motion {
 /// A fluid made for a key: its grids, or why its WGSL didn't compile.
 type Made = Result<Sim, String>;
 
+/// What leaves a body's rim, on the card.
+struct Rim {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
 /// The solver's shared parts, and each fluid by key.
 pub struct Fluid {
     /// The bindings and pipeline layout of the passes that write each kind of grid, by [`Out`].
@@ -1009,6 +1017,9 @@ pub struct Fluid {
     /// rest.
     mixtures: HashMap<String, wgpu::TextureView>,
     no_mixture: wgpu::TextureView,
+    /// What leaves each fluid's body's rim, by its key.
+    rims: HashMap<String, Rim>,
+    no_rim: wgpu::TextureView,
     /// Its steps' commands are kept for the caller to submit with its own ([`Fluid::hold`]).
     hold: bool,
     held: Vec<wgpu::CommandBuffer>,
@@ -1113,6 +1124,7 @@ impl Fluid {
                             count: None,
                         },
                         grid_entry(MIXTURE_BINDING),
+                        grid_entry(RIM_BINDING),
                     ],
                 });
                 let pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1145,6 +1157,8 @@ impl Fluid {
             sampler,
             mixtures: HashMap::new(),
             no_mixture,
+            rims: HashMap::new(),
+            no_rim: grid(device, [1, 1], GRID_FORMAT).create_view(&Default::default()),
             hold: false,
             held: Vec::new(),
             taken: 0,
@@ -1215,6 +1229,43 @@ impl Fluid {
         }
         if let Some(Ok(sim)) = self.sims.get_mut(key) {
             sim.binds.clear();
+        }
+    }
+
+    /// Hands fluid `key` what leaves its body's rim ([`Step::body`]) from now on, in places evenly
+    /// round it, clockwise from the left: gas, and the push on it straight out and clockwise. The
+    /// solver pours it in just outside the rim, besides what the app's source pours. None: nothing.
+    pub fn rim(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &str,
+        rim: Option<&[[f32; 4]]>,
+    ) {
+        let had = self.rims.get(key).map(|r| r.texture.width() as usize);
+        if had != rim.map(<[_]>::len) {
+            self.rims.remove(key);
+            if let Some(places) = rim {
+                let texture = grid(device, [places.len() as u32, 1], GRID_FORMAT);
+                let view = texture.create_view(&Default::default());
+                self.rims.insert(key.to_owned(), Rim { texture, view });
+            }
+            if let Some(Ok(sim)) = self.sims.get_mut(key) {
+                sim.binds.clear();
+            }
+        }
+        if let (Some(Rim { texture, .. }), Some(places)) = (self.rims.get(key), rim) {
+            let bytes: Vec<u8> = places.iter().flat_map(|v| f32_bytes(v)).collect();
+            queue.write_texture(
+                texture.as_image_copy(),
+                &bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(texture.width() * 16),
+                    rows_per_image: None,
+                },
+                texture.size(),
+            );
         }
     }
 
@@ -1482,22 +1533,7 @@ impl Fluid {
         sim.steps += 1;
         self.taken += 1;
         work::add(Count::Cells, u64::from(size[0]) * u64::from(size[1]));
-        let motion = match s.body {
-            Some(body) => {
-                let m = Motion::between(sim.was, t, body, dt as f32);
-                sim.was = Some((t, body));
-                m
-            }
-            None => {
-                // No body: a solid the app draws stays put, and spins round the grid's middle.
-                sim.was = None;
-                let r = s.rect;
-                Motion {
-                    centre: [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0],
-                    ..Motion::default()
-                }
-            }
-        };
+        let motion = sim.motion(s, t, dt as f32);
 
         let stages = spread_stages(e, s.fade, s.cell(size), dt as f32);
         let friction = friction(e, s.drag, s.cell(size), dt as f32, sim.levels.len());
@@ -1526,12 +1562,14 @@ impl Fluid {
         sim.coloured = colour;
         let picture = self.pictures.get(key).unwrap_or(&self.no_picture);
         let mixture = self.mixtures.get(key).unwrap_or(&self.no_mixture);
+        let rim = self.rims.get(key).map_or(&self.no_rim, |r| &r.view);
         let mut run = Run::new(
             device,
             &self.layouts,
             picture,
             &self.sampler,
             mixture,
+            rim,
             self.clock.pass(),
         );
         let does = Does {
@@ -1898,6 +1936,8 @@ struct Run<'a> {
     sampler: &'a wgpu::Sampler,
     /// What the fluid is made of ([`Fluid::mixture`]).
     mixture: &'a wgpu::TextureView,
+    /// What leaves the body's rim ([`Fluid::rim`]).
+    rim: &'a wgpu::TextureView,
     encoder: wgpu::CommandEncoder,
     compute: wgpu::ComputePass<'static>,
     /// Passes recorded so far: each costs the graphics chip a pause until the last has finished,
@@ -1906,6 +1946,22 @@ struct Run<'a> {
 }
 
 impl Sim {
+    /// How step `s`'s solid moved since the step before, up to time `t`.
+    fn motion(&mut self, s: &Step, t: f64, dt: f32) -> Motion {
+        let Some(body) = s.body else {
+            // No body: a solid the app draws stays put, and spins round the grid's middle.
+            self.was = None;
+            let r = s.rect;
+            return Motion {
+                centre: [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0],
+                ..Motion::default()
+            };
+        };
+        let motion = Motion::between(self.was, t, body, dt);
+        self.was = Some((t, body));
+        motion
+    }
+
     /// What the app fed ([`Fluid::feed`]) onto the card: a grid of another size than the fluid's
     /// is left out (one empty texel).
     fn take_feed(
@@ -2226,6 +2282,7 @@ impl<'a> Run<'a> {
         picture: &'a wgpu::TextureView,
         sampler: &'a wgpu::Sampler,
         mixture: &'a wgpu::TextureView,
+        rim: &'a wgpu::TextureView,
         times: Option<wgpu::ComputePassTimestampWrites>,
     ) -> Run<'a> {
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -2241,6 +2298,7 @@ impl<'a> Run<'a> {
             picture,
             sampler,
             mixture,
+            rim,
             encoder,
             compute,
             passes: 0,
@@ -2280,7 +2338,8 @@ impl<'a> Run<'a> {
         self.passes += 1;
         let (uniforms, views, app_bytes) = (&sim.uniforms, &sim.views, sim.app_bytes);
         let feed = &sim.feed_view;
-        let (picture, sampler, mixture) = (self.picture, self.sampler, self.mixture);
+        let (picture, sampler) = (self.picture, self.sampler);
+        let (mixture, rim) = (self.mixture, self.rim);
         let (device, out) = (self.device, which.writes());
         let layout = &self.layouts[out as usize].0;
         let [a, b, c] = reads;
@@ -2338,6 +2397,10 @@ impl<'a> Run<'a> {
                     wgpu::BindGroupEntry {
                         binding: MIXTURE_BINDING,
                         resource: wgpu::BindingResource::TextureView(mixture),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: RIM_BINDING,
+                        resource: wgpu::BindingResource::TextureView(rim),
                     },
                 ],
             })

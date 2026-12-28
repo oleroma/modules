@@ -318,6 +318,10 @@ fn sim_backscatter(pos: vec4<f32>) -> vec2<f32> {
 // Drag, eddies kept spinning, the app's sources and forces, the gas rising, and grip along walls.
 // a: velocity, b: aux, c: the spin averaged over the whirls' width (and the eddies' take).
 //
+// What is poured at `p`: what the app's source pours (`gas_source`) and what leaves the body's rim.
+fn sim_source(p: vec2<f32>) -> vec4<f32> {
+    return gas_source(p) + vec4<f32>(sim_rim(p), 0.0);
+}
 // Eddies are kept spinning (vorticity confinement) with at most `share` of the energy the carry's
 // smoothing took from this cell: they last, and the gas never gains energy it wasn't given.
 // (Drag's is the gas's own friction, gone for good: a hard push dies away.)
@@ -363,7 +367,7 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     }
     v += dv * much;
 
-    let src = gas_source(at.p);
+    let src = sim_source(at.p);
     // Gas rises along the grid's y, or the way the app says (gravity's).
     let way = select(at.ey, u_sim.k6.xy, u_sim.k6.z > 0.5);
     // A liquid's pull tilts its level (`sim_tilted`) instead: it goes in with the pressure's push.
@@ -1264,7 +1268,7 @@ fn sim_dye(pos: vec4<f32>) -> vec4<f32> {
         let came = sim_back(t_b, pos.xy, v.xy, dt);
         g = sim_sharp(t_a, t_b, came, 0.0).x * exp(-u_sim.k.y * dt);
     }
-    g += dt * max(gas_source(at.p).x, 0.0);
+    g += dt * max(sim_source(at.p).x, 0.0);
     return vec4<f32>(max(g, 0.0) * (1.0 - v.z), 0.0, 0.0, 1.0);
 }
 // How fast the flow at cell `c` spins (radians a second, either way round). b: velocity.
@@ -1309,7 +1313,7 @@ fn sim_tint(pos: vec4<f32>) -> vec4<f32> {
     let v = sim_ld(t_b, c);
     let came = sim_back(t_b, pos.xy, v.xy, dt);
     var k = sim_sharp(t_a, t_b, came, 0.0);
-    let poured = dt * max(gas_source(at.p).x, 0.0);
+    let poured = dt * max(sim_source(at.p).x, 0.0);
     let col = gas_colour(at.p);
     let share = clamp(col.a, 0.0, 1.0);
     k = k * exp(-u_sim.k.y * dt)
@@ -1695,7 +1699,7 @@ fn sim_given_back(c: vec2<i32>) -> f32 {
 // (Pouring brought gas but no air: at a soft Wave speed the jets blew the air off a record's rim,
 // nothing filled the gap, and the gas tore loose from the record in a jagged ring.)
 fn sim_poured_air(mass: f32, p: vec2<f32>) -> f32 {
-    return max(-mass, 0.0) * (1.0 - exp(-u_sim.grid.z * max(gas_source(p).x, 0.0)));
+    return max(-mass, 0.0) * (1.0 - exp(-u_sim.grid.z * max(sim_source(p).x, 0.0)));
 }
 // The second sweep, along `o`: the mass after the flow has swept the fluid the first sweep left
 // across the cell's two sides that way. A wall that gives back (`sim_walls_give_back`) passes

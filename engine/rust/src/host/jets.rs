@@ -1,15 +1,23 @@
-//! Jets bursting from a round body's rim. Each one is a jet of its own, with its place, strength,
-//! gas, width, life, lean and sway, and each of these has a randomness of its own. [`Control`] says
-//! what they are to be, and [`Jets::rim`] what leaves the rim now, all the way round.
+//! Jets bursting from the rim of the solid in a gas (Olex 2026-12-27: "each effect should be
+//! controlled separately ... dont overlap parameters and tangle them"). Each one is a jet of its own,
+//! with its place, strength, gas, width, life, lean and sway, and each of these has a randomness of
+//! its own. [`Control`] says what they are to be, from the settings ([`settings::JETS`]), and
+//! [`Jets::rim`] what leaves the rim now, all the way round: the solver blows it into the gas
+//! (`gpu::Fluid::rim`).
 //!
 //! As many jets as asked blow at once. Each has a turn (`slot`) and lives one life after another;
 //! a life draws its own dice, so the next one starts elsewhere and is of another strength. Nothing
 //! is drawn from the clock: the same settings and moment give the same jets.
 
+use super::settings::{S, SETTINGS};
 use std::f32::consts::TAU;
 
 /// How many places round the rim [`Jets::rim`] works out.
-pub const SAMPLES: usize = 1024;
+const SAMPLES: usize = 1024;
+/// The Strength and Gas at which a jet blows and carries 1, %.
+const FULL: f32 = 50.0;
+/// The longest the jets' clocks move on at once, s: as the gas's longest step.
+const LONGEST: f64 = 0.05;
 /// No strand is narrower than this, degrees: about four samples.
 const STRAND_LEAST: f32 = 1.5;
 /// The furthest a jet leans from straight out, degrees.
@@ -65,13 +73,66 @@ pub struct Random {
     pub sway: f32,
 }
 
-/// What leaves the rim at one place: gas, and the push on it straight out and clockwise.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Rim {
-    pub gas: f32,
-    pub out: f32,
-    pub along: f32,
+impl Control {
+    /// The jets as settings `v` ([`SETTINGS`]' order) have them; none: no jets.
+    pub fn of(v: &[f32]) -> Option<Control> {
+        let g = |s: S| v[s as usize];
+        let share = |s: S| g(s) / 100.0;
+        let count = g(S::JETS).round() as usize;
+        (count > 0).then(|| Control {
+            count,
+            strength: g(S::JET_POWER) / FULL,
+            gas: g(S::JET_GAS) / FULL,
+            width: g(S::JET_WIDTH).max(SETTINGS[S::JET_WIDTH as usize].min),
+            strands: g(S::JET_STRANDS),
+            haze: share(S::JET_HAZE),
+            life: life(v),
+            rise: share(S::JET_RISE),
+            fall: share(S::JET_FALL),
+            waves: g(S::JET_WAVES).round(),
+            travel: g(S::JET_TRAVEL) / 60.0,
+            lean: g(S::JET_LEAN),
+            sway: g(S::JET_SWAY),
+            sway_time: g(S::JET_SWAY_TIME).max(SETTINGS[S::JET_SWAY_TIME as usize].min),
+            sway_behind: g(S::JET_SWAY_OFFSET),
+            random: Random {
+                place: share(S::JET_RANDOM_PLACE),
+                start: share(S::JET_RANDOM_START),
+                life: share(S::JET_RANDOM_LIFE),
+                strength: share(S::JET_RANDOM_POWER),
+                gas: share(S::JET_RANDOM_GAS),
+                width: share(S::JET_RANDOM_WIDTH),
+                lean: g(S::JET_RANDOM_LEAN),
+                sway: share(S::JET_RANDOM_SWAY),
+            },
+            seed: g(S::JET_DICE) as u32,
+        })
+    }
 }
+
+/// How long a jet lives as settings `v` have it, s; none: for ever (Life at its last stop).
+fn life(v: &[f32]) -> Option<f32> {
+    let (life, s) = (v[S::JET_LIFE as usize], &SETTINGS[S::JET_LIFE as usize]);
+    (life < s.max).then_some(life.max(s.min))
+}
+
+/// Whether the jets' setting `s` does anything with settings `v`: none does with no jets, what is
+/// about living and dying does not while they live for ever, nor what is about swinging while they
+/// don't swing.
+pub fn acts(s: S, v: &[f32]) -> bool {
+    match s {
+        S::JETS => true,
+        _ if v[S::JETS as usize] < 0.5 => false,
+        S::JET_RISE | S::JET_FALL | S::JET_WAVES | S::JET_RANDOM_START | S::JET_RANDOM_LIFE => {
+            life(v).is_some()
+        }
+        S::JET_SWAY_TIME | S::JET_SWAY_OFFSET | S::JET_RANDOM_SWAY => v[S::JET_SWAY as usize] > 0.0,
+        _ => true,
+    }
+}
+
+/// What leaves the rim at one place: gas, the push on it straight out and clockwise, and nothing.
+pub type Rim = [f32; 4];
 
 /// One jet as it is now.
 #[derive(Clone, Copy, Debug)]
@@ -91,6 +152,8 @@ pub struct Jets {
     lives: f64,
     swings: f64,
     turns: f64,
+    /// When they were last moved on, s.
+    last: Option<f64>,
 }
 
 /// What each throw of the dice decides.
@@ -123,8 +186,10 @@ fn smooth(x: f32) -> f32 {
 }
 
 impl Jets {
-    pub fn advance(&mut self, c: &Control, dt: f32) {
-        let dt = f64::from(dt);
+    /// Moves the clocks on to time `t`, s.
+    pub fn advance(&mut self, c: &Control, t: f64) {
+        let dt = (t - self.last.unwrap_or(t)).clamp(0.0, LONGEST);
+        self.last = Some(t);
         if let Some(life) = c.life {
             self.lives += dt / f64::from(life);
         }
@@ -187,11 +252,7 @@ impl Jets {
 
     /// What leaves the rim now: [`SAMPLES`] places clockwise round it, from the left.
     pub fn rim(&self, c: &Control) -> Vec<Rim> {
-        let still = Rim {
-            gas: c.haze,
-            ..Rim::default()
-        };
-        let mut rim = vec![still; SAMPLES];
+        let mut rim = vec![[c.haze, 0.0, 0.0, 0.0]; SAMPLES];
         for jet in self.jets(c) {
             let (along, out) = jet.lean.to_radians().sin_cos();
             // The width is where it blows half as hard as in its middle.
@@ -209,9 +270,9 @@ impl Jets {
                     1.0
                 };
                 let to = &mut rim[i.rem_euclid(SAMPLES as i64) as usize];
-                to.gas += hump * strand * jet.gas;
-                to.out += hump * strand * jet.strength * out;
-                to.along += hump * strand * jet.strength * along;
+                to[0] += hump * strand * jet.gas;
+                to[1] += hump * strand * jet.strength * out;
+                to[2] += hump * strand * jet.strength * along;
             }
         }
         rim
@@ -253,8 +314,8 @@ mod tests {
 
     fn at(c: &Control, seconds: f32) -> Jets {
         let mut jets = Jets::default();
-        for _ in 0..(seconds * 60.0) as usize {
-            jets.advance(c, 1.0 / 60.0);
+        for frame in 0..=(seconds * 60.0) as usize {
+            jets.advance(c, frame as f64 / 60.0);
         }
         jets
     }
@@ -362,8 +423,8 @@ mod tests {
         let c = Control { random, ..EVEN };
         let mut jets = Jets::default();
         let mut sum = 0;
-        for _ in 0..2000 {
-            jets.advance(&c, 0.05);
+        for step in 0..2000 {
+            jets.advance(&c, 0.05 * step as f64);
             sum += jets.jets(&c).len();
         }
         let mean = sum as f32 / 2000.0;
@@ -398,6 +459,21 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_ask_for_no_jets_until_there_are_some() {
+        let mut v: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
+        assert!(Control::of(&v).is_none());
+        assert!(!acts(S::JET_POWER, &v) && acts(S::JETS, &v));
+        v[S::JETS as usize] = 5.0;
+        let c = Control::of(&v).expect("jets");
+        assert_eq!((c.count, c.strength, c.life), (5, 1.0, Some(2.0)));
+        assert!(acts(S::JET_POWER, &v) && acts(S::JET_RISE, &v) && acts(S::JET_SWAY_TIME, &v));
+        v[S::JET_LIFE as usize] = 20.0;
+        v[S::JET_SWAY as usize] = 0.0;
+        assert_eq!(Control::of(&v).expect("jets").life, None);
+        assert!(!acts(S::JET_RISE, &v) && !acts(S::JET_SWAY_TIME, &v));
+    }
+
+    #[test]
     fn a_lean_turns_the_push_and_keeps_its_strength() {
         let still = Control { life: None, ..EVEN };
         let leaning = Control {
@@ -406,9 +482,9 @@ mod tests {
         };
         let push = |c: &Control| {
             let rim = Jets::default().rim(c);
-            rim.iter().map(|r| r.out.hypot(r.along)).sum::<f32>()
+            rim.iter().map(|r| r[1].hypot(r[2])).sum::<f32>()
         };
         assert!((push(&still) - push(&leaning)).abs() < 1e-2 * push(&still));
-        assert!(Jets::default().rim(&leaning)[0].along > 0.0);
+        assert!(Jets::default().rim(&leaning)[0][2] > 0.0);
     }
 }
