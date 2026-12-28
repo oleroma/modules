@@ -1,5 +1,16 @@
 # engine changelog
 
+## 0.61.0
+
+- A switch for squeezing (Olex 2026-12-27: "add switch for compressablity so i can be sure its not what
+  ruins effect"): Liquid › Compressible (`compressible`, on by default). Off, a liquid or a gas never
+  piles up, whatever its Wave speed says, and Wave speed keeps its value for when it is on again. It is
+  the same as Wave speed at its last stop.
+- What looks different with the settings as they were: nothing.
+- What an app must change: nothing where the app's page is made from the engine's list. Wall's Vinyl
+  names the engine settings it shows, so it adds `compressible: engine(1)` beside its `wave`, and hands
+  it to the gas by name as the others.
+
 ## 0.60.0
 
 - The goo's shell can be a thin film (Olex's Swipely, 2026-12-27): where the liquid is dry you see only

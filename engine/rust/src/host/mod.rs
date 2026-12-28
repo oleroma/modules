@@ -1111,7 +1111,7 @@ impl Host {
             nu: held(S::NU),
             flow_index: held(S::FLOW),
             depth: held(S::DEPTH),
-            wave: crate::host::settings::wave_of(held(S::WAVE)),
+            wave: crate::host::settings::waves(held),
             rise: held(S::RISE),
             rise_way: [held(S::RISE_X), held(S::RISE_Y)],
             grip: held(S::GRIP),
