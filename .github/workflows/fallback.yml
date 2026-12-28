@@ -1,6 +1,6 @@
 name: Fallback build
 
-# The full checks in CI, started by agent-check ci on a feature branch before its merge:
+# The full checks in CI, started by agent-check ci on a feature branch right after its merge:
 #   gh workflow run fallback.yml --ref <branch> -f checks=true
 # It never runs on a push. This repo has no app to build: its engine is built by phone-engine.yml (engine/build.sh).
 # What it does is in build.yml, the same in every repo; this file says on which machine.
