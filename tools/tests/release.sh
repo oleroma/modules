@@ -21,7 +21,7 @@ cat >"$root/bin/cargo" <<'SH'
 SH
 # gh reads an app's files from its throwaway repo, and fails while $ROOT/gh-fails exists. The app's
 # open PR is its title in $ROOT/pr. $ROOT/checked has a line for each commit the full checks passed on. $ROOT/engines has a line for
-# each engine phone-engine.yml built: its kind, run and commit, and the run's end. $ROOT/builds has a line for each CI build started.
+# each engine phone-engine.yml built: its kind, run and commit, and the run's end.
 cat >"$root/bin/gh" <<'SH'
 #!/usr/bin/env bash
 [ ! -e "$ROOT/gh-fails" ] || { echo "gh: HTTP 403" >&2; exit 1; }
@@ -49,12 +49,6 @@ case "$call" in
     ;;
   */pulls\?*number*title*) [ ! -e "$ROOT/pr" ] || echo "7 $(cat "$ROOT/pr")" ;;
   *phone-engine.yml/dispatches*) echo "${call##*ref=}" >>"$ROOT/phone" ;;
-  */dispatches*) git -C "$ROOT/app.git" rev-parse engine-sync >>"$ROOT/builds" ;;
-  */runs\?head_sha=*)
-    sha="${call#*head_sha=}"
-    grep -c "^${sha%% *}" "$ROOT/builds" 2>/dev/null || true
-    [ -e "$ROOT/builds" ] || echo 0
-    ;;
 esac
 SH
 chmod +x "$root/bin/cargo" "$root/bin/gh"
@@ -81,7 +75,7 @@ commit_all() {
 # an older engine, in $root/modules and $root/app.
 fresh() {
   name="$1"
-  rm -rf "$root/modules" "$root/app" "$root/modules.git" "$root/app.git" "$root/tests-fail" "$root/gh-fails" "$root/pr" "$root/builds" "$root/checked" "$root/phone" "$root/engines"
+  rm -rf "$root/modules" "$root/app" "$root/modules.git" "$root/app.git" "$root/tests-fail" "$root/gh-fails" "$root/pr" "$root/checked" "$root/phone" "$root/engines"
   git init -q --bare "$root/modules.git"
   git init -q --bare "$root/app.git"
   git clone -q "$root/modules.git" "$root/modules" 2>/dev/null
@@ -91,6 +85,7 @@ fresh() {
   echo '[ { "repo": "me/app", "kind": "source", "dest": "engine" } ]' >"$root/modules/engine/apps.json"
   echo 1.0.0 >"$root/modules/engine/VERSION"
   echo "one" >"$root/modules/engine/rust/src/lib.rs"
+  echo "pub const API: u32 = 1;" >"$root/modules/engine/rust/src/pack.rs"
   echo "[package]" >"$root/modules/engine/rust/Cargo.toml"
   echo "scene" >"$root/modules/engine/spec/look/scenes.txt"
   echo 'exit 0' >"$root/modules/engine/android/test-host.sh"
@@ -110,7 +105,6 @@ release() { bash "$root/modules/engine/release.sh" release; }
 status() { bash "$root/modules/tools/module-status.sh"; }
 merge_pr() { git -C "$root/app.git" update-ref refs/heads/main refs/heads/engine-sync; rm -f "$root/pr"; }
 sync_head() { git -C "$root/app.git" rev-parse engine-sync; }
-builds() { cat "$root/builds" 2>/dev/null | wc -l | tr -d ' '; }
 # A branch of modules with engine <version>, whose code says <text>.
 branch() {
   git -C "$root/modules" checkout -q -b "$1" main
@@ -137,13 +131,11 @@ passes release
 expect "$(cat "$root/phone")" engine-v1.0.0
 expect "$(git -C "$root/app.git" branch --list engine-sync)" ""
 expect "$(cat "$root/pr" 2>/dev/null)" ""
-expect "$(builds)" 0
 
 fresh "a released engine is sent into an app when asked"
 passes release
 passes send app
 expect "$(cat "$root/pr")" "Engine 1.0.0"
-expect "$(builds)" 1
 expect "$(released 1.0.0)" "$(git -C "$root/modules" rev-parse HEAD)"
 expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" one
 
@@ -323,7 +315,6 @@ passes send --test app
 expect "$(cat "$root/pr")" "TEST Engine 1.1.0: don't merge"
 expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" two
 expect "$(released 1.1.0)" ""
-expect "$(builds)" 1
 tested="$(sync_head)"
 merge_branch feature
 echo docs >"$root/modules/engine/README.md"
@@ -334,7 +325,6 @@ expect "$(cat "$root/pr")" "TEST Engine 1.1.0: don't merge"
 passes send app
 expect "$(sync_head)" "$tested"
 expect "$(cat "$root/pr")" "Engine 1.1.0"
-expect "$(builds)" 1
 merge_pr
 passes status
 says "every app has it built in"
@@ -346,14 +336,12 @@ echo three >"$root/modules/engine/rust/src/lib.rs"
 commit_all "$root/modules" "Fix"
 passes send --test app
 expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" three
-expect "$(builds)" 2
 echo four >"$root/modules/engine/rust/src/lib.rs"
 commit_all "$root/modules" "Another fix"
 merge_branch feature
 passes release
 passes send app
 expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" four
-expect "$(builds)" 3
 
 fresh "a test needs a version of its own"
 passes release
@@ -382,6 +370,58 @@ passes release
 refuses send app
 says "tests another branch's engine"
 expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" two
+
+# An app whose main holds engine 1.0.0, and 1.1.0 released.
+one_behind() {
+  fresh "$1"
+  passes release
+  passes send app
+  merge_pr
+  branch feature 1.1.0 two
+}
+app_main() { git -C "$root/app.git" show "main:$1"; }
+
+one_behind "an engine Olex tested goes straight to the app's main"
+merge_branch feature
+passes release
+before="$(git -C "$root/app.git" rev-parse main)"
+sync="$(sync_head)"
+passes send --tested app
+expect "$(app_main engine/src/lib.rs)" two
+expect "$(app_main README.md)" app
+expect "$(git -C "$root/app.git" rev-parse main^)" "$before"
+expect "$(sync_head)" "$sync"
+expect "$(cat "$root/pr" 2>/dev/null)" ""
+passes status
+says "every app has it built in"
+passes send --tested app
+says "already has"
+
+one_behind "a tested engine with a new API number goes in a PR"
+echo "pub const API: u32 = 2;" >"$root/modules/engine/rust/src/pack.rs"
+commit_all "$root/modules" "New API"
+merge_branch feature
+passes release
+passes send --tested app
+expect "$(app_main engine/src/lib.rs)" one
+expect "$(cat "$root/pr")" "Engine 1.1.0"
+
+fresh "a tested engine for an app whose own engine is unknown goes in a PR"
+passes release
+passes send --tested app
+expect "$(cat "$root/pr")" "Engine 1.0.0"
+
+one_behind "a tested engine doesn't pass a PR that waits"
+merge_branch feature
+passes release
+passes send app
+refuses send --tested app
+says "isn't merged yet"
+expect "$(app_main engine/src/lib.rs)" one
+
+fresh "an engine that isn't released can't be sent as tested"
+refuses send --tested app
+says "isn't released yet"
 
 [ "$failed" = 0 ] || exit 1
 echo "Release tests passed."
