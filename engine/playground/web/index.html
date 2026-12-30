@@ -315,11 +315,25 @@ function startLook(k) {
   save();
 }
 
+// A test may start stirred (`swing`): the shape taken by its middle and swung round for a second, as by hand.
+const SWING_S = 1.2, SWING_PX = 45, SWING_TURNS = 1.6;
+let swing = null;
+function swung(dt) {
+  if (drag.id !== null) return void (swing = null);
+  if (!swing.t && !lab.grab(canvas.clientWidth / zoom / 2, canvas.clientHeight / zoom / 2)) return void (swing = null);
+  swing.t += dt;
+  const a = 2 * Math.PI * SWING_TURNS * swing.t, x = SWING_PX * Math.sin(a), y = SWING_PX * (1 - Math.cos(a));
+  lab.drag(x - swing.x, y - swing.y);
+  Object.assign(swing, { x, y });
+  if (swing.t >= SWING_S) { swing = null; lab.release(); }
+}
+
 function startTest(t) {
   saved.changed[t.look] = { ...t.set };
   startLook(LOOKS.findIndex((l) => l.name === t.look));
   // Held in range, and what is the app's already not counted as changed.
   for (const s of settings) if (s.name in t.set) set(s, t.set[s.name]);
+  swing = t.swing ? { t: 0, x: 0, y: 0 } : null;
   say(`${t.name}: ${t.note}`);
 }
 
@@ -495,6 +509,7 @@ function frame(now) {
     if (now - stir.t > STILL_MS) { stir.vx *= 0.7; stir.vy *= 0.7; }
     lab.stir(stir.x, stir.y, stir.vx, stir.vy);
   }
+  if (swing && !waiting && moves) swung(Math.min(gap / 1000, 0.1));
   placeText();
   drawn += lab.frame(Math.min(gap / 1000, 0.1), hz, moves);
   if (waiting && lab.ready()) { waiting = false; $("note").hidden = true; }

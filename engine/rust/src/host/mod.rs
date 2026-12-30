@@ -24,7 +24,7 @@ pub use chip::Chip;
 pub use icons::{Dip, Icon, Mask, DIP_MOST, ICONS_MOST};
 
 use crate::fluid::FluidCore;
-use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput};
+use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput, ThinFilm};
 use crate::frame::{glow, lamp::Lamp};
 use crate::material::LiquidPhysics;
 use crate::pushes::{Body, Feel, Finger, Pushes};
@@ -1380,6 +1380,12 @@ impl Host {
         let layer = self.layer();
         let lamp = self.lamp();
         i.ink_fade = v(S::INK_FADE).max(0.0);
+        i.film = ThinFilm {
+            on: v(S::IRI_LIGHT) > 0.0,
+            follow: (v(S::IRI_DEPTH) / 100.0).clamp(0.0, 1.0),
+            stretch: v(S::IRI_STRETCH).max(0.0),
+            evens_s: v(S::IRI_EVENS).max(0.0),
+        };
         i.base_color = argb(self.body(), self.dye());
         let motion = std::mem::take(&mut i.look.motion);
         i.look = FluidLook {

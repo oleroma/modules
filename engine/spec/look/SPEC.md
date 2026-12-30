@@ -46,10 +46,11 @@ spectrum written as four fading waves: no table, no texture. It stays within 0.0
 spectrum's sum, as a share of the brightest the film gets, at any thickness to 1500 nm, face on, for
 soap water and for index 2 (`tests/look_shallows.rs`). A face at a grazing edge mirrors 0.35 at most.
 
-- Thickness (`filmThick`): `iri.y` × the liquid's depth by Follow depth (`iriV.x`) ÷ (1 + Stretching
-  (`iriV.y`) × the shear the water remembers, in `FLOW_SHEAR`s) × (1 + Drainage (`iriV.z`) × how far
-  below the middle, −1 to 1). Where the liquid is dry and Follow depth is all of it, there is no film.
-  The liquid on the processor remembers no shear, so there Stretching does nothing.
+- Thickness (`filmThick`): `iri.y` × what the liquid carrying the film has made of it × (1 + Drainage
+  (`iriV.z`) × how far below the middle, −1 to 1). The liquid on the chip carries it (`film_on`,
+  `FLUID.md`) and hands it over in the height map's alpha, a 127th each, 0 to 254; 255 means none
+  carried (the liquid on the processor, or no film): then it is the liquid's depth now, by Follow depth.
+  An app must read that map as it is, never premultiplied. Where the liquid is dry there is no film.
 - What it mirrors: a room `iri.x` as bright as white, brightest overhead (the mirrored sky's shape), whatever
   the lamp and Room light are, and the lamp's own image, `FILM_LAMP` times the room. What it mirrors is
   taken from the light coming up through it. Past what a screen shows,

@@ -50,7 +50,7 @@
 // @host optional uniform float shoal       Shallows to the pixel: how high the floor under a shape stands (in the map's depth, 2 · thickness; the map's blue is the water's surface), its dip drawn at each pixel; 0 off (an app may leave it out)
 // @host optional uniform float4 film     the goo's film: its colour (sRGB) and in alpha how solid it is, 0 none (an app may leave it out)
 // @host optional uniform float4 iri      the thin film on the skin (filmShine): x how bright the room it mirrors is (0 none, an app may leave it out), y its thickness (nm), z its refractive index
-// @host optional uniform float4 iriV     what makes that film thicker or thinner (filmThick): x Follow depth, y Stretching, z Drainage
+// @host optional uniform float4 iriV     what makes that film thicker or thinner (filmThick): x Follow depth (where the liquid carries no film of its own), z Drainage
 // @host optional float shoalAt(float2 p)   Shallows' cover at p (px), 0..1, from the app's shapes, exact at every pixel; an app may leave it out (0)
 // @host optional uniform float wdy       1: the dye map holds the water's liquids mixed (alpha: their dye, 0 clear water to 1 full ink; rgb: their colours times it, a straight blend) and the flow map's blue how much they glow for their dye, a quarter (the liquid on the graphics chip); 0: the map holds the dye itself (an app may leave it out)
 // @host optional uniform float mapSmooth   1: the flow and height maps read smooth (liqSmooth, hgtSmooth), 0: straight; an app may leave it out (0)
@@ -565,13 +565,11 @@ float3 filmShine(float nm, float n, float cz) {
     return clamp(1.0 - (1.0 - f) / (1.0 + f) * sum, ((float3)(0.0)), ((float3)(1.0)));
 }
 
-// How thick the thin film is (nm) at p: iri.y, but for what the liquid under it does to it. It lies on
-// the liquid, so it is thin where that has spread thin and thick where it heaps up ([bd] its depth, 1
-// even; Follow depth); what is stretched thins, the film holding as much as before ([s], the shear the
-// water has been through lately in FLOW_SHEAR's; Stretching); and its own weight drains it from the
-// top ([y] -1) to the bottom (1; Drainage).
-float filmThick(float bd, float s, float y) {
-    return iri.y * lerp(1.0, bd, iriV.x) / (1.0 + iriV.y * s) * (1.0 + iriV.z * clamp(y, -1.0, 1.0));
+// How thick the thin film is (nm): iri.y, times [share], what the liquid carrying it has made of it (thin
+// where it has spread thin or been stretched, thick where it heaped up: engine/rust/src/gpu/maps.wgsl's
+// film_on), and drained by its own weight from the top ([y] -1) to the bottom (1; Drainage).
+float filmThick(float share, float y) {
+    return iri.y * share * (1.0 + iriV.z * clamp(y, -1.0, 1.0));
 }
 
 // How thick the water is where the skin's dome stands [hgt] high (domeAt) and the liquid is [dep]
@@ -1090,7 +1088,7 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
     float land = 0.0;
     // The thin film's thickness here, nm (filmThick), on the liquid's own shapes: 0 none.
     bool irid = iri.x > 0.0 && iri.y > 0.0 && ow > 0.0;
-    float nm = irid ? filmThick(1.0, 0.0, (p.y - pc.y) / max(rr, 1.0)) * ow : 0.0;
+    float nm = irid ? filmThick(1.0, (p.y - pc.y) / max(rr, 1.0)) * ow : 0.0;
     // Flow glow's share of the liquid's light here (flowStirAt): 1 none.
     float fgl = 1.0;
     // How much of the water's dye here is the inks', not the liquid's own (Ink's glow, glw.w).
@@ -1207,10 +1205,13 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
                 bd = clamp(bd - dip, 0.0, 2.0 * (1.0 - dip));
             }
             if (irid) {
-                // (255: the liquid on the processor, which doesn't remember its shear.)
-                float kept = iriV.y > 0.0 ? liqSmooth(g).a * 255.0 : 255.0;
-                float sh = kept < 254.5 ? STIR_MOST * (kept / 254.0) * (kept / 254.0) / FLOW_SHEAR : 0.0;
-                nm = filmThick(lerp(1.0, bd, inside), sh * inside, (p.y - pc.y) / max(rr, 1.0)) * ow;
+                // The liquid on the chip carries the film itself, its thickness against what was laid in the
+                // map's alpha, a 127th each (255: the liquid on the processor, which carries none: its depth alone).
+                float laid = hm.a * 255.0;
+                float share = laid < 254.5 ? laid / 127.0 : lerp(1.0, bd, iriV.x);
+                // Over the app's shallows and where it is dry, the film is no thicker than the liquid there.
+                share = min(share, bd / THIN_FILM);
+                nm = filmThick(lerp(1.0, share, inside), (p.y - pc.y) / max(rr, 1.0)) * ow;
             }
             if (hgtK.x > 0.0) {
                 // The liquid's own surface joins the pattern's: one slope, one strength, for every light.

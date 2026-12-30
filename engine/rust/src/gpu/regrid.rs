@@ -169,8 +169,8 @@ impl Regrid {
         [from, fed, to]: [&wgpu::Texture; 3],
     ) {
         let (read, write) = match what {
-            Carried::Flow | Carried::Aux => (1, 3),
-            Carried::Push | Carried::Height => (1, 5),
+            Carried::Flow | Carried::Aux | Carried::Height => (1, 3),
+            Carried::Push => (1, 5),
             Carried::Mass => (1, 4),
         };
         let pipeline = &self.passes[what as usize];

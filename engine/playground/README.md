@@ -29,7 +29,7 @@ Olex's screen shows its true speed; here in the cloud a software graphics card d
 
 Add it to `web/tests.json`: a `name`, the `look` it starts from (as on its button), a `note` that says
 what to look for, and in `set` the settings that differ from the app's, by their engine names. It becomes
-a button under Tests.
+a button under Tests. With `"swing": true` the shape is swung round by its middle for a second first.
 
 ## Build, check, update the page
 

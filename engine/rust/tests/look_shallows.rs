@@ -535,7 +535,7 @@ fn the_thin_films_colours_are_the_whole_spectrums() {
 fn a_thin_film_shows_by_its_thickness_and_only_with_its_light() {
     let p = V2::new(W / 2.0 + 0.5, 30.5);
     for app in APPS {
-        let with = |light: f32, nm: f32, stretch: f32, drain: f32, blue: u8, shear: u8| {
+        let with = |light: f32, nm: f32, drain: f32, blue: u8, carried: u8| {
             let mut set = UNLIT.to_vec();
             set.extend([
                 DRY,
@@ -544,36 +544,36 @@ fn a_thin_film_shows_by_its_thickness_and_only_with_its_light() {
                 ("iri_light", light),
                 ("iri_thickness", nm),
                 ("iri_depth", 100.0),
-                ("iri_stretch", stretch),
                 ("iri_drain", drain),
             ]);
             let mut look = look_with(app, 0.0, &set);
             full_of_ink(&mut look, blue);
             look.maps[1].px.fill([0; 4]);
-            look.maps[0].px.fill([128, 128, 0, shear]);
+            look.maps[2].px.fill([128, 128, blue, carried]);
             look
         };
         let same = |a: &Box, b: &Box| {
             let b = b.pixel(p);
             near(a.pixel(p), [b.x, b.y, b.z, b.w], 0.01)
         };
-        let none = with(0.0, 450.0, 0.0, 0.0, 160, 0);
-        let film = with(8.0, 450.0, 0.0, 0.0, 160, 0);
+        // (127: the film as it was laid.)
+        let none = with(0.0, 450.0, 0.0, 160, 127);
+        let film = with(8.0, 450.0, 0.0, 160, 127);
         assert!(!same(&film, &none), "{app}: the film shows");
         // Dry, or no thickness: no film.
         assert!(same(
-            &with(8.0, 450.0, 0.0, 0.0, 64, 0),
-            &with(0.0, 450.0, 0.0, 0.0, 64, 0)
+            &with(8.0, 450.0, 0.0, 64, 127),
+            &with(0.0, 450.0, 0.0, 64, 127)
         ));
-        assert!(same(&with(8.0, 0.0, 0.0, 0.0, 160, 0), &none));
-        // Stirred water (its shear STIR_MOST / 4 = FLOW_SHEAR) at Stretching 1 is a film half as thick.
-        let (stirred, half) = (
-            with(8.0, 450.0, 1.0, 0.0, 160, 127),
-            with(8.0, 225.0, 0.0, 0.0, 160, 0),
+        assert!(same(&with(8.0, 0.0, 0.0, 160, 127), &none));
+        // Carried half again as thick as it was laid, it is a film half again as thick.
+        let (thick, laid) = (
+            with(8.0, 254.0, 0.0, 160, 190),
+            with(8.0, 380.0, 0.0, 160, 127),
         );
-        assert!(same(&stirred, &half), "{app}");
-        assert!(!same(&stirred, &film), "{app}");
-        // Drained, the top isn't the bottom's colour; undrained at one height off the middle it is thinner.
-        assert!(!same(&with(8.0, 450.0, 0.0, 80.0, 160, 0), &film), "{app}");
+        assert!(same(&thick, &laid), "{app}");
+        assert!(!same(&thick, &film), "{app}");
+        // Drained, the top is thinner: another colour.
+        assert!(!same(&with(8.0, 450.0, 80.0, 160, 127), &film), "{app}");
     }
 }

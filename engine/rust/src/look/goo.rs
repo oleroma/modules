@@ -486,8 +486,8 @@ pub trait Goo {
     }
 
     #[inline]
-    fn filmThick(&self, mut bd: f32, mut s: f32, mut y: f32) -> f32 {
-        return self.iri().y * mix(1.0f32, bd, self.iriV().x) / (1.0f32 + self.iriV().y * s) * (1.0f32 + self.iriV().z * clamp(y, -1.0f32, 1.0f32));
+    fn filmThick(&self, mut share: f32, mut y: f32) -> f32 {
+        return self.iri().y * share * (1.0f32 + self.iriV().z * clamp(y, -1.0f32, 1.0f32));
     }
 
     #[inline]
@@ -805,7 +805,7 @@ pub trait Goo {
         let mut gdep: f32 = 1.0f32;
         let mut land: f32 = 0.0f32;
         let mut irid: bool = self.iri().x > 0.0f32 && self.iri().y > 0.0f32 && ow > 0.0f32;
-        let mut nm: f32 = if irid { self.filmThick(1.0f32, 0.0f32, (p.y - pc.y) / max(rr, 1.0f32)) * ow } else { 0.0f32 };
+        let mut nm: f32 = if irid { self.filmThick(1.0f32, (p.y - pc.y) / max(rr, 1.0f32)) * ow } else { 0.0f32 };
         let mut fgl: f32 = 1.0f32;
         let mut inkShare: f32 = 0.0f32;
         let mut mixGlow: f32 = -1.0f32;
@@ -885,9 +885,10 @@ pub trait Goo {
                     bd = clamp(bd - dip, 0.0f32, 2.0f32 * (1.0f32 - dip));
                 }
                 if irid {
-                    let mut kept: f32 = if self.iriV().y > 0.0f32 { self.liqSmooth(g).w * 255.0f32 } else { 255.0f32 };
-                    let mut sh: f32 = if kept < 254.5f32 { STIR_MOST * (kept / 254.0f32) * (kept / 254.0f32) / FLOW_SHEAR } else { 0.0f32 };
-                    nm = self.filmThick(mix(1.0f32, bd, inside), sh * inside, (p.y - pc.y) / max(rr, 1.0f32)) * ow;
+                    let mut laid: f32 = hm.w * 255.0f32;
+                    let mut share: f32 = if laid < 254.5f32 { laid / 127.0f32 } else { mix(1.0f32, bd, self.iriV().x) };
+                    share = min(share, bd / THIN_FILM);
+                    nm = self.filmThick(mix(1.0f32, share, inside), (p.y - pc.y) / max(rr, 1.0f32)) * ow;
                 }
                 if self.hgtK().x > 0.0f32 {
                     let mut skim: f32 = min(bd / THIN_FILM, 1.0f32);

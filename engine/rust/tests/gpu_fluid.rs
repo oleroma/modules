@@ -3890,6 +3890,33 @@ mod liquid {
     }
 
     #[test]
+    fn a_thin_film_keeps_its_swirls_once_the_liquid_is_calm() {
+        // Olex 2026-12-30: "it doesnt look like yours". The film's thickness was worked out from the
+        // liquid as it is, so half a second after a stir its swirls had gone to plain bands. The
+        // liquid carries the film now: seconds later it still holds them, unless it is to even out.
+        let (device, queue, _turn) = device();
+        let mut uneven = |evens: f32| {
+            let mut run = Run::new(&device, &[("iri_light", 4.0), ("iri_evens", evens)]);
+            run.shake = 60.0;
+            run.go(&device, &queue, 1.0, |_| None);
+            run.shake = 0.0;
+            run.go(&device, &queue, 4.0, |_| None);
+            let height = run.map(&device, &queue, 2);
+            let film: Vec<f32> = height
+                .iter()
+                .flatten()
+                .filter(|t| t[2] > 64)
+                .map(|t| f32::from(t[3]) / 127.0)
+                .collect();
+            let mean = film.iter().sum::<f32>() / film.len() as f32;
+            (film.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / film.len() as f32).sqrt()
+        };
+        let (kept, evened) = (uneven(0.0), uneven(0.5));
+        assert!(kept > 0.05, "its swirls are gone: {kept:.3}");
+        assert!(evened < 0.02, "it evens out in time: {evened:.3}");
+    }
+
+    #[test]
     fn a_spot_run_dry_reads_as_no_depth_at_all() {
         // Olex's Swipely, 2026-12-27: where the liquid's depth is 0 only the film under it shows.
         // The map's limit eased toward no depth without reaching it, so dry cells kept a sliver.

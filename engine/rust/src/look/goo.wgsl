@@ -485,11 +485,10 @@ fn filmShine(nm_in: f32, n_in: f32, cz_in: f32) -> vec3f {
     return clamp(1.0 - (1.0 - f) / (1.0 + f) * sum, vec3f(0.0), vec3f(1.0));
 }
 
-fn filmThick(bd_in: f32, s_in: f32, y_in: f32) -> f32 {
-    var bd = bd_in;
-    var s = s_in;
+fn filmThick(share_in: f32, y_in: f32) -> f32 {
+    var share = share_in;
     var y = y_in;
-    return U.iri.y * mix(1.0, bd, U.iriV.x) / (1.0 + U.iriV.y * s) * (1.0 + U.iriV.z * clamp(y, -1.0, 1.0));
+    return U.iri.y * share * (1.0 + U.iriV.z * clamp(y, -1.0, 1.0));
 }
 
 fn thickAt(hgt_in: f32, dep_in: vec2f) -> f32 {
@@ -871,7 +870,7 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
     var gdep: f32 = 1.0;
     var land: f32 = 0.0;
     var irid: bool = (U.iri.x > 0.0 && U.iri.y > 0.0) && ow > 0.0;
-    var nm: f32 = select(0.0, filmThick(1.0, 0.0, (p.y - pc.y) / max(rr, 1.0)) * ow, irid);
+    var nm: f32 = select(0.0, filmThick(1.0, (p.y - pc.y) / max(rr, 1.0)) * ow, irid);
     var fgl: f32 = 1.0;
     var inkShare: f32 = 0.0;
     var mixGlow: f32 = -1.0;
@@ -951,9 +950,10 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
                 bd = clamp(bd - dip, 0.0, 2.0 * (1.0 - dip));
             }
             if (irid) {
-                var kept: f32 = select(255.0, liqSmooth(g).a * 255.0, U.iriV.y > 0.0);
-                var sh: f32 = select(0.0, STIR_MOST * (kept / 254.0) * (kept / 254.0) / FLOW_SHEAR, kept < 254.5);
-                nm = filmThick(mix(1.0, bd, inside), sh * inside, (p.y - pc.y) / max(rr, 1.0)) * ow;
+                var laid: f32 = hm.a * 255.0;
+                var share: f32 = select(mix(1.0, bd, U.iriV.x), laid / 127.0, laid < 254.5);
+                share = min(share, bd / THIN_FILM);
+                nm = filmThick(mix(1.0, share, inside), (p.y - pc.y) / max(rr, 1.0)) * ow;
             }
             if (U.hgtK.xy.x > 0.0) {
                 var skim: f32 = min(bd / THIN_FILM, 1.0);
