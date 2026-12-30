@@ -55,11 +55,11 @@ built() {
     git -C "$repo" merge-base --is-ancestor "$commit" HEAD 2>/dev/null || continue
     same_library "$kind" "$commit" || continue
     # A file of the same name from another workflow doesn't count, nor one whose tests failed. One that was
-    # only not published does.
+    # only not published does, or whose last ping to Pipe failed or hasn't run yet.
     workflow="$(gh api "repos/$SLUG/actions/runs/$run" --jq .path)"
     [ "$workflow" = .github/workflows/phone-engine.yml ] || continue
     passed="$(gh api "repos/$SLUG/actions/runs/$run/jobs" \
-      --jq '[.jobs[] | select(.name != "publish") | .conclusion] | all(. == "success" or . == "skipped")')"
+      --jq '[.jobs[] | select(.name != "publish" and .name != "ended") | .conclusion] | all(. == "success" or . == "skipped")')"
     [ "$passed" = true ] || continue
     echo "$run"
     return

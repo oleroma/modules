@@ -10,6 +10,22 @@ permissions:
   contents: read
 
 jobs:
+  # This job and the last one ping Pipe, once for the whole run.
+  started:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # signs in to Google for a few minutes to ping Pipe; no key is stored
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Ping, started
+        uses: ./.agents/ci/ping
+        with:
+          state: started
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -59,3 +75,21 @@ jobs:
         with:
           name: engine-dll
           path: engine/dll/target/release/engine_dll.dll
+
+  ended:
+    needs: [started, test, dll]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # signs in to Google for a few minutes to ping Pipe; no key is stored
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Ping, ended
+        if: always()
+        uses: ./.agents/ci/ping
+        with:
+          state: ended

@@ -33,6 +33,7 @@ permissions:
   contents: read
 
 jobs:
+  # This job and the last one ping Pipe, once for the whole run.
   built:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -40,6 +41,7 @@ jobs:
       contents: read
       actions: read # the earlier runs and their files
       statuses: read # whether the full checks passed
+      id-token: write # signs in to Google for a few minutes to ping Pipe; no key is stored
     outputs:
       tested: ${{ steps.built.outputs.tested }}
       publish: ${{ steps.built.outputs.publish }}
@@ -51,6 +53,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Ping, started
+        uses: ./.agents/ci/ping
+        with:
+          state: started
       - name: Is this engine built already?
         id: built
         env:
@@ -176,3 +182,21 @@ jobs:
         run: |
           bash engine/phone.sh sign "$RUNNER_TEMP/engines" "$GITHUB_RUN_NUMBER" "$GITHUB_REF_NAME"
           bash engine/phone.sh publish "$RUNNER_TEMP/engines"
+
+  ended:
+    needs: [built, test, build, build-windows, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # signs in to Google for a few minutes to ping Pipe; no key is stored
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Ping, ended
+        if: always()
+        uses: ./.agents/ci/ping
+        with:
+          state: ended
