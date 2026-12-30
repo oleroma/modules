@@ -27,6 +27,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 # How many of the newest commits may hold the full checks of this engine.
 CHECKED_COMMITS=30
+# Seconds between two looks at a running build.
+POLL="${ENGINE_BUILD_POLL:-15}"
 usage="usage: engine/release.sh release | check [--test] | tested | pack <folder> <source|aar> | tag <commit>"
 
 fail() {
@@ -98,7 +100,30 @@ is_built() {
   [ -n "$phone" ] && [ -n "$windows" ]
 }
 
-not_built="This engine isn't built yet, or its build isn't done: run engine/build.sh on its branch, then this again."
+# Has phone-engine.yml build main's newest engine, without publishing it, and waits for it.
+build_main() {
+  local workflow="repos/oleroma/modules/actions/workflows/phone-engine.yml" sha since run="" url state
+  sha="$(git -C "$repo" rev-parse origin/main)"
+  since="$(date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%SZ)"
+  gh api -X POST "$workflow/dispatches" -f ref=main -F "inputs[publish]=false" >/dev/null
+  for _ in $(seq 20); do
+    run="$(gh api "$workflow/runs?per_page=20" \
+      --jq "[.workflow_runs[] | select(.head_sha == \"$sha\" and .created_at >= \"$since\")][0].id // empty")"
+    [ -z "$run" ] || break
+    sleep "$POLL"
+  done
+  [ -n "$run" ] || fail "Started the engine's build, but couldn't find its run: look for it in the repo's Actions."
+  url="https://github.com/oleroma/modules/actions/runs/$run"
+  echo "status: 🔨☁️ Building the engine: [CI run]($url)"
+  while :; do
+    state="$(gh api "repos/oleroma/modules/actions/runs/$run" --jq '"\(.status) \(.conclusion)"' || true)"
+    case "$state" in completed*) break ;; esac
+    sleep "$POLL"
+  done
+  [ "$state" = "completed success" ] || fail "status: ❌ Engine build failed: [CI run]($url)"
+}
+
+not_built="This engine isn't built yet, or its build isn't done: run agent-build ci on its branch, then this again."
 
 # Nothing to build, but its tests must have passed: in the full checks, or with its build.
 pack_source() {
@@ -174,8 +199,7 @@ release() {
     if is_built; then
       echo "This engine is built already: releasing that build."
     else
-      # (Its last lines are for one who runs it alone.)
-      bash "$here/build.sh" main --only-build | sed '/^result:/d; /^next:/d'
+      build_main
       is_built || fail "main has moved on, so another engine was built: check out its newest commit, then run this again."
     fi
   fi

@@ -1,0 +1,14 @@
+{
+  "form": 1,
+  "fields": [
+    {
+      "id": "only", "type": "choice", "flag": "--only", "label": "For", "default": "both",
+      "options": [
+        {"value": "both", "label": "Phone and Windows"},
+        {"value": "phone", "label": "Phone"},
+        {"value": "windows", "label": "Windows"}
+      ]
+    },
+    {"id": "replace", "type": "switch", "flag": "--replace-engine", "label": "Replace another branch's engine"}
+  ]
+}
