@@ -3895,7 +3895,7 @@ mod liquid {
         // liquid as it is, so half a second after a stir its swirls had gone to plain bands. The
         // liquid carries the film now: seconds later it still holds them, unless it is to even out.
         let (device, queue, _turn) = device();
-        let mut uneven = |evens: f32| {
+        let uneven = |evens: f32| {
             let mut run = Run::new(&device, &[("iri_light", 4.0), ("iri_evens", evens)]);
             run.shake = 60.0;
             run.go(&device, &queue, 1.0, |_| None);
