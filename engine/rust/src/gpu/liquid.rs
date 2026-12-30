@@ -1385,7 +1385,8 @@ fn uniforms(
         floats.extend(looks(liquid(i, j)));
     }
     let film = &i.film;
-    floats.extend([on(film.on), film.follow, film.stretch, film.evens()]);
+    let laid = if film.on { 1.0 + film.carried } else { 0.0 };
+    floats.extend([laid, film.follow, film.stretch, film.evens()]);
     debug_assert_eq!(floats.len() * 4, MAPS_BYTES as usize);
     floats.iter().flat_map(|v| v.to_le_bytes()).collect()
 }

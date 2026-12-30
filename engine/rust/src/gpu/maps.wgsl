@@ -34,7 +34,8 @@ struct Maps {
     // Each liquid, the base's first and then each poured one's (the fields' 0 on): its dye, dye
     // times glow.
     liq: array<vec4<f32>, 10>,
-    // The thin film on the liquid: there is one (1), how much its thickness follows the liquid's
+    // The thin film on the liquid: there is none (0), or 1 and the share of it the liquid carries
+    // (1 to 2), how much its thickness follows the liquid's
     // depth, how much stirring stretches it thinner, how fast it evens out (a share a second; 0 never)
     film: vec4<f32>,
 };
@@ -149,6 +150,14 @@ fn between(t: texture_2d<f32>, p: vec2<f32>, own: vec2<i32>) -> vec4<f32> {
     return sum / wt;
 }
 
+// How thick the liquid shows (0 dry, 0.5 at rest, 1 the most) that stands `past` its rest depth.
+fn thick_of(past: f32) -> f32 {
+    let thick = 0.5 + soft_limit(past * 0.8, 0.5, u.k.z);
+    // Never above the water that is there, so a cell run dry reads as dry, not as soft_limit's last
+    // sliver of depth.
+    return select(thick, min(thick, 0.5 + 0.5 * past), past < 0.0);
+}
+
 // How much of the shear remakes the thin film: a share of the way to what the depth and the stir make
 // of it, for each radius a radius slides at a fast stream's shear, and less in proportion slower. So a
 // stirred film is made anew, folded as it goes, and as the liquid calms it keeps its swirls and is
@@ -162,9 +171,10 @@ fn film_on(was: f32, deep: f32, shear: f32, kept: f32, dt: f32) -> f32 {
     if (u.film.x < 0.5) {
         return 0.0;
     }
-    let made = mix(1.0, clamp(deep, 0.0, 2.0), u.film.y) / (1.0 + u.film.z * kept / FILM_SHEAR) - 1.0;
+    let made = mix(1.0, 2.0 * thick_of(deep - 1.0), u.film.y) / (1.0 + u.film.z * kept / FILM_SHEAR) - 1.0;
     let stirred = was + (made - was) * (1.0 - exp(-FILM_REMADE * shear * shear / FILM_SHEAR * dt));
-    return stirred * exp(-u.film.w * dt);
+    // What the liquid doesn't carry of it is as thick as the depth and the stir make it right now.
+    return mix(made, stirred * exp(-u.film.w * dt), u.film.x - 1.0);
 }
 
 // How fast the flow at cell `c` slides past and stretches itself (a second, radii a second per
@@ -609,12 +619,7 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     // surface only that share as high.
     let room = 1.0 - cover_at(s) * u.k3.z;
     let past = (r.x - 1.0) * room;
-    var thick = 0.5 + soft_limit(past * 0.8, 0.5, soft);
-    // Never above the water that is there, so a cell run dry reads as dry, not as soft_limit's last
-    // sliver of depth.
-    if (past < 0.0) {
-        thick = min(thick, 0.5 + 0.5 * past);
-    }
+    let thick = thick_of(past);
     let b = clamp(floor(64.0 + 191.0 * thick), 64.0, 255.0) / 255.0;
     // Alpha: whole but where there is a thin film, then that film's thickness against what was laid, a
     // 127th each, 0 to 254. Whole otherwise: the look draws the shallows' dip from the app's own zone (`shoal`),

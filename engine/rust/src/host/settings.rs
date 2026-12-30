@@ -278,13 +278,15 @@ settings! {
         "How thick the film is, nm: its thickness is its colour. Under 30 black, to 200 silver and gold, to 700 vivid, past 1000 pale pink and green.";
     IRI_INDEX = "Thin film" "iri_index" "Refractive index" 1.33, 1.05, 2.5, 0.01,
         "What the film is made of: soap water 1.33, oil 1.47, glass 1.5, titanium oxide 2.4. Higher mirrors more, and shifts its colours less as it turns away.";
-    IRI_DEPTH = "Thin film" "iri_depth" "Follow depth" 100.0, 0.0, 100.0, 1.0,
+    IRI_DEPTH = "Thin film" "iri_depth" "Follow depth" 40.0, 0.0, 100.0, 1.0,
         "How much the film takes the liquid's depth as it is stirred, %: thin where the liquid spread thin, thick where it heaped up.";
-    IRI_STRETCH = "Thin film" "iri_stretch" "Stretching" 1.0, 0.0, 4.0, 0.01,
+    IRI_STRETCH = "Thin film" "iri_stretch" "Stretching" 0.5, 0.0, 4.0, 0.01,
         "How much stirring stretches the film thinner, so its colours swirl with the flow (0 not at all).";
+    IRI_CARRIED = "Thin film" "iri_carried" "Carried by the liquid" 0.0, 0.0, 100.0, 1.0,
+        "How much of the film's pattern the liquid carries along, %: 100 fine swirls that stay when it stops, 0 broad pools that show how deep the liquid is right now and calm down with it.";
     IRI_EVENS = "Thin film" "iri_evens" "Evens out" 0.0, 0.0, 60.0, 0.5,
         "How long the film's swirls take to even out once the liquid is calm, seconds (0 never: they stay until it is stirred again).";
-    IRI_DRAIN = "Thin film" "iri_drain" "Drainage" 15.0, 0.0, 100.0, 1.0,
+    IRI_DRAIN = "Thin film" "iri_drain" "Drainage" 30.0, 0.0, 100.0, 1.0,
         "How far its own weight has drained it, %: thinner at the top and thicker at the bottom, in bands; at 100 nothing is left at the very top.";
     GLOW = "Skin" "glow" "Skin glow" 0.88, 0.0, 2.0, 0.01,
         "How bright the glowing shell at the skin is.";
@@ -677,9 +679,8 @@ pub fn shown(i: usize, vals: &[f32]) -> bool {
     match SETTINGS[i].name {
         "lamp_direction" | "lamp_height" | "reflect" | "flake_reflect" | "clear_thin" => lamp,
         "film_hue" | "film_saturation" | "film_brightness" => vals[S::FILM_OPACITY as usize] > 0.0,
-        "iri_thickness" | "iri_index" | "iri_depth" | "iri_stretch" | "iri_evens" | "iri_drain" => {
-            vals[S::IRI_LIGHT as usize] > 0.0
-        }
+        "iri_thickness" | "iri_index" | "iri_depth" | "iri_stretch" | "iri_carried"
+        | "iri_evens" | "iri_drain" => vals[S::IRI_LIGHT as usize] > 0.0,
         "surface_strength" | "surface_size" | "surface_finger" => pattern,
         "wave" => vals[S::COMPRESSIBLE as usize] > 0.5,
         _ => true,

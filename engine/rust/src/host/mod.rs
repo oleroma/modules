@@ -1382,6 +1382,7 @@ impl Host {
         i.ink_fade = v(S::INK_FADE).max(0.0);
         i.film = ThinFilm {
             on: v(S::IRI_LIGHT) > 0.0,
+            carried: (v(S::IRI_CARRIED) / 100.0).clamp(0.0, 1.0),
             follow: (v(S::IRI_DEPTH) / 100.0).clamp(0.0, 1.0),
             stretch: v(S::IRI_STRETCH).max(0.0),
             evens_s: v(S::IRI_EVENS).max(0.0),

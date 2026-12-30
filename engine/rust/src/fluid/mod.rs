@@ -212,6 +212,9 @@ impl Bucket {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ThinFilm {
     pub on: bool,
+    /// How much of it the liquid carries along, 0 to 1: the rest is as thick as the liquid's depth
+    /// and stir make it right now.
+    pub carried: f32,
     /// How much its thickness follows the liquid's depth, 0 to 1.
     pub follow: f32,
     /// How much stirring stretches it thinner.

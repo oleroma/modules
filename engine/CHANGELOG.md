@@ -7,8 +7,8 @@ Needs an app change: swipely
 - A realistic thin film on the goo's skin (Olex 2026-12-30: "realistic but fast"): the colours of a soap
   bubble or oil on water, from real light interference. The film's thickness is its colour, and the
   liquid carries it: stirring draws it thin and thick, and its swirls stay when the liquid stops. New settings, in the new group Thin film: Film light (`iri_light`, 0 by default: no film),
-  Thickness in nm, Refractive index, Follow depth, Stretching, Evens out and Drainage
-  (`iri_thickness`, `iri_index`, `iri_depth`, `iri_stretch`, `iri_evens`, `iri_drain`).
+  Thickness in nm, Refractive index, Follow depth, Stretching, Carried by the liquid, Evens out and Drainage
+  (`iri_thickness`, `iri_index`, `iri_depth`, `iri_stretch`, `iri_carried`, `iri_evens`, `iri_drain`).
 - The colours are a formula in the look, not a table: nothing new to load or bind, and nothing is worked
   out while Film light is 0 (`engine/spec/look/SPEC.md`, "The thin film").
 - What looks different with the settings as they were: nothing.
