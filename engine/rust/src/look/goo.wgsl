@@ -700,7 +700,9 @@ fn gelLit(c_in: vec4f, p_in: vec2f, d_in: f32, rr_in: f32, wl_in: f32, ce_in: ve
     var fs: f32 = 0.0;
     if (nm > 0.0) {
         var fr3: vec3f = filmShine(nm, U.iri.z, clamp(nk.z, 0.0, 1.0));
-        fi = min(fr3 * (vec3f((0.08 + 0.85 * up * up) / SKY_FLAT) + lcol * (FILM_LAMP * lt * s1)) * U.iri.x, vec3f(1.0));
+        fi = fr3 * (vec3f((0.08 + 0.85 * up * up) / SKY_FLAT) + lcol * (FILM_LAMP * lt * s1)) * U.iri.x;
+        var fb: f32 = max(fi.r, max(fi.g, fi.b));
+        fi *= (1.0 - exp(-fb)) / max(fb, 0.0001);
         rgb = min(rgb * (1.0 - fr3) + fi, vec3f(1.0));
         fs = pow(max(fi.r, max(fi.g, fi.b)), 0.4545455);
     }

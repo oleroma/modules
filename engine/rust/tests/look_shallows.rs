@@ -148,6 +148,12 @@ impl Goo for Box {
     fn film(&self) -> V4 {
         self.f4("film")
     }
+    fn iri(&self) -> V4 {
+        self.f4("iri")
+    }
+    fn iriV(&self) -> V4 {
+        self.f4("iriV")
+    }
     fn wdy(&self) -> f32 {
         self.f("wdy")
     }
@@ -537,6 +543,7 @@ fn a_thin_film_shows_by_its_thickness_and_only_with_its_light() {
                 ("clear_thin", 0.0),
                 ("iri_light", light),
                 ("iri_thickness", nm),
+                ("iri_depth", 100.0),
                 ("iri_stretch", stretch),
                 ("iri_drain", drain),
             ]);

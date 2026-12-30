@@ -865,7 +865,10 @@ float4 gelLit(float4 c, float2 p, float d, float rr, float wl, float2 ce, float 
     float fs = 0.0;
     if (nm > 0.0) {
         float3 fr3 = filmShine(nm, iri.z, clamp(nk.z, 0.0, 1.0));
-        fi = min(fr3 * (((float3)((0.08 + 0.85 * up * up) / SKY_FLAT)) + lcol * (FILM_LAMP * lt * s1)) * iri.x, ((float3)(1.0)));
+        fi = fr3 * (((float3)((0.08 + 0.85 * up * up) / SKY_FLAT)) + lcol * (FILM_LAMP * lt * s1)) * iri.x;
+        // Light past what the screen shows levels off all three colours together, so a bright room keeps the hue.
+        float fb = max(fi.r, max(fi.g, fi.b));
+        fi *= (1.0 - exp(-fb)) / max(fb, 0.0001);
         rgb = min(rgb * (1.0 - fr3) + fi, ((float3)(1.0)));
         fs = pow(max(fi.r, max(fi.g, fi.b)), 0.4545455);
     }

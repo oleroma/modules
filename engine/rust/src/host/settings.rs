@@ -278,7 +278,7 @@ settings! {
         "How thick the film is, nm: its thickness is its colour. Under 30 black, to 200 silver and gold, to 700 vivid, past 1000 pale pink and green.";
     IRI_INDEX = "Thin film" "iri_index" "Refractive index" 1.33, 1.05, 2.5, 0.01,
         "What the film is made of: soap water 1.33, oil 1.47, glass 1.5, titanium oxide 2.4. Higher mirrors more, and shifts its colours less as it turns away.";
-    IRI_DEPTH = "Thin film" "iri_depth" "Follow depth" 100.0, 0.0, 100.0, 1.0,
+    IRI_DEPTH = "Thin film" "iri_depth" "Follow depth" 40.0, 0.0, 100.0, 1.0,
         "How much the film's thickness follows the liquid's depth, %: thin where the liquid spreads thin, thick where it heaps up.";
     IRI_STRETCH = "Thin film" "iri_stretch" "Stretching" 0.5, 0.0, 4.0, 0.01,
         "How much stirring stretches the film thinner, so its colours swirl with the flow (0 not at all).";

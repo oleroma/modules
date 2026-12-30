@@ -52,7 +52,8 @@ soap water and for index 2 (`tests/look_shallows.rs`). A face at a grazing edge 
   The liquid on the processor remembers no shear, so there Stretching does nothing.
 - What it mirrors: a room `iri.x` as bright as white, brightest overhead (the mirrored sky's shape), whatever
   the lamp and Room light are, and the lamp's own image, `FILM_LAMP` times the room. What it mirrors is
-  taken from the light coming up through it. The skin's glow and the liquid's own light are added
+  taken from the light coming up through it. Past what a screen shows,
+  its light levels off all three colours together, so its hue stays. The skin's glow and the liquid's own light are added
   after it, not dimmed.
 - Only the liquid's own shapes have it, as the film below them. Its tilt is the skin's, waves and all.
 

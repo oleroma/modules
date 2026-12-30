@@ -668,7 +668,9 @@ pub trait Goo {
         let mut fs: f32 = 0.0f32;
         if nm > 0.0f32 {
             let mut fr3: V3 = self.filmShine(nm, self.iri().z, clamp(nk.z, 0.0f32, 1.0f32));
-            fi = min(fr3 * (V3::make((0.08f32 + 0.85f32 * up * up) / SKY_FLAT) + lcol * (FILM_LAMP * lt * s1)) * self.iri().x, V3::make(1.0f32));
+            fi = fr3 * (V3::make((0.08f32 + 0.85f32 * up * up) / SKY_FLAT) + lcol * (FILM_LAMP * lt * s1)) * self.iri().x;
+            let mut fb: f32 = max(fi.x, max(fi.y, fi.z));
+            fi *= (1.0f32 - exp(-fb)) / max(fb, 0.0001f32);
             rgb = min(rgb * (1.0f32 - fr3) + fi, V3::make(1.0f32));
             fs = pow(max(fi.x, max(fi.y, fi.z)), 0.4545455f32);
         }
