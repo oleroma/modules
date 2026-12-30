@@ -1637,6 +1637,18 @@ impl Host {
             // The maps read smooth: no crease at a cell's edge.
             "mapSmooth" => [1.0, 0.0, 0.0, 0.0],
             "film" => self.film(),
+            "iri" => [
+                v(S::IRI_LIGHT).max(0.0),
+                v(S::IRI_THICKNESS).max(0.0),
+                v(S::IRI_INDEX).max(1.0),
+                0.0,
+            ],
+            "iriV" => [
+                (v(S::IRI_DEPTH) / 100.0).clamp(0.0, 1.0),
+                v(S::IRI_STRETCH).max(0.0),
+                (v(S::IRI_DRAIN) / 100.0).clamp(0.0, 1.0),
+                0.0,
+            ],
             // Shallows to the pixel: how much thinner the water over the text is, in the
             // height map's depth (2 · its thickness, which moves 0.8 for each 1 of depth), as
             // Oryx has it.

@@ -272,6 +272,18 @@ settings! {
         "How vivid the film's colour is: 0 white (or grey, by Film brightness), 1 the pure hue.";
     FILM_BRIGHTNESS = "Skin" "film_brightness" "Film brightness" 1.0, 0.0, 1.0, 0.01,
         "How bright the film's colour is: 1 in full, less darker, 0 black.";
+    IRI_LIGHT = "Thin film" "iri_light" "Film light" 0.0, 0.0, 30.0, 0.1,
+        "How bright the room is that a thin film on the skin mirrors, as on a soap bubble or oil on water: 0 no film, 1 white as the page. A real film mirrors only a few percent, so its colours show in a bright room.";
+    IRI_THICKNESS = "Thin film" "iri_thickness" "Thickness" 450.0, 0.0, 1500.0, 5.0,
+        "How thick the film is, nm: its thickness is its colour. Under 30 black, to 200 silver and gold, to 700 vivid, past 1000 pale pink and green.";
+    IRI_INDEX = "Thin film" "iri_index" "Refractive index" 1.33, 1.05, 2.5, 0.01,
+        "What the film is made of: soap water 1.33, oil 1.47, glass 1.5, titanium oxide 2.4. Higher mirrors more, and shifts its colours less as it turns away.";
+    IRI_DEPTH = "Thin film" "iri_depth" "Follow depth" 100.0, 0.0, 100.0, 1.0,
+        "How much the film's thickness follows the liquid's depth, %: thin where the liquid spreads thin, thick where it heaps up.";
+    IRI_STRETCH = "Thin film" "iri_stretch" "Stretching" 0.5, 0.0, 4.0, 0.01,
+        "How much stirring stretches the film thinner, so its colours swirl with the flow (0 not at all).";
+    IRI_DRAIN = "Thin film" "iri_drain" "Drainage" 30.0, 0.0, 100.0, 1.0,
+        "How far its own weight has drained it, %: thinner at the top and thicker at the bottom, in bands; at 100 nothing is left at the very top.";
     GLOW = "Skin" "glow" "Skin glow" 0.88, 0.0, 2.0, 0.01,
         "How bright the glowing shell at the skin is.";
     GLOW_THICKNESS = "Skin" "glow_thickness" "Skin glow thickness" 0.005, 0.001, 0.1, 0.001,
@@ -644,7 +656,7 @@ pub fn json_with(defaults: &[f32]) -> String {
 
 /// Whether setting `i` does anything with the settings `vals`, wherever the liquid runs: what
 /// only shows in the lamp's light is hidden while the lamp is off, a surface pattern's
-/// strength, size and rings while there's no pattern, the film's colour while there's no film, and
+/// strength, size and rings while there's no pattern, the film's colour while there's no film, the thin film's while it has no light, and
 /// Wave speed while the liquid can't be squeezed.
 pub fn shown(i: usize, vals: &[f32]) -> bool {
     if !SETTINGS.get(i).is_some_and(|d| liquid_uses(d.name)) {
@@ -663,6 +675,9 @@ pub fn shown(i: usize, vals: &[f32]) -> bool {
     match SETTINGS[i].name {
         "lamp_direction" | "lamp_height" | "reflect" | "flake_reflect" | "clear_thin" => lamp,
         "film_hue" | "film_saturation" | "film_brightness" => vals[S::FILM_OPACITY as usize] > 0.0,
+        "iri_thickness" | "iri_index" | "iri_depth" | "iri_stretch" | "iri_drain" => {
+            vals[S::IRI_LIGHT as usize] > 0.0
+        }
         "surface_strength" | "surface_size" | "surface_finger" => pattern,
         "wave" => vals[S::COMPRESSIBLE as usize] > 0.5,
         _ => true,

@@ -1,5 +1,22 @@
 # engine changelog
 
+## 0.66.0
+
+Needs an app change: swipely
+
+- A realistic thin film on the goo's skin (Olex 2026-12-30: "realistic but fast"): the colours of a soap
+  bubble or oil on water, from real light interference. The film's thickness is its colour, and the
+  liquid moves it: thin where it spreads thin or is stirred, thick where it heaps up, draining to the
+  bottom. New settings, in the new group Thin film: Film light (`iri_light`, 0 by default: no film),
+  Thickness in nm, Refractive index, Follow depth, Stretching and Drainage (`iri_thickness`,
+  `iri_index`, `iri_depth`, `iri_stretch`, `iri_drain`).
+- The colours are a formula in the look, not a table: nothing new to load or bind, and nothing is worked
+  out while Film light is 0 (`engine/spec/look/SPEC.md`, "The thin film").
+- What looks different with the settings as they were: nothing.
+- What an app must change: Wall and Oryx nothing. Swipely's own shader draws the film when Swipely asks
+  `GelFluid.look` for `iri` and `iriV` beside its other names and sets those uniforms (the look
+  declares them); until then it draws none.
+
 ## 0.63.0
 
 Needs an app change: swipely

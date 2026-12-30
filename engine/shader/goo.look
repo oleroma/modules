@@ -47,6 +47,8 @@
 // @host uniform float glowOver    1: the skin's glow is drawn by another pass
 // @host optional uniform float shoal       Shallows to the pixel: how high the floor under a shape stands (in the map's depth, 2 · thickness; the map's blue is the water's surface), its dip drawn at each pixel; 0 off (an app may leave it out)
 // @host optional uniform float4 film     the goo's film: its colour (sRGB) and in alpha how solid it is, 0 none (an app may leave it out)
+// @host optional uniform float4 iri      the thin film on the skin (filmShine): x how bright the room it mirrors is (0 none, an app may leave it out), y its thickness (nm), z its refractive index
+// @host optional uniform float4 iriV     what makes that film thicker or thinner (filmThick): x Follow depth, y Stretching, z Drainage
 // @host optional float shoalAt(float2 p)   Shallows' cover at p (px), 0..1, from the app's shapes, exact at every pixel; an app may leave it out (0)
 // @host optional uniform float wdy       1: the dye map holds the water's liquids mixed (alpha: their dye, 0 clear water to 1 full ink; rgb: their colours times it, a straight blend) and the flow map's blue how much they glow for their dye, a quarter (the liquid on the graphics chip); 0: the map holds the dye itself (an app may leave it out)
 // @host optional uniform float mapSmooth   1: the flow and height maps read smooth (liqSmooth, hgtSmooth), 0: straight; an app may leave it out (0)
@@ -524,6 +526,52 @@ float domeAt(float d, float wl) {
     return sqrt(max(1.0 - t * t, 0.0));
 }
 
+// How bright the lamp's image in the thin film is against the room.
+const float FILM_LAMP = 4.0;
+// The most one face of the thin film mirrors: past it (a grazing edge) filmShine's two bounces are too few.
+const float FILM_FACE = 0.35;
+
+// What a film [nm] thick, of refractive index [n], with air (or as good as air) on both sides, mirrors
+// of white light (D65) falling on it where its face is [cz] to the eye (1 face on): linear red, green
+// and blue, 0..1. Light off its front and off its back meet, half a wave apart and 2 n d cos(inside)
+// further on, and cancel or add up by wavelength: a soap film's or an oil film's colours, black where
+// it is far thinner than light's waves and paling to white where it is many of them thick.
+// It is the film's exact sum over all its inner bounces (Airy's), T = (1 - f) / (1 + f) (1 + 2 sum f^m C(m x)),
+// f what one face mirrors, stopped after two, with C, how much of each colour's light is still in
+// step x further on, worked out over the whole spectrum once and written as four fading waves (a least squares fit to
+// the CIE's 1931 eye, as Belcour and Barla 2017 do): no table and no texture. tests/look_shallows.rs
+// holds it to the whole spectrum's sum.
+float3 filmShine(float nm, float n, float cz) {
+    float si = (1.0 - cz * cz) / (n * n);
+    float f0 = (n - 1.0) / (n + 1.0);
+    float om = 1.0 - cz;
+    float f = f0 * f0;
+    f = min(f + (1.0 - f) * om * om * om * om * om, FILM_FACE);
+    // (6.2831853 / 1000: turns to radians, nm to micrometres.)
+    float x = 0.0062831853 * 2.0 * n * nm * sqrt(max(1.0 - si, 0.0));
+    float3 sum = float3(1.0);
+    float fm = 2.0;
+    for (int m = 1; m < 3; m++) {
+        fm *= f;
+        float xm = x * float(m);
+        float4 fade = float4(0.05076, 0.08783, 0.07491, 0.10903) * xm;
+        float4 c = cos(float4(1.51841, 1.65926, 2.20623, 1.74566) * xm) * exp(-fade * fade);
+        sum += fm * float3(dot(c, float4(-0.64906, 4.58228, 0.08175, -3.01497)),
+            dot(c, float4(0.10172, -2.03056, -0.13797, 3.06681)),
+            dot(c, float4(0.00645, 0.11411, 1.14898, -0.26954)));
+    }
+    return clamp(1.0 - (1.0 - f) / (1.0 + f) * sum, float3(0.0), float3(1.0));
+}
+
+// How thick the thin film is (nm) at p: iri.y, but for what the liquid under it does to it. It lies on
+// the liquid, so it is thin where that has spread thin and thick where it heaps up ([bd] its depth, 1
+// even; Follow depth); what is stretched thins, the film holding as much as before ([s], the shear the
+// water has been through lately in FLOW_SHEAR's; Stretching); and its own weight drains it from the
+// top ([y] -1) to the bottom (1; Drainage).
+float filmThick(float bd, float s, float y) {
+    return iri.y * mix(1.0, bd, iriV.x) / (1.0 + iriV.y * s) * (1.0 + iriV.z * clamp(y, -1.0, 1.0));
+}
+
 // How thick the water is where the skin's dome stands [hgt] high (domeAt) and the liquid is [dep]
 // deep (1 even: a sealed liquid's, everywhere), 1 through the dot's middle: the film's own
 // thickness (EDGE, the skin's edge) and the dome over it, [fullness] high, against what they come
@@ -649,7 +697,9 @@ float3 dyeFilter(float4 c, float4 b, float pa, float s, float hgt, float2 dep) {
 // and over what that leaves clear, up to the accent's own opacity [pa], the light alone (mirrored
 // light and sky, the crescent, glints, pearl and sparkles, each as strong
 // as it is there). A clear body shows no body colour and no darkening, only the light.
-float4 gelLit(float4 c, float2 p, float d, float rr, float wl, float2 ce, float r, float3 sf, float ss, float2 kr, float sp, float4 lq, float pa, float3 fk, float2 dep) {
+// The thin film on the skin, [nm] thick here (0 none), lies over all of that: what it mirrors (filmShine)
+// is taken from the light coming up through it, and mirrored from the room and the lamp instead.
+float4 gelLit(float4 c, float2 p, float d, float rr, float wl, float2 ce, float r, float3 sf, float ss, float2 kr, float sp, float4 lq, float pa, float3 fk, float2 dep, float nm) {
     // The slope over a fifth of its radius each way, not a pixel, so where shapes melt together no
     // seam of their fields is lit as a line. Leaned toward its middle's outward way too, as a round drop's is.
     float e = clamp(rr * 0.2, 1.5, 14.0);
@@ -806,11 +856,22 @@ float4 gelLit(float4 c, float2 p, float d, float rr, float wl, float2 ce, float 
     // Under a membrane they lie in the gel: seen through the film.
     if (tight > 0.0) sk *= tr;
     rgb = min(rgb + fc * sk, float3(1.0));
+    // The thin film's own light: the room, brightest overhead (as the mirrored sky, 1 on a flat face), and
+    // the lamp's mirror image, in the film's colours. Where the body is clear it is as solid as it looks
+    // bright (fs), so it looks the same over the page as over a dark body.
+    float3 fi = float3(0.0);
+    float fs = 0.0;
+    if (nm > 0.0) {
+        float3 fr3 = filmShine(nm, iri.z, clamp(nk.z, 0.0, 1.0));
+        fi = min(fr3 * (float3((0.08 + 0.85 * up * up) / SKY_FLAT) + lcol * (FILM_LAMP * lt * s1)) * iri.x, float3(1.0));
+        rgb = min(rgb * (1.0 - fr3) + fi, float3(1.0));
+        fs = pow(max(fi.r, max(fi.g, fi.b)), 0.4545455);
+    }
     // The light alone, for what the body leaves clear: each in its own colour, as strong as it is there.
-    float tk = ps + hl + rf + rk + sk;
+    float tk = ps + hl + rf + rk + sk + fs;
     float3 lc = float3(1.0);
-    if (tk > 0.0001) lc = (dc * ps + fc * sk + mc * (hl + rf) + kc * rk) / tk;
-    float ls = 1.0 - (1.0 - ps) * (1.0 - hl) * (1.0 - rf) * (1.0 - rk) * (1.0 - sk);
+    if (tk > 0.0001) lc = (dc * ps + fc * sk + mc * (hl + rf) + kc * rk + fi * (fs / max(max(fi.r, max(fi.g, fi.b)), 0.0001))) / tk;
+    float ls = 1.0 - (1.0 - ps) * (1.0 - hl) * (1.0 - rf) * (1.0 - rk) * (1.0 - sk) * (1.0 - fs);
     float ba = top * cv;
     float lo = (top - ba) * ls;
     float oa = ba + lo;
@@ -1022,6 +1083,9 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
     // The liquid's own depth for its glow (Liquid glow): 1 even.
     float gdep = 1.0;
     float land = 0.0;
+    // The thin film's thickness here, nm (filmThick), on the liquid's own shapes: 0 none.
+    bool irid = iri.x > 0.0 && iri.y > 0.0 && ow > 0.0;
+    float nm = irid ? filmThick(1.0, 0.0, (p.y - pc.y) / max(rr, 1.0)) * ow : 0.0;
     // Flow glow's share of the liquid's light here (flowStirAt): 1 none.
     float fgl = 1.0;
     // How much of the water's dye here is the inks', not the liquid's own (Ink's glow, glw.w).
@@ -1034,7 +1098,7 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
     bool maps = mapsOn();
     bool liq = maps && liqK.x + liqK.y > 0.0;
     bool fls = maps && flowS.x > 0.0;
-    bool hgts = maps && (hgtK.x > 0.0 || hgtK.y > 0.0 || lqG.x > 0.0 || thk.y != 0.0);
+    bool hgts = maps && (hgtK.x > 0.0 || hgtK.y > 0.0 || lqG.x > 0.0 || thk.y != 0.0 || irid);
     // The dot's surface, sparkles, liquid and gel are read only through its coverage [ac] (its
     // colour over the rest, its glow ac times its light): where it covers nothing they are skipped,
     // and where it covers less than AC_MIN (a melted dot's share fades out across the whole strip,
@@ -1136,6 +1200,12 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
                 float dip = shoal * shoalAt(p) * inside;
                 land = dip;
                 bd = clamp(bd - dip, 0.0, 2.0 * (1.0 - dip));
+            }
+            if (irid) {
+                // (255: the liquid on the processor, which doesn't remember its shear.)
+                float kept = iriV.y > 0.0 ? liqSmooth(g).a * 255.0 : 255.0;
+                float sh = kept < 254.5 ? STIR_MOST * (kept / 254.0) * (kept / 254.0) / FLOW_SHEAR : 0.0;
+                nm = filmThick(mix(1.0, bd, inside), sh * inside, (p.y - pc.y) / max(rr, 1.0)) * ow;
             }
             if (hgtK.x > 0.0) {
                 // The liquid's own surface joins the pattern's: one slope, one strength, for every light.
@@ -1315,7 +1385,7 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
     float lk = clamp(lightCol.a, 0.0, 1.0);
     lq = float4(lq.xy, lq.zw * lk);
     float4 cs = ca;
-    if ((fullness > 0.0 || ss > 0.0 || sp > 0.0 || liq || hgtK.y > 0.0 || clr > 0.0 || fcl != 1.0) && ac > AC_MIN) {
+    if ((fullness > 0.0 || ss > 0.0 || sp > 0.0 || liq || hgtK.y > 0.0 || clr > 0.0 || fcl != 1.0 || nm > 0.0) && ac > AC_MIN) {
         // The body is water in a gel skin (gelLit): it covers as its dye's amount (the alpha) and
         // its thickness say; over what that leaves clear, its light shows at the accent's own
         // opacity as strongly as it is there, and nothing of the body. [ca] is all the dye there
@@ -1325,7 +1395,7 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
         // The sparkles lie in the water's middle: half its thickness is in front of what they mirror.
         float3 fk = float3(1.0);
         if (GLOW_DYE > 0.0 && sp > 0.0) fk = dyeFilter(ca, cf, pa, 0.5, domeAt(da, wl), tdp);
-        cs = gelLit(ca, p, da, rr, wl, ce, r, sf, ss, kr, sp, lq, pa, fk, tdp);
+        cs = gelLit(ca, p, da, rr, wl, ce, r, sf, ss, kr, sp, lq, pa, fk, tdp, nm);
     }
     // The film the liquid lies on, over all the goo's own shape ([ow]): its colour as it is, lit by
     // nothing, seen as far as the water over it lets it through, and alone where the liquid is dry. The

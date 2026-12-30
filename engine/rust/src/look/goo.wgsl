@@ -31,6 +31,8 @@ struct Goo {
     glowOver: vec4f, // float
     shoal: vec4f, // float
     film: vec4f, // float4
+    iri: vec4f, // float4
+    iriV: vec4f, // float4
     wdy: vec4f, // float
     mapSmooth: vec4f, // float
 };
@@ -458,6 +460,37 @@ fn domeAt(d_in: f32, wl_in: f32) -> f32 {
     var t: f32 = clamp(1.0 + d / max(wl, 1.0), 0.0, 1.0);
     return sqrt(max(1.0 - t * t, 0.0));
 }
+const FILM_LAMP: f32 = 4.0;
+const FILM_FACE: f32 = 0.35;
+
+fn filmShine(nm_in: f32, n_in: f32, cz_in: f32) -> vec3f {
+    var nm = nm_in;
+    var n = n_in;
+    var cz = cz_in;
+    var si: f32 = (1.0 - cz * cz) / (n * n);
+    var f0: f32 = (n - 1.0) / (n + 1.0);
+    var om: f32 = 1.0 - cz;
+    var f: f32 = f0 * f0;
+    f = min(f + (1.0 - f) * om * om * om * om * om, FILM_FACE);
+    var x: f32 = 0.0062831853 * 2.0 * n * nm * sqrt(max(1.0 - si, 0.0));
+    var sum: vec3f = vec3f(1.0);
+    var fm: f32 = 2.0;
+    for (var m: i32 = 1; m < 3; m++) {
+        fm *= f;
+        var xm: f32 = x * f32(m);
+        var fade: vec4f = vec4f(0.05076, 0.08783, 0.07491, 0.10903) * xm;
+        var c: vec4f = cos(vec4f(1.51841, 1.65926, 2.20623, 1.74566) * xm) * exp(-fade * fade);
+        sum += fm * vec3f(dot(c, vec4f(-0.64906, 4.58228, 0.08175, -3.01497)), dot(c, vec4f(0.10172, -2.03056, -0.13797, 3.06681)), dot(c, vec4f(0.00645, 0.11411, 1.14898, -0.26954)));
+    }
+    return clamp(1.0 - (1.0 - f) / (1.0 + f) * sum, vec3f(0.0), vec3f(1.0));
+}
+
+fn filmThick(bd_in: f32, s_in: f32, y_in: f32) -> f32 {
+    var bd = bd_in;
+    var s = s_in;
+    var y = y_in;
+    return U.iri.y * mix(1.0, bd, U.iriV.x) / (1.0 + U.iriV.y * s) * (1.0 + U.iriV.z * clamp(y, -1.0, 1.0));
+}
 
 fn thickAt(hgt_in: f32, dep_in: vec2f) -> f32 {
     var hgt = hgt_in;
@@ -534,7 +567,7 @@ fn dyeFilter(c_in: vec4f, b_in: vec4f, pa_in: f32, s_in: f32, hgt_in: f32, dep_i
     return mix(vec3f(1.0), clamp(fc / fb, vec3f(0.0), vec3f(1.0)), vec3f(GLOW_DYE));
 }
 
-fn gelLit(c_in: vec4f, p_in: vec2f, d_in: f32, rr_in: f32, wl_in: f32, ce_in: vec2f, r_in: f32, sf_in: vec3f, ss_in: f32, kr_in: vec2f, sp_in: f32, lq_in: vec4f, pa_in: f32, fk_in: vec3f, dep_in: vec2f) -> vec4f {
+fn gelLit(c_in: vec4f, p_in: vec2f, d_in: f32, rr_in: f32, wl_in: f32, ce_in: vec2f, r_in: f32, sf_in: vec3f, ss_in: f32, kr_in: vec2f, sp_in: f32, lq_in: vec4f, pa_in: f32, fk_in: vec3f, dep_in: vec2f, nm_in: f32) -> vec4f {
     var c = c_in;
     var p = p_in;
     var d = d_in;
@@ -550,6 +583,7 @@ fn gelLit(c_in: vec4f, p_in: vec2f, d_in: f32, rr_in: f32, wl_in: f32, ce_in: ve
     var pa = pa_in;
     var fk = fk_in;
     var dep = dep_in;
+    var nm = nm_in;
     var e: f32 = clamp(rr * 0.2, 1.5, 14.0);
     var g: vec2f = vec2f(0.0);
     if (U.fullness.x > 0.0 || ss > 0.0) {
@@ -662,12 +696,20 @@ fn gelLit(c_in: vec4f, p_in: vec2f, d_in: f32, rr_in: f32, wl_in: f32, ce_in: ve
         sk *= tr;
     }
     rgb = min(rgb + fc * sk, vec3f(1.0));
-    var tk: f32 = ps + hl + rf + rk + sk;
+    var fi: vec3f = vec3f(0.0);
+    var fs: f32 = 0.0;
+    if (nm > 0.0) {
+        var fr3: vec3f = filmShine(nm, U.iri.z, clamp(nk.z, 0.0, 1.0));
+        fi = min(fr3 * (vec3f((0.08 + 0.85 * up * up) / SKY_FLAT) + lcol * (FILM_LAMP * lt * s1)) * U.iri.x, vec3f(1.0));
+        rgb = min(rgb * (1.0 - fr3) + fi, vec3f(1.0));
+        fs = pow(max(fi.r, max(fi.g, fi.b)), 0.4545455);
+    }
+    var tk: f32 = ps + hl + rf + rk + sk + fs;
     var lc: vec3f = vec3f(1.0);
     if (tk > 0.0001) {
-        lc = (dc * ps + fc * sk + mc * (hl + rf) + kc * rk) / tk;
+        lc = (dc * ps + fc * sk + mc * (hl + rf) + kc * rk + fi * (fs / max(max(fi.r, max(fi.g, fi.b)), 0.0001))) / tk;
     }
-    var ls: f32 = 1.0 - (1.0 - ps) * (1.0 - hl) * (1.0 - rf) * (1.0 - rk) * (1.0 - sk);
+    var ls: f32 = 1.0 - (1.0 - ps) * (1.0 - hl) * (1.0 - rf) * (1.0 - rk) * (1.0 - sk) * (1.0 - fs);
     var ba: f32 = top * cv;
     var lo: f32 = (top - ba) * ls;
     var oa: f32 = ba + lo;
@@ -826,6 +868,8 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
     var dep: f32 = 1.0;
     var gdep: f32 = 1.0;
     var land: f32 = 0.0;
+    var irid: bool = (U.iri.x > 0.0 && U.iri.y > 0.0) && ow > 0.0;
+    var nm: f32 = select(0.0, filmThick(1.0, 0.0, (p.y - pc.y) / max(rr, 1.0)) * ow, irid);
     var fgl: f32 = 1.0;
     var inkShare: f32 = 0.0;
     var mixGlow: f32 = -1.0;
@@ -833,7 +877,7 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
     var maps: bool = mapsOn();
     var liq: bool = maps && U.liqK.xy.x + U.liqK.xy.y > 0.0;
     var fls: bool = maps && U.flowS.xyz.x > 0.0;
-    var hgts: bool = maps && (((U.hgtK.xy.x > 0.0 || U.hgtK.xy.y > 0.0) || U.lqG.x > 0.0) || U.thk.xy.y != 0.0);
+    var hgts: bool = maps && ((((U.hgtK.xy.x > 0.0 || U.hgtK.xy.y > 0.0) || U.lqG.x > 0.0) || U.thk.xy.y != 0.0) || irid);
     if (((((U.surf.x > 0.5 || fls) || liq) || hgts) && da < 1e4) && ac > AC_MIN) {
         var sz: f32 = max(rr * U.surf.z, 1.0);
         var x0: vec2f = (p - pc) / sz;
@@ -903,6 +947,11 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
                 var dip: f32 = U.shoal.x * shoalAt(p) * inside;
                 land = dip;
                 bd = clamp(bd - dip, 0.0, 2.0 * (1.0 - dip));
+            }
+            if (irid) {
+                var kept: f32 = select(255.0, liqSmooth(g).a * 255.0, U.iriV.y > 0.0);
+                var sh: f32 = select(0.0, STIR_MOST * (kept / 254.0) * (kept / 254.0) / FLOW_SHEAR, kept < 254.5);
+                nm = filmThick(mix(1.0, bd, inside), sh * inside, (p.y - pc.y) / max(rr, 1.0)) * ow;
             }
             if (U.hgtK.xy.x > 0.0) {
                 var skim: f32 = min(bd / THIN_FILM, 1.0);
@@ -1030,12 +1079,12 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
     var lk: f32 = clamp(U.lightCol.a, 0.0, 1.0);
     lq = vec4f(lq.xy, lq.zw * lk);
     var cs: vec4f = ca;
-    if (((((((U.fullness.x > 0.0 || ss > 0.0) || sp > 0.0) || liq) || U.hgtK.xy.y > 0.0) || U.clr.x > 0.0) || fcl != 1.0) && ac > AC_MIN) {
+    if ((((((((U.fullness.x > 0.0 || ss > 0.0) || sp > 0.0) || liq) || U.hgtK.xy.y > 0.0) || U.clr.x > 0.0) || fcl != 1.0) || nm > 0.0) && ac > AC_MIN) {
         var fk: vec3f = vec3f(1.0);
         if (GLOW_DYE > 0.0 && sp > 0.0) {
             fk = dyeFilter(ca, cf, pa, 0.5, domeAt(da, wl), tdp);
         }
-        cs = gelLit(ca, p, da, rr, wl, ce, r, sf, ss, kr, sp, lq, pa, fk, tdp);
+        cs = gelLit(ca, p, da, rr, wl, ce, r, sf, ss, kr, sp, lq, pa, fk, tdp, nm);
     }
     var fa: f32 = clamp(U.film.w, 0.0, 1.0) * pa * ow;
     if (fa > 0.0) {
