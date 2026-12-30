@@ -57,7 +57,7 @@ float shoalAt(float2 p) { return 0.0; }
 // @host optional uniform float shoal       Shallows to the pixel: how high the floor under a shape stands (in the map's depth, 2 · thickness; the map's blue is the water's surface), its dip drawn at each pixel; 0 off (an app may leave it out)
 // @host optional uniform float4 film     the goo's film: its colour (sRGB) and in alpha how solid it is, 0 none (an app may leave it out)
 // @host optional uniform float4 iri      the thin film on the skin (filmShine): x how bright the room it mirrors is (0 none, an app may leave it out), y its thickness (nm), z its refractive index
-// @host optional uniform float4 iriV     what makes that film thicker or thinner (filmThick): x Follow depth (where the liquid carries no film of its own), z Drainage
+// @host optional uniform float4 iriV     what makes that film thicker or thinner (filmThick): x Follow depth, z Drainage
 // @host optional float shoalAt(float2 p)   Shallows' cover at p (px), 0..1, from the app's shapes, exact at every pixel; an app may leave it out (0)
 // @host optional uniform float wdy       1: the dye map holds the water's liquids mixed (alpha: their dye, 0 clear water to 1 full ink; rgb: their colours times it, a straight blend) and the flow map's blue how much they glow for their dye, a quarter (the liquid on the graphics chip); 0: the map holds the dye itself (an app may leave it out)
 // @host optional uniform float mapSmooth   1: the flow and height maps read smooth (liqSmooth, hgtSmooth), 0: straight; an app may leave it out (0)
@@ -1216,8 +1216,9 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
                 // map's alpha, a 127th each (255: the liquid on the processor, which carries none: its depth alone).
                 float laid = hm.a * 255.0;
                 float share = laid < 254.5 ? laid / 127.0 : mix(1.0, bd, iriV.x);
-                // Over the app's shallows and where it is dry, the film is no thicker than the liquid there.
-                share = min(share, bd / THIN_FILM);
+                // Over the app's shallows and where it is dry, the film is no thicker than the liquid there, as
+                // much as it follows the depth at all.
+                share = min(share, mix(1.0, bd / THIN_FILM, iriV.x));
                 nm = filmThick(mix(1.0, share, inside), (p.y - pc.y) / max(rr, 1.0)) * ow;
             }
             if (hgtK.x > 0.0) {

@@ -887,7 +887,7 @@ pub trait Goo {
                 if irid {
                     let mut laid: f32 = hm.w * 255.0f32;
                     let mut share: f32 = if laid < 254.5f32 { laid / 127.0f32 } else { mix(1.0f32, bd, self.iriV().x) };
-                    share = min(share, bd / THIN_FILM);
+                    share = min(share, mix(1.0f32, bd / THIN_FILM, self.iriV().x));
                     nm = self.filmThick(mix(1.0f32, share, inside), (p.y - pc.y) / max(rr, 1.0f32)) * ow;
                 }
                 if self.hgtK().x > 0.0f32 {

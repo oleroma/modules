@@ -952,7 +952,7 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
             if (irid) {
                 var laid: f32 = hm.a * 255.0;
                 var share: f32 = select(mix(1.0, bd, U.iriV.x), laid / 127.0, laid < 254.5);
-                share = min(share, bd / THIN_FILM);
+                share = min(share, mix(1.0, bd / THIN_FILM, U.iriV.x));
                 nm = filmThick(mix(1.0, share, inside), (p.y - pc.y) / max(rr, 1.0)) * ow;
             }
             if (U.hgtK.xy.x > 0.0) {

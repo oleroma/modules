@@ -155,8 +155,8 @@ let lab, waiting = false, look = 0, settings = [], begins = [], rows = new Map()
 const changed = () => (saved.changed[LOOKS[look].name] ??= {});
 const valueOf = (s) => changed()[s.name] ?? s.default;
 
-// Slow motion: the liquid's time a fifth as fast as the clock's.
-const SLOW = 0.2;
+// Slow motion: the liquid's time half as fast as the clock's.
+const SLOW = 0.5;
 const speed = () => saved.speed[LOOKS[look].name] ?? 1;
 const showSpeed = () => $("speed").setAttribute("aria-pressed", String(speed() < 1));
 
@@ -328,30 +328,26 @@ function startLook(k) {
 }
 
 // A test may play by itself (`play`): the shape pulled round a ring by hand, let go, and the picture
-// held a moment later (`hold` seconds; Go on or a touch moves it again). Its moves come at the liquid's
-// own times, a pull every PULL_S, so every screen plays the same. `view` is how many of the engine's
-// px it needs, laid over the whole stage: the shape and its grid's cells grow together. `speed`: how
-// fast time goes.
-const PULL_S = 0.05, PULLS = 14, STILL_S = 0.15;
+// held a moment later (`hold` ticks; Go on or a touch moves it again). It moves in ticks, each one step of
+// the liquid, with a pull every PULL ticks, so every screen shows the very same. `view` is how many of the
+// engine's px it needs, laid over the whole stage: the shape and its grid's cells grow together. `speed`:
+// how fast time goes.
+const TICK_S = 1 / 60, PULL = 3, PULLS = 14, STILL = 9;
 const PATH = [[150, 220], ...Array.from({ length: PULLS }, (_, i) => [210 + 70 * Math.cos((i + 1) * 0.9), 250 + 60 * Math.sin((i + 1) * 0.9)])];
 let play = null;
 const setMoves = (on) => { moves = on; $("play").textContent = on ? "Pause" : "Go on"; };
-const stopPlay = () => { if (play?.k > 0 && play.k <= PULLS) lab.release(); play = null; };
-// Plays what comes before the liquid's next `dt` seconds.
-function played(dt) {
-  play.t += dt;
-  while (play && play.t >= STILL_S + play.k * PULL_S) {
-    if (play.k === 0) {
-      const [cx, cy] = [canvas.width / dpr / 2, canvas.height / dpr / 2];
-      if (!lab.grab(cx, cy)) return void (play = null);
-    }
-    if (play.k < PULLS) {
-      const [a, b] = [PATH[play.k], PATH[play.k + 1]];
-      lab.drag(b[0] - a[0], b[1] - a[1]);
-    } else if (play.k === PULLS) lab.release();
-    play.k++;
-    if (play.k * PULL_S > PULLS * PULL_S + play.hold) { play = null; setMoves(false); }
-  }
+const stopPlay = () => { if (play?.held) lab.release(); play = null; };
+// `dt` seconds on: whether the liquid is to take its next tick, its pull made.
+function ticked(dt) {
+  play.left = Math.min(play.left + dt, 2 * TICK_S);
+  if (play.left < TICK_S - 1e-4) return false;
+  play.left -= TICK_S;
+  const n = play.tick++ - STILL, k = n / PULL;
+  if (n === 0) play.held = lab.grab(canvas.width / dpr / 2, canvas.height / dpr / 2);
+  if (play.held && k === PULLS) { play.held = false; lab.release(); }
+  if (play.held && Number.isInteger(k) && k >= 0) lab.drag(PATH[k + 1][0] - PATH[k][0], PATH[k + 1][1] - PATH[k][1]);
+  if (n >= PULLS * PULL + play.hold) { play = null; setMoves(false); }
+  return true;
 }
 
 function startTest(t) {
@@ -361,7 +357,7 @@ function startTest(t) {
   startLook(LOOKS.findIndex((l) => l.name === t.look));
   // Held in range, and what is the app's already not counted as changed.
   for (const s of settings) if (s.name in t.set) set(s, t.set[s.name]);
-  play = t.play ? { t: 0, k: 0, hold: t.play.hold } : null;
+  play = t.play ? { left: 0, tick: 0, held: false, hold: t.play.hold } : null;
   say(`${t.name}: ${t.note}`);
 }
 
@@ -492,7 +488,7 @@ canvas.addEventListener("wheel", (e) => {
 
 // ---- The buttons ------------------------------------------------------------------------------
 
-$("play").onclick = () => { play = null; setMoves(!moves); };
+$("play").onclick = () => setMoves(!moves);
 $("speed").onclick = () => { const n = LOOKS[look].name; saved.speed[n] = speed() < 1 ? 1 : SLOW; showSpeed(); save(); };
 $("reset").onclick = () => { play = null; setMoves(true); lab.reset(); textKey = ""; fit(); };
 $("shake").onclick = () => lab.shake();
@@ -546,8 +542,8 @@ function frame(now) {
   }
   placeText();
   const dt = Math.min(gap / 1000, 0.1);
-  if (play && !waiting && moves) played(dt * speed());
-  drawn += lab.frame(dt, speed(), hz, moves);
+  if (!play || waiting || !moves) drawn += lab.frame(dt, speed(), hz, moves);
+  else if (ticked(dt * speed())) drawn += lab.frame(TICK_S, 1, hz, true);
   if (waiting && lab.ready()) { waiting = false; $("note").hidden = true; }
   const wrong = lab.error();
   if (wrong) stop(`The engine stopped: ${wrong}`);
