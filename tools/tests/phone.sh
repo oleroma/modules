@@ -67,4 +67,14 @@ if sign other 9 main; then fail "another key signs"; fi
 grep -q "isn't the key" "$root/out" || fail "another key isn't named: $(cat "$root/out")"
 key=""
 if sign none 9 main; then fail "signs without a key"; fi
+
+# The next build number is one more than the highest published, of either kind.
+mkdir "$root/bin"
+printf '#!/usr/bin/env bash\ncat "%s"\n' "$root/assets" >"$root/bin/gh"
+chmod +x "$root/bin/gh"
+next_build() { PATH="$root/bin:$PATH" bash "$root/modules/engine/phone.sh" next-build 2>/dev/null; }
+printf '%s\n' engine.txt engine-windows.txt libengine_jni-9.so libengine_jni-21.so engine-22.dll engine-8.dll >"$root/assets"
+[ "$(next_build)" = 23 ] || fail "the next build number"
+echo engine.txt >"$root/assets"
+if next_build; then fail "counts on from nothing"; fi
 echo "engine download: ok"

@@ -40,4 +40,4 @@ oryx-win and Wall, `engine.aar` for swipely). See [engine/README.md](engine/READ
 
 The agent pipeline (the shared part of `AGENTS.md`, `.agents/`, workflows) is set up
 by the Rulesetter, not here. modules has no app of its own: its build
-is the engine (`engine/build.sh`). The apps build on the Windows PC in Git Bash, as [How builds run on Windows](.agents/docs/building.md) explains.
+is the engine, in CI only (`agent-build ci <branch>`, or Pipe). The apps build on the Windows PC in Git Bash, as [How builds run on Windows](.agents/docs/building.md) explains.
