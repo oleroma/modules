@@ -4048,7 +4048,7 @@ mod liquid {
         };
         // Combs: five cells in a row, each other one a good step up and down.
         let comb = |v: [f32; 5]| {
-            let step = |k: usize| (v[k + 1] - v[k]) * if k % 2 == 0 { 1.0 } else { -1.0 };
+            let step = |k: usize| (v[k + 1] - v[k]) * if k.is_multiple_of(2) { 1.0 } else { -1.0 };
             let all = [step(0), step(1), step(2), step(3)];
             all.iter().all(|d| *d > 6.0) || all.iter().all(|d| *d < -6.0)
         };
