@@ -276,7 +276,7 @@ impl Lab {
         let (cells, cell) = match self.look {
             Look::Vinyl => {
                 let size = gas::grids(&self.gases)
-                    .map_or([0.0; 2], |(g, _)| [g.width() as f32, g.height() as f32]);
+                    .map_or([0.0; 2], |g| [g.gas.width() as f32, g.gas.height() as f32]);
                 (size, self.gas.size.0 / size[0].max(1.0))
             }
             Look::Swipely | Look::OryxWin => {

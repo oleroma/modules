@@ -32,6 +32,7 @@ use std::collections::HashMap;
 pub mod clock;
 mod fastest;
 pub mod handoff;
+pub mod light;
 pub mod liquid;
 /// The grid's uniforms, bindings and full-grid triangle; the app's WGSL comes after it.
 /// The liquid carried from one grid onto the next.
@@ -1117,6 +1118,8 @@ pub struct Fluid {
     clock: Clocked,
     /// Reads how fast a gas flows ([`Fluid::frame_with`]), made with the first that asks.
     speed: Option<fastest::OfAGas>,
+    /// The light behind each gas's body.
+    light: light::Light,
 }
 
 /// The clock is made with the first step: only then is there a queue to ask how fast it ticks.
@@ -1260,6 +1263,7 @@ impl Fluid {
             taken: 0,
             clock: Clocked::NotYet,
             speed: None,
+            light: light::Light::new(),
         }
     }
 
@@ -1452,6 +1456,29 @@ impl Fluid {
     pub fn read(&self, key: &str) -> Option<&wgpu::Texture> {
         let sim = self.sims.get(key)?.as_ref().ok()?;
         sim.last.map(|_| &sim.grids[READ])
+    }
+
+    /// Lights fluid `key` as it is now with `lamp` behind its body; none puts it out.
+    pub(crate) fn light(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &str,
+        lamp: Option<&light::Lamp>,
+    ) {
+        let sim = self.sims.get(key).and_then(|s| s.as_ref().ok());
+        let (Some(lamp), Some(sim)) = (lamp, sim.filter(|s| s.last.is_some())) else {
+            self.light.out(key);
+            return;
+        };
+        let grids = (&sim.grids[READ], sim.coloured.then(|| &sim.grids[HUE]));
+        self.light
+            .step(device, queue, key, grids, lamp, self.clock.pass());
+    }
+
+    /// The light fluid `key` sends to the eye ([`Fluid::light`]), while it is lit.
+    pub(crate) fn lit(&self, key: &str) -> Option<&wgpu::Texture> {
+        self.light.shown(key)
     }
 
     /// The mass each cell of fluid `key` holds past its rest, ρ − 1 (R32Float; a wall holds its

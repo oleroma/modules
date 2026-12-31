@@ -432,6 +432,38 @@ settings! {
         "The most cells the grid may have at this level: a shape so big that Cell size would need more gets bigger cells instead (the size in use shows by Cell size). On the processor at most 40,000, whatever this says.";
     ULTRA_SPARKLES = "Performance" "ultra_sparkles" "Ultra: sparkles" 1.0, 0.0, 3.0, 0.01,
         "The share of the sparkles the liquid carries at this level: 1 as many as Smooth, 3 three times as many.";
+    BACK_LIGHT = "Light behind" "back_light" "Brightness" 0.0, 0.0, 1000.0, 5.0,
+        "How bright a lamp behind the solid in the gas (a record) is, %: its beams leave the solid's edge and show only where they meet gas. 0 off.";
+    BACK_HUE = "Light behind" "back_hue" "Hue" 40.0, 0.0, 360.0, 1.0,
+        "The lamp's colour, degrees round the colour wheel.";
+    BACK_VIVID = "Light behind" "back_vivid" "Vividness" 25.0, 0.0, 100.0, 1.0,
+        "How vivid that colour is, %: 0 white, 100 the pure hue.";
+    BACK_REACH = "Light behind" "back_reach" "Reach" 10.0, 1.0, 300.0, 1.0,
+        "How far the light gets through thick gas before a third of it is left, mm. Short: clouds glow on the side the light comes from and throw dark shadows. Long: it shines through them all.";
+    BACK_INSIDE = "Light behind" "back_inside" "Glow inside" 85.0, 0.0, 98.0, 1.0,
+        "How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds glow from within, and shadows fill with soft light. 0: only what the beams hit shows.";
+    BACK_DUST = "Light behind" "back_dust" "Dust in the air" 2.0, 0.0, 30.0, 0.5,
+        "Fine dust all through the air, % of thick gas: the beams show in it even where there is no gas, with the shadows the clouds throw. 0: light shows only on the gas.";
+    BACK_BEAMS = "Light behind" "back_beams" "Beams at once" 9.0, 0.0, 60.0, 1.0,
+        "How many beams the lamp throws at the same time.";
+    BACK_WIDTH = "Light behind" "back_width" "Beam width" 22.0, 2.0, 120.0, 1.0,
+        "How wide each beam is, degrees (all the way round is 360).";
+    BACK_BETWEEN = "Light behind" "back_between" "Light between the beams" 8.0, 0.0, 100.0, 1.0,
+        "Light the lamp gives evenly all the way round besides its beams, %.";
+    BACK_LIFE = "Light behind" "back_life" "Beam life" 3.0, 0.1, 20.0, 0.1,
+        "How long a beam shines before it is gone, seconds: short flickers, long drifts.";
+    BACK_TRAVEL = "Light behind" "back_travel" "Beam travel" 0.0, -60.0, 60.0, 1.0,
+        "How fast the beams sweep round, turns a minute (below 0: anticlockwise).";
+    BACK_RANDOM_PLACE = "Light behind" "back_random_place" "Random beam place" 100.0, 0.0, 100.0, 1.0,
+        "Where a new beam comes, %: 0 evenly spaced, 100 anywhere round the edge.";
+    BACK_RANDOM_START = "Light behind" "back_random_start" "Random beam start" 100.0, 0.0, 100.0, 1.0,
+        "When a new beam comes, %: 0 all together, 100 at any moment.";
+    BACK_RANDOM_LIGHT = "Light behind" "back_random_light" "Random beam brightness" 100.0, 0.0, 100.0, 1.0,
+        "How unlike the beams are in brightness, %: at 100 most are dimmer than Brightness and a few up to four times as bright.";
+    BACK_RANDOM_WIDTH = "Light behind" "back_random_width" "Random beam width" 70.0, 0.0, 100.0, 1.0,
+        "How unlike the beams are in width, %: at 100 from a tenth to nearly twice Beam width.";
+    BACK_DICE = "Light behind" "back_dice" "Beam dice" 1.0, 1.0, 99.0, 1.0,
+        "Another number throws the beams' dice again: other places and strengths, just as random.";
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
@@ -528,6 +560,26 @@ pub const JETS: [S; 24] = [
     S::JET_DICE,
 ];
 
+/// The settings of the light behind a gas's solid ([`super::backlight`]), as an app shows them.
+pub const BACKLIGHT: [S; 16] = [
+    S::BACK_LIGHT,
+    S::BACK_HUE,
+    S::BACK_VIVID,
+    S::BACK_REACH,
+    S::BACK_INSIDE,
+    S::BACK_DUST,
+    S::BACK_BEAMS,
+    S::BACK_WIDTH,
+    S::BACK_BETWEEN,
+    S::BACK_LIFE,
+    S::BACK_TRAVEL,
+    S::BACK_RANDOM_PLACE,
+    S::BACK_RANDOM_START,
+    S::BACK_RANDOM_LIGHT,
+    S::BACK_RANDOM_WIDTH,
+    S::BACK_DICE,
+];
+
 /// Waves this fast or faster are an incompressible fluid's (Liquid › Wave speed at its slider's last
 /// stop, [`last_stop`]; a value saved when the slider ran to 5000 too): it never piles up.
 pub fn wave_of(mm_a_second: f32) -> f32 {
@@ -549,11 +601,13 @@ pub fn waves(get: impl Fn(S) -> f32) -> f32 {
     }
 }
 
-/// Whether the liquid layer uses setting `name` (all but [`NOT_LIQUID`] and [`JETS`]).
+/// Whether the liquid layer uses setting `name` (all but [`NOT_LIQUID`], [`JETS`] and
+/// [`BACKLIGHT`], which need a solid in the fluid).
 pub fn liquid_uses(name: &str) -> bool {
     !NOT_LIQUID
         .iter()
         .chain(&JETS)
+        .chain(&BACKLIGHT)
         .any(|s| SETTINGS[*s as usize].name == name)
 }
 

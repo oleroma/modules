@@ -6,6 +6,7 @@
 //! key. The grid's cells are a Performance level's Cell size ([`cell_of`]). The source that pours it
 //! is the app's WGSL.
 
+use super::backlight::{self, Backlight};
 use super::jets::{self, Control, Jets};
 use super::settings::{self, S, SETTINGS};
 use crate::bank::json::Json;
@@ -46,10 +47,12 @@ pub const USES: [S; 20] = [
     S::COLOUR_MIX,
 ];
 
-/// Every setting a gas runs on, in the order an app shows them: the flow's ([`USES`]) and the jets'
-/// ([`settings::JETS`]).
+/// Every setting a gas runs on, in the order an app shows them: the flow's ([`USES`]), the jets'
+/// ([`settings::JETS`]) and the light's behind it ([`settings::BACKLIGHT`]).
 pub fn all() -> impl Iterator<Item = S> {
-    USES.into_iter().chain(settings::JETS)
+    USES.into_iter()
+        .chain(settings::JETS)
+        .chain(settings::BACKLIGHT)
 }
 
 /// Whether a gas runs on setting `name` ([`all`]).
@@ -62,6 +65,7 @@ pub fn acts(s: S, vals: &[f32]) -> bool {
     match s {
         S::WAVE => vals[S::COMPRESSIBLE as usize] > 0.5,
         s if settings::JETS.contains(&s) => jets::acts(s, vals),
+        s if settings::BACKLIGHT.contains(&s) => backlight::acts(s, vals),
         _ => true,
     }
 }
@@ -141,6 +145,9 @@ pub struct Gases {
     vals: HashMap<String, Vec<f32>>,
     /// Each gas's jets, from its body's rim.
     jets: HashMap<String, Jets>,
+    /// The lamp behind each gas's body, and each gas's own colour in its light (linear).
+    lamps: HashMap<String, Backlight>,
+    tints: HashMap<String, [f32; 3]>,
     /// Each gas's own time.
     clocks: HashMap<String, Clock>,
 }
@@ -169,6 +176,8 @@ impl Gases {
             fluid: Fluid::new(device),
             vals: HashMap::new(),
             jets: HashMap::new(),
+            lamps: HashMap::new(),
+            tints: HashMap::new(),
             clocks: HashMap::new(),
         }
     }
@@ -212,6 +221,12 @@ impl Gases {
         self.fluid.picture(device, queue, key, picture);
     }
 
+    /// The colour gas `key` is in the light behind it where it carries none (linear; white until
+    /// told): what light it passes on takes this colour, the deeper in the more.
+    pub fn tint(&mut self, key: &str, rgb: [f32; 3]) {
+        self.tints.insert(key.to_owned(), rgb);
+    }
+
     /// Steps gas `key` up to time `t` (s), poured by its source `wgsl` and by the jets from its
     /// body's rim, where `at` says, as its settings say.
     pub fn step(
@@ -238,6 +253,14 @@ impl Gases {
         let speed = speed_of(g(S::FLOW_SPEED));
         let mut e = self.effects(key, at.mm, at.colour);
         e.spin /= speed;
+        // (The lamp is no part of the gas: its beams move in our time.)
+        let defaults = gas_defaults();
+        let lamp = self.lamps.entry(key.to_owned()).or_default().lamp(
+            self.vals.get(key).unwrap_or(&defaults),
+            t,
+            (at.rect, at.body, at.mm),
+            self.tints.get(key).copied().unwrap_or([1.0; 3]),
+        );
         let t = self.clocks.entry(key.to_owned()).or_default().at(t, speed);
         let _timing = Timing::of(Count::StepNs);
         let blowing = self.vals.get(key).and_then(|v| Control::of(v));
@@ -252,6 +275,9 @@ impl Gases {
         self.fluid.begin_step(device, queue);
         self.fluid
             .frame_with(device, queue, key, wgsl, &step, &e, t)?;
+        // (A ring's grid is bent round its middle: no light is worked out for it.)
+        let lamp = lamp.filter(|_| at.ring.is_none());
+        self.fluid.light(device, queue, key, lamp.as_ref());
         self.fluid.end_step(device, queue);
         work::add(Count::Steps, self.fluid.taken() - before);
         Ok(())
@@ -265,6 +291,12 @@ impl Gases {
     /// The colour gas `key` carries for shaders to read, when it carries one.
     pub fn colour(&self, key: &str) -> Option<&wgpu::Texture> {
         self.fluid.colour(key)
+    }
+
+    /// The light gas `key` sends to the eye from the lamp behind it, for the app to add to its picture
+    /// (linear rgb, a texel a cell of [`Gases::read`]'s grid); none while the lamp is off.
+    pub fn light(&self, key: &str) -> Option<&wgpu::Texture> {
+        self.fluid.lit(key)
     }
 
     /// Each gas's grid and steps so far.
