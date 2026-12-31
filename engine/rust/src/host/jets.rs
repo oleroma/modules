@@ -276,7 +276,6 @@ pub(super) enum Die {
     Lean,
     Sway,
     Zone,
-    ZoneReach,
 }
 
 /// A number from -1 to 1 of jet `slot`'s life `k`.

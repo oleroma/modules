@@ -191,8 +191,42 @@ fn zones_light_the_rim_unevenly() {
     assert!(most < 1.2 * least, "even: {least} {most}");
     let (least, most) = round(&[("back_uneven", 100.0)]);
     assert!(most > 3.0 * least, "zones: {least} {most}");
-    let (least, most) = round(&[("back_uneven_reach", 100.0), ("back_falloff", 4.0)]);
-    assert!(most > 1.5 * least, "uneven falloff: {least} {most}");
+}
+
+/// How far from the solid's edge the rim light is half as bright as beside it, every 5 degrees where the
+/// cloud isn't.
+fn edge(set: &[(&str, f32)]) -> Vec<f32> {
+    let falloff = [("back_falloff", 6.0)];
+    let s = shown(200, &[&falloff, set].concat()).expect("lit");
+    let ways = (9..=63).map(|k| (k as f32 * 5.0).to_radians().sin_cos());
+    ways.map(|(y, x)| {
+        let at = |out: f32| s.at(200.0 + (47.0 + out) * x, 200.0 + (47.0 + out) * y);
+        let half = 0.5 * at(0.0);
+        (0..60)
+            .map(|k| 2.0 * k as f32)
+            .find(|out| at(*out) < half)
+            .unwrap_or(120.0)
+    })
+    .collect()
+}
+
+#[test]
+fn the_rim_lights_edge_bulges_and_dents_smoothly() {
+    let spread = |e: &[f32]| {
+        let f = |a: (f32, f32), b: &f32| (a.0.min(*b), a.1.max(*b));
+        e.iter().fold((f32::MAX, 0.0), f)
+    };
+    let (near, far) = spread(&edge(&[]));
+    assert!(far <= near + 4.0, "a clean ring: {near} {far}");
+    let bumps = [("back_uneven_reach", 100.0), ("back_bump_detail", 0.0)];
+    let bumpy = edge(&bumps);
+    let (near, far) = spread(&bumpy);
+    assert!(far > 1.8 * near, "bulges: {near} {far}");
+    // Bigger bumps, a smoother line; other dice, other bumps.
+    let step = |e: &[f32]| e.windows(2).map(|w| (w[0] - w[1]).abs()).sum::<f32>();
+    let big = edge(&[&bumps[..], &[("back_bump_size", 30.0)]].concat());
+    assert!(step(&big) < 0.7 * step(&bumpy));
+    assert_ne!(edge(&[&bumps[..], &[("back_dice", 2.0)]].concat()), bumpy);
 }
 
 #[test]

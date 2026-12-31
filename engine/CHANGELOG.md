@@ -9,11 +9,12 @@ Needs an app change: Wall
   leave the edge, come and go and differ by chance. Gas they meet lights up and throws a shadow; thick clouds
   pass light on inside themselves and glow from within, the deeper the more in their own colour. Fine dust in
   the air shows the beams where there is no gas (`engine/spec/blocks/FLUID.md`, "The light behind").
-- The light can also shine all the way round the edge, evenly or in zones that drift, with a falloff close to the
-  edge or far from it (Olex 2026-12-31: "zones of stronger and weaker light around that reaches unevenly").
+- The light can also shine all the way round the edge, with a falloff close to the edge or far from it, a ring or
+  one whose outer edge bulges, dents and wavers, and in zones of stronger and weaker light that drift (Olex
+  2026-12-31: "zones of stronger and weaker light around that reaches unevenly").
 - New settings, the group Light behind: Brightness (`back_light`, 0 by default: off), Hue, Vividness, Even rim
-  light, Falloff, Uneven rim light, Uneven falloff, Light zones, Zone drift, Reach through gas, Glow inside, Dust
-  in the air, Beams at once, Beam width, Beam life, Beam travel, the beams' randomness and dice.
+  light, Falloff, Uneven rim light, Bump size, Bump detail, Bump speed, Uneven brightness, Bright zones, Zone
+  drift, Reach through gas, Glow inside, Dust in the air, Beams at once, Beam width, Beam life, Beam travel, the beams' randomness and dice.
 - What looks different with the settings as they were: nothing, and nothing is worked out.
 - What an app must change: Wall, to have it, adds the picture `light(key)` (linear rgb, read as the gas's own
   grid is) to the gas's light, tells the gas its colour with `tint(key, rgb)` (linear), and lists the new

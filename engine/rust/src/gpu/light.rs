@@ -12,6 +12,8 @@ use std::collections::HashMap;
 /// Rays round the lamp and places along each (written into light.wgsl).
 pub const RAYS: usize = 1024;
 const PLACES: usize = 256;
+/// After how many changes the rim light's bumps come again (written into light.wgsl).
+pub const BUMPS_AGAIN: u32 = 256;
 /// The most cells the scattered light is solved on: six times as many looked the same, to 4 steps of
 /// 8-bit colour, and cost several times as much.
 const CELLS_MOST: f32 = 5_000.0;
@@ -31,15 +33,23 @@ const RAY_BYTES: u64 = 8;
 #[derive(Clone, Debug)]
 pub struct Lamp {
     /// The light that leaves the rim round it, [`RAYS`] places clockwise from the left, 1 as bright
-    /// as white is: the beams', the even light, how many times [`Lamp::falloff`] that one goes, and
-    /// nothing.
-    pub rim: Vec<[f32; 4]>,
+    /// as white is: the beams' and the rim light's.
+    pub rim: Vec<[f32; 2]>,
     /// Its colour, linear.
     pub colour: [f32; 3],
     /// The gas's own colour, linear, where it carries none.
     pub gas: [f32; 3],
     /// How far from the rim the light has faded to half; endless: it only spreads.
     pub falloff: f32,
+    /// How far the rim light's edge bulges out and dents in, a share of that, 0..1.
+    pub bulge: f32,
+    /// How big a bulge is, how much finer ones ride on it (0..1), and how many times each has turned
+    /// into another (the bumps come again after [`BUMPS_AGAIN`]).
+    pub bump: f32,
+    pub detail: f32,
+    pub bumps: f32,
+    /// Which bumps they are.
+    pub seed: u32,
     /// How far light gets through gas as thick as 1 before a third of it is left (1 / e).
     pub reach: f32,
     /// How much of the light the gas stops goes on inside it, 0..1; the rest leaves it.
@@ -60,7 +70,7 @@ impl Lamp {
         [w, h].map(|x| (x / cell).floor().max(CELLS_LEAST) as u32)
     }
 
-    fn block(&self, cells: [u32; 2]) -> [f32; 24] {
+    fn block(&self, cells: [u32; 2]) -> [f32; 28] {
         let [x, y, w, h] = self.rect;
         let [cx, cy, r] = self.body;
         // As far as the grid's furthest corner.
@@ -74,7 +84,8 @@ impl Lamp {
             lr, lg, lb, self.inside,
             gr, gg, gb, 1.0 / self.reach.max(1e-3),
             across, down, w / across, h / down,
-            self.dust, 1.0 / self.falloff.max(1e-3), 0.0, 0.0,
+            self.dust, 1.0 / self.falloff.max(1e-3), self.detail, self.seed as f32,
+            self.bulge, 1.0 / self.bump.max(1e-3), self.bumps, 0.0,
         ];
         block
     }
@@ -159,7 +170,7 @@ impl Light {
         let Some(lit) = self.lit.get(key) else { return };
         queue.write_buffer(&lit.lamp, 0, &f32_bytes(&lamp.block(cells)));
         let mut rim = lamp.rim.clone();
-        rim.resize(RAYS, [0.0, 0.0, 1.0, 0.0]);
+        rim.resize(RAYS, [0.0; 2]);
         queue.write_buffer(&lit.rim, 0, &f32_bytes(rim.as_flattened()));
         let mut encoder = device.create_command_encoder(&Default::default());
         {
@@ -186,7 +197,8 @@ impl Default for Light {
 impl Passes {
     fn new(device: &wgpu::Device) -> Passes {
         let source = format!(
-            "const RAYS: i32 = {RAYS};\nconst PLACES: i32 = {PLACES};\n{}",
+            "const RAYS: i32 = {RAYS};\nconst PLACES: i32 = {PLACES};\n\
+             const AGAIN: i32 = {BUMPS_AGAIN};\n{}",
             include_str!("light.wgsl")
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -384,7 +396,7 @@ impl Lit {
         let uniform = wgpu::BufferUsages::UNIFORM;
         let storage = wgpu::BufferUsages::STORAGE;
         let numbers = buffer(device, "lamp", size_of_val(&block) as u64, uniform);
-        let rim = buffer(device, "lamp rim", (RAYS * 16) as u64, storage);
+        let rim = buffer(device, "lamp rim", (RAYS * 8) as u64, storage);
         let beams = buffer(device, "beams", (RAYS * PLACES * 4) as u64, storage);
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let shown = grid(device, size, READ_FORMAT);
@@ -481,6 +493,11 @@ mod tests {
                 colour: [1.0; 3],
                 gas: [1.0; 3],
                 falloff: f32::INFINITY,
+                bulge: 0.0,
+                bump: 1.0,
+                detail: 0.0,
+                bumps: 0.0,
+                seed: 1,
                 reach: 100.0,
                 inside: 0.5,
                 dust: 0.0,

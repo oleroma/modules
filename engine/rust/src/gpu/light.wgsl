@@ -16,8 +16,11 @@ struct Lamp {
     gas: vec4<f32>,
     // the coarse grid's cells across and down, a cell's sizes (design units)
     grid: vec4<f32>,
-    // how thick the dust in the air is, everywhere; one over how far from the rim the light is half
+    // how thick the dust in the air is, everywhere; one over how far from the rim the light is half; how
+    // much finer bumps ride on the big ones; which bumps they are
     air: vec4<f32>,
+    // the rim light's edge: how far it bulges and dents, a share of Falloff, one over a bulge's size, how often they changed
+    edge: vec4<f32>,
 };
 // A level of the cascades: which quarter turn, its number (rays 2^n cells long), the grid's cells along
 // and across that way, a cell's size.
@@ -30,7 +33,7 @@ struct Level { turn: u32, n: u32, along: i32, across: i32, cell: f32, a: f32, b:
 @group(0) @binding(4) var t_tint: texture_2d<f32>;
 @group(0) @binding(5) var t_medium: texture_2d<f32>;
 @group(0) @binding(6) var t_glow: texture_2d<f32>;
-@group(0) @binding(7) var<storage, read> rim: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read> rim: array<vec2<f32>>;
 @group(0) @binding(8) var<storage, read> beams: array<f32>;
 @group(0) @binding(9) var<storage, read_write> o_beams: array<f32>;
 @group(0) @binding(10) var<storage, read> near: array<vec2<u32>>;
@@ -60,10 +63,54 @@ fn colour_at(uv: vec2<f32>) -> vec3<f32> {
     return mix(u.gas.rgb, full, clamp(had.a, 0.0, 1.0));
 }
 
-// How much of the light is left `far` times as far as where half of it is: as on a wall with a lamp in
-// front of it, going round the place it faces.
+// How much of the light is left `far` times as far as where half of it is: a glow that has an edge, but
+// a soft one.
 fn left(far: f32) -> f32 {
-    return 1.0 / (1.0 + far * far);
+    return exp2(-far * sqrt(far));
+}
+
+// Three chance numbers -1 to 1 for a corner of the bumps' lattice (PCG3D: Jarzynski, Olano 2020).
+fn chance(at: vec3<i32>) -> vec3<f32> {
+    var v = vec3<u32>(at) * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> vec3<u32>(16u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return vec3<f32>(v >> vec3<u32>(8u)) / 8388608.0 - 1.0;
+}
+// Smooth chance in the plane and in time (gradient noise), about -1 to 1; it comes again after `again`.
+fn smooth_chance(p: vec3<f32>, again: i32, salt: i32) -> f32 {
+    let i = vec3<i32>(floor(p));
+    let f = fract(p);
+    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    var sum = 0.0;
+    for (var k = 0; k < 8; k++) {
+        let corner = vec3<i32>(k & 1, (k >> 1u) & 1, k >> 2u);
+        let c = vec3<f32>(corner);
+        let at = i + corner;
+        let slope = chance(vec3<i32>(at.x, at.y, at.z % again + salt));
+        let share = mix(1.0 - w, w, c);
+        sum += share.x * share.y * share.z * dot(slope, f - c);
+    }
+    return 1.6 * sum;
+}
+// How many times as far as Falloff the rim light goes toward `way`, `out` from the solid's middle: bumps
+// in the plane, drawn out a little, so that the edge is a wavering line and not rays.
+fn bulge(way: vec2<f32>, out: f32) -> f32 {
+    if (u.edge.x <= 0.0) {
+        return 1.0;
+    }
+    let q = way * (u.body.z + 0.5 * (out - u.body.z)) * u.edge.y;
+    let salt = i32(u.air.w) * 4096;
+    var n = smooth_chance(vec3<f32>(q, u.edge.z), AGAIN, salt);
+    if (u.air.z > 0.0) {
+        n += u.air.z * 0.5 * smooth_chance(vec3<f32>(2.1 * q + 7.3, 2.0 * u.edge.z), 2 * AGAIN, salt + 1024);
+        n += u.air.z * 0.25 * smooth_chance(vec3<f32>(4.3 * q + 3.1, 4.0 * u.edge.z), 4 * AGAIN, salt + 2048);
+    }
+    return 1.0 + u.edge.x * tanh(1.5 * n);
 }
 
 // Each beam from the rim out: its light at every place along it, spread the wider the further, faded
@@ -82,7 +129,7 @@ fn cs_beams(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = 0; k < PLACES; k++) {
         let r = u.body.z + f32(k) * step;
         let far = (r - u.body.z) * u.air.y;
-        let light = given.x * left(far) + given.y * left(far / given.z);
+        let light = given.x * left(far) + given.y * left(far / bulge(way, r));
         o_beams[ray * PLACES + k] = light * u.body.z / max(r, 1e-3) * exp(-met * u.gas.w);
         met += gas_at(u.body.xy + way * (r + 0.5 * step)) * step;
     }

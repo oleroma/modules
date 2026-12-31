@@ -7,7 +7,7 @@
 
 use super::jets::{dice, Control, Die, Jets, Random};
 use super::settings::{S, SETTINGS};
-use crate::gpu::light::{Lamp, RAYS};
+use crate::gpu::light::{Lamp, BUMPS_AGAIN, RAYS};
 use std::f32::consts::TAU;
 
 /// How much of its life a beam takes to swell and to die away.
@@ -16,9 +16,8 @@ const SWELL: f32 = 0.4;
 const BARE: f32 = 0.05;
 /// Places round the rim the zones are worked out at; between them they run straight.
 const ZONE_PLACES: usize = 256;
-/// How many times as far as Falloff the light may go in a zone at Uneven falloff 100, and as many
-/// times less.
-const FURTHER_MOST: f32 = 5.0;
+/// How far the light's edge bulges out and dents in at Uneven rim light 100, a share of Falloff.
+const BULGE_MOST: f32 = 0.8;
 
 /// The beams as settings `v` ([`SETTINGS`]' order) have them; none: the lamp is off.
 fn beams(v: &[f32]) -> Option<Control> {
@@ -68,8 +67,9 @@ pub fn acts(s: S, v: &[f32]) -> bool {
         | S::BACK_BETWEEN => true,
         S::BACK_UNEVEN => v[S::BACK_BETWEEN as usize] > 0.0,
         S::BACK_UNEVEN_REACH => v[S::BACK_BETWEEN as usize] > 0.0 && falloff(v).is_finite(),
+        S::BACK_BUMP_SIZE | S::BACK_BUMP_DETAIL | S::BACK_BUMP_SPEED => bulge(v) > 0.0,
         S::BACK_ZONES | S::BACK_ZONE_CHANGE => Zones::of(v).is_some(),
-        S::BACK_DICE => v[S::BACK_BEAMS as usize] > 0.5 || Zones::of(v).is_some(),
+        S::BACK_DICE => v[S::BACK_BEAMS as usize] > 0.5 || bulge(v) > 0.0 || Zones::of(v).is_some(),
         _ => v[S::BACK_BEAMS as usize] > 0.5,
     }
 }
@@ -84,13 +84,21 @@ fn falloff(v: &[f32]) -> f32 {
     }
 }
 
-/// The rim light's zones: stronger and weaker, further and nearer, no two alike, melting into each other.
+/// How unlike the rim light's edge is round the rim, 0..1.
+fn bulge(v: &[f32]) -> f32 {
+    if v[S::BACK_BETWEEN as usize] > 0.0 && falloff(v).is_finite() {
+        v[S::BACK_UNEVEN_REACH as usize] / 100.0
+    } else {
+        0.0
+    }
+}
+
+/// The rim light's zones: stronger and weaker, no two alike, melting into each other.
 struct Zones {
     /// About how many there are round the rim.
     count: f32,
-    /// How unlike they are in strength and in how far they go, 0..1.
+    /// How unlike they are in strength, 0..1.
     strength: f32,
-    reach: f32,
     seed: u32,
 }
 
@@ -101,22 +109,17 @@ impl Zones {
         let zones = Zones {
             count: g(S::BACK_ZONES).round().max(1.0),
             strength: g(S::BACK_UNEVEN) / 100.0,
-            reach: if falloff(v).is_finite() {
-                g(S::BACK_UNEVEN_REACH) / 100.0
-            } else {
-                0.0
-            },
             seed: g(S::BACK_DICE) as u32,
         };
-        (g(S::BACK_BETWEEN) > 0.0 && (zones.strength > 0.0 || zones.reach > 0.0)).then_some(zones)
+        (g(S::BACK_BETWEEN) > 0.0 && zones.strength > 0.0).then_some(zones)
     }
 
     /// Smooth chance round the rim, -1 to 1 at [`ZONE_PLACES`] places, after `changes` changes: waves
     /// round it, about [`Zones::count`] of them, of chance heights, each drifting its own way.
-    fn chance(&self, die: Die, changes: f64) -> Vec<f32> {
+    fn chance(&self, changes: f64) -> Vec<f32> {
         let waves: Vec<[f32; 3]> = (1..=2 * self.count as usize)
             .map(|k| {
-                let d = |i: i64| dice(self.seed, k, i, die);
+                let d = |i: i64| dice(self.seed, k, i, Die::Zone);
                 let off = (k as f32 - self.count) / (0.35 * self.count + 0.4);
                 let height = (-off * off).exp() * (1.0 + 0.5 * d(0));
                 let turned = (f64::from(d(2)) * changes).rem_euclid(1.0) as f32;
@@ -136,22 +139,12 @@ impl Zones {
             .collect()
     }
 
-    /// How many times as strong the light is at [`ZONE_PLACES`] places round the rim, and how many
-    /// times as far it goes.
-    fn rim(&self, changes: f64) -> Vec<[f32; 2]> {
-        let (strong, far) = (
-            self.chance(Die::Zone, changes),
-            self.chance(Die::ZoneReach, changes),
-        );
-        let each = strong.iter().zip(far).map(|(s, f)| {
-            // (Any place from dark to three times as strong, as strong in all as an even light.)
-            let g = 0.5 + 0.5 * s;
-            let strength = 1.0 + self.strength * (3.0 * g * g - 1.0);
-            // (A strong zone mostly goes further too, as a nearer lamp's would.)
-            let further = (0.8 * s + 0.4 * f).clamp(-1.0, 1.0);
-            [strength, FURTHER_MOST.powf(self.reach * further)]
-        });
-        each.collect()
+    /// How many times as strong the light is at [`ZONE_PLACES`] places round the rim: from dark to three
+    /// times, as strong in all as an even light.
+    fn rim(&self, changes: f64) -> Vec<f32> {
+        let g = self.chance(changes).into_iter().map(|s| 0.5 + 0.5 * s);
+        g.map(|g| 1.0 + self.strength * (3.0 * g * g - 1.0))
+            .collect()
     }
 }
 
@@ -159,8 +152,9 @@ impl Zones {
 #[derive(Default)]
 pub struct Backlight {
     beams: Jets,
-    /// How often the zones have changed, and when that was last moved on, s.
+    /// How often the zones and the bumps have changed, and when that was last moved on, s.
     changes: f64,
+    bumps: f64,
     last: Option<f64>,
 }
 
@@ -179,20 +173,19 @@ impl Backlight {
         let g = |s: S| v[s as usize];
         let gone = (t - self.last.replace(t).unwrap_or(t)).max(0.0);
         self.changes += gone * f64::from(g(S::BACK_ZONE_CHANGE)) / 60.0;
+        self.bumps += gone * f64::from(g(S::BACK_BUMP_SPEED)) / 60.0;
         let zones = Zones::of(v).map(|z| z.rim(self.changes));
         let zone = |ray: usize| {
-            zones.as_ref().map_or([1.0; 2], |z| {
+            zones.as_ref().map_or(1.0, |z| {
                 let at = (ray * ZONE_PLACES) as f32 / RAYS as f32;
                 let (a, b) = (z[at as usize], z[(at as usize + 1) % ZONE_PLACES]);
-                [0, 1].map(|k| a[k] + (b[k] - a[k]) * at.fract())
+                a + (b - a) * at.fract()
             })
         };
         let even = g(S::BACK_BETWEEN) / 100.0;
         let beams = self.beams.rim(&c, &[]);
-        let rim = beams.iter().enumerate().map(|(ray, r)| {
-            let [strength, further] = zone(ray);
-            [r[0], even * strength, further, 0.0]
-        });
+        let rim = beams.iter().enumerate();
+        let rim = rim.map(|(ray, r)| [r[0], even * zone(ray)]);
         let power = g(S::BACK_LIGHT) / 100.0;
         let hue = super::hsv(g(S::BACK_HUE) / 360.0, g(S::BACK_VIVID) / 100.0);
         let [x, y, w, h] = rect;
@@ -202,6 +195,11 @@ impl Backlight {
             colour: hue.map(|c| linear(c) * power),
             gas,
             falloff: falloff(v) / mm.max(1e-6),
+            bulge: BULGE_MOST * bulge(v),
+            bump: g(S::BACK_BUMP_SIZE) / mm.max(1e-6),
+            detail: g(S::BACK_BUMP_DETAIL) / 100.0,
+            bumps: self.bumps.rem_euclid(f64::from(BUMPS_AGAIN)) as f32,
+            seed: g(S::BACK_DICE) as u32,
             reach: g(S::BACK_REACH) / mm.max(1e-6),
             inside: g(S::BACK_INSIDE) / 100.0,
             dust: g(S::BACK_DUST) / 100.0,
@@ -260,8 +258,13 @@ mod tests {
         assert!(moved.fold(0.0, f32::max) > 0.2);
     }
 
-    /// The rim light's strengths and how far it goes, round the rim after `t` seconds, no beams.
-    fn rim(t: f64, pairs: &[(S, f32)]) -> (Vec<f32>, Vec<f32>) {
+    /// The rim light's strengths round the rim after `t` seconds, no beams.
+    fn rim(t: f64, pairs: &[(S, f32)]) -> Vec<f32> {
+        let l = lamp(t, pairs);
+        assert!(l.rim.iter().all(|r| r[0] == 0.0));
+        l.rim.iter().map(|r| r[1]).collect()
+    }
+    fn lamp(t: f64, pairs: &[(S, f32)]) -> Lamp {
         let alone = [
             (S::BACK_LIGHT, 100.0),
             (S::BACK_BEAMS, 0.0),
@@ -270,9 +273,7 @@ mod tests {
         let v = set(&[&alone, pairs].concat());
         let mut b = Backlight::default();
         b.lamp(&v, 0.0, AT, [1.0; 3]);
-        let l = b.lamp(&v, t, AT, [1.0; 3]).expect("on");
-        assert!(l.rim.iter().all(|r| r[0] == 0.0));
-        l.rim.iter().map(|r| (r[1], r[2])).unzip()
+        b.lamp(&v, t, AT, [1.0; 3]).expect("on")
     }
     fn ends(v: &[f32]) -> (f32, f32) {
         let f = |a: (f32, f32), b: &f32| (a.0.min(*b), a.1.max(*b));
@@ -280,12 +281,14 @@ mod tests {
     }
 
     #[test]
-    fn the_rim_light_is_even_until_it_has_zones() {
-        let (light, far) = rim(3.0, &[]);
-        assert_eq!((ends(&light), ends(&far)), ((1.0, 1.0), (1.0, 1.0)));
-        // Uneven falloff needs a Falloff.
-        let (_, far) = rim(3.0, &[(S::BACK_UNEVEN_REACH, 100.0)]);
-        assert_eq!(ends(&far), (1.0, 1.0));
+    fn the_rim_light_is_even_until_asked_otherwise() {
+        assert_eq!(ends(&rim(3.0, &[])), (1.0, 1.0));
+        assert_eq!(lamp(3.0, &[]).bulge, 0.0);
+        // Its edge bulges only where a Falloff makes one.
+        let bulging = (S::BACK_UNEVEN_REACH, 100.0);
+        assert_eq!(lamp(3.0, &[bulging]).bulge, 0.0);
+        let l = lamp(3.0, &[bulging, (S::BACK_FALLOFF, 10.0)]);
+        assert_eq!((l.bulge, l.bumps, l.bump), (BULGE_MOST, 1.0, 40.0));
     }
 
     #[test]
@@ -293,12 +296,10 @@ mod tests {
         let mut all = 0.0;
         for seed in 1..=20 {
             for count in [1.0, 3.0, 8.0] {
-                let (light, far) = rim(
+                let light = rim(
                     0.0,
                     &[
                         (S::BACK_UNEVEN, 100.0),
-                        (S::BACK_UNEVEN_REACH, 100.0),
-                        (S::BACK_FALLOFF, 20.0),
                         (S::BACK_ZONES, count),
                         (S::BACK_DICE, seed as f32),
                     ],
@@ -308,8 +309,6 @@ mod tests {
                     least >= 0.0 && most <= 3.0 && most > least + 1.0,
                     "{least} {most}"
                 );
-                let (near, further) = ends(&far);
-                assert!(near > 0.199 && further < 5.01 && further > 2.5 * near);
                 // (Round the end too.)
                 let step = (0..RAYS).map(|i| (light[i] - light[(i + 1) % RAYS]).abs());
                 let step = step.fold(0.0, f32::max);
@@ -327,7 +326,7 @@ mod tests {
     fn zones_drift_as_fast_as_asked() {
         let moved = |change: f32| {
             let v = [(S::BACK_UNEVEN, 100.0), (S::BACK_ZONE_CHANGE, change)];
-            let (a, b) = (rim(0.0, &v).0, rim(5.0, &v).0);
+            let (a, b) = (rim(0.0, &v), rim(5.0, &v));
             a.iter()
                 .zip(&b)
                 .map(|(a, b)| (a - b).abs())

@@ -561,10 +561,13 @@ random patterns ... and it will naturally light up our gas"). Off by default, an
 | Vividness (`back_vivid`) | % | 0–100 | 25 | How vivid that colour is, %: 0 white, 100 the pure hue. |
 | Even rim light (`back_between`) | % | 0–100 | 8 | Light all the way round the edge, besides the beams, % of Brightness. With Beams at once at 0 it is the only light. |
 | Falloff (`back_falloff`) | mm | 1–300 | none | How far from the edge the light has faded to half, mm: small, a thin glow close to the edge; big, it fills the screen. At the last stop it only thins out as it spreads. |
-| Uneven rim light (`back_uneven`) | % | 0–100 | 0 | How unlike the rim light is round the edge, %: 0 the same all round, 100 zones from dark to three times as bright that melt into each other. |
-| Uneven falloff (`back_uneven_reach`) | % | 0–100 | 0 | How unlike the rim light's Falloff is round the edge, %: at 100 the light goes up to five times as far in one place and a fifth as far in another. Nothing while Falloff is at its last stop. |
-| Light zones (`back_zones`) | – | 1–8 | 3 | About how many stronger zones the uneven rim light has round the edge; no two are alike. |
-| Zone drift (`back_zone_change`) | times/min | 0–30 | 2 | How fast the zones drift and turn into others, about how many times a minute; 0 they stand still. |
+| Uneven rim light (`back_uneven_reach`) | % | 0–100 | 0 | How far the rim light's outer edge bulges out and dents in, %: 0 a clean ring, 100 up to nearly twice as far as Falloff in one place and a fifth of it in another, with smooth ways between. Nothing while Falloff is at its last stop. |
+| Bump size (`back_bump_size`) | mm | 1–100 | 8 | How big those bulges are, mm: small, a frayed edge; big, a few wide swells. |
+| Bump detail (`back_bump_detail`) | % | 0–100 | 25 | How much finer bumps ride on the big ones, %: 0 round and smooth, 100 ragged like a flame. |
+| Bump speed (`back_bump_speed`) | times/min | 0–200 | 20 | How fast the bulges swell, sink and turn into others, times a minute; 0 they stand still. |
+| Uneven brightness (`back_uneven`) | % | 0–100 | 0 | How unlike the rim light is in brightness round the edge, %: 0 the same all round, 100 zones from dark to three times as bright that melt into each other. |
+| Bright zones (`back_zones`) | – | 1–8 | 3 | About how many brighter zones Uneven brightness makes round the edge; no two are alike. |
+| Zone drift (`back_zone_change`) | times/min | 0–30 | 2 | How fast those zones drift and turn into others, about how many times a minute; 0 they stand still. |
 | Reach through gas (`back_reach`) | mm | 1–300 | 10 | How far the light gets through thick gas before a third of it is left, mm. Short: clouds glow on the side the light comes from and throw dark shadows. Long: it shines through them all. |
 | Glow inside (`back_inside`) | % | 0–98 | 85 | How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds glow from within, and shadows fill with soft light. 0: only what the beams hit shows. |
 | Dust in the air (`back_dust`) | % | 0–30 | 2 | Fine dust all through the air, % of thick gas: the beams show in it even where there is no gas, with the shadows the clouds throw. 0: light shows only on the gas. |
@@ -576,19 +579,23 @@ random patterns ... and it will naturally light up our gas"). Off by default, an
 | Random beam start (`back_random_start`) | % | 0–100 | 100 | When a new beam comes, %: 0 all together, 100 at any moment. |
 | Random beam brightness (`back_random_light`) | % | 0–100 | 100 | How unlike the beams are in brightness, %: at 100 most are dimmer than Brightness and a few up to four times as bright. |
 | Random beam width (`back_random_width`) | % | 0–100 | 70 | How unlike the beams are in width, %: at 100 from a tenth to nearly twice Beam width. |
-| Light dice (`back_dice`) | – | 1–99 | 1 | Another number throws the beams' and the zones' dice again: other places and strengths, just as random. |
+| Light dice (`back_dice`) | – | 1–99 | 1 | Another number throws the beams', the bumps' and the zones' dice again: other places and strengths, just as random. |
 
 - **Beams.** What leaves the edge is worked out as the jets are (`host::jets`: lives, chance, dice), at 1,024
   places round it, in our time, not the gas's (Flow speed leaves it). Each ray is followed straight out through
   256 places, weaker as 1 / distance as it spreads, and by e^(-gas met / Reach): Beer and Lambert's law.
   So a cloud is bright toward the lamp and throws a shadow.
-- **Falloff** thins it once more, by 1 / (1 + (d / Falloff)²), d the way from the edge: half at Falloff, a tenth
-  three times as far out, as on a wall with a lamp in front of it. None at its last stop.
-- **The rim light** shines all the way round besides the beams, or alone (Beams at once 0). Uneven rim light and
-  Uneven falloff make zones of it (Olex 2026-12-31: "like it's some kind of natural source behind ... zones of
-  stronger and weaker light around that reaches unevenly"): waves round the rim, most of them about Light zones
-  to a turn, of chance heights, each drifting its own way at about Zone drift. The light is as much in all as an
-  even one's, from none to three times as much at a place; a stronger zone mostly goes further too.
+- **Falloff** thins it once more, by 2^(-(d / Falloff)^1.5), d the way from the edge: half at Falloff, a seventh
+  twice as far out. A glow with an edge of its own, but a soft one. None at its last stop.
+- **The rim light** shines all the way round besides the beams, or alone (Beams at once 0). Uneven rim light makes
+  its outer edge a wavering line, not rays (Olex 2026-12-31, with a drawing: "something like this, with smooth
+  transitions, animated and controllable"): Falloff grows and shrinks over the plane by smooth chance (gradient
+  noise in the plane and in time) as big as Bump size, up to 0.8 of itself, with Bump detail's finer bumps, a half
+  and a quarter as big, on it. The noise is drawn out to twice its size outward, or the light broke up into
+  clouds; more, and it became rays. Bump speed runs it, in our time.
+- **Uneven brightness** makes zones of the rim light (Olex 2026-12-31: "zones of stronger and weaker light around"):
+  waves round the rim, most of them about Bright zones to a turn, of chance heights, each drifting its own way at
+  about Zone drift. The light is as much in all as an even one's, from none to three times as much at a place.
 - **Scattering.** Of the light a place in the gas stops, Glow inside is sent on evenly all round, in the gas's
   colour, and meets more gas. It is solved with holographic radiance cascades (Freeman, Sannikov, Margel
   2025, arXiv 2505.02041), as the Living matter lab's light was, with the gas as the medium. One more
@@ -601,7 +608,7 @@ random patterns ... and it will naturally light up our gas"). Off by default, an
   (30,000 gave the same picture, to 7 steps of 8-bit colour), and only one pass runs on the gas's own grid.
 - The gas on a ring's bent grid (`GasPlace::ring`) gets no light.
 
-Tests: `tests/gas_light.rs` (shadows; falloff; zones; what Glow inside fills; as bright on any grid), `host::backlight`.
+Tests: `tests/gas_light.rs` (shadows; falloff; the bumps of the rim light's edge; zones; what Glow inside fills; as bright on any grid), `host::backlight`.
 
 ## Swirl's push
 

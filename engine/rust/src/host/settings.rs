@@ -468,14 +468,20 @@ settings! {
         "Light all the way round the edge, besides the beams, % of Brightness. With Beams at once at 0 it is the only light.";
     BACK_FALLOFF = "Light behind" "back_falloff" "Falloff" 300.0, 1.0, 300.0, 1.0,
         "How far from the edge the light has faded to half, mm: small, a thin glow close to the edge; big, it fills the screen. At the last stop it only thins out as it spreads.";
-    BACK_UNEVEN = "Light behind" "back_uneven" "Uneven rim light" 0.0, 0.0, 100.0, 1.0,
-        "How unlike the rim light is round the edge, %: 0 the same all round, 100 zones from dark to three times as bright that melt into each other.";
-    BACK_UNEVEN_REACH = "Light behind" "back_uneven_reach" "Uneven falloff" 0.0, 0.0, 100.0, 1.0,
-        "How unlike the rim light's Falloff is round the edge, %: at 100 the light goes up to five times as far in one place and a fifth as far in another. Nothing while Falloff is at its last stop.";
-    BACK_ZONES = "Light behind" "back_zones" "Light zones" 3.0, 1.0, 8.0, 1.0,
-        "About how many stronger zones the uneven rim light has round the edge; no two are alike.";
+    BACK_UNEVEN_REACH = "Light behind" "back_uneven_reach" "Uneven rim light" 0.0, 0.0, 100.0, 1.0,
+        "How far the rim light's outer edge bulges out and dents in, %: 0 a clean ring, 100 up to nearly twice as far as Falloff in one place and a fifth of it in another, with smooth ways between. Nothing while Falloff is at its last stop.";
+    BACK_BUMP_SIZE = "Light behind" "back_bump_size" "Bump size" 8.0, 1.0, 100.0, 0.5,
+        "How big those bulges are, mm: small, a frayed edge; big, a few wide swells.";
+    BACK_BUMP_DETAIL = "Light behind" "back_bump_detail" "Bump detail" 25.0, 0.0, 100.0, 1.0,
+        "How much finer bumps ride on the big ones, %: 0 round and smooth, 100 ragged like a flame.";
+    BACK_BUMP_SPEED = "Light behind" "back_bump_speed" "Bump speed" 20.0, 0.0, 200.0, 1.0,
+        "How fast the bulges swell, sink and turn into others, times a minute; 0 they stand still.";
+    BACK_UNEVEN = "Light behind" "back_uneven" "Uneven brightness" 0.0, 0.0, 100.0, 1.0,
+        "How unlike the rim light is in brightness round the edge, %: 0 the same all round, 100 zones from dark to three times as bright that melt into each other.";
+    BACK_ZONES = "Light behind" "back_zones" "Bright zones" 3.0, 1.0, 8.0, 1.0,
+        "About how many brighter zones Uneven brightness makes round the edge; no two are alike.";
     BACK_ZONE_CHANGE = "Light behind" "back_zone_change" "Zone drift" 2.0, 0.0, 30.0, 0.5,
-        "How fast the zones drift and turn into others, about how many times a minute; 0 they stand still.";
+        "How fast those zones drift and turn into others, about how many times a minute; 0 they stand still.";
     BACK_REACH = "Light behind" "back_reach" "Reach through gas" 10.0, 1.0, 300.0, 1.0,
         "How far the light gets through thick gas before a third of it is left, mm. Short: clouds glow on the side the light comes from and throw dark shadows. Long: it shines through them all.";
     BACK_INSIDE = "Light behind" "back_inside" "Glow inside" 85.0, 0.0, 98.0, 1.0,
@@ -499,7 +505,7 @@ settings! {
     BACK_RANDOM_WIDTH = "Light behind" "back_random_width" "Random beam width" 70.0, 0.0, 100.0, 1.0,
         "How unlike the beams are in width, %: at 100 from a tenth to nearly twice Beam width.";
     BACK_DICE = "Light behind" "back_dice" "Light dice" 1.0, 1.0, 99.0, 1.0,
-        "Another number throws the beams' and the zones' dice again: other places and strengths, just as random.";
+        "Another number throws the beams', the bumps' and the zones' dice again: other places and strengths, just as random.";
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
@@ -611,14 +617,17 @@ pub const JETS: [S; 37] = [
 ];
 
 /// The settings of the light behind a gas's solid ([`super::backlight`]), as an app shows them.
-pub const BACKLIGHT: [S; 21] = [
+pub const BACKLIGHT: [S; 24] = [
     S::BACK_LIGHT,
     S::BACK_HUE,
     S::BACK_VIVID,
     S::BACK_BETWEEN,
     S::BACK_FALLOFF,
-    S::BACK_UNEVEN,
     S::BACK_UNEVEN_REACH,
+    S::BACK_BUMP_SIZE,
+    S::BACK_BUMP_DETAIL,
+    S::BACK_BUMP_SPEED,
+    S::BACK_UNEVEN,
     S::BACK_ZONES,
     S::BACK_ZONE_CHANGE,
     S::BACK_REACH,
