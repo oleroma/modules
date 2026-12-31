@@ -1,5 +1,23 @@
 # engine changelog
 
+## 0.66.0
+
+Needs an app change: swipely
+
+- A realistic thin film on the goo's skin (Olex 2026-12-30: "realistic but fast"): the colours of a soap
+  bubble or oil on water, from real light interference. The film's thickness is its colour: thin
+  where the liquid is shallow or stirred, and Carried by the liquid says how much of that pattern stays
+  when the liquid stops. New settings, in the new group Thin film: Film light (`iri_light`, 0 by default: no film),
+  Thickness in nm, Refractive index, Follow depth, Stretching, Carried by the liquid, Evens out and Drainage
+  (`iri_thickness`, `iri_index`, `iri_depth`, `iri_stretch`, `iri_carried`, `iri_evens`, `iri_drain`).
+- The colours are a formula in the look, not a table: nothing new to load or bind, and nothing is worked
+  out while Film light is 0 (`engine/spec/look/SPEC.md`, "The thin film").
+- What looks different with the settings as they were: nothing.
+- What an app must change: Wall and Oryx nothing. Swipely's own shader draws the film when Swipely asks
+  `GelFluid.look` for `iri` and `iriV` beside its other names and sets those uniforms (the look
+  declares them); until then it draws none. With a film on, the height map's alpha is the film's
+  thickness (whole with none, as before), so that map must not be premultiplied.
+
 ## 0.65.0
 
 - A gas's jets come truly at random where their randomness says so (Olex 2026-12-28: "they don't produce

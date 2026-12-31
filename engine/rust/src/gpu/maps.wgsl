@@ -34,6 +34,10 @@ struct Maps {
     // Each liquid, the base's first and then each poured one's (the fields' 0 on): its dye, dye
     // times glow.
     liq: array<vec4<f32>, 10>,
+    // The thin film on the liquid: there is none (0), or 1 and the share of it the liquid carries
+    // (1 to 2), how much its thickness follows the liquid's
+    // depth, how much stirring stretches it thinner, how fast it evens out (a share a second; 0 never)
+    film: vec4<f32>,
 };
 // The water's liquids, each cell: how much of the water each poured liquid is (its share), and
 // nothing else of what it is: its dye and glow are
@@ -55,12 +59,12 @@ struct Maps {
 const POURED: i32 = 9;
 @group(0) @binding(0) var<uniform> u: Maps;
 // The flow (depth, flow in radii a second, spin), what was fed (x: wall), the surface (x: its height, y: the
-// shear the water remembers, a second) as the last step left it (or, for the maps, as this one did).
+// shear the water remembers, a second, z: how much thicker than laid the thin film is, a share) as the last step left it (or, for the maps, as this one did).
 @group(0) @binding(1) var t_read: texture_2d<f32>;
 @group(0) @binding(2) var t_fed: texture_2d<f32>;
 @group(0) @binding(4) var t_hgt: texture_2d<f32>;
 @group(0) @binding(5) var o_dye: texture_storage_2d_array<rgba32float, write>;
-@group(0) @binding(6) var o_hgt: texture_storage_2d<rg32float, write>;
+@group(0) @binding(6) var o_hgt: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(7) var o_flow: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(8) var o_ink: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(9) var o_height: texture_storage_2d<rgba8unorm, write>;
@@ -146,6 +150,33 @@ fn between(t: texture_2d<f32>, p: vec2<f32>, own: vec2<i32>) -> vec4<f32> {
     return sum / wt;
 }
 
+// How thick the liquid shows (0 dry, 0.5 at rest, 1 the most) that stands `past` its rest depth.
+fn thick_of(past: f32) -> f32 {
+    let thick = 0.5 + soft_limit(past * 0.8, 0.5, u.k.z);
+    // Never above the water that is there, so a cell run dry reads as dry, not as soft_limit's last
+    // sliver of depth.
+    return select(thick, min(thick, 0.5 + 0.5 * past), past < 0.0);
+}
+
+// How much of the shear remakes the thin film: a share of the way to what the depth and the stir make
+// of it, for each radius a radius slides at a fast stream's shear, and less in proportion slower. So a
+// stirred film is made anew, folded as it goes, and as the liquid calms it keeps its swirls and is
+// only carried.
+const FILM_REMADE: f32 = 0.25;
+// The shear of a fast stream, a second (the look's FLOW_SHEAR).
+const FILM_SHEAR: f32 = 20.0;
+// The thin film over cell `c`, `deep` (1 at rest) and sheared `shear` a second now, `kept` lately, that
+// was `was` thicker than laid where it came from, a step on.
+fn film_on(was: f32, deep: f32, shear: f32, kept: f32, dt: f32) -> f32 {
+    if (u.film.x < 0.5) {
+        return 0.0;
+    }
+    let made = mix(1.0, 2.0 * thick_of(deep - 1.0), u.film.y) / (1.0 + u.film.z * kept / FILM_SHEAR) - 1.0;
+    let stirred = was + (made - was) * (1.0 - exp(-FILM_REMADE * shear * shear / FILM_SHEAR * dt));
+    // What the liquid doesn't carry of it is as thick as the depth and the stir make it right now.
+    return mix(made, stirred * exp(-u.film.w * dt), u.film.x - 1.0);
+}
+
 // How fast the flow at cell `c` slides past and stretches itself (a second, radii a second per
 // radius), read H_REF across whatever the grid, as the look reads it: its change less its plain
 // turning, so a swirl that only turns stirs nothing.
@@ -182,9 +213,11 @@ fn cs_surface(@builtin(global_invocation_id) id: vec3<u32>) {
     let h = (textureLoad(t_read, c, 0).x - 1.0) * u.k3.x;
     let flow = textureLoad(t_read, c, 0).yz;
     let trail = vec2<f32>(c) + 0.5 - flow * dt / u.grid.z;
-    let was = between(t_hgt, trail, c).y;
-    let kept = was + (shear_at(c) - was) * (1.0 - exp(-dt / max(u.k3.y, 1e-3)));
-    textureStore(o_hgt, c, vec4<f32>(h, kept, 0.0, 1.0));
+    let was = between(t_hgt, trail, c);
+    let shear = shear_at(c);
+    let kept = was.y + (shear - was.y) * (1.0 - exp(-dt / max(u.k3.y, 1e-3)));
+    let film = film_on(was.z, textureLoad(t_read, c, 0).x, shear, kept, dt);
+    textureStore(o_hgt, c, vec4<f32>(h, kept, film, 1.0));
 }
 
 // The ink carried by the flow along one way, spread and poured in (cs_ink carries it along the
@@ -522,7 +555,7 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     if (s.x < 0) {
         textureStore(o_flow, c, vec4<f32>(128.0 / 255.0, 128.0 / 255.0, 0.0, 1.0));
         textureStore(o_ink, c, vec4<f32>(0.0));
-        textureStore(o_height, c, vec4<f32>(128.0 / 255.0, 128.0 / 255.0, 0.0, 1.0));
+        textureStore(o_height, c, vec4<f32>(128.0 / 255.0, 128.0 / 255.0, 0.0, select(1.0, 127.0 / 255.0, u.film.x > 0.5)));
         return;
     }
     let soft = u.k.z;
@@ -586,16 +619,13 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     // surface only that share as high.
     let room = 1.0 - cover_at(s) * u.k3.z;
     let past = (r.x - 1.0) * room;
-    var thick = 0.5 + soft_limit(past * 0.8, 0.5, soft);
-    // Never above the water that is there, so a cell run dry reads as dry, not as soft_limit's last
-    // sliver of depth.
-    if (past < 0.0) {
-        thick = min(thick, 0.5 + 0.5 * past);
-    }
+    let thick = thick_of(past);
     let b = clamp(floor(64.0 + 191.0 * thick), 64.0, 255.0) / 255.0;
-    // Alpha: always whole. The look draws the shallows' dip from the app's own zone (`shoal`),
+    // Alpha: whole but where there is a thin film, then that film's thickness against what was laid, a
+    // 127th each, 0 to 254. Whole otherwise: the look draws the shallows' dip from the app's own zone (`shoal`),
     // and an app's bitmap scales every colour by its alpha (Android's `setPixels` premultiplies):
     // the floor's cover here made Swipely read the depth and slope as next to none under its
     // icons, a ring of depth round each (Olex 2026-12-17, build 619: "banding like before").
-    textureStore(o_height, c, vec4<f32>(tilt, b, 1.0));
+    let film = clamp(floor(127.0 * (1.0 + textureLoad(t_hgt, s, 0).z) + 0.5), 0.0, 254.0) / 255.0;
+    textureStore(o_height, c, vec4<f32>(tilt, b, select(1.0, film, u.film.x > 0.5)));
 }

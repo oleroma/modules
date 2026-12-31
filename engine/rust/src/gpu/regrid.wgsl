@@ -131,11 +131,11 @@ fn cs_push(@builtin(global_invocation_id) id: vec3<u32>) {
     let m = mean(vec2<i32>(id.xy));
     textureStore(o_pair, vec2<i32>(id.xy), m.v * u.was.z * u.was.z);
 }
-// The surface: its height (a length) and the shear the water remembers.
+// The surface: its height (a length), the shear the water remembers and the thin film over it.
 @compute @workgroup_size(8, 8)
 fn cs_height(@builtin(global_invocation_id) id: vec3<u32>) {
     let m = mean(vec2<i32>(id.xy));
-    textureStore(o_pair, vec2<i32>(id.xy), m.v * vec4<f32>(u.was.z, 1.0, 1.0, 1.0));
+    textureStore(o_grid, vec2<i32>(id.xy), m.v * vec4<f32>(u.was.z, 1.0, 1.0, 1.0));
 }
 // The mass past its rest: all of it that lay under the cell, walls' too (what they still have to
 // give back), so none is lost or made; where nothing lay the layer is at rest.

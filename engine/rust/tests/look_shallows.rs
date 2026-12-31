@@ -148,6 +148,12 @@ impl Goo for Box {
     fn film(&self) -> V4 {
         self.f4("film")
     }
+    fn iri(&self) -> V4 {
+        self.f4("iri")
+    }
+    fn iriV(&self) -> V4 {
+        self.f4("iriV")
+    }
     fn wdy(&self) -> f32 {
         self.f("wdy")
     }
@@ -462,4 +468,112 @@ fn flow_clearness_holds_its_least_tint_where_the_water_runs_out() {
     let some = [0.0, -0.001, -0.1, -1.0].map(|c| solid(c)[0]);
     assert!(some[0] < 0.001 && some[1] < 2.0, "{some:.2?}");
     assert!(some.windows(2).all(|w| w[0] < w[1]), "{some:.2?}");
+}
+
+/// The CIE's 1931 eye (Wyman's fit) in linear sRGB at each of these wavelengths under D65, white 1.
+fn eye() -> Vec<(f32, [f32; 3])> {
+    const D65: [f32; 31] = [
+        82.75, 91.49, 93.43, 86.68, 104.87, 117.01, 117.81, 114.86, 115.92, 108.81, 109.35, 107.80,
+        104.79, 107.69, 104.41, 104.05, 100.0, 96.33, 95.79, 88.69, 90.01, 89.60, 87.70, 83.29,
+        83.70, 80.03, 80.21, 82.28, 78.28, 69.72, 71.61,
+    ];
+    let lobe = |l: f32, m: f32, a: f32, b: f32| {
+        (-0.5 * ((l - m) * if l < m { a } else { b }).powi(2)).exp()
+    };
+    let mut eye: Vec<(f32, [f32; 3])> = (0..=150)
+        .map(|k| {
+            let l = 400.0 + 2.0 * k as f32;
+            let (i, f) = (k / 5, (k % 5) as f32 / 5.0);
+            let sun = D65[i] + (D65[(i + 1).min(30)] - D65[i]) * f;
+            let x = 1.056 * lobe(l, 599.8, 0.0264, 0.0323) + 0.362 * lobe(l, 442.0, 0.0624, 0.0374)
+                - 0.065 * lobe(l, 501.1, 0.049, 0.0382);
+            let y = 0.821 * lobe(l, 568.8, 0.0213, 0.0247) + 0.286 * lobe(l, 530.9, 0.0613, 0.0322);
+            let z = 1.217 * lobe(l, 437.0, 0.0845, 0.0278) + 0.681 * lobe(l, 459.0, 0.0385, 0.0725);
+            let rgb = [
+                3.2406 * x - 1.5372 * y - 0.4986 * z,
+                -0.9689 * x + 1.8758 * y + 0.0415 * z,
+                0.0557 * x - 0.2040 * y + 1.0570 * z,
+            ];
+            (l, rgb.map(|c| c * sun))
+        })
+        .collect();
+    for c in 0..3 {
+        let white: f32 = eye.iter().map(|(_, v)| v[c]).sum();
+        eye.iter_mut().for_each(|(_, v)| v[c] /= white);
+    }
+    eye
+}
+
+#[test]
+fn the_thin_films_colours_are_the_whole_spectrums() {
+    let (look, eye) = (oryx(0.0), eye());
+    for (n, off) in [(1.33f32, 0.04), (2.0, 0.04)] {
+        let f = ((n - 1.0) / (n + 1.0)).powi(2);
+        let real = |nm: f32| {
+            let mut sum = [0.0f32; 3];
+            for (l, v) in &eye {
+                let s = (std::f32::consts::TAU * n * nm / l).sin().powi(2);
+                let r = 4.0 * f * s / ((1.0 - f).powi(2) + 4.0 * f * s);
+                (0..3).for_each(|c| sum[c] += v[c] * r);
+            }
+            sum
+        };
+        let most = 4.0 * f / (1.0 + f).powi(2);
+        for k in 0..=300 {
+            let nm = 5.0 * k as f32;
+            let (is, was) = (look.filmShine(nm, n, 1.0), real(nm));
+            for (is, was) in [is.x, is.y, is.z].iter().zip(was) {
+                // (A colour no screen can show is cut off at 0.)
+                let gone = (is - was.max(0.0)).abs() / most;
+                assert!(gone < off, "index {n}, {nm} nm: {is} for {was}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_thin_film_shows_by_its_thickness_and_only_with_its_light() {
+    let p = V2::new(W / 2.0 + 0.5, 30.5);
+    for app in APPS {
+        let with = |light: f32, nm: f32, drain: f32, blue: u8, carried: u8| {
+            let mut set = UNLIT.to_vec();
+            set.extend([
+                DRY,
+                ("liquid_dye", 0.0),
+                ("clear_thin", 0.0),
+                ("iri_light", light),
+                ("iri_thickness", nm),
+                ("iri_depth", 100.0),
+                ("iri_drain", drain),
+            ]);
+            let mut look = look_with(app, 0.0, &set);
+            full_of_ink(&mut look, blue);
+            look.maps[1].px.fill([0; 4]);
+            look.maps[2].px.fill([128, 128, blue, carried]);
+            look
+        };
+        let same = |a: &Box, b: &Box| {
+            let b = b.pixel(p);
+            near(a.pixel(p), [b.x, b.y, b.z, b.w], 0.01)
+        };
+        // (127: the film as it was laid.)
+        let none = with(0.0, 450.0, 0.0, 160, 127);
+        let film = with(8.0, 450.0, 0.0, 160, 127);
+        assert!(!same(&film, &none), "{app}: the film shows");
+        // Dry, or no thickness: no film.
+        assert!(same(
+            &with(8.0, 450.0, 0.0, 64, 127),
+            &with(0.0, 450.0, 0.0, 64, 127)
+        ));
+        assert!(same(&with(8.0, 0.0, 0.0, 160, 127), &none));
+        // Carried half again as thick as it was laid, it is a film half again as thick.
+        let (thick, laid) = (
+            with(8.0, 254.0, 0.0, 160, 190),
+            with(8.0, 380.0, 0.0, 160, 127),
+        );
+        assert!(same(&thick, &laid), "{app}");
+        assert!(!same(&thick, &film), "{app}");
+        // Drained, the top is thinner: another colour.
+        assert!(!same(&with(8.0, 450.0, 80.0, 160, 127), &film), "{app}");
+    }
 }

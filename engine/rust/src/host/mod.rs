@@ -24,7 +24,7 @@ pub use chip::Chip;
 pub use icons::{Dip, Icon, Mask, DIP_MOST, ICONS_MOST};
 
 use crate::fluid::FluidCore;
-use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput};
+use crate::fluid::{Bucket, Domain, Floor, FluidInput, FluidLook, FluidOutput, ThinFilm};
 use crate::frame::{glow, lamp::Lamp};
 use crate::material::LiquidPhysics;
 use crate::pushes::{Body, Feel, Finger, Pushes};
@@ -1380,6 +1380,13 @@ impl Host {
         let layer = self.layer();
         let lamp = self.lamp();
         i.ink_fade = v(S::INK_FADE).max(0.0);
+        i.film = ThinFilm {
+            on: v(S::IRI_LIGHT) > 0.0,
+            carried: (v(S::IRI_CARRIED) / 100.0).clamp(0.0, 1.0),
+            follow: (v(S::IRI_DEPTH) / 100.0).clamp(0.0, 1.0),
+            stretch: v(S::IRI_STRETCH).max(0.0),
+            evens_s: v(S::IRI_EVENS).max(0.0),
+        };
         i.base_color = argb(self.body(), self.dye());
         let motion = std::mem::take(&mut i.look.motion);
         i.look = FluidLook {
@@ -1637,6 +1644,18 @@ impl Host {
             // The maps read smooth: no crease at a cell's edge.
             "mapSmooth" => [1.0, 0.0, 0.0, 0.0],
             "film" => self.film(),
+            "iri" => [
+                v(S::IRI_LIGHT).max(0.0),
+                v(S::IRI_THICKNESS).max(0.0),
+                v(S::IRI_INDEX).max(1.0),
+                0.0,
+            ],
+            "iriV" => [
+                (v(S::IRI_DEPTH) / 100.0).clamp(0.0, 1.0),
+                v(S::IRI_STRETCH).max(0.0),
+                (v(S::IRI_DRAIN) / 100.0).clamp(0.0, 1.0),
+                0.0,
+            ],
             // Shallows to the pixel: how much thinner the water over the text is, in the
             // height map's depth (2 · its thickness, which moves 0.8 for each 1 of depth), as
             // Oryx has it.
