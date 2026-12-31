@@ -29,7 +29,7 @@ pub(super) fn parts(flow: f32, kick: f32, dt: f32, most: f32) -> usize {
         .unwrap_or(MOST_PARTS)
 }
 
-/// The fastest a fluid flows (and, a liquid's, the most of a cell it takes out of it one way),
+/// The fastest a fluid flows (and, a liquid's, the most of a cell it empties or heaps one way),
 /// read back from the card a frame late: each frame's reading is asked for once the last one has
 /// come back.
 pub(super) struct Fastest {
@@ -48,7 +48,7 @@ pub(super) struct Speeds {
     /// The fastest flow: a liquid's in cells a second (maps.wgsl's cs_fastest), a gas's in design
     /// units a second ([`OfAGas`]).
     pub flow: f32,
-    /// The most of a cell a liquid's flow takes out of it through its two sides one way, cells a
+    /// The most a liquid's flow empties or heaps a cell through its two sides one way, cells a
     /// second; the most a gas's flow changes by the pressure's push in a step, design units a
     /// second: what its sources kicked it by.
     pub taken: f32,
