@@ -79,6 +79,7 @@ enum Pass {
     CarryY,
     Carry2X,
     Carry2Y,
+    Shove,
     RedFirst,
     Push,
     Land,
@@ -96,7 +97,7 @@ enum Pass {
 }
 
 impl Pass {
-    const ALL: [Pass; 43] = [
+    const ALL: [Pass; 44] = [
         Pass::WhirlX,
         Pass::WhirlY,
         Pass::Force,
@@ -126,6 +127,7 @@ impl Pass {
         Pass::CarryY,
         Pass::Carry2X,
         Pass::Carry2Y,
+        Pass::Shove,
         Pass::RedFirst,
         Pass::Push,
         Pass::Land,
@@ -174,6 +176,7 @@ impl Pass {
             Pass::CarryY => "sim_carry_y",
             Pass::Carry2X => "sim_carry2_x",
             Pass::Carry2Y => "sim_carry2_y",
+            Pass::Shove => "sim_shove",
             Pass::RedFirst => "sim_red_first",
             Pass::Push => "sim_push",
             Pass::Land => "sim_land",
@@ -218,6 +221,7 @@ impl Pass {
             Pass::Dye
             | Pass::Carry2X
             | Pass::Carry2Y
+            | Pass::Shove
             | Pass::WhirlX
             | Pass::ThickBy
             | Pass::Taken
@@ -608,6 +612,18 @@ pub struct Effects {
     /// thick and knotted at 30 steps a second, thinner at 60 and thinner yet at 240). Off, all of
     /// it goes in before: a liquid's, stepped in parts when it runs fast.
     pub halved: bool,
+    /// How a frozen gas is held, besides its [`Effects::viscosity`] and [`Step::drag`]. `None`: it
+    /// isn't frozen.
+    pub stiff: Option<Stiff>,
+}
+
+/// How a frozen gas ([`crate::host::freeze`]) is held where it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stiff {
+    /// How fast its flow is stopped, a second (as much of [`Step::drag`] as holds it).
+    pub held: f32,
+    /// Whether only the body moves it now, by shoving it along ([`Pass::Shove`]).
+    pub shoved: bool,
 }
 
 impl Default for Effects {
@@ -637,12 +653,16 @@ impl Default for Effects {
             walls_give_back: false,
             lift_tilts: false,
             halved: false,
+            stiff: None,
         }
     }
 }
 
 /// The most [`Effects::squeeze`] takes.
 pub const SQUEEZE_MOST: f32 = 4.0;
+
+/// The softest a frozen gas gets: past it packed gas moves less than can be seen in an hour.
+const SOFTEST: f32 = 1e9;
 
 /// How soft the flow is to squeeze on a grid of cells `size` design units, stepped `dt`: (h /
 /// c dt)², c the speed of its pressure waves ([`Effects::wave`], or the old Squeeze's: two cells a
@@ -654,6 +674,10 @@ pub const SQUEEZE_MOST: f32 = 4.0;
 /// was as large as the layer is stiff. The cure is the step's length, the host's to keep: at
 /// 1/50 s and shorter a layer whose waves cross 170 cells a step (Gravity 1, 30 mm deep),
 /// stays whole.)
+///
+/// Held stiff ([`Effects::stiff`]) the pressure can't push the gas on: what it moves is stopped
+/// within the step, so packed gas only creeps apart, c² / held a second (Darcy's law), and stays
+/// packed as it is.
 fn softness(e: &Effects, size: f32, dt: f32) -> f32 {
     let wave = if e.wave > 0.0 {
         e.wave
@@ -662,6 +686,10 @@ fn softness(e: &Effects, size: f32, dt: f32) -> f32 {
     } else {
         return 0.0;
     };
+    if let Some(s) = e.stiff {
+        let creep = wave * wave * dt / (1.0 + s.held * dt);
+        return (size * size / (creep * dt).max(1e-12)).min(SOFTEST);
+    }
     let cells = wave * dt / size.max(1e-9);
     1.0 / (cells * cells).max(1e-12)
 }
@@ -864,6 +892,7 @@ impl Step {
         size: [u32; 2],
         dt: f32,
         friction: bool,
+        soft: f32,
     ) -> [f32; 60] {
         let r = self.rect;
         let (corner, ring_k) = match self.ring() {
@@ -894,7 +923,7 @@ impl Step {
             ring_k[1],
             ring_k[2],
             ring_k[3],
-            softness(e, r[2] / size[0] as f32, dt),
+            soft,
             m.grow,
             e.grip.max(0.0),
             e.lift,
@@ -1640,6 +1669,7 @@ impl Fluid {
         // 0.2 ms took 125 times the pressure its cell-sized parts come to, and in near-empty
         // cells beside a swiped record the push threw the gas at 15,000 units a second; at times
         // it never came back.)
+        let motion = sim.motion(s, t, dt as f32);
         let soft = softness(e, s.rect[2] / size[0] as f32, dt as f32);
         let squeezable = soft > 0.0;
         let soft_dt = soft * dt as f32;
@@ -1657,11 +1687,10 @@ impl Fluid {
         sim.steps += 1;
         self.taken += 1;
         work::add(Count::Cells, u64::from(size[0]) * u64::from(size[1]));
-        let motion = sim.motion(s, t, dt as f32);
 
         let stages = spread_stages(e, s.fade, s.cell(size), dt as f32);
         let friction = friction(e, s.drag, s.cell(size), dt as f32, sim.levels.len());
-        let mut block = s.sim_block(e, &motion, size, dt as f32, friction.is_some());
+        let mut block = s.sim_block(e, &motion, size, dt as f32, friction.is_some(), soft);
         // The backscatter's noise drifts on smoothly in time: it is two noises' blend, a new
         // noise every SCATTER_TIME (their dice), and the share of that time this step is.
         sim.scatter = (sim.scatter + f64::from(dt as f32) / f64::from(SCATTER_TIME)) % 65_536.0;
@@ -1709,6 +1738,7 @@ impl Fluid {
                 && !colour,
             sink: e.cling > 0.0 && s.body.is_some(),
             friction,
+            shoved: e.stiff.is_some_and(|x| x.shoved),
             taken: s.keeps_taken(e),
             stages,
         };
@@ -2157,7 +2187,15 @@ impl Sim {
         let v = self.v;
         // The mass moves by the flow before the pressure's push, then the pressure undoes what
         // that packed (all of it, unsqueezable), and its push moves the mass back.
-        if self.squeezable {
+        if does.shoved {
+            run.pass_with(
+                self,
+                Pass::Shove,
+                [MASS[self.m], V[v], V[v]],
+                MASS[1 - self.m],
+            );
+            self.m = 1 - self.m;
+        } else if self.squeezable {
             self.carry(run);
         }
         run.pass_with(self, Pass::Div, [V[v], D[self.d], MASS[self.m]], AUX);
@@ -2225,6 +2263,8 @@ struct Does {
     /// The gas settles toward the body ([`Effects::cling`]).
     sink: bool,
     friction: Option<Friction>,
+    /// Frozen gas is shoved along by the body, not swept ([`Stiff::shoved`]).
+    shoved: bool,
     /// What the small eddies take is kept in its own grid ([`Step::keeps_taken`]).
     taken: bool,
     /// How many stages its blur takes ([`spread_stages`]).

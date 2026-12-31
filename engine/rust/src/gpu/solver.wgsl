@@ -1727,6 +1727,42 @@ fn sim_carry_x(pos: vec4<f32>) -> vec4<f32> {
 fn sim_carry_y(pos: vec4<f32>) -> vec4<f32> {
     return sim_carry_first(pos, SIM_Y);
 }
+// The most a step packs or thins a cell of a frozen gas, times over.
+const SIM_SHOVED_MOST: f32 = 4.0;
+// The mass of a frozen gas (`Effects::stiff`), in place of the two sweeps: it comes along the flow from
+// where it was, as what it carries does (`sim_dye`), packed by how much the flow gathers it. All that
+// moves it is the body shoving it on, many cells a step. (Swept, the cells the body leaves in front of
+// it ended the step empty, as no fluid comes from a wall, and what they carry with them: a gas pushes
+// itself back into them, but a frozen one never does, and what the body pushed vanished.)
+// a: mass (ρ − 1), b: velocity (walls).
+fn sim_shove(pos: vec4<f32>) -> vec4<f32> {
+    let c = vec2<i32>(floor(pos.xy));
+    let v = sim_ld(t_b, c);
+    let sides = array<vec2<i32>, 4>(SIM_X, -SIM_X, SIM_Y, -SIM_Y);
+    if (v.z > 0.5) {
+        // A wall holds the mean of its open neighbours, for the cells it leaves.
+        var sum = 0.0;
+        var n = 0.0;
+        for (var k = 0; k < 4; k++) {
+            let q = c + sides[k];
+            if (sim_fluid(t_b, q)) {
+                sum += sim_ld(t_a, q).x;
+                n += 1.0;
+            }
+        }
+        return vec4<f32>(select(sim_ld(t_a, c).x, sum / max(n, 1.0), n > 0.0), 0.0, 0.0, 1.0);
+    }
+    let dt = u_sim.grid.z;
+    let size = sim_place(pos.xy).size;
+    var parts = 0.0;
+    for (var k = 0; k < 4; k++) {
+        parts += sim_side_flow(t_b, c, sides[k]);
+    }
+    let packed = clamp(exp(-dt * parts / (size * size)), 1.0 / SIM_SHOVED_MOST, SIM_SHOVED_MOST);
+    let came = sim_back(t_b, pos.xy, v.xy, dt);
+    let was = max(1.0 + sim_sharp(t_a, t_b, came, 0.0).x, 0.0);
+    return vec4<f32>(was * packed - 1.0, 0.0, 0.0, 1.0);
+}
 // Whether the walls give back the mass they hold (`Effects::walls_give_back`: a liquid's vessel).
 fn sim_walls_give_back() -> bool {
     return u_sim.k10.z > 0.5;

@@ -262,3 +262,70 @@ fn music_blows_the_records_jets() {
     let loud = picture(&mut lab, &device);
     assert!(moved(&silent, &loud) > 500, "the bass blew no jet");
 }
+
+/// Paused, the gas freezes: its swirls hang where they are, and moving the record moves only the gas
+/// beside it. Going on thaws it. LAB_PICTURES saves each moment.
+#[test]
+fn a_paused_records_gas_freezes_and_a_push_stays_near_it() {
+    let (device, queue) = device();
+    let mut lab = Lab::new(device.clone(), queue, FORMAT);
+    lab.size(SIDE as f32, SIDE as f32, 1.0);
+    lab.start(Look::Vinyl);
+    let set = std::env::var("LAB_SET").unwrap_or_default();
+    let given = set.split(',').filter_map(|s| s.split_once('='));
+    let given = given.map(|(name, v)| (name, v.parse().expect("a number")));
+    for (name, v) in [("freeze", 1.0), ("record_size", 160.0)]
+        .into_iter()
+        .chain(given)
+    {
+        assert!(lab.set(name, v), "{name}");
+    }
+    let run = |lab: &mut Lab, seconds: f32, drag: f32| {
+        for _ in 0..(seconds / FRAME).round() as usize {
+            lab.drag(drag, 0.0);
+            lab.step(FRAME);
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("stepped");
+        }
+        assert_eq!(lab.error(), None);
+        picture(lab, &device)
+    };
+    let middle = SIDE as f32 / 2.0;
+    let playing = run(&mut lab, 2.5, 0.0);
+    lab.tap(middle, middle);
+    let frozen = run(&mut lab, 1.5, 0.0);
+    let later = run(&mut lab, 2.0, 0.0);
+    lab.grab(middle, middle);
+    let pushed = run(&mut lab, 0.2, 8.0);
+    lab.release();
+    let left = run(&mut lab, 1.0, 0.0);
+    lab.grab(middle + 96.0, middle);
+    let back = run(&mut lab, 0.2, -8.0);
+    lab.release();
+    lab.tap(middle, middle);
+    let thawed = run(&mut lab, 2.0, 0.0);
+    for (name, p) in [
+        ("0-playing", &playing),
+        ("1-frozen", &frozen),
+        ("2-later", &later),
+        ("3-pushed", &pushed),
+        ("4-left", &left),
+        ("5-back", &back),
+        ("6-thawed", &thawed),
+    ] {
+        save(Look::Vinyl, &format!("freeze-{name}"), p);
+    }
+    // (Dither and rounding aside.)
+    let far = |p: &[u8]| -> Vec<u8> {
+        let row = (SIDE * 4) as usize;
+        p.chunks(row).flat_map(|r| &r[..row / 5]).copied().collect()
+    };
+    assert!(moved(&frozen, &later) < 500, "frozen, it hangs still");
+    assert!(
+        moved(&far(&later), &far(&pushed)) < 100,
+        "a push stays near"
+    );
+    assert!(moved(&later, &pushed) > 5000);
+    assert!(moved(&back, &thawed) > 5000, "it flows again");
+}

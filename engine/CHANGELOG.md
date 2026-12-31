@@ -1,5 +1,19 @@
 # engine changelog
 
+## 0.71.0
+
+Needs an app change: Wall
+
+- A gas that freezes while its solid is paused (Olex 2026-12-31: "instead of just pausing, the viscosity of the gas
+  should suddenly rise, and it should freeze"). Its swirls hang where they are. Moving the solid, as a swipe between
+  pages does, shoves only the gas near it, which stays the way it was pushed. Going on thaws it
+  (`engine/spec/blocks/FLUID.md`, "The freeze"). Frozen and left alone it takes no steps, so it costs nothing.
+- New settings, the group Freeze: Freeze on pause (`freeze`, 0 by default), Freezing time, Thawing time, Frozen
+  viscosity, Push reach. Vinyl's looks (`gas::looks`) have it on.
+- What looks different with the settings as they were: nothing.
+- What an app must change: Wall, to have it, tells the gas `pause(key, paused)`, goes on stepping it while paused,
+  and lists the new settings (`gas::all`). Oryx and Swipely nothing.
+
 ## 0.70.0
 
 Needs an app change: Wall

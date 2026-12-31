@@ -258,6 +258,7 @@ ranges. Its grid's cells are a Performance level's Cell size (`gas::cell_of`).
 | `gas::all()`, `gas::acts(setting, vals)` | The settings a gas runs on, in the order to show them, and whether one does anything with the others as they are (an app greys or hides it). |
 | `gas::cell_of(detail, mm)` | A Performance level's Cell size as a cell's size in design units. |
 | `gas::effects_of(vals, mm)`, `gas::fade_of(vals)` | What the settings make of the fluid's effects. |
+| `gases.pause(key, paused)` | Whether the solid in the gas is paused (a record that stopped), each frame or when it changes: with Freeze on pause the gas freezes while it is and thaws after (group Freeze). Go on calling `step`: frozen and left alone it takes no steps, so it costs nothing; that takes the same `uniforms` and body each frame. |
 | `gases.tint(key, rgb)` | The gas's own colour (linear), where it carries none: what the light behind it takes on inside it. White until told. |
 | `gases.read(key)`, `gases.colour(key)`, `gases.status()` | What shaders read: its grid and the colour it carries. |
 | `gases.light(key)` | The light the gas sends to the eye from the lamp behind its solid (group Light behind): linear rgb on the same grid, already in the gas's colour, to add to the picture. None while the lamp is off. |

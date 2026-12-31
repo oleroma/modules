@@ -11,6 +11,8 @@ pub mod backlight;
 #[cfg(feature = "gpu")]
 mod chip;
 #[cfg(feature = "gpu")]
+pub mod freeze;
+#[cfg(feature = "gpu")]
 pub mod gas;
 pub mod gel;
 mod icons;

@@ -506,6 +506,16 @@ settings! {
         "How unlike the beams are in width, %: at 100 from a tenth to nearly twice Beam width.";
     BACK_DICE = "Light behind" "back_dice" "Light dice" 1.0, 1.0, 99.0, 1.0,
         "Another number throws the beams', the bumps' and the zones' dice again: other places and strengths, just as random.";
+    FREEZE = "Freeze" "freeze" "Freeze on pause" 0.0, 0.0, 1.0, 1.0,
+        "On: while the solid in the gas is paused (a record that stops), the gas turns so thick that its swirls freeze where they are. Moving the solid still pushes the gas next to it, and it stays the way it was pushed. Off: the gas drifts on and fades away.";
+    FREEZE_TIME = "Freeze" "freeze_time" "Freezing time" 0.5, 0.05, 5.0, 0.05,
+        "How long the gas takes to freeze through after the pause, seconds.";
+    FREEZE_THAW = "Freeze" "freeze_thaw" "Thawing time" 0.8, 0.05, 5.0, 0.05,
+        "How long it takes to be a gas again once the solid goes on, seconds.";
+    FREEZE_NU = "Freeze" "freeze_nu" "Frozen viscosity" 100000.0, 10.0, 1000000.0, 0.0,
+        "How thick the frozen gas is, mm² a second: at 1,000,000 it stops dead, at a hundred it creeps on like syrup.";
+    FREEZE_REACH = "Freeze" "freeze_reach" "Push reach" 5.0, 0.5, 60.0, 0.5,
+        "How far into the frozen gas a push goes, mm: small, the solid cuts a clean path; big, it drags the swirls round it along.";
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
@@ -644,6 +654,15 @@ pub const BACKLIGHT: [S; 24] = [
     S::BACK_DICE,
 ];
 
+/// The settings of a gas that freezes while its solid is paused ([`super::freeze`]), as an app shows them.
+pub const FREEZE: [S; 5] = [
+    S::FREEZE,
+    S::FREEZE_TIME,
+    S::FREEZE_THAW,
+    S::FREEZE_NU,
+    S::FREEZE_REACH,
+];
+
 /// Waves this fast or faster are an incompressible fluid's (Liquid › Wave speed at its slider's last
 /// stop, [`last_stop`]; a value saved when the slider ran to 5000 too): it never piles up.
 pub fn wave_of(mm_a_second: f32) -> f32 {
@@ -665,13 +684,14 @@ pub fn waves(get: impl Fn(S) -> f32) -> f32 {
     }
 }
 
-/// Whether the liquid layer uses setting `name` (all but [`NOT_LIQUID`], [`JETS`] and
-/// [`BACKLIGHT`], which need a solid in the fluid).
+/// Whether the liquid layer uses setting `name` (all but [`NOT_LIQUID`], [`JETS`],
+/// [`BACKLIGHT`] and [`FREEZE`], which need a solid in the fluid).
 pub fn liquid_uses(name: &str) -> bool {
     !NOT_LIQUID
         .iter()
         .chain(&JETS)
         .chain(&BACKLIGHT)
+        .chain(&FREEZE)
         .any(|s| SETTINGS[*s as usize].name == name)
 }
 
@@ -733,7 +753,7 @@ impl FeatureSize {
 }
 
 /// Settings whose slider runs evenly over the value's logarithm (they span decades).
-const LOG: [&str; 3] = ["nu", "wave", "back_falloff"];
+const LOG: [&str; 4] = ["nu", "wave", "back_falloff", "freeze_nu"];
 
 /// Whether setting `name`'s slider runs over its logarithm.
 pub fn log_scale(name: &str) -> bool {
