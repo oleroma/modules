@@ -34,7 +34,7 @@ function wav(seconds, f) {
   const problems = { list: [], push(m) { this.list.push(m); console.log(m); } };
   const frames = (p, n) => p.evaluate(() => window.frames_drawn || 0).then((had) => p.waitForFunction((to) => window.frames_drawn >= to, had + n, { timeout: 90000, polling: 50 }));
   for (const look of looks) {
-    const p = await browser.newPage({ viewport: { width: 700, height: 420 } });
+    const p = await browser.newPage({ viewport: { width: 700, height: 420 }, hasTouch: true });
     p.on("pageerror", (e) => problems.push(`${look}: ${e.message}`));
     p.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) problems.push(`${look}: ${m.text()}`); });
     await p.route(/googleapis|gstatic/, (r) => r.abort());
@@ -64,13 +64,46 @@ function wav(seconds, f) {
       window.requestAnimationFrame = (f) => next(function wait(now) { if (busy > 6) next(wait); else f(now); });
     });
     // The software graphics card draws a frame in seconds: the coarsest level is enough here.
-    await p.addInitScript((look) => localStorage.setItem("goo-lab", JSON.stringify({ look, changed: { [look]: { power: 4, light_detail: 8 } }, jets: true })), look);
+    await p.addInitScript((look) => localStorage.setItem("goo-lab", JSON.stringify({ look, changed: { [look]: { power: 4, light_detail: 8, ...(look === "Vinyl" && { back_light: 400, back_uneven: 80, back_uneven_reach: 80, back_falloff: 20 }) } }, jets: true })), look);
     const t0 = Date.now();
     await p.goto(`http://127.0.0.1:${server.address().port}/`);
     await p.waitForFunction(() => window.gooLab || !/Starting|Getting/.test(document.getElementById("note").textContent), null, { timeout: 60000, polling: 50 });
     // (The first frames wait for the shaders.)
     await p.waitForFunction(() => document.getElementById("note").hidden, null, { timeout: 90000, polling: 50 });
     console.log(`${look}: first picture after ${Date.now() - t0} ms`);
+    // A finger that scrolls over a slider, or taps its line, sets nothing; one that drags its handle does.
+    const touch = await p.context().newCDPSession(p);
+    const finger = async (...at) => {
+      for (const [k, [x, y]] of at.entries()) await touch.send("Input.dispatchTouchEvent", { type: k ? "touchMove" : "touchStart", touchPoints: [{ x, y }] });
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    const slider = () => p.evaluate(() => {
+      const slide = [...document.querySelectorAll("input[type=range]")].filter((s) => s.checkVisibility())[3], box = slide.getBoundingClientRect();
+      const grip = slide.parentNode.querySelector(".grip").getBoundingClientRect();
+      return { value: +slide.value, grip: grip.x + grip.width / 2, x: box.x, wide: box.width, y: box.y + box.height / 2, scrolled: document.getElementById("scroll").scrollTop };
+    });
+    await p.evaluate(() => [...document.querySelectorAll("input[type=range]")].filter((s) => s.checkVisibility())[3].scrollIntoView({ block: "center" }));
+    const was = await slider();
+    const line = was.grip > was.x + was.wide / 2 ? was.x + 20 : was.x + was.wide - 20;
+    await finger([line, was.y]);
+    if ((await slider()).value !== was.value) problems.push(`${look}: a tap on a slider's line moved it`);
+    for (const x of [line, was.grip]) {
+      const now = await slider();
+      await finger(...[0, 1, 2, 3, 4, 5].map((k) => [x + k, now.y - 12 * k]));
+      // (The software graphics card holds the page up: the scrolling comes late.)
+      await p.waitForFunction((y) => document.getElementById("scroll").scrollTop > y, now.scrolled, { timeout: 10000, polling: 50 }).catch(() => {});
+      let then = await slider();
+      for (let before; before !== then.scrolled; then = await slider()) { before = then.scrolled; await p.waitForTimeout(500); }
+      if (then.value !== was.value) problems.push(`${look}: scrolling over a slider moved it`);
+      if (then.scrolled <= now.scrolled) problems.push(`${look}: a finger on a slider doesn't scroll`);
+      await p.evaluate((y) => { document.getElementById("scroll").scrollTop = y; }, was.scrolled);
+    }
+    const way = was.grip > was.x + was.wide / 2 ? -1 : 1;
+    await finger(...[0, 1, 2, 3, 4, 5].map((k) => [was.grip + way * 0.14 * k * was.wide, was.y]));
+    await p.waitForFunction((v) => +[...document.querySelectorAll("input[type=range]")].filter((s) => s.checkVisibility())[3].value !== v, was.value, { timeout: 10000, polling: 50 }).catch(() => {});
+    const dragged = await slider();
+    if (way * (dragged.value - was.value) < 50) problems.push(`${look}: dragging a slider's handle didn't move it (${was.value} to ${dragged.value})`);
+    await p.evaluate(() => { document.getElementById("scroll").scrollTop = 0; });
     await p.mouse.move(180, 200);
     await p.mouse.down();
     for (let i = 1; i <= 4; i++) { await p.mouse.move(180 + i * 12, 200); await frames(p, 1); }

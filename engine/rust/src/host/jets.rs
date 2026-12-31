@@ -266,7 +266,7 @@ pub struct Jets {
 
 /// What each throw of the dice decides.
 #[derive(Clone, Copy)]
-enum Die {
+pub(super) enum Die {
     Place,
     Start,
     Life,
@@ -275,10 +275,11 @@ enum Die {
     Width,
     Lean,
     Sway,
+    Zone,
 }
 
 /// A number from -1 to 1 of jet `slot`'s life `k`.
-fn dice(seed: u32, slot: usize, k: i64, die: Die) -> f32 {
+pub(super) fn dice(seed: u32, slot: usize, k: i64, die: Die) -> f32 {
     // (SplitMix64's finish: every bit of the four numbers counts.)
     let mut v = (u64::from(seed) << 40) ^ ((slot as u64) << 24) ^ ((die as u64) << 56);
     v = v.wrapping_add((k as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));

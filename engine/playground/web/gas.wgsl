@@ -1,5 +1,6 @@
 // The gas scene's picture: the gas's grid read smoothly between its cells and lit as Vinyl's corona
-// lights it with the simulation alone (the gas itself is the light), and the record over it.
+// lights it with the simulation alone (the gas itself is the light), what it scatters of the lamp
+// behind the record (the engine's own light, `Gases::light`), and the record over it.
 struct Show {
     // the record's centre and diameter (CSS px), how bright the gas glows
     disc: vec4<f32>,
@@ -11,6 +12,7 @@ struct Show {
 @group(0) @binding(0) var<uniform> show: Show;
 @group(0) @binding(1) var gas: texture_2d<f32>;
 @group(0) @binding(2) var gas_tint: texture_2d<f32>;
+@group(0) @binding(3) var gas_light: texture_2d<f32>;
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -85,7 +87,10 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         tint = mix(tint, full, own.a);
     }
     let hot = smoothstep(0.5, 1.4, light) * 0.92;
-    let glow = mix(tint, vec3<f32>(1.0), hot) * clamp(light * show.disc.w, 0.0, 1.0);
+    var glow = mix(tint, vec3<f32>(1.0), hot) * clamp(light * show.disc.w, 0.0, 1.0);
+    if (textureDimensions(gas_light).x > 1u) {
+        glow += spline(gas_light, uv, false).rgb;
+    }
     let over = 1.0 - smoothstep(1.0 - px, 1.0 + px, r);
     let shown = encoded(mix(glow, record(q, r), over));
     // Dithered by under one 8-bit step, so a dim glow fades without bands.
