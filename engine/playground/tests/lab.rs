@@ -172,7 +172,7 @@ fn every_named_start_and_test_runs_with_settings_its_look_has() {
         let starts = page["starts"].as_array().expect("a list").clone();
         named.extend(starts.into_iter().map(|t| (look, t)));
     }
-    assert_eq!(named.len(), 4, "Vinyl's");
+    assert_eq!(named.len(), 5, "Vinyl's");
     for t in tests.as_array().expect("a list") {
         let look = match t["look"].as_str() {
             Some("Swipely") => Look::Swipely,

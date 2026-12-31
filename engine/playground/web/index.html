@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Goo lab</title>
-<meta name="claude:search" content="Goo lab: a live fluid simulation in the browser. Drag a glowing liquid shape or a vinyl record, stir ink or smoke with the mouse or a finger, and change every physical setting on sliders. Dark page, a big picture beside a settings panel. Also known as the fluid playground or physics sandbox.">
+<meta name="claude:search" content="Goo lab: a live fluid simulation in the browser. Drag a glowing liquid shape or a vinyl record, stir ink or smoke with the mouse or a finger, play a song whose notes and beats blow jets of smoke from the record, and change every physical setting on sliders. Dark page, a big picture beside a settings panel. Also known as the fluid playground or physics sandbox.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap">
 <style>
@@ -577,7 +577,8 @@ function tune(rate) {
     if (bar >= 2) for (const note of CHORDS[k]) add(t0, 3.6 * beat, (t) => 0.07 * wave(hz(note), t) * Math.min(1, t / 0.1));
     if (bar >= 4) for (let m = 0; m < 4; m++) add(t0 + (m + 0.25) * beat, 0.7 * beat, (t) => 0.13 * wave(hz(MELODY[(bar * 4 + m * 3) % 8]), t) * Math.exp(-t / 0.25));
   }
-  return out;
+  // (Room for all of it at once under full scale.)
+  return out.map((x) => 0.75 * x);
 }
 let tuned = null;
 $("tune").onclick = async () => {

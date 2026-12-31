@@ -500,6 +500,50 @@ life, lean and sway; no setting moves two of these, and each has a randomness of
 Tests: `host::jets` (what each setting does to the rim), `gpu_fluid.rs`'s `jets` (none by default; as many
 as asked, on their own sides; a stronger one reaches further and carries as much).
 
+### The music's jets
+
+The engine listens to the app's sound and blows a jet for every note and hit in it (`host::music`, 0.69.0; Olex
+2026-12-31: "lows control thick jets, they persist as long a low and they as strong as any low at any moment").
+They blow beside the others, or alone (Jets at once 0). Lean, Sway, Sway time, Random lean, Travel, Strands,
+Gas between the jets and Dice are theirs too.
+
+| Setting | Unit | Range | Default | What it is |
+|---|---|---|---|---|
+| Strength (`music_power`) | % | 0–400 | 0 | How hard the music's own jets blow at its loudest, %; 0 none. Each note and each hit in the music opens a jet somewhere on the edge, which blows as hard as that sound is loud at that moment and closes when it ends. |
+| Gas (`music_gas`) | % | 0–200 | 50 | How much gas the music's jets carry at its loudest, %. How hard they blow stays as it is. |
+| Thinner is faster (`music_thin_faster`) | % | 0–100 | 50 | How much faster a thin jet comes out than a thick one, as water from a narrower nozzle, %: 0 all as fast, 50 every jet has the same thrust, 100 every jet has the same flow, so one half as wide is twice as fast. A jet 24 degrees wide stays as it is. |
+| Die away (`music_fall`) | s | 0.02–2 | 0.12 | How long a jet takes to die away after its sound has ended, seconds. |
+| Lows strength (`music_lows`) | % | 0–200 | 100 | How hard the jets of the lows blow (kick drum, bass), % of Strength. |
+| Lows width (`music_lows_width`) | ° | 1.5–90 | 24 | How much of the edge a jet of the lows takes, degrees. Pitches between lows, mids and highs are as wide as they are high. |
+| Mids strength (`music_mids`) | % | 0–200 | 100 | How hard the jets of the mids blow (voices, chords, snare), % of Strength. |
+| Mids width (`music_mids_width`) | ° | 1.5–90 | 9 | How much of the edge a jet of the mids takes, degrees. |
+| Highs strength (`music_highs`) | % | 0–200 | 100 | How hard the jets of the highs blow (cymbals, hats), % of Strength. |
+| Highs width (`music_highs_width`) | ° | 1.5–90 | 3 | How much of the edge a jet of the highs takes, degrees. |
+| Lows up to (`music_lows_to`) | Hz | 60–500 | 200 | Sounds below this pitch are lows, Hz. |
+| Highs from (`music_highs_from`) | Hz | 1000–8000 | 3000 | Sounds above this pitch are highs, Hz. |
+| Quietest heard (`music_quietest`) | dB | -60–-6 | -24 | The quietest sound that opens a jet, dB below the loudest of the lows, mids or highs lately. |
+
+- **Heard as an ear hears.** 66 filters split the sound by pitch, 40 Hz to 14 kHz: 12 an octave among the notes
+  (160 Hz to 3 kHz), 4 elsewhere. 200 times a second of the sound's own time, whatever the frame rate, each
+  one's strength is read. Treble is made up for (3 dB an octave), and a loud sound hides much quieter ones
+  beside it.
+- **A sound is one voice.** A peak struck just now (6 dB over what was there) starts a voice, and so does one that
+  swelled up and has stood out for 0.15 s. Struck again, the old one ends and a new one starts elsewhere. A
+  gliding sound (a kick drum's) keeps its voice. A note's harmonics are part of it. Noise, such as a hat, is
+  a voice or two, not one a filter.
+- **Its loudness** is 0 to 1 of the loudest of its part (lows, mids or highs) lately, with a memory of 12 s and as
+  loudness is felt (strength to the power 0.6). So the song's volume doesn't matter, and quiet passages stay
+  quieter. Hiss alone is silence. With no samples for 0.15 s the voices die away.
+- **Its jet** opens anywhere on the rim by the dice and stays there. Its strength and gas are its loudness
+  times the settings. Its width goes with its pitch, from Lows width over Mids width to Highs width.
+- **Thinner is faster.** A jet's speed goes as 1 / width to the power Thinner is faster / 100, from a jet 24 degrees
+  wide, so its push goes as the square of that. At 50 all jets have the same thrust, at 100 the same flow.
+  Its gas goes with its speed, so that it leaves as dense.
+
+Tests: `host::music` (a held bass, a swelling one, kicks, a chord, a string's harmonics, hats, a whole band,
+volume and hiss), `host::jets` (widths, speeds, places), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
+holds, on coarse and fine cells).
+
 ## Safety nets removed
 
 The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)
