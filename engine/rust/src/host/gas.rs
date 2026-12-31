@@ -23,7 +23,7 @@ pub const MIXING_WIDTH_MM: f32 = crate::pushes::UNIT * crate::material::MM_PER_D
 /// Shallows) or a liquid's buckets and finger. An app with a gas shows these, with the engine's
 /// names, units and ranges (Olex 2026-12-18: "nothing that controls simulation should be app
 /// specific").
-pub const USES: [S; 19] = [
+pub const USES: [S; 20] = [
     S::NU,
     S::FLOW,
     S::COMPRESSIBLE,
@@ -34,6 +34,7 @@ pub const USES: [S; 19] = [
     S::SWIRL,
     S::SWIRL_SIZE,
     S::SWIRL_ENERGY,
+    S::FLOW_SPEED,
     S::RISE,
     S::RISE_X,
     S::RISE_Y,
@@ -140,6 +141,26 @@ pub struct Gases {
     vals: HashMap<String, Vec<f32>>,
     /// Each gas's jets, from its body's rim.
     jets: HashMap<String, Jets>,
+    /// Each gas's own time.
+    clocks: HashMap<String, Clock>,
+}
+
+/// A gas's own time, which Flow speed runs slower than ours: all of a gas is told this time, so it is
+/// the same gas in slow motion. What moves in ours (the solid in it) is told how fast that is in its.
+#[derive(Clone, Copy, Debug, Default)]
+struct Clock {
+    /// The time it was last moved on to, and how far behind it the gas is, s.
+    last: Option<f64>,
+    behind: f64,
+}
+
+impl Clock {
+    /// The gas's time when ours is `t`, having run at `speed` (1 ours) since it was last asked.
+    fn at(&mut self, t: f64, speed: f32) -> f64 {
+        self.behind += (t - self.last.unwrap_or(t)) * (1.0 - f64::from(speed));
+        self.last = Some(t);
+        t - self.behind
+    }
 }
 
 impl Gases {
@@ -148,6 +169,7 @@ impl Gases {
             fluid: Fluid::new(device),
             vals: HashMap::new(),
             jets: HashMap::new(),
+            clocks: HashMap::new(),
         }
     }
 
@@ -212,10 +234,15 @@ impl Gases {
             drag: g(S::DRAG),
             body: at.body,
         };
-        let e = self.effects(key, at.mm, at.colour);
+        // The solid turns, and its jets go round it, in our time: in the gas's, faster by as much.
+        let speed = speed_of(g(S::FLOW_SPEED));
+        let mut e = self.effects(key, at.mm, at.colour);
+        e.spin /= speed;
+        let t = self.clocks.entry(key.to_owned()).or_default().at(t, speed);
         let _timing = Timing::of(Count::StepNs);
         let blowing = self.vals.get(key).and_then(|v| Control::of(v));
-        let rim = blowing.map(|c| {
+        let rim = blowing.map(|mut c| {
+            c.travel /= speed;
             let jets = self.jets.entry(key.to_owned()).or_default();
             jets.advance(&c, t);
             jets.rim(&c)
@@ -279,6 +306,12 @@ pub fn effects_of(v: &[f32], mm: f32, colour: bool) -> Effects {
     }
 }
 
+/// How fast a gas's time runs at Flow speed `percent` (1: as ours).
+fn speed_of(percent: f32) -> f32 {
+    let s = &SETTINGS[S::FLOW_SPEED as usize];
+    percent.clamp(s.min, s.max) / 100.0
+}
+
 /// How fast settings `v` thin a gas away, a share a second, from Pouring › Fade (seconds; 0 never).
 pub fn fade_of(v: &[f32]) -> f32 {
     let f = v[S::INK_FADE as usize];
@@ -296,7 +329,7 @@ mod tests {
     #[test]
     fn every_setting_a_gas_shows_does_something() {
         // Olex 2026-12-18: no do-nothing sliders. Each of USES moves the gas's effects, its fade
-        // or (Swirl, Drag) its step.
+        // or (Swirl, Drag, Flow speed) its step.
         let base = gas_defaults();
         for s in USES {
             let d = &SETTINGS[s as usize];
@@ -308,9 +341,25 @@ mod tests {
             };
             let moved = effects_of(&v, 0.2, true) != effects_of(&base, 0.2, true)
                 || fade_of(&v) != fade_of(&base)
-                || matches!(s, S::SWIRL | S::DRAG);
+                || matches!(s, S::SWIRL | S::DRAG | S::FLOW_SPEED);
             assert!(moved, "{}", d.name);
         }
+    }
+
+    #[test]
+    fn a_gass_time_runs_at_its_flow_speed_and_never_jumps_when_that_changes() {
+        let mut c = Clock::default();
+        assert_eq!(
+            c.at(70_000.5, 1.0),
+            70_000.5,
+            "at full speed it is ours, to the bit"
+        );
+        assert_eq!(c.at(70_001.5, 1.0), 70_001.5);
+        assert!((c.at(70_003.5, 0.25) - 70_002.0).abs() < 1e-6);
+        assert!(
+            (c.at(70_004.5, 1.0) - 70_003.0).abs() < 1e-6,
+            "on from where it was"
+        );
     }
 
     #[test]

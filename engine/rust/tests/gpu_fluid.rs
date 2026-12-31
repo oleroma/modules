@@ -3951,6 +3951,120 @@ mod liquid {
         assert!(off * 50 < n, "the film is off its depth in {off} of {n}");
     }
 
+    /// How rough the surface's slope is all along the edge of a round shape thrown sideways, whose
+    /// cells are `cell` px: how far it is off its own mean over the five cells round it (of the
+    /// height map's 127 for a full slope), walking round the edge a cell inside it.
+    fn rough_edge(device: &wgpu::Device, queue: &wgpu::Queue, cell: f32) -> f32 {
+        let mut run = Run::new(device, &[("power", 2.0), ("detail", cell)]);
+        run.shape = Shape {
+            cx: 200.0,
+            cy: 200.0,
+            hx: 100.0,
+            hy: 100.0,
+            rc: 100.0,
+        };
+        run.go(device, queue, 0.2, |_| None);
+        for k in 0..14 {
+            let by = 0.8 * k as f32;
+            run.host.moved(by, 0.5 * by);
+            run.go(device, queue, 1.01 / 60.0, |_| None);
+        }
+        let map = run.map(device, queue, 2);
+        let mid = (map[0].len() as f32 / 2.0, map.len() as f32 / 2.0);
+        let r = mid.0 - 2.5;
+        let n = (std::f32::consts::TAU * r) as usize;
+        let read = |k: usize, ch: usize| {
+            let a = std::f32::consts::TAU * k as f32 / n as f32;
+            let (x, y) = (mid.0 + r * a.cos() - 0.5, mid.1 + r * a.sin() - 0.5);
+            let (i, j, f, g) = (x as usize, y as usize, x.fract(), y.fract());
+            let at = |i: usize, j: usize| f32::from(map[j][i][ch]) - 128.0;
+            (at(i, j) * (1.0 - f) + at(i + 1, j) * f) * (1.0 - g)
+                + (at(i, j + 1) * (1.0 - f) + at(i + 1, j + 1) * f) * g
+        };
+        let (mut off, mut steep) = (0.0, 0.0f32);
+        for ch in 0..2 {
+            let v: Vec<f32> = (0..n).map(|k| read(k, ch)).collect();
+            for k in 0..n {
+                let mean = (0..5).map(|d| v[(k + n + d - 2) % n]).sum::<f32>() / 5.0;
+                off += (v[k] - mean).powi(2);
+                steep = steep.max(v[k].abs());
+            }
+        }
+        assert!(steep > 20.0, "the throw heaps the liquid: {steep}");
+        (off / n as f32).sqrt()
+    }
+
+    #[test]
+    fn a_thrown_round_shape_has_no_teeth_along_its_edge_on_any_grid() {
+        // Olex 2026-12-31: "When we are on the coarse grids ... it's still tearing ... 1.5 cell size
+        // is edge where tearing start be quite visible". The slope beside the edge jumped at each
+        // step of the grid's stair, and the light on it broke the edge into teeth a cell wide.
+        let (device, queue, _turn) = device();
+        for cell in [0.8, 1.5, 2.6, 4.0] {
+            let rough = rough_edge(&device, &queue, cell);
+            eprintln!("Cell size {cell}: {rough:.2}");
+            assert!(rough < 6.0, "teeth at Cell size {cell}: {rough:.2}");
+        }
+    }
+
+    #[test]
+    fn ink_stirred_on_a_fine_grid_never_ripples_from_cell_to_cell() {
+        // Engine 0.67.0 (2026-12-31): the ink went whole cells through a side, and what evens it out was
+        // worked out at the wrong edge of the cell it came from, so a ripple two cells wide turned over
+        // each substep and grew: the ink in Swipely's look broke up into stripes and blobs at Cell size 0.8.
+        let (device, queue, _turn) = device();
+        let cell = 0.8;
+        let mut run = run_as(&device, "swipely", &[("power", 2.0), ("detail", cell)]);
+        run.ink = Some(0xff20_c0ffu32 as i32);
+        run.shape = Shape {
+            cx: 200.0,
+            cy: 200.0,
+            hx: 132.0,
+            hy: 132.0,
+            rc: 132.0,
+        };
+        // Goo lab's stream, drawn round and round in loops.
+        for k in 0..80 {
+            let (a, b) = (0.15 * k as f32, 0.2 * k as f32);
+            let (vx, vy) = (-470.0 * a.sin(), 610.0 * b.cos());
+            let v = vx.hypot(vy).max(1.0);
+            run.jet = (350.0 * vx / v, 350.0 * vy / v);
+            run.go(&device, &queue, 1.01 / 60.0, |_| {
+                Some(Finger {
+                    x: 52.0 * a.cos(),
+                    y: 52.0 * b.sin(),
+                    vx,
+                    vy,
+                })
+            });
+        }
+        let ink = run.map(&device, &queue, 1);
+        // How far the poured colour takes each cell from the base liquid's own green, which a
+        // cell by the shape's left side still has.
+        let base = f32::from(ink[ink.len() / 2][4][1]);
+        let a = |i: usize, j: usize| match ink[j][i] {
+            [_, _, _, 0] => 0.0,
+            t => (f32::from(t[1]) - base).abs(),
+        };
+        // Combs: five cells in a row, each other one a good step up and down.
+        let comb = |v: [f32; 5]| {
+            let step = |k: usize| (v[k + 1] - v[k]) * if k.is_multiple_of(2) { 1.0 } else { -1.0 };
+            let all = [step(0), step(1), step(2), step(3)];
+            all.iter().all(|d| *d > 6.0) || all.iter().all(|d| *d < -6.0)
+        };
+        let (mut combs, mut dyed) = (0, 0);
+        for j in 2..ink.len() - 2 {
+            for i in 2..ink[0].len() - 2 {
+                combs += usize::from(comb(std::array::from_fn(|k| a(i + k - 2, j))));
+                combs += usize::from(comb(std::array::from_fn(|k| a(i, j + k - 2))));
+                dyed += usize::from(a(i, j) > 20.0);
+            }
+        }
+        eprintln!("Cell size {cell}: {combs} of {dyed}");
+        assert!(dyed > 500, "ink was poured: {dyed}");
+        assert!(combs < 3, "stripes at Cell size {cell}: {combs}");
+    }
+
     #[test]
     fn a_spot_run_dry_reads_as_no_depth_at_all() {
         // Olex's Swipely, 2026-12-27: where the liquid's depth is 0 only the film under it shows.
@@ -5152,8 +5266,10 @@ mod jets {
             mm: 0.16,
             colour: false,
         };
+        let speed = f64::from(gases.get("k", "flow_speed").unwrap()) / 100.0;
         for k in 1..=fps / 2 {
-            let t = f64::from(k) / f64::from(fps);
+            // (Slower, as many steps of our time that much longer: as much of its own.)
+            let t = f64::from(k) / f64::from(fps) / speed;
             gases
                 .step(&device, &queue, "k", ONLY_A_DISC, &at, t)
                 .unwrap();
@@ -5229,6 +5345,23 @@ mod jets {
         let [few, many] = [30, 240].map(thickest);
         eprintln!("30 steps a second: {few:.2}; 240: {many:.2}");
         assert!(few < 1.25 * many, "{few} thick, {many} in short steps");
+    }
+
+    #[test]
+    fn slower_flow_is_the_same_gas_in_slow_motion() {
+        // Olex 2026-12-31: "How could we also make gas slower without increasing viscosity? Kinda like
+        // a slowly propagating smoke from sigarette". At half speed it takes twice as long to come to
+        // the same picture, and in the same time it has gone less far.
+        let jets = [("jet_count", 6.0), ("jet_power", 100.0), ("swirl", 4.0)];
+        let full = gas(&jets);
+        let slow = gas(&[&jets[..], &[("flow_speed", 50.0)]].concat());
+        let (mut off, mut most) = (0.0f32, 0.0f32);
+        for (a, b) in full.iter().flatten().zip(slow.iter().flatten()) {
+            off = off.max((a - b).abs());
+            most = most.max(*a);
+        }
+        assert!(most > 0.05, "there is gas: {most}");
+        assert!(off < 0.02 * most, "another picture: {off} of {most}");
     }
 
     #[test]

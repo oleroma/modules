@@ -96,11 +96,12 @@ fn every_liquid_has_the_same_settings_and_the_old_ones_are_gone() {
 fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
     // Olex 2026-12-18: "nothing that controls simulation should be app specific", every effect
     // in the engine, each app uses it or not. A liquid takes Rise, Grip, Spin and Wave speed as a
-    // gas does; only what needs a solid inside it (Cling) or a colour apart from the fluid
-    // (Colour mixing) is a gas's alone, and a liquid's page leaves those out.
+    // gas does; only what needs a solid inside it (Cling), a colour apart from the fluid
+    // (Colour mixing) or a time of its own (Flow speed) is a gas's alone, and a liquid's page leaves those out.
     let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
     for (i, s) in SETTINGS.iter().enumerate() {
-        let gas_only = ["cling", "colour_mix"].contains(&s.name) || s.group.starts_with("Jet");
+        let gas_only =
+            ["cling", "colour_mix", "flow_speed"].contains(&s.name) || s.group.starts_with("Jet");
         assert_eq!(
             !engine::host::settings::liquid_uses(s.name),
             gas_only,
