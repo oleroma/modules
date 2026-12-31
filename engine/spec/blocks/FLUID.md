@@ -548,6 +548,16 @@ Tests: `host::music` (a held bass, a swelling one, kicks, a chord, a string's ha
 volume and hiss), `host::jets` (widths, speeds, places), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
 holds, on coarse and fine cells).
 
+## Swirl's push
+
+Swirl (`sim_force`) pushes round a whirl, across the way the spin grows. In the middle of a whirl, and along
+the middle of a stream's edge, the spin is as strong either side, so there is no such way: a push of full
+length there turns about from one cell to the next. On coarse cells that tore the gas into teeth a cell
+wide, about twice as many as without Swirl. So the push fades out toward there: its length is
+|∇ω| / √(|∇ω|² + (½ ω)²), ω the spin and ∇ω how much it grows over a whirl's half (Swirl size). It still
+never gives more energy than the carry took. Test: `swirl_never_tears_the_gas_into_teeth_on_coarse_cells`
+(Vinyl's jets at Cell size 4: at most 1.4 times the teeth there are without Swirl; 2 before).
+
 ## Safety nets removed
 
 The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)

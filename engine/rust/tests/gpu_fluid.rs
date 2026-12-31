@@ -5282,6 +5282,7 @@ mod host_chip {
 mod jets {
     use super::{densities, device, most_and_all};
     use engine::host::gas::{GasPlace, Gases};
+    use engine::host::settings::SETTINGS;
 
     const SIDE: f32 = 100.0;
     const RADIUS: f32 = 25.0;
@@ -5427,6 +5428,78 @@ mod jets {
         assert!(most > 0.8 * all, "one jet went every way: {one:?}");
         let twice: f32 = with(&[("jet_count", 1.0), ("jet_gas", 100.0)]).iter().sum();
         assert!((1.6..2.4).contains(&(twice / all)), "{twice} of {all}");
+    }
+
+    /// How much of the way the gas's thickness goes up and down from cell to cell is teeth: up, down and
+    /// up again (or the other way) in three cells running, averaged over seconds of Vinyl's jets on
+    /// `cell` px cells with `set`, but for the cells beside the record.
+    fn teeth(cell: f32, set: &[(&str, f32)]) -> f32 {
+        let (device, queue, _turn) = device();
+        let mut gases = Gases::new(&device);
+        let look = &engine::host::gas::looks()[0].vals;
+        for s in engine::host::gas::all() {
+            assert!(gases.set("k", SETTINGS[s as usize].name, look[s as usize]));
+        }
+        for (name, v) in set {
+            assert!(gases.set("k", name, *v), "{name}");
+        }
+        let (side, radius) = (428.0, 120.0);
+        let source = ONLY_A_DISC
+            .replace("24.0, 25.0", "116.0, 119.0")
+            .replace("vec2(50.0)", "vec2(214.0)");
+        let at = GasPlace {
+            uniforms: vec![0; 16],
+            rect: [0.0, 0.0, side, side],
+            ring: None,
+            cells: (side / cell) as u32,
+            body: Some([side / 2.0, side / 2.0, radius]),
+            mm: 0.16,
+            colour: false,
+        };
+        let (mut torn, mut all) = (0.0, 0.0);
+        for k in 1..=360 {
+            let t = f64::from(k) / 60.0;
+            gases.step(&device, &queue, "k", &source, &at, t).unwrap();
+            if k < 60 || k % 20 != 0 {
+                continue;
+            }
+            let g = densities(&device, &queue, gases.read("k").expect("a grid"));
+            let n = g.len();
+            let round = radius / side * n as f32 + 3.0;
+            let far = |x: usize, y: usize| {
+                let mid = n as f32 / 2.0 - 0.5;
+                (x as f32 - mid).hypot(y as f32 - mid) > round
+            };
+            for y in 0..n {
+                for x in 0..n - 3 {
+                    for four in [
+                        [0, 1, 2, 3].map(|i| (x + i, y)),
+                        [0, 1, 2, 3].map(|i| (y, x + i)),
+                    ] {
+                        if !four.iter().all(|&(x, y)| far(x, y)) {
+                            continue;
+                        }
+                        let v = four.map(|(x, y)| g[y][x]);
+                        let d = [v[1] - v[0], v[2] - v[1], v[3] - v[2]];
+                        all += d[1].abs();
+                        if d[0] * d[1] < 0.0 && d[1] * d[2] < 0.0 {
+                            torn += d.iter().fold(f32::MAX, |a, b| a.min(b.abs()));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(all > 1.0, "there is gas: {all}");
+        torn / all
+    }
+
+    #[test]
+    fn swirl_never_tears_the_gas_into_teeth_on_coarse_cells() {
+        // Olex 2026-12-31: "there's still some tearing occasionally on edges of swirls", in Wall. Swirl's
+        // push turned about from one cell to the next.
+        let [with, without] = [8.0, 0.0].map(|swirl| teeth(4.0, &[("swirl", swirl)]));
+        eprintln!("teeth: {with:.5} with Swirl, {without:.5} without");
+        assert!(with < 1.4 * without, "{with} torn, {without} without Swirl");
     }
 
     #[test]
