@@ -30,7 +30,7 @@ const MAPS: &str = include_str!("maps.wgsl");
 /// liquid's depth over its rest depth.
 const TOP_UP: f32 = 1e4;
 const GROUP: u32 = 8;
-const MAPS_BYTES: u64 = 20 * 16;
+const MAPS_BYTES: u64 = 21 * 16;
 /// The most liquids that pour (maps.wgsl's fields 0 on): the base liquid in a colour of its own,
 /// and each bucket there may be.
 const POURED: usize = 1 + FluidInput::BUCKETS;
@@ -1398,6 +1398,7 @@ fn uniforms(
     let film = &i.film;
     let laid = if film.on { 1.0 + film.carried } else { 0.0 };
     floats.extend([laid, film.follow, film.stretch, film.evens()]);
+    floats.extend([i.pour_dx, i.pour_dy, 0.0, 0.0]);
     debug_assert_eq!(floats.len() * 4, MAPS_BYTES as usize);
     floats.iter().flat_map(|v| v.to_le_bytes()).collect()
 }

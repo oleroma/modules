@@ -459,7 +459,7 @@ fn mixed(colour: [f32; 3], dye: f32, glow: f32) -> V4 {
         ];
     }
     for px in dot.maps[0].px.iter_mut() {
-        px[2] = b(glow / 4.0);
+        px[2] = b((glow / 4.0f32).sqrt());
     }
     dot.v.vals.insert("wdy".into(), vec![1.0]);
     dot.v
@@ -533,4 +533,66 @@ fn a_liquid_glows_as_much_as_its_map_says() {
         lit.y > dark.y + 0.02,
         "a glowing liquid ({lit:?}) is no brighter than one that doesn't ({dark:?})"
     );
+}
+
+/// How bright (0..255) the middle of the base scene's still dot is, over nothing, its surface tilted
+/// `tilt` steps of the height map's 127 away from the lamp each way, its liquid's glow `glow` steps of the
+/// flow map's 255, the lamp and the room `lit`.
+fn tilted(tilt: u8, glow: u8, lit: f32) -> f32 {
+    let mut dot = dot_over(|_, _| (0.0, 0.0));
+    for px in dot.maps[2].px.iter_mut() {
+        (px[0], px[1]) = (128 - tilt, 128 - tilt);
+    }
+    for px in dot.maps[1].px.iter_mut() {
+        *px = [255; 4];
+    }
+    for px in dot.maps[0].px.iter_mut() {
+        px[2] = glow;
+    }
+    let lamp = dot.v.vals["lamp"].clone();
+    for (k, v) in [
+        ("wdy", vec![1.0]),
+        ("hgtK", vec![1.0, 0.0]),
+        ("thk", vec![0.0, 0.0]),
+        ("lqG", vec![1.0 - lit, 0.005, 1.0, 0.0]),
+        ("glw", vec![0.0; 4]),
+        ("fullness", vec![0.0]),
+        ("clr", vec![0.0]),
+        ("skinK", vec![0.0, 0.0]),
+        ("gelM", vec![0.5, 0.1]),
+        ("flowS", vec![0.0, 1.21, 2.6]),
+        ("lightCol", vec![1.0, 1.0, 1.0, lit]),
+        ("lamp", vec![lamp[0], lamp[1], lamp[2], lit]),
+        ("shape.ca", vec![1.0, 1.0, 1.0, 1.0]),
+        ("shape.sa", vec![0.0]),
+    ] {
+        dot.v.vals.insert(k.into(), v);
+    }
+    let c = dot.pixel(dot.middle());
+    255.0 * c.w * (c.x + c.y + c.z) / 3.0
+}
+
+#[test]
+fn a_steep_slope_fades_into_its_shadow() {
+    // Olex 2026-12-31: "there's still some tearing occasionally on edges of swirls". The shade of a
+    // slope turned from the lamp was cut off at none, a line round every steep swirl's shadow with a
+    // stair of the coarse grid's cells along it.
+    let shades: Vec<f32> = (0..100).map(|t| tilted(t, 0, 1.0)).collect();
+    let most = shades.windows(2).map(|w| w[0] - w[1]).fold(0.0, f32::max);
+    eprintln!(
+        "steps of {most} of 255 from {} to {}",
+        shades[0], shades[99]
+    );
+    assert!(shades[0] > 200.0 && shades[99] < 40.0);
+    assert!(most < 30.0, "a step of {most} of 255");
+}
+
+#[test]
+fn the_faintest_glow_a_map_holds_is_not_seen() {
+    // The same: a glowing ink's faint edge ended at the flow map's first step, bright enough to see on a
+    // dark body, a whole cell at a time.
+    let (none, first) = (tilted(0, 0, 0.0), tilted(0, 1, 0.0));
+    eprintln!("{none} to {first} of 255");
+    assert!(tilted(0, 128, 0.0) > none + 50.0, "it glows at all");
+    assert!(first - none < 4.0, "from {none} to {first} of 255");
 }

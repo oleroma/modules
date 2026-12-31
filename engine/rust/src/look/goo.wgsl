@@ -402,6 +402,12 @@ fn surfaceLight(sf_in: vec3f, str_in: f32, l_in: vec3f) -> f32 {
     var nd3: vec3f = normalize(vec3f(-sf.xy * str * 1.4, 1.0));
     return str * ((dot(nd3, l) - l.z) * 1.6 + sf.z);
 }
+const SHADE_TOE: f32 = 0.15;
+
+fn shadeLeft(t_in: f32) -> f32 {
+    var t = t_in;
+    return select(SHADE_TOE * exp(t / SHADE_TOE - 1.0), t, t >= SHADE_TOE);
+}
 
 fn toLin(c_in: vec3f) -> vec3f {
     var c = c_in;
@@ -633,6 +639,7 @@ fn gelLit(c_in: vec4f, p_in: vec2f, d_in: f32, rr_in: f32, wl_in: f32, ce_in: ve
     var s0: f32 = skinSpec(n0, a2);
     var sF: f32 = skinSpec(vec3f(0.0, 0.0, 1.0), a2);
     var s1: f32 = s0;
+    var relief: f32 = 0.0;
     var f0: f32 = 0.02 + 0.9 * mt;
     var om: f32 = 1.0 - clamp(nk.z, 0.0, 1.0);
     var om2: f32 = om * om;
@@ -645,16 +652,16 @@ fn gelLit(c_in: vec4f, p_in: vec2f, d_in: f32, rr_in: f32, wl_in: f32, ce_in: ve
         if (tight > 0.0) {
             var dk: f32 = (skinLight(nk, wr) - e0) * 3.5;
             var dg: f32 = (skinLight(n, wr) - e0) * 3.5 + sf.z * 2.0 * lt;
-            shade += ss * (dk + (dg - dk) * (1.0 - 0.7 * tight));
+            relief = ss * (dk + (dg - dk) * (1.0 - 0.7 * tight));
             var ai: f32 = mix(al, 0.7, 0.3 * tight);
             var a2i: f32 = ai * ai;
             s1 = skinSpec(nk, a2) * (1.0 + 0.5 * tight) + max(skinSpec(n, a2i) - skinSpec(nk, a2i), 0.0) * (1.0 - 0.4 * tight) * tr;
         } else {
-            shade += ss * ((skinLight(n, wr) - e0) * 3.5 + sf.z * 2.0 * lt);
+            relief = ss * ((skinLight(n, wr) - e0) * 3.5 + sf.z * 2.0 * lt);
             s1 = skinSpec(n, a2);
         }
     }
-    shade = max(shade, 0.0);
+    shade *= shadeLeft(1.0 + relief / max(shade, 0.0001));
     var hl: f32 = lt * clamp((gloss * gloss * 0.9 + 0.05) * (s1 - sF), 0.0, 1.0);
     var up: f32 = clamp(0.5 - 0.5 * nk.y, 0.0, 1.0);
     var rf: f32 = lt * clamp(fr * (0.08 + 0.85 * up * up) - f0 * SKY_FLAT, 0.0, 1.0);
@@ -922,7 +929,7 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
                 var dy: vec4f = vec4f(0.0);
                 if (U.wdy.x > 0.5) {
                     dy = liquidsAt(g, ca.rgb);
-                    mixGlow = lm.b * 4.0;
+                    mixGlow = lm.b * lm.b * 4.0;
                 } else {
                     dy = dyeAt(g, ca.rgb);
                     if (U.glw.z != U.glw.w) {
@@ -1033,9 +1040,9 @@ fn look(p_in: vec2f, o_in: vec4f, da_in: f32, ca_in: vec4f, pa_in: f32, ow_in: f
         if (ss > 0.0) {
             var gd: vec3f = normalize(mix(vec3f(0.0, 0.0, 1.0), U.lamp.xyz, vec3f(clamp(U.lightCol.a, 0.0, 1.0))));
             if (U.skinK.xy.x > 0.0) {
-                kk *= max(1.0 + surfaceLight(vec3f(kr, sf.z), ss, gd), 0.0);
+                kk *= shadeLeft(1.0 + surfaceLight(vec3f(kr, sf.z), ss, gd));
             } else {
-                kk *= max(1.0 + surfaceLight(sf, ss, gd), 0.0);
+                kk *= shadeLeft(1.0 + surfaceLight(sf, ss, gd));
             }
         }
         var eg: f32 = sg.x * max(kk, 0.0);

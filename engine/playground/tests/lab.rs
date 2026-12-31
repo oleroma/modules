@@ -198,8 +198,9 @@ fn every_named_start_and_test_runs_with_settings_its_look_has() {
         assert_eq!(lab.error(), None, "{name}");
         let shown = picture(&mut lab, &device);
         save(look, &name.replace(' ', "-"), &shown);
+        // (Swipely's liquid at rest is a dim purple, 94 of 255 in red.)
         assert!(
-            shown.chunks(4).any(|p| p[..3].iter().any(|c| *c > 100)),
+            shown.chunks(4).any(|p| p[..3].iter().any(|c| *c > 80)),
             "{name}: dark"
         );
     }

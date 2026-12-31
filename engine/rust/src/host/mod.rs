@@ -304,6 +304,10 @@ pub struct Host {
     outline_domain: Option<([f32; 2], Arc<Domain>)>,
     /// How far the shape's middle moved through the liquid since the last step, CSS px.
     shift: (f32, f32),
+    /// Where the finger was last step and where ink poured, which and in what colour (px from the shape's
+    /// middle); none if none did.
+    finger_was: Option<(f32, f32)>,
+    pour_was: Option<((f32, f32), usize, i32)>,
     /// How much the app keeps the liquid stirred now (0..1, as Kept stirred), till the next step.
     stir: f32,
     /// The graphics chip the liquid runs on, once the app hands one ([`Host::attach_chip`]).
@@ -361,6 +365,8 @@ impl Default for Host {
             outline_domain: None,
             stir: 0.0,
             shift: (0.0, 0.0),
+            finger_was: None,
+            pour_was: None,
             #[cfg(feature = "gpu")]
             chip: None,
             #[cfg(feature = "gpu")]
@@ -1258,6 +1264,22 @@ impl Host {
         i.domain = Some(domain);
         let shift = std::mem::take(&mut self.shift);
         (i.shift_x, i.shift_y) = (shift.0 / r, shift.1 / r);
+        // The way the finger and the pour came since the last step.
+        let way = |now: (f32, f32), was: Option<(f32, f32)>| {
+            was.map_or((0.0, 0.0), |w| {
+                ((now.0 - w.0 + shift.0) / r, (now.1 - w.1 + shift.1) / r)
+            })
+        };
+        let at = finger.map(|(f, _)| (f.x, f.y));
+        (i.finger_dx, i.finger_dy) = at.map_or((0.0, 0.0), |now| way(now, self.finger_was));
+        self.finger_was = at;
+        let at = (i.pour_x * r, i.pour_y * r);
+        let poured = (i.ink_color != 0).then_some((at, i.pour_from, i.ink_color));
+        let same = self
+            .pour_was
+            .filter(|w| poured.is_some_and(|p| (p.1, p.2) == (w.1, w.2)));
+        (i.pour_dx, i.pour_dy) = way(at, same.map(|w| w.0));
+        self.pour_was = poured;
         // One grid: cells of Cell size, coarsened (the ripple kept) only past the cost limit.
         i.cells = dot_cells;
         i.cell = cell;
