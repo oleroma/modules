@@ -7,7 +7,8 @@
 //! is the app's WGSL.
 
 use super::backlight::{self, Backlight};
-use super::jets::{self, Control, Jets};
+use super::jets::{self, Control, Jets, Music};
+use super::music::Ear;
 use super::settings::{self, S, SETTINGS};
 use crate::bank::json::Json;
 use crate::gpu::{Effects, Fluid, Step};
@@ -150,6 +151,8 @@ pub struct Gases {
     tints: HashMap<String, [f32; 3]>,
     /// Each gas's own time.
     clocks: HashMap<String, Clock>,
+    /// What hears each gas's music, once it is handed any.
+    ears: HashMap<String, Ear>,
 }
 
 /// A gas's own time, which Flow speed runs slower than ours: all of a gas is told this time, so it is
@@ -179,6 +182,7 @@ impl Gases {
             lamps: HashMap::new(),
             tints: HashMap::new(),
             clocks: HashMap::new(),
+            ears: HashMap::new(),
         }
     }
 
@@ -227,6 +231,23 @@ impl Gases {
         self.tints.insert(key.to_owned(), rgb);
     }
 
+    /// Hands gas `key` the next of the music's samples (one channel, -1..1, `rate` a second), all that
+    /// have come since the last call: each note and hit in them blows a jet (the group Music jets).
+    /// Costs nothing while the music blows none.
+    pub fn hear(&mut self, key: &str, rate: f32, samples: &[f32]) {
+        let Some(music) = self.vals.get(key).and_then(|v| Music::of(v)) else {
+            self.ears.remove(key);
+            return;
+        };
+        let new = self.ears.get(key).is_none_or(|e| e.rate() != rate);
+        if new {
+            self.ears.insert(key.to_owned(), Ear::new(rate));
+        }
+        if let Some(ear) = self.ears.get_mut(key) {
+            ear.hear(samples, &music.taste);
+        }
+    }
+
     /// Steps gas `key` up to time `t` (s), poured by its source `wgsl` and by the jets from its
     /// body's rim, where `at` says, as its settings say.
     pub fn step(
@@ -261,6 +282,10 @@ impl Gases {
             (at.rect, at.body, at.mm),
             self.tints.get(key).copied().unwrap_or([1.0; 3]),
         );
+        let music = self.vals.get(key).and_then(|v| Music::of(v));
+        if let (Some(ear), Some(music)) = (self.ears.get_mut(key), music) {
+            ear.keep(t, &music.taste);
+        }
         let t = self.clocks.entry(key.to_owned()).or_default().at(t, speed);
         let _timing = Timing::of(Count::StepNs);
         let blowing = self.vals.get(key).and_then(|v| Control::of(v));
@@ -268,7 +293,7 @@ impl Gases {
             c.travel /= speed;
             let jets = self.jets.entry(key.to_owned()).or_default();
             jets.advance(&c, t);
-            jets.rim(&c)
+            jets.rim(&c, self.ears.get(key).map_or(&[], Ear::voices))
         });
         self.fluid.rim(device, queue, key, rim.as_deref());
         let before = self.fluid.taken();

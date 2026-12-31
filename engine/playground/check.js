@@ -18,6 +18,16 @@ const server = http.createServer((q, r) => {
   r.writeHead(200, { "content-type": TYPES[path.extname(file)] }).end(fs.readFileSync(file));
 });
 
+// `seconds` of `f` as a WAV file.
+function wav(seconds, f) {
+  const RATE = 44100, n = RATE * seconds, b = Buffer.alloc(44 + 2 * n);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + 2 * n, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(RATE, 24); b.writeUInt32LE(2 * RATE, 28);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(2 * n, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(32767 * f(i / RATE)), 44 + 2 * i);
+  return b;
+}
+
 (async () => {
   await new Promise((go) => server.listen(0, "127.0.0.1", go));
   const browser = await chromium.launch({ args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", ...(process.env.CHECK_ARGS || "--use-webgpu-adapter=swiftshader --enable-features=Vulkan").split(" ")] });
@@ -54,7 +64,7 @@ const server = http.createServer((q, r) => {
       window.requestAnimationFrame = (f) => next(function wait(now) { if (busy > 6) next(wait); else f(now); });
     });
     // The software graphics card draws a frame in seconds: the coarsest level is enough here.
-    await p.addInitScript((look) => localStorage.setItem("goo-lab", JSON.stringify({ look, changed: { [look]: { power: 4, light_detail: 8 } }, jets: true })), look);
+    await p.addInitScript((look) => localStorage.setItem("goo-lab", JSON.stringify({ look, changed: { [look]: { power: 4, light_detail: 8, ...(look === "Vinyl" && { back_light: 400 }) } }, jets: true })), look);
     const t0 = Date.now();
     await p.goto(`http://127.0.0.1:${server.address().port}/`);
     await p.waitForFunction(() => window.gooLab || !/Starting|Getting/.test(document.getElementById("note").textContent), null, { timeout: 60000, polling: 50 });
@@ -71,6 +81,18 @@ const server = http.createServer((q, r) => {
     await p.mouse.up({ button: "right" });
     await frames(p, 6);
     await p.waitForFunction(() => document.getElementById("stats").textContent, null, { timeout: 60000, polling: 50 });
+    if (look === "Vinyl") {
+      // Music played, by the page's tune and by a file: its samples reach the engine and its jets are on.
+      const tone = wav(2, (t) => 0.5 * Math.sin(2 * Math.PI * 60 * t));
+      for (const [id, start] of [["tune", () => p.click("#tune")], ["song", () => p.setInputFiles("#file", { name: "bass.wav", mimeType: "audio/wav", buffer: tone })]]) {
+        await p.evaluate(() => { const lab = window.gooLab, hear = Object.getPrototypeOf(lab).hear; window.loudest = 0; lab.hear = (rate, s) => { window.loudest = Math.max(window.loudest, ...s); hear.call(lab, rate, s); }; });
+        await start();
+        await p.waitForFunction((id) => document.getElementById(id).getAttribute("aria-pressed") === "true" && window.loudest > 0.1, id, { timeout: 60000, polling: 50 }).catch(() => problems.push(`${look}: ${id} isn't heard`));
+      }
+      await p.waitForFunction(() => document.getElementById("note").hidden, null, { timeout: 90000, polling: 50 });
+      await frames(p, 25);
+      if (!(await p.evaluate(() => +document.getElementById("v-music_power").value > 0))) problems.push(`${look}: music plays and its jets are off`);
+    }
     const said = await p.evaluate(() => ({ note: document.getElementById("note").hidden ? "" : document.getElementById("note").textContent, stats: document.getElementById("stats").textContent }));
     const lost = await p.evaluate(() => window.gooLab.lost());
     if (lost) problems.push(`${look}: the graphics card went: ${lost}`);

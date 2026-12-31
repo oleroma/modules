@@ -9,6 +9,10 @@
     "jet_random_place": 0, "jet_random_start": 0, "jet_random_life": 0, "jet_random_power": 0,
     "jet_random_gas": 0, "jet_random_width": 0, "jet_random_lean": 0, "jet_random_sway": 0,
     "jet_dice": 1,
+    "music_power": 0, "music_gas": 50, "music_thin_faster": 50, "music_fall": 0.12,
+    "music_lows": 100, "music_lows_width": 24, "music_mids": 100, "music_mids_width": 9,
+    "music_highs": 100, "music_highs_width": 3,
+    "music_lows_to": 200, "music_highs_from": 3000, "music_quietest": -24,
     "back_light": 0, "back_hue": 40, "back_vivid": 25, "back_reach": 10, "back_inside": 85, "back_dust": 2,
     "back_beams": 9, "back_width": 22, "back_between": 8, "back_life": 3, "back_travel": 0,
     "back_random_place": 100, "back_random_start": 100, "back_random_light": 100,
@@ -42,6 +46,14 @@
       "name": "Running wave",
       "note": "Jets start one after another round the rim, clockwise, at two places at a time.",
       "set": { "jet_gas": 25, "jet_life": 3, "jet_waves": 2, "jet_sway": 0 }
+    },
+    {
+      "name": "Music",
+      "note": "Every note and hit in the music blows a jet of its own: lows thick and slow, for as long as they last, highs thin and fast.",
+      "set": {
+        "jet_count": 0, "jet_haze": 2, "jet_sway": 8, "jet_random_lean": 15,
+        "music_power": 300, "music_gas": 150, "music_lows": 170
+      }
     }
   ]
 }

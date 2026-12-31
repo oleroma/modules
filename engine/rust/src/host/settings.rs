@@ -120,6 +120,32 @@ settings! {
         "How far out of step the jets swing, %: 0 as Sway offset sets, 100 each on its own.";
     JET_DICE = "Jet randomness" "jet_dice" "Dice" 1.0, 1.0, 99.0, 1.0,
         "Another number throws the dice again: other places and strengths, just as random.";
+    MUSIC_POWER = "Music jets" "music_power" "Strength" 0.0, 0.0, 400.0, 1.0,
+        "How hard the music's own jets blow at its loudest, %; 0 none. Each note and each hit in the music opens a jet somewhere on the edge, which blows as hard as that sound is loud at that moment and closes when it ends.";
+    MUSIC_GAS = "Music jets" "music_gas" "Gas" 50.0, 0.0, 200.0, 1.0,
+        "How much gas the music's jets carry at its loudest, %. How hard they blow stays as it is.";
+    MUSIC_FASTER = "Music jets" "music_thin_faster" "Thinner is faster" 50.0, 0.0, 100.0, 1.0,
+        "How much faster a thin jet comes out than a thick one, as water from a narrower nozzle, %: 0 all as fast, 50 every jet has the same thrust, 100 every jet has the same flow, so one half as wide is twice as fast. A jet 24 degrees wide stays as it is.";
+    MUSIC_FALL = "Music jets" "music_fall" "Die away" 0.12, 0.02, 2.0, 0.01,
+        "How long a jet takes to die away after its sound has ended, seconds.";
+    MUSIC_LOWS = "Music's lows, mids and highs" "music_lows" "Lows strength" 100.0, 0.0, 200.0, 1.0,
+        "How hard the jets of the lows blow (kick drum, bass), % of Strength.";
+    MUSIC_LOWS_WIDTH = "Music's lows, mids and highs" "music_lows_width" "Lows width" 24.0, 1.5, 90.0, 0.5,
+        "How much of the edge a jet of the lows takes, degrees. Pitches between lows, mids and highs are as wide as they are high.";
+    MUSIC_MIDS = "Music's lows, mids and highs" "music_mids" "Mids strength" 100.0, 0.0, 200.0, 1.0,
+        "How hard the jets of the mids blow (voices, chords, snare), % of Strength.";
+    MUSIC_MIDS_WIDTH = "Music's lows, mids and highs" "music_mids_width" "Mids width" 9.0, 1.5, 90.0, 0.5,
+        "How much of the edge a jet of the mids takes, degrees.";
+    MUSIC_HIGHS = "Music's lows, mids and highs" "music_highs" "Highs strength" 100.0, 0.0, 200.0, 1.0,
+        "How hard the jets of the highs blow (cymbals, hats), % of Strength.";
+    MUSIC_HIGHS_WIDTH = "Music's lows, mids and highs" "music_highs_width" "Highs width" 3.0, 1.5, 90.0, 0.5,
+        "How much of the edge a jet of the highs takes, degrees.";
+    MUSIC_LOWS_TO = "Listening" "music_lows_to" "Lows up to" 200.0, 60.0, 500.0, 5.0,
+        "Sounds below this pitch are lows, Hz.";
+    MUSIC_HIGHS_FROM = "Listening" "music_highs_from" "Highs from" 3000.0, 1000.0, 8000.0, 50.0,
+        "Sounds above this pitch are highs, Hz.";
+    MUSIC_QUIETEST = "Listening" "music_quietest" "Quietest heard" -24.0, -60.0, -6.0, 1.0,
+        "The quietest sound that opens a jet, dB below the loudest of the lows, mids or highs lately.";
     SPARKLES = "Sparkles" "sparkles" "Brightness" 1.4, 0.0, 3.0, 0.01,
         "How bright the sparkles are.";
     SPARKLE_COUNT = "Sparkles" "sparkle_count" "How many" 2500.0, 0.0, 8000.0, 50.0,
@@ -532,8 +558,8 @@ pub fn last_stop(name: &str) -> Option<&'static str> {
 /// "nothing that controls simulation should be app specific").
 pub const NOT_LIQUID: [S; 3] = [S::CLING, S::COLOUR_MIX, S::FLOW_SPEED];
 
-/// The jets' settings ([`super::jets`]), as an app shows them.
-pub const JETS: [S; 24] = [
+/// The jets' settings ([`super::jets`]), as an app shows them: their own, then the music's.
+pub const JETS: [S; 37] = [
     S::JETS,
     S::JET_POWER,
     S::JET_GAS,
@@ -558,6 +584,19 @@ pub const JETS: [S; 24] = [
     S::JET_RANDOM_LEAN,
     S::JET_RANDOM_SWAY,
     S::JET_DICE,
+    S::MUSIC_POWER,
+    S::MUSIC_GAS,
+    S::MUSIC_FASTER,
+    S::MUSIC_FALL,
+    S::MUSIC_LOWS,
+    S::MUSIC_LOWS_WIDTH,
+    S::MUSIC_MIDS,
+    S::MUSIC_MIDS_WIDTH,
+    S::MUSIC_HIGHS,
+    S::MUSIC_HIGHS_WIDTH,
+    S::MUSIC_LOWS_TO,
+    S::MUSIC_HIGHS_FROM,
+    S::MUSIC_QUIETEST,
 ];
 
 /// The settings of the light behind a gas's solid ([`super::backlight`]), as an app shows them.

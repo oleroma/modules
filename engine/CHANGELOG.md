@@ -1,5 +1,42 @@
 # engine changelog
 
+## 0.70.0
+
+Needs an app change: Wall
+
+- A light behind the solid in a gas (Olex 2026-12-31: "a light source behind our vinyl that will shoot light of
+  different intensity in random patterns from behind our vinyl. And it will naturally light up our gas"). Beams
+  leave the edge, come and go and differ by chance. Gas they meet lights up and throws a shadow; thick clouds
+  pass light on inside themselves and glow from within, the deeper the more in their own colour. Fine dust in
+  the air shows the beams where there is no gas (`engine/spec/blocks/FLUID.md`, "The light behind").
+- New settings, the group Light behind: Brightness (`back_light`, 0 by default: off), Hue, Vividness, Reach, Glow
+  inside, Dust in the air, Beams at once, Beam width, Light between the beams, Beam life, Beam travel, the
+  beams' randomness and dice.
+- What looks different with the settings as they were: nothing, and nothing is worked out.
+- What an app must change: Wall, to have it, adds the picture `light(key)` (linear rgb, read as the gas's own
+  grid is) to the gas's light, tells the gas its colour with `tint(key, rgb)` (linear), and lists the new
+  settings (`gas::all`). Oryx and Swipely nothing.
+
+## 0.69.0
+
+Needs an app change: Wall
+
+- Jets that play the music (Olex 2026-12-31: "jet creation is binded to music. Lows control thick jets, they
+  persist as long a low and they as strong as any low at any moment ... the thinner the stream the faster
+  it goes with same pressure"). The engine listens to the app's sound itself (`host::music`): each note and
+  each hit opens a jet somewhere on the rim, which blows as hard as that sound is loud at that moment and
+  closes when it ends. A bass's jet is wide and slow, a voice's or a chord's thinner, a hat's a thin fast
+  needle.
+- New settings, after the other jets': the group Music jets (Strength `music_power`, 0 by default: none; Gas,
+  Thinner is faster, Die away), the group Music's lows, mids and highs (a strength and a width for each), and
+  the group Listening (Lows up to, Highs from, Quietest heard). Lean, Sway, Random lean, Travel, Strands,
+  Gas between the jets and Dice are the music's jets' too. Both kinds of jets can blow at once.
+- A new look for Vinyl, "Music" (`gas::looks`).
+- What looks different with the settings as they were: nothing, and nothing is listened to.
+- What an app must change: Wall, to have them, hands its gas the music's samples as they come,
+  `hear(key, rate, samples)` (one channel, -1 to 1), and lists the new settings (`gas::all`). An engine file
+  from before 0.69.0 passes the samples over. Oryx and Swipely nothing.
+
 ## 0.68.0
 
 - The edge of a round shape stays smooth on coarse grids (Olex 2026-12-31: "it's still tearing ... I would

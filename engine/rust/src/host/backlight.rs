@@ -41,6 +41,7 @@ fn beams(v: &[f32]) -> Option<Control> {
             ..Random::default()
         },
         seed: g(S::BACK_DICE) as u32,
+        music: None,
     })
 }
 
@@ -85,7 +86,7 @@ impl Backlight {
         let [x, y, w, h] = rect;
         let bare = [x + w / 2.0, y + h / 2.0, BARE * w.min(h)];
         Some(Lamp {
-            rim: self.beams.rim(&c).iter().map(|r| r[0]).collect(),
+            rim: self.beams.rim(&c, &[]).iter().map(|r| r[0]).collect(),
             colour: hue.map(|c| linear(c) * power),
             gas,
             reach: g(S::BACK_REACH) / mm.max(1e-6),

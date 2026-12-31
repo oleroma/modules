@@ -15,6 +15,7 @@ pub mod gas;
 pub mod gel;
 mod icons;
 pub mod jets;
+pub mod music;
 mod pace;
 pub mod perf;
 pub mod profile;

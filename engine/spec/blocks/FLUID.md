@@ -500,6 +500,93 @@ life, lean and sway; no setting moves two of these, and each has a randomness of
 Tests: `host::jets` (what each setting does to the rim), `gpu_fluid.rs`'s `jets` (none by default; as many
 as asked, on their own sides; a stronger one reaches further and carries as much).
 
+### The music's jets
+
+The engine listens to the app's sound and blows a jet for every note and hit in it (`host::music`, 0.69.0; Olex
+2026-12-31: "lows control thick jets, they persist as long a low and they as strong as any low at any moment").
+They blow beside the others, or alone (Jets at once 0). Lean, Sway, Sway time, Random lean, Travel, Strands,
+Gas between the jets and Dice are theirs too.
+
+| Setting | Unit | Range | Default | What it is |
+|---|---|---|---|---|
+| Strength (`music_power`) | % | 0–400 | 0 | How hard the music's own jets blow at its loudest, %; 0 none. Each note and each hit in the music opens a jet somewhere on the edge, which blows as hard as that sound is loud at that moment and closes when it ends. |
+| Gas (`music_gas`) | % | 0–200 | 50 | How much gas the music's jets carry at its loudest, %. How hard they blow stays as it is. |
+| Thinner is faster (`music_thin_faster`) | % | 0–100 | 50 | How much faster a thin jet comes out than a thick one, as water from a narrower nozzle, %: 0 all as fast, 50 every jet has the same thrust, 100 every jet has the same flow, so one half as wide is twice as fast. A jet 24 degrees wide stays as it is. |
+| Die away (`music_fall`) | s | 0.02–2 | 0.12 | How long a jet takes to die away after its sound has ended, seconds. |
+| Lows strength (`music_lows`) | % | 0–200 | 100 | How hard the jets of the lows blow (kick drum, bass), % of Strength. |
+| Lows width (`music_lows_width`) | ° | 1.5–90 | 24 | How much of the edge a jet of the lows takes, degrees. Pitches between lows, mids and highs are as wide as they are high. |
+| Mids strength (`music_mids`) | % | 0–200 | 100 | How hard the jets of the mids blow (voices, chords, snare), % of Strength. |
+| Mids width (`music_mids_width`) | ° | 1.5–90 | 9 | How much of the edge a jet of the mids takes, degrees. |
+| Highs strength (`music_highs`) | % | 0–200 | 100 | How hard the jets of the highs blow (cymbals, hats), % of Strength. |
+| Highs width (`music_highs_width`) | ° | 1.5–90 | 3 | How much of the edge a jet of the highs takes, degrees. |
+| Lows up to (`music_lows_to`) | Hz | 60–500 | 200 | Sounds below this pitch are lows, Hz. |
+| Highs from (`music_highs_from`) | Hz | 1000–8000 | 3000 | Sounds above this pitch are highs, Hz. |
+| Quietest heard (`music_quietest`) | dB | -60–-6 | -24 | The quietest sound that opens a jet, dB below the loudest of the lows, mids or highs lately. |
+
+- **Heard as an ear hears.** 66 filters split the sound by pitch, 40 Hz to 14 kHz: 12 an octave among the notes
+  (160 Hz to 3 kHz), 4 elsewhere. 200 times a second of the sound's own time, whatever the frame rate, each
+  one's strength is read. Treble is made up for (3 dB an octave), and a loud sound hides much quieter ones
+  beside it.
+- **A sound is one voice.** A peak struck just now (6 dB over what was there) starts a voice, and so does one that
+  swelled up and has stood out for 0.15 s. Struck again, the old one ends and a new one starts elsewhere. A
+  gliding sound (a kick drum's) keeps its voice. A note's harmonics are part of it. Noise, such as a hat, is
+  a voice or two, not one a filter.
+- **Its loudness** is 0 to 1 of the loudest of its part (lows, mids or highs) lately, with a memory of 12 s and as
+  loudness is felt (strength to the power 0.6). So the song's volume doesn't matter, and quiet passages stay
+  quieter. Hiss alone is silence. With no samples for 0.15 s the voices die away.
+- **Its jet** opens anywhere on the rim by the dice and stays there. Its strength and gas are its loudness
+  times the settings. Its width goes with its pitch, from Lows width over Mids width to Highs width.
+- **Thinner is faster.** A jet's speed goes as 1 / width to the power Thinner is faster / 100, from a jet 24 degrees
+  wide, so its push goes as the square of that. At 50 all jets have the same thrust, at 100 the same flow.
+  Its gas goes with its speed, so that it leaves as dense.
+
+Tests: `host::music` (a held bass, a swelling one, kicks, a chord, a string's harmonics, hats, a whole band,
+volume and hiss), `host::jets` (widths, speeds, places), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
+holds, on coarse and fine cells).
+
+## The light behind
+
+A lamp behind the solid in a gas shines out past its edge and through the gas (`host::backlight`, `gpu::light`,
+0.70.0; Olex 2026-12-31: "a light source behind our vinyl that will shoot light of different intensity in
+random patterns ... and it will naturally light up our gas"). Off by default, and then nothing is worked out.
+
+| Setting | Unit | Range | Default | What it is |
+|---|---|---|---|---|
+| Brightness (`back_light`) | % | 0–1000 | 0 | How bright a lamp behind the solid in the gas (a record) is, %: its beams leave the solid's edge and show only where they meet gas. 0 off. |
+| Hue (`back_hue`) | ° | 0–360 | 40 | The lamp's colour, degrees round the colour wheel. |
+| Vividness (`back_vivid`) | % | 0–100 | 25 | How vivid that colour is, %: 0 white, 100 the pure hue. |
+| Reach (`back_reach`) | mm | 1–300 | 10 | How far the light gets through thick gas before a third of it is left, mm. Short: clouds glow on the side the light comes from and throw dark shadows. Long: it shines through them all. |
+| Glow inside (`back_inside`) | % | 0–98 | 85 | How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds glow from within, and shadows fill with soft light. 0: only what the beams hit shows. |
+| Dust in the air (`back_dust`) | % | 0–30 | 2 | Fine dust all through the air, % of thick gas: the beams show in it even where there is no gas, with the shadows the clouds throw. 0: light shows only on the gas. |
+| Beams at once (`back_beams`) | – | 0–60 | 9 | How many beams the lamp throws at the same time. |
+| Beam width (`back_width`) | ° | 2–120 | 22 | How wide each beam is, degrees (all the way round is 360). |
+| Light between the beams (`back_between`) | % | 0–100 | 8 | Light the lamp gives evenly all the way round besides its beams, %. |
+| Beam life (`back_life`) | s | 0.1–20 | 3 | How long a beam shines before it is gone, seconds: short flickers, long drifts. |
+| Beam travel (`back_travel`) | turns/min | -60–60 | 0 | How fast the beams sweep round, turns a minute (below 0: anticlockwise). |
+| Random beam place (`back_random_place`) | % | 0–100 | 100 | Where a new beam comes, %: 0 evenly spaced, 100 anywhere round the edge. |
+| Random beam start (`back_random_start`) | % | 0–100 | 100 | When a new beam comes, %: 0 all together, 100 at any moment. |
+| Random beam brightness (`back_random_light`) | % | 0–100 | 100 | How unlike the beams are in brightness, %: at 100 most are dimmer than Brightness and a few up to four times as bright. |
+| Random beam width (`back_random_width`) | % | 0–100 | 70 | How unlike the beams are in width, %: at 100 from a tenth to nearly twice Beam width. |
+| Beam dice (`back_dice`) | – | 1–99 | 1 | Another number throws the beams' dice again: other places and strengths, just as random. |
+
+- **Beams.** What leaves the edge is worked out as the jets are (`host::jets`: lives, chance, dice), at 1,024
+  places round it, in our time, not the gas's (Flow speed leaves it). Each ray is followed straight out through
+  256 places, weaker as 1 / distance as it spreads, and by e^(-gas met / Reach): Beer and Lambert's law.
+  So a cloud is bright toward the lamp and throws a shadow.
+- **Scattering.** Of the light a place in the gas stops, Glow inside is sent on evenly all round, in the gas's
+  colour, and meets more gas. It is solved with holographic radiance cascades (Freeman, Sannikov, Margel
+  2025, arXiv 2505.02041), as the Living matter lab's light was, with the gas as the medium. One more
+  scattering goes in each frame, starting from the light the last frame left, so a flash takes a few frames
+  to fill a thick cloud.
+- **Dust in the air** is a thin even gas that only light sees: it stops and scatters as the rest does.
+- **What is seen** at a place is the light it meets, straight and scattered, times its colour times
+  1 - e^(-gas), as the gas's own glow. Bright light levels off, half keeping its colour, half going white.
+- **Its cost** hardly depends on the gas's grid: the scattered light is soft, so at most 5,000 cells carry it
+  (30,000 gave the same picture, to 7 steps of 8-bit colour), and only one pass runs on the gas's own grid.
+- The gas on a ring's bent grid (`GasPlace::ring`) gets no light.
+
+Tests: `tests/gas_light.rs` (shadows; what Glow inside fills; as bright on any grid), `host::backlight`.
+
 ## Safety nets removed
 
 The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)

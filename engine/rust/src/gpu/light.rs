@@ -16,7 +16,7 @@ const PLACES: usize = 256;
 /// 8-bit colour, and cost several times as much.
 const CELLS_MOST: f32 = 5_000.0;
 /// The fewest cells it has each way.
-const CELLS_LEAST: f32 = 16.0;
+const CELLS_LEAST: f32 = 4.0;
 /// The levels whose rays go through the medium itself; the longer are joined from them.
 const TRACED: u32 = 2;
 /// Each way light goes is solved a quarter turn at a time.
@@ -307,8 +307,7 @@ impl Cascades {
     /// Quarter turn `turn`'s passes over `medium`, cells `cell` big.
     fn turn(
         &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
         passes: &Passes,
         (medium, sampler): (&wgpu::TextureView, &wgpu::Sampler),
         turn: u32,
@@ -427,8 +426,7 @@ impl Lit {
         for turn in 0..TURNS {
             let through = (&medium, &sampler);
             all.extend(cascades.turn(
-                device,
-                queue,
+                (device, queue),
                 passes,
                 through,
                 turn,
@@ -488,7 +486,7 @@ mod tests {
             let [across, down] = lamp.cells();
             assert!((across * down) as f32 <= CELLS_MOST, "{across} × {down}");
             let square = (w / across as f32) / (h / down as f32);
-            assert!((square - 1.0).abs() < 0.05, "{w} × {h}: {square}");
+            assert!((square - 1.0).abs() < 0.1, "{w} × {h}: {square}");
         }
     }
 

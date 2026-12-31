@@ -5,10 +5,13 @@
 //! [`Jets::rim`] what leaves the rim now, all the way round: the solver blows it into the gas
 //! (`gpu::Fluid::rim`).
 //!
+//! Music blows jets of its own ([`Music`]): one for each note and hit an [`super::music::Ear`] hears.
+//!
 //! As many jets as asked blow at once. Each has a turn (`slot`) and lives one life after another;
 //! a life draws its own dice, so the next one starts elsewhere and is of another strength. Nothing
 //! is drawn from the clock: the same settings and moment give the same jets.
 
+use super::music::{Part, Taste, Voice, HIGHEST, LOWEST};
 use super::settings::{S, SETTINGS};
 use std::f32::consts::TAU;
 
@@ -31,6 +34,10 @@ const UNEVEN_MOST: f32 = 4.0;
 const START_FAR: f32 = 6.0;
 /// The share of [`START_FAR`] a little chance uses: half a life to each side at most, its own turn.
 const START_NEAR: f32 = 0.5;
+/// The jet Thinner is faster leaves as it is, degrees.
+const FASTER_FROM: f32 = 24.0;
+/// The dice of the music's jets, beside those of the others' slots.
+const MUSIC_SLOT: usize = 1 << 12;
 
 /// What the jets are to be. Shares and randomness are 0..1.
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +71,71 @@ pub struct Control {
     pub random: Random,
     /// Another number, other dice.
     pub seed: u32,
+    /// The music's jets, if any: they lean, sway, travel and come in strands as the others do.
+    pub music: Option<Music>,
+}
+
+/// What the jets of the music are to be: each sound's is as wide as its pitch is low, as strong as the
+/// sound is loud, and the thinner the faster (Olex 2026-12-31: "the thinner the stream the faster it
+/// goes with same pressure").
+#[derive(Clone, Copy, Debug)]
+pub struct Music {
+    pub strength: f32,
+    pub gas: f32,
+    /// How much faster a thinner jet is: its speed goes as 1 / width to this power.
+    pub faster: f32,
+    /// The lows', mids' and highs' jets: how strong, and how wide (degrees of the rim).
+    pub parts: [(f32, f32); 3],
+    pub taste: Taste,
+}
+
+impl Music {
+    /// The music's jets as settings `v` have them; none: no music is listened to.
+    pub fn of(v: &[f32]) -> Option<Music> {
+        let g = |s: S| v[s as usize];
+        let part = |strength: S, width: S| {
+            let least = SETTINGS[width as usize].min;
+            (g(strength) / 100.0, g(width).max(least))
+        };
+        let lows_to = g(S::MUSIC_LOWS_TO).max(1.5 * LOWEST);
+        (g(S::MUSIC_POWER) > 0.0).then(|| Music {
+            strength: g(S::MUSIC_POWER) / FULL,
+            gas: g(S::MUSIC_GAS) / FULL,
+            faster: g(S::MUSIC_FASTER) / 100.0,
+            parts: [
+                part(S::MUSIC_LOWS, S::MUSIC_LOWS_WIDTH),
+                part(S::MUSIC_MIDS, S::MUSIC_MIDS_WIDTH),
+                part(S::MUSIC_HIGHS, S::MUSIC_HIGHS_WIDTH),
+            ],
+            taste: Taste {
+                lows_to,
+                highs_from: g(S::MUSIC_HIGHS_FROM).clamp(1.5 * lows_to, HIGHEST / 1.5),
+                quietest: g(S::MUSIC_QUIETEST),
+                fall: g(S::MUSIC_FALL),
+            },
+        })
+    }
+
+    /// How wide the jet of a sound at `hz` is, degrees: the lows', mids' and highs' widths at the
+    /// middle of each, and what lies between them in between.
+    fn width(&self, hz: f32) -> f32 {
+        let middle = |a: f32, b: f32| 0.5 * (a.ln() + b.ln());
+        let (lows_to, highs_from) = (self.taste.lows_to, self.taste.highs_from);
+        let at = [
+            middle(LOWEST, lows_to),
+            middle(lows_to, highs_from),
+            middle(highs_from, HIGHEST),
+        ];
+        let widths = self.parts.map(|(_, width)| width.ln());
+        let k = usize::from(hz.ln() > at[1]);
+        let on = ((hz.ln() - at[k]) / (at[k + 1] - at[k])).clamp(0.0, 1.0);
+        (widths[k] + (widths[k + 1] - widths[k]) * on).exp()
+    }
+
+    /// How strong the jets of `part` are.
+    fn share(&self, part: Part) -> f32 {
+        self.parts[part as usize].0
+    }
 }
 
 /// How much of each is left to chance, 0..1.
@@ -86,7 +158,8 @@ impl Control {
         let g = |s: S| v[s as usize];
         let share = |s: S| g(s) / 100.0;
         let count = g(S::JETS).round() as usize;
-        (count > 0).then(|| Control {
+        let music = Music::of(v);
+        (count > 0 || music.is_some()).then(|| Control {
             count,
             strength: g(S::JET_POWER) / FULL,
             gas: g(S::JET_GAS) / FULL,
@@ -113,6 +186,7 @@ impl Control {
                 sway: share(S::JET_RANDOM_SWAY),
             },
             seed: g(S::JET_DICE) as u32,
+            music,
         })
     }
 }
@@ -123,17 +197,44 @@ fn life(v: &[f32]) -> Option<f32> {
     (life < s.max).then_some(life.max(s.min))
 }
 
-/// Whether the jets' setting `s` does anything with settings `v`: none does with no jets, what is
+/// Whether the jets' setting `s` does anything with settings `v`: what only the jets of no music, or
+/// only the music's, have does not without them, none does with no jets at all, what is
 /// about living and dying does not while they live for ever, nor what is about swinging while they
 /// don't swing.
 pub fn acts(s: S, v: &[f32]) -> bool {
+    let own = v[S::JETS as usize] >= 0.5;
+    let music = Music::of(v).is_some();
     match s {
-        S::JETS => true,
-        _ if v[S::JETS as usize] < 0.5 => false,
+        S::JETS | S::MUSIC_POWER => true,
+        S::MUSIC_GAS
+        | S::MUSIC_FASTER
+        | S::MUSIC_FALL
+        | S::MUSIC_LOWS
+        | S::MUSIC_LOWS_WIDTH
+        | S::MUSIC_MIDS
+        | S::MUSIC_MIDS_WIDTH
+        | S::MUSIC_HIGHS
+        | S::MUSIC_HIGHS_WIDTH
+        | S::MUSIC_LOWS_TO
+        | S::MUSIC_HIGHS_FROM
+        | S::MUSIC_QUIETEST => music,
+        S::JET_SWAY_TIME if own || music => v[S::JET_SWAY as usize] > 0.0,
+        S::JET_STRANDS
+        | S::JET_HAZE
+        | S::JET_TRAVEL
+        | S::JET_LEAN
+        | S::JET_SWAY
+        | S::JET_RANDOM_LEAN
+        | S::JET_DICE
+            if own || music =>
+        {
+            true
+        }
+        _ if !own => false,
         S::JET_RISE | S::JET_FALL | S::JET_WAVES | S::JET_RANDOM_START | S::JET_RANDOM_LIFE => {
             life(v).is_some()
         }
-        S::JET_SWAY_TIME | S::JET_SWAY_OFFSET | S::JET_RANDOM_SWAY => v[S::JET_SWAY as usize] > 0.0,
+        S::JET_SWAY_OFFSET | S::JET_RANDOM_SWAY => v[S::JET_SWAY as usize] > 0.0,
         _ => true,
     }
 }
@@ -273,10 +374,34 @@ impl Jets {
         }
     }
 
-    /// What leaves the rim now: [`SAMPLES`] places clockwise round it, from the left.
-    pub fn rim(&self, c: &Control) -> Vec<Rim> {
+    /// The jet of the music's sound `v`.
+    fn of_sound(&self, c: &Control, m: &Music, v: &Voice) -> Jet {
+        let k = i64::from(v.number);
+        let d = |die| dice(c.seed, MUSIC_SLOT, k, die);
+        let place = 0.5 * d(Die::Place);
+        let swing = self.swings as f32 + 0.5 * d(Die::Sway);
+        let lean = c.lean + c.random.lean * d(Die::Lean) + c.sway * (TAU * swing).sin();
+        let width = m.width(v.hz);
+        let faster = (FASTER_FROM / width).powf(m.faster);
+        let loud = v.loud * m.share(m.taste.part(v.hz));
+        Jet {
+            at: (place + self.turns as f32).rem_euclid(1.0),
+            // (A push gives a jet a speed that goes as its square root; and what leaves faster must be
+            // more to leave as dense.)
+            strength: loud * m.strength * faster * faster,
+            gas: loud * m.gas * faster,
+            width,
+            lean: lean.clamp(-LEAN_MOST, LEAN_MOST),
+        }
+    }
+
+    /// What leaves the rim now, with the music's `voices` sounding: [`SAMPLES`] places clockwise round
+    /// it, from the left.
+    pub fn rim(&self, c: &Control, voices: &[Voice]) -> Vec<Rim> {
         let mut rim = vec![[c.haze, 0.0, 0.0, 0.0]; SAMPLES];
-        for jet in self.jets(c) {
+        let music = c.music.iter();
+        let sounds = music.flat_map(|m| voices.iter().map(move |v| self.of_sound(c, m, v)));
+        for jet in self.jets(c).into_iter().chain(sounds) {
             let (along, out) = jet.lean.to_radians().sin_cos();
             // The width is where it blows half as hard as in its middle.
             let reach = jet.width / 360.0 * SAMPLES as f32;
@@ -333,6 +458,7 @@ mod tests {
             sway: 0.0,
         },
         seed: 1,
+        music: None,
     };
 
     fn at(c: &Control, seconds: f32) -> Jets {
@@ -552,10 +678,89 @@ mod tests {
             ..still
         };
         let push = |c: &Control| {
-            let rim = Jets::default().rim(c);
+            let rim = Jets::default().rim(c, &[]);
             rim.iter().map(|r| r[1].hypot(r[2])).sum::<f32>()
         };
         assert!((push(&still) - push(&leaning)).abs() < 1e-2 * push(&still));
-        assert!(Jets::default().rim(&leaning)[0][2] > 0.0);
+        assert!(Jets::default().rim(&leaning, &[])[0][2] > 0.0);
+    }
+
+    fn music(faster: f32) -> Music {
+        let mut v: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
+        assert!(Music::of(&v).is_none(), "no music until it is asked for");
+        v[S::MUSIC_POWER as usize] = FULL;
+        v[S::MUSIC_FASTER as usize] = 100.0 * faster;
+        Music::of(&v).expect("music")
+    }
+
+    fn sound(number: u32, hz: f32, loud: f32) -> Voice {
+        Voice::sounding(number, hz, loud)
+    }
+
+    /// Olex 2026-12-31: the lows' jets thick, the mids' thinner, the highs' thinnest and fastest.
+    #[test]
+    fn a_higher_sound_blows_a_thinner_and_faster_jet() {
+        let m = music(0.5);
+        let c = Control {
+            music: Some(m),
+            ..EVEN
+        };
+        let jets =
+            [50.0, 700.0, 8000.0].map(|hz| Jets::default().of_sound(&c, &m, &sound(0, hz, 1.0)));
+        for pair in jets.windows(2) {
+            assert!(pair[0].width > 2.0 * pair[1].width, "{pair:?}");
+            assert!(pair[0].strength < pair[1].strength, "{pair:?}");
+            // The same thrust: a push over a width.
+            let thrust = |j: &Jet| j.strength * j.width;
+            assert!((thrust(&pair[0]) / thrust(&pair[1]) - 1.0).abs() < 1e-3);
+        }
+        let even = music(0.0);
+        let as_fast = |hz| {
+            Jets::default()
+                .of_sound(&c, &even, &sound(0, hz, 1.0))
+                .strength
+        };
+        assert_eq!(as_fast(50.0), as_fast(8000.0));
+    }
+
+    #[test]
+    fn a_sounds_jet_is_as_strong_as_it_is_loud_and_stays_where_it_opened() {
+        let m = music(0.5);
+        let c = Control {
+            music: Some(m),
+            ..EVEN
+        };
+        let jet = |loud| Jets::default().of_sound(&c, &m, &sound(3, 60.0, loud));
+        assert!((jet(1.0).strength / jet(0.25).strength - 4.0).abs() < 1e-3);
+        assert_eq!(jet(1.0).at, jet(0.25).at);
+    }
+
+    #[test]
+    fn the_musics_jets_open_all_round_the_rim() {
+        let m = music(0.5);
+        let c = Control {
+            music: Some(m),
+            ..EVEN
+        };
+        let mut quarters = [0; 4];
+        for k in 0..400 {
+            quarters[(Jets::default().of_sound(&c, &m, &sound(k, 60.0, 1.0)).at * 4.0) as usize] +=
+                1;
+        }
+        assert!(
+            quarters.iter().all(|q| (75..125).contains(q)),
+            "{quarters:?}"
+        );
+    }
+
+    #[test]
+    fn music_blows_with_no_other_jets_and_only_its_settings_act() {
+        let mut v: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
+        assert!(!acts(S::MUSIC_LOWS, &v) && acts(S::MUSIC_POWER, &v));
+        v[S::MUSIC_POWER as usize] = 50.0;
+        let c = Control::of(&v).expect("music alone");
+        assert!(acts(S::MUSIC_LOWS, &v) && acts(S::JET_LEAN, &v) && !acts(S::JET_POWER, &v));
+        let blows = |voices: &[Voice]| Jets::default().rim(&c, voices).iter().any(|r| r[1] > 0.0);
+        assert!(!blows(&[]) && blows(&[sound(0, 60.0, 1.0)]));
     }
 }
