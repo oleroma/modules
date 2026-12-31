@@ -3890,6 +3890,63 @@ mod liquid {
     }
 
     #[test]
+    fn a_thin_film_keeps_its_swirls_once_the_liquid_is_calm() {
+        // Olex 2026-12-30: "it doesnt look like yours". The film's thickness was worked out from the
+        // liquid as it is, so half a second after a stir its swirls had gone to plain bands. The
+        // liquid carries the film now: seconds later it still holds them, unless it is to even out.
+        let (device, queue, _turn) = device();
+        let uneven = |evens: f32| {
+            let set = [
+                ("iri_light", 4.0),
+                ("iri_depth", 100.0),
+                ("iri_stretch", 1.0),
+                ("iri_evens", evens),
+                ("iri_carried", 100.0),
+            ];
+            let mut run = Run::new(&device, &set);
+            run.shake = 60.0;
+            run.go(&device, &queue, 1.0, |_| None);
+            run.shake = 0.0;
+            run.go(&device, &queue, 4.0, |_| None);
+            let height = run.map(&device, &queue, 2);
+            let film: Vec<f32> = height
+                .iter()
+                .flatten()
+                .filter(|t| t[2] > 64)
+                .map(|t| f32::from(t[3]) / 127.0)
+                .collect();
+            let mean = film.iter().sum::<f32>() / film.len() as f32;
+            (film.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / film.len() as f32).sqrt()
+        };
+        let (kept, evened) = (uneven(0.0), uneven(0.5));
+        assert!(kept > 0.05, "its swirls are gone: {kept:.3}");
+        assert!(evened < 0.02, "it evens out in time: {evened:.3}");
+    }
+
+    #[test]
+    fn a_thin_film_not_carried_is_as_thick_as_the_liquid_is_deep() {
+        // Olex 2026-12-30: "match everything!". The first pictures' broad pools of colour: the film
+        // shows the very depth the height map does.
+        let (device, queue, _turn) = device();
+        let mut set = vec![("iri_light", 4.0), ("iri_depth", 100.0)];
+        set.extend([("iri_stretch", 0.0), ("iri_carried", 0.0)]);
+        let mut run = Run::new(&device, &set);
+        run.shake = 60.0;
+        run.go(&device, &queue, 1.0, |_| None);
+        let height = run.map(&device, &queue, 2);
+        let wet = height.iter().flatten().filter(|t| t[2] > 64 && t[2] < 255);
+        let (mut n, mut off, mut most) = (0, 0, 0.0f32);
+        for t in wet {
+            let (deep, film) = ((f32::from(t[2]) - 64.0) / 95.5, f32::from(t[3]) / 127.0);
+            n += 1;
+            off += usize::from((deep - film).abs() > 0.03);
+            most = most.max((film - 1.0).abs());
+        }
+        assert!(n > 500 && most > 0.2, "the liquid sloshes: {n}, {most:.2}");
+        assert!(off * 50 < n, "the film is off its depth in {off} of {n}");
+    }
+
+    #[test]
     fn a_spot_run_dry_reads_as_no_depth_at_all() {
         // Olex's Swipely, 2026-12-27: where the liquid's depth is 0 only the film under it shows.
         // The map's limit eased toward no depth without reaching it, so dry cells kept a sliver.

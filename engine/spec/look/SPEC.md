@@ -36,6 +36,28 @@ over all the goo's own shape: `result = liquid + film × (1 − the liquid's opa
 one body to the antialiased edge. The film's colour is as set, lit by nothing; what the skin mirrors
 and every glow lie over it. (`tests/look_shallows.rs`)
 
+## The thin film
+
+A soap bubble's or an oil film's colours on the skin (`iri`, `iriV`; the Thin film settings; `iri.x` 0,
+the default: none). A film `d` nm thick of refractive index `n`, air on both sides, mirrors white light
+(D65) by its wavelength: light off its front and off its back, `2 n d cos(inside)` further on, cancel or
+add up. `filmShine` is the film's whole sum over its inner bounces stopped after two, with each colour's
+spectrum written as four fading waves: no table, no texture. It stays within 0.04 of the whole
+spectrum's sum, as a share of the brightest the film gets, at any thickness to 1500 nm, face on, for
+soap water and for index 2 (`tests/look_shallows.rs`). A face at a grazing edge mirrors 0.35 at most.
+
+- Thickness (`filmThick`): `iri.y` × what the liquid carrying the film has made of it × (1 + Drainage
+  (`iriV.z`) × how far below the middle, −1 to 1). The liquid on the chip carries it (`film_on`,
+  `FLUID.md`) and hands it over in the height map's alpha, a 127th each, 0 to 254; 255 means none
+  carried (the liquid on the processor, or no film): then it is the liquid's depth now, by Follow depth.
+  An app must read that map as it is, never premultiplied. Where the liquid is dry there is no film.
+- What it mirrors: a room `iri.x` as bright as white, brightest overhead (the mirrored sky's shape), whatever
+  the lamp and Room light are, and the lamp's own image, `FILM_LAMP` times the room. What it mirrors is
+  taken from the light coming up through it. Past what a screen shows,
+  its light levels off all three colours together, so its hue stays. The skin's glow and the liquid's own light are added
+  after it, not dimmed.
+- Only the liquid's own shapes have it, as the film below them. Its tilt is the skin's, waves and all.
+
 ## How it is made
 
 `engine/shader/gen` reads goo.look and writes `engine/rust/src/look/`: `goo.agsl` (the source itself),
@@ -53,7 +75,7 @@ the pixel: the liquid's depth (the height map's blue, as `bd`, 1 even) takes awa
 `shoal · shoalAt(p)` where the liquid is, the app's shapes' cover at the pixel, so the water's edge
 over a letter is as sharp as the letter, and is never more there than `2 · (1 − shoal · shoalAt(p))`,
 so at Depth 0 it is dry whatever wave stands beside it. 0 leaves the depth as it was. And `film`, the
-goo's film (below).
+goo's film (above), and `iri` and `iriV`, the thin film.
 An `@host optional <float> <name>(<params>)` line is a function an app may leave out: `goo.agsl`
 defines it giving 0 (swipely's shader needn't), an HLSL app defines it as its other functions, and in
 `goo.rs` its method gives 0 unless the app gives it. Today: `shoalAt`.

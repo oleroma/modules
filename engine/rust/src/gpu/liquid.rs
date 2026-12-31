@@ -30,7 +30,7 @@ const MAPS: &str = include_str!("maps.wgsl");
 /// liquid's depth over its rest depth.
 const TOP_UP: f32 = 1e4;
 const GROUP: u32 = 8;
-const MAPS_BYTES: u64 = 19 * 16;
+const MAPS_BYTES: u64 = 20 * 16;
 /// The most liquids that pour (maps.wgsl's fields 0 on): the base liquid in a colour of its own,
 /// and each bucket there may be.
 const POURED: usize = 1 + FluidInput::BUCKETS;
@@ -59,7 +59,7 @@ const SPREAD_STEP: f32 = 0.24;
 const DYE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 const WATER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const SIDES_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
-const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
+const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 /// How long the water remembers the shear it went through, seconds: about a swirl's own spin
 /// across the spots where its shear and a neighbour's cancel, so the stretch the ink shows stays
 /// smooth through them, short enough that a stirred liquid settles as it does.
@@ -716,6 +716,7 @@ impl Liquid {
             maps: uniforms(i, size, h, 1.0, depth, shallow, Fields::default()),
             layer: *layer,
             plan: self.feeder.chip_sparkles(i),
+            film_evens: i.film.evens(),
         };
         let stirred = fresh || moved.is_some() || !i.removed.is_empty() || pours(i);
         self.rests = self.rest.rests(&asked, self.sparkles.read(), dt, stirred);
@@ -1383,6 +1384,9 @@ fn uniforms(
     for j in 0..POURED {
         floats.extend(looks(liquid(i, j)));
     }
+    let film = &i.film;
+    let laid = if film.on { 1.0 + film.carried } else { 0.0 };
+    floats.extend([laid, film.follow, film.stretch, film.evens()]);
     debug_assert_eq!(floats.len() * 4, MAPS_BYTES as usize);
     floats.iter().flat_map(|v| v.to_le_bytes()).collect()
 }

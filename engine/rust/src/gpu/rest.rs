@@ -14,6 +14,9 @@ const STILL_SPARKLES: f32 = 0.1 * STILL;
 /// How long it must have been so, seconds of steps: the shear the water remembers
 /// (`STIR_MEMORY`) has faded, and the readings, a step or two late, are of the liquid as it is.
 const STILL_S: f32 = 2.0;
+/// How many times its evening out ([`Asked::film_evens`]) a thin film is seen through before the
+/// liquid rests: 2 % of its swirls are left.
+const FILM_EVENED: f32 = 4.0;
 
 /// What a step's input asks of the graphics chip, but for its length.
 #[derive(Clone, PartialEq)]
@@ -24,6 +27,8 @@ pub(super) struct Asked {
     pub maps: Vec<u8>,
     pub layer: Layer,
     pub plan: Plan,
+    /// How fast its thin film evens out, a share a second (0: it never does, so it can rest at once).
+    pub film_evens: f32,
 }
 
 /// How long the liquid has been still for the same input.
@@ -53,7 +58,12 @@ impl Rest {
             return false;
         }
         self.still += dt;
-        self.still > STILL_S
+        let evened = if asked.film_evens > 0.0 {
+            FILM_EVENED / asked.film_evens
+        } else {
+            0.0
+        };
+        self.still > STILL_S.max(evened)
     }
 }
 
@@ -68,6 +78,7 @@ mod tests {
             maps: vec![0; 4],
             layer: Host::default().layer(),
             plan: Plan::default(),
+            film_evens: 0.0,
         }
     }
 
@@ -93,6 +104,12 @@ mod tests {
             top: 0.01,
             ..Readings::default()
         }));
+        // A film still evening out is seen through.
+        let mut evening = asked(0.0);
+        evening.film_evens = 1.0;
+        let mut r = Rest::default();
+        let steps = (0..100).take_while(|_| !r.rests(&evening, &still, dt, false));
+        assert!(steps.count() as f32 * dt >= FILM_EVENED - 2.0 * dt);
         // Its sparkles tumble on in a flow too slow to see.
         let slow = Readings {
             top: 0.5 * STILL,

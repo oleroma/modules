@@ -178,13 +178,14 @@ impl WebLab {
     }
 
     /// One of the screen's frames, `dt` seconds after the last, `hz` of them a second: steps the
-    /// scene when it `moves` and draws it, when the level's frame rate has a picture due.
-    pub fn frame(&mut self, dt: f32, hz: f32, moves: bool) -> bool {
+    /// scene when it `moves`, its time `speed` as fast as the clock's, and draws it, when the
+    /// level's frame rate has a picture due.
+    pub fn frame(&mut self, dt: f32, speed: f32, hz: f32, moves: bool) -> bool {
         let Some(dt) = self.lab.due(dt, hz) else {
             return false;
         };
         if moves {
-            self.lab.step(dt);
+            self.lab.step(dt * speed);
         }
         use wgpu::CurrentSurfaceTexture::{Suboptimal, Success};
         let (Success(shown) | Suboptimal(shown)) = self.surface.get_current_texture() else {

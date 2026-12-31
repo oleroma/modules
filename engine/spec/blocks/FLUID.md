@@ -337,6 +337,16 @@ their own shear and each other's cancel; the water flows on through them, so rem
 are no longer still. The flow map's alpha holds it (square-rooted against 80 a second, 0 to 254;
 255, the processor's, means none remembered and the look reads the shear at that instant).
 
+**The thin film** (0.66.0). With Film light above 0 the liquid carries how thick the film on it is,
+against what was laid, in the height grid's third channel. Stirring remakes it, a quarter of the way
+for each radius slid at a fast stream's shear (`FILM_SHEAR`, 20 a second) and less in proportion
+slower, toward the liquid's depth there (Follow depth) over 1 + Stretching × the shear remembered in
+fast streams. So hard stirring draws it and calm water only carries it: its swirls stay when the
+liquid stops (Evens out 0), or fade in Evens out's seconds, which the liquid stays awake for. That is
+the share Carried by the liquid says (`iri_carried`); the rest of the film is as thick as the depth and
+the stir make it right now, so at 0 it shows broad pools that calm down with the liquid. The depth it
+follows is the one the height map shows (`thick_of`).
+
 **Liquids mixed: buckets** (0.38.0). The water holds the base liquid and up to eight buckets,
 each a `Bucket` (the base liquid too, with the same settings): colour, vividness, dye (0 clear
 water to 1 full ink), glow. Every liquid moves as the one liquid does (Liquid › Viscosity, Flow

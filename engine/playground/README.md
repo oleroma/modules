@@ -29,7 +29,9 @@ Olex's screen shows its true speed; here in the cloud a software graphics card d
 
 Add it to `web/tests.json`: a `name`, the `look` it starts from (as on its button), a `note` that says
 what to look for, and in `set` the settings that differ from the app's, by their engine names. It becomes
-a button under Tests.
+a button under Tests. With `"play": {"hold": 24}` the shape is
+pulled round by hand, let go, and held 24 of its ticks (1/60 s) later. `"view": [700, 292]` lays that many of
+the engine's px over the whole stage, so the shape and its cells grow together, and `"speed": 0.5` is slow motion.
 
 ## Build, check, update the page
 

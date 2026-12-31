@@ -208,9 +208,37 @@ impl Bucket {
     };
 }
 
+/// The thin film on the liquid, as the liquid moves it (Thin film's settings).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ThinFilm {
+    pub on: bool,
+    /// How much of it the liquid carries along, 0 to 1: the rest is as thick as the liquid's depth
+    /// and stir make it right now.
+    pub carried: f32,
+    /// How much its thickness follows the liquid's depth, 0 to 1.
+    pub follow: f32,
+    /// How much stirring stretches it thinner.
+    pub stretch: f32,
+    /// How long it takes to even out, seconds (0 never).
+    pub evens_s: f32,
+}
+
+impl ThinFilm {
+    /// How fast it evens out, a share a second (0 never, and with no film).
+    pub fn evens(&self) -> f32 {
+        if self.on && self.evens_s > 0.0 {
+            1.0 / self.evens_s
+        } else {
+            0.0
+        }
+    }
+}
+
 /// What one step reads ([swipely `FluidInput`]).
 #[derive(Clone, Debug)]
 pub struct FluidInput {
+    /// The thin film on the liquid (the liquid on the graphics chip).
+    pub film: ThinFilm,
     pub cx: f32,
     pub cy: f32,
     pub r: f32,
@@ -371,6 +399,7 @@ impl Default for FluidInput {
             shallow_soft: 0.3,
             shallow_rise: 0.15,
             ink_fade: 0.0,
+            film: ThinFilm::default(),
             base: Bucket::WATER,
             buckets: [Bucket::WATER; FluidInput::BUCKETS],
             bucket_count: 0,
