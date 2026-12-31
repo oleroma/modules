@@ -1,0 +1,685 @@
+//! What music plays now, heard from its samples: each note and each hit as a voice of its own
+//! ([`Voice`]), with its pitch and how loud it is, for as long as it sounds. The jets of a gas blow
+//! as these do ([`super::jets`]; Olex 2026-12-31: "lows control thick jets, they persist as long as
+//! low and they as strong as any low at any moment").
+//!
+//! A row of filters splits the sound by pitch, as an ear does: finely where notes are, coarsely in
+//! the bass and the treble, where hits are. A sound that stands out in the row and has just begun is a
+//! new voice. It follows its sound as that glides, is as loud as the sound at every moment, and dies
+//! away once it ends. All of it runs in the sound's own time, 200 times a second, so it is the same at
+//! every frame rate.
+
+use std::f32::consts::TAU;
+
+/// The pitches the filters cover, Hz, and where notes are told apart finely.
+pub const LOWEST: f32 = 40.0;
+pub const HIGHEST: f32 = 14_000.0;
+const NOTES: std::ops::Range<f32> = 160.0..3000.0;
+/// The filters in an octave among the notes, and elsewhere.
+const FINE: f32 = 12.0;
+const COARSE: f32 = 4.0;
+/// How sharp each filter is (its pitch over its width), as fine as its neighbours are close.
+const FINE_SHARP: f32 = 18.0;
+const COARSE_SHARP: f32 = 3.5;
+/// How often what sounds is looked at, s.
+const TICK: f32 = 0.005;
+/// How loud a sound of some strength seems: twice as loud for ten times the power (Stevens).
+const LOUDNESS: f32 = 0.6;
+/// Each part's loudest is remembered this long, s, and what is quieter is measured by it: the song's
+/// volume doesn't matter, and its quiet passages stay quiet.
+const REMEMBERED: f32 = 12.0;
+/// The least strength it is measured by (1: a full-scale tone), so hiss alone is silence; and the least
+/// of the loudest part's.
+const LOUDEST_LEAST: f32 = 3e-3;
+const PART_LEAST: f32 = 0.1;
+/// A loud sound hides much quieter ones beside it: from this many dB below it, and so many more an
+/// octave above it and below it, at most the last.
+const HIDES: f32 = 9.0;
+const HIDES_ABOVE: f32 = 12.0;
+const HIDES_BELOW: f32 = 18.0;
+const HIDES_MOST: f32 = 40.0;
+/// How many times stronger than it just was a sound that is struck anew becomes (6 dB).
+const STRUCK: f32 = 2.0;
+/// How long a strike counts as just now, s; how long a note's must have lasted first, so that its
+/// harmonics, which are quicker to show, aren't taken for notes; and how close two are to be one sound's.
+const JUST_NOW: f32 = 0.05;
+const SETTLES: f32 = 0.02;
+const TOGETHER: f32 = 0.06;
+/// A sound that swelled up without a strike is a voice once it has stood out this long, s.
+const SWELLED: f32 = 0.15;
+/// How far from a sound no other counts, octaves: beside a note, and beside a hit, which sounds all
+/// over the row.
+const NOTE_APART: f32 = 0.1;
+const HIT_APART: f32 = 0.7;
+/// A note is a peak that falls to this share of it within so many octaves to both sides.
+const NOTE_FALLS: f32 = 0.4;
+const NOTE_WITHIN: f32 = 0.2;
+/// The least loudness (0..1) a voice starts at, and that a dying one is still heard at.
+const STARTS: f32 = 0.08;
+const HEARD: f32 = 0.02;
+/// How fast a voice's pitch follows its sound's, s.
+const GLIDE: f32 = 0.03;
+/// With no samples for this long, s, it is silent: sound comes in pieces, not one each frame.
+const PATIENCE: f64 = 0.15;
+
+/// Lows, mids or highs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Lows,
+    Mids,
+    Highs,
+}
+
+/// How to listen.
+#[derive(Clone, Copy, Debug)]
+pub struct Taste {
+    /// The lows end and the highs begin here, Hz.
+    pub lows_to: f32,
+    pub highs_from: f32,
+    /// The quietest sound heard, dB below its part's loudest.
+    pub quietest: f32,
+    /// How long a voice takes to die away once its sound has ended, s.
+    pub fall: f32,
+}
+
+impl Taste {
+    pub fn part(&self, hz: f32) -> Part {
+        if hz < self.lows_to {
+            Part::Lows
+        } else if hz < self.highs_from {
+            Part::Mids
+        } else {
+            Part::Highs
+        }
+    }
+}
+
+/// One note or hit.
+#[derive(Clone, Copy, Debug)]
+pub struct Voice {
+    /// Its number: each has the next.
+    pub number: u32,
+    pub hz: f32,
+    /// How loud it is now, 0..1 of its part's loudest.
+    pub loud: f32,
+    /// Seconds since it started.
+    pub age: f32,
+    /// The strength it just had, by which it is told that it is struck again.
+    was: f32,
+    /// Its filter while it sounds; none: it is dying away.
+    sounds: Option<usize>,
+}
+
+#[cfg(test)]
+impl Voice {
+    /// A sound for the jets' tests.
+    pub fn sounding(number: u32, hz: f32, loud: f32) -> Voice {
+        Voice {
+            number,
+            hz,
+            loud,
+            age: 0.0,
+            was: 0.0,
+            sounds: Some(0),
+        }
+    }
+}
+
+/// The strength a sound at `hz` just had, a tick on from `was`, as it has `now`: down with it at once,
+/// up slowly.
+fn just_had(was: f32, now: f32, hz: f32) -> f32 {
+    let up = 1.0 - (-TICK / (6.0 / hz).max(0.06)).exp();
+    was + (now - was) * if now < was { 1.0 } else { up }
+}
+
+/// A second-order band-pass filter that leaves its own pitch as strong as it was.
+#[derive(Clone, Copy, Default)]
+struct Pass {
+    gain: f32,
+    back: [f32; 2],
+    x: [f32; 2],
+    y: [f32; 2],
+}
+
+impl Pass {
+    fn new(hz: f32, sharp: f32, rate: f32) -> Pass {
+        let (sin, cos) = (TAU * hz / rate).sin_cos();
+        let wide = sin / (2.0 * sharp);
+        let whole = 1.0 + wide;
+        Pass {
+            gain: wide / whole,
+            back: [2.0 * cos / whole, (wide - 1.0) / whole],
+            ..Pass::default()
+        }
+    }
+
+    fn run(&mut self, x: f32) -> f32 {
+        let y = self.gain * (x - self.x[1]) + self.back[0] * self.y[0] + self.back[1] * self.y[1];
+        self.x = [x, self.x[0]];
+        self.y = [y, self.y[0]];
+        y
+    }
+}
+
+/// One of the row's filters and what it hears.
+struct Band {
+    hz: f32,
+    passes: [Pass; 2],
+    power: f32,
+    /// How fast its power follows a rise and a fall, a share a sample.
+    rise: f32,
+    fall: f32,
+    /// The bands beside it: within [`NOTE_APART`], as far as a sound glides from it in a tick
+    /// ([`NOTE_WITHIN`] among the notes, [`HIT_APART`] elsewhere), and within [`HIT_APART`].
+    apart: [std::ops::Range<usize>; 3],
+    /// The strength it just had round it, by which a strike is told.
+    was: f32,
+    /// When it was last struck, and when a voice last started there, s.
+    struck: f32,
+    started: f32,
+    /// How long it has stood out with no voice of its own, s.
+    alone: f32,
+}
+
+/// The least time between two starts of voices at `hz`, s: a drum roll's, or a few of its waves.
+fn again(hz: f32) -> f32 {
+    (4.0 / hz).max(0.08)
+}
+
+/// Listens to one sound.
+pub struct Ear {
+    rate: f32,
+    bands: Vec<Band>,
+    /// How much of band `j`'s strength band `k` must have to be heard beside it (`k` rows of `j`).
+    hides: Vec<f32>,
+    /// The loudest strength lately in the lows, mids and highs.
+    loudest: [f32; 3],
+    voices: Vec<Voice>,
+    next: u32,
+    /// Its clock, s, and how far it is into the next tick.
+    now: f32,
+    into: f32,
+    /// When it was last [`Ear::keep`]t, and whether it has heard anything since.
+    kept: Option<f64>,
+    waited: f64,
+    fresh: bool,
+}
+
+impl Ear {
+    /// An ear for sound of `rate` samples a second.
+    pub fn new(rate: f32) -> Ear {
+        let rate = rate.max(8000.0);
+        let pitches: Vec<f32> = std::iter::successors(Some(LOWEST), |hz| {
+            let an_octave = if NOTES.contains(hz) { FINE } else { COARSE };
+            Some(hz * (1.0 / an_octave).exp2())
+        })
+        .take_while(|hz| *hz <= HIGHEST.min(0.45 * rate))
+        .collect();
+        let octaves = |a: f32, b: f32| (a / b).log2();
+        // (A little over: neighbours an even step apart count as within that step.)
+        let within = |hz: f32, by: f32| {
+            let near = |p: &f32| octaves(*p, hz).abs() < by * 1.01;
+            let first = pitches.iter().position(near).unwrap_or(0);
+            first..first + pitches.iter().filter(|p| near(p)).count()
+        };
+        let follows = |seconds: f32| 1.0 - (-1.0 / (seconds * rate)).exp();
+        let bands = pitches
+            .iter()
+            .map(|&hz| {
+                let (sharp, reach) = if NOTES.contains(&hz) {
+                    (FINE_SHARP, NOTE_WITHIN)
+                } else {
+                    (COARSE_SHARP, HIT_APART)
+                };
+                Band {
+                    hz,
+                    passes: [Pass::new(hz, sharp, rate); 2],
+                    power: 0.0,
+                    rise: follows((1.0 / hz).max(0.003)),
+                    fall: follows((3.0 / hz).max(0.025)),
+                    apart: [NOTE_APART, reach, HIT_APART].map(|by| within(hz, by)),
+                    was: 0.0,
+                    struck: f32::MIN,
+                    started: f32::MIN,
+                    alone: 0.0,
+                }
+            })
+            .collect();
+        let hides = pitches
+            .iter()
+            .flat_map(|&k| pitches.iter().map(move |&j| (k, j)))
+            .map(|(k, j)| {
+                let up = octaves(k, j);
+                let more = if up > 0.0 {
+                    HIDES_ABOVE * up
+                } else {
+                    -HIDES_BELOW * up
+                };
+                10f32.powf(-(HIDES + more).min(HIDES_MOST) / 20.0)
+            })
+            .collect();
+        Ear {
+            rate,
+            bands,
+            hides,
+            loudest: [LOUDEST_LEAST; 3],
+            voices: Vec::new(),
+            next: 0,
+            now: 0.0,
+            into: 0.0,
+            kept: None,
+            waited: 0.0,
+            fresh: false,
+        }
+    }
+
+    pub fn rate(&self) -> f32 {
+        self.rate
+    }
+
+    /// The voices sounding or dying away now.
+    pub fn voices(&self) -> &[Voice] {
+        &self.voices
+    }
+
+    /// Hears the next `samples` (-1..1).
+    pub fn hear(&mut self, samples: &[f32], taste: &Taste) {
+        self.fresh |= !samples.is_empty();
+        for &x in samples {
+            // (A sample that is no number would sound for ever.)
+            let x = if x.is_finite() { x } else { 0.0 };
+            for b in &mut self.bands {
+                let [first, second] = &mut b.passes;
+                let y = second.run(first.run(x));
+                let power = 2.0 * y * y;
+                let follow = if power > b.power { b.rise } else { b.fall };
+                b.power += (power - b.power) * follow;
+            }
+            self.into += 1.0 / self.rate;
+            if self.into >= TICK {
+                self.into -= TICK;
+                self.tick(taste);
+            }
+        }
+    }
+
+    /// Called each frame at time `t`, s: once no samples come any more, it hears silence, so the
+    /// voices of a paused song die away.
+    pub fn keep(&mut self, t: f64, taste: &Taste) {
+        let dt = (t - self.kept.unwrap_or(t)).clamp(0.0, 0.1);
+        self.kept = Some(t);
+        self.waited = if self.fresh { 0.0 } else { self.waited + dt };
+        self.fresh = false;
+        if self.waited > PATIENCE && !self.voices.is_empty() {
+            self.hear(&vec![0.0; (dt * f64::from(self.rate)) as usize], taste);
+            self.fresh = false;
+        }
+    }
+
+    /// How strong each band sounds: nothing where a louder one hides it. Music has less in its treble
+    /// (about 3 dB an octave), which is made up for.
+    fn strengths(&self) -> Vec<f32> {
+        let raw: Vec<f32> = self.bands.iter().map(|b| b.power.sqrt()).collect();
+        let row = |k: usize| &self.hides[k * raw.len()..(k + 1) * raw.len()];
+        (0..raw.len())
+            .map(|k| {
+                let hidden = raw.iter().zip(row(k)).any(|(l, share)| raw[k] < l * share);
+                if hidden {
+                    0.0
+                } else {
+                    raw[k] * (self.bands[k].hz / 1000.0).sqrt()
+                }
+            })
+            .collect()
+    }
+
+    /// How loud strengths `s` are, 0..1 of their part's loudest lately.
+    fn loudness(&mut self, s: &[f32], taste: &Taste) -> Vec<f32> {
+        for l in &mut self.loudest {
+            *l = (*l * (-TICK / REMEMBERED).exp()).max(LOUDEST_LEAST);
+        }
+        for (b, &s) in self.bands.iter().zip(s) {
+            let l = &mut self.loudest[taste.part(b.hz) as usize];
+            *l = l.max(s);
+        }
+        let most = self.loudest.iter().copied().fold(0.0, f32::max);
+        let least = 10f32.powf(taste.quietest.min(-1.0) / 20.0).powf(LOUDNESS);
+        self.bands
+            .iter()
+            .zip(s)
+            .map(|(b, s)| {
+                let l = self.loudest[taste.part(b.hz) as usize].max(PART_LEAST * most);
+                (((s / l).powf(LOUDNESS) - least) / (1.0 - least)).max(0.0)
+            })
+            .collect()
+    }
+
+    fn tick(&mut self, taste: &Taste) {
+        self.now += TICK;
+        let strength = self.strengths();
+        let loud = self.loudness(&strength, taste);
+        self.strikes(&strength, &loud);
+        self.follow(&strength, &loud, taste);
+        self.start(&strength, &loud);
+        self.voices.retain(|v| v.sounds.is_some() || v.loud > HEARD);
+    }
+
+    /// Marks the bands struck now. What a band just had is taken with its neighbours', so a sound
+    /// gliding past strikes nothing.
+    fn strikes(&mut self, strength: &[f32], loud: &[f32]) {
+        for (k, b) in self.bands.iter_mut().enumerate() {
+            let near = strength[b.apart[1].clone()]
+                .iter()
+                .copied()
+                .fold(0.0, f32::max);
+            if near > b.was * STRUCK && loud[k] > 0.05 && self.now - b.struck > again(b.hz) {
+                b.struck = self.now;
+            }
+            b.was = just_had(b.was, near, b.hz);
+        }
+    }
+
+    /// Each voice goes on with its sound, or dies away.
+    fn follow(&mut self, strength: &[f32], loud: &[f32], taste: &Taste) {
+        let kept = (-TICK / taste.fall.max(TICK)).exp();
+        let glide = 1.0 - (-TICK / GLIDE).exp();
+        let mut taken = vec![false; self.bands.len()];
+        for v in &mut self.voices {
+            v.age += TICK;
+            v.loud *= kept;
+            let Some(at) = v.sounds else { continue };
+            let near = self.bands[at].apart[1].clone();
+            let to = near.max_by(|a, b| strength[*a].total_cmp(&strength[*b]));
+            let to = to.unwrap_or(at);
+            // Its sound has ended, or has run into an older voice's.
+            if loud[to] <= 0.0 || std::mem::replace(&mut taken[to], true) {
+                v.sounds = None;
+                continue;
+            }
+            // One louder and lower, struck with it, has shown since: it was that one's harmonic.
+            if v.age < SWELLED && is_overtone(&self.bands, to, strength) {
+                v.sounds = None;
+                continue;
+            }
+            v.sounds = Some(to);
+            // (While it is still being struck, what it has is what it had.)
+            v.was = if v.age < again(self.bands[to].hz) {
+                strength[to]
+            } else {
+                just_had(v.was, strength[to], self.bands[to].hz)
+            };
+            v.hz *= (self.bands[to].hz / v.hz).powf(glide);
+            v.loud = v.loud.max(loud[to]);
+        }
+    }
+
+    /// Starts the voices of what stands out and has none.
+    fn start(&mut self, strength: &[f32], loud: &[f32]) {
+        for k in 0..self.bands.len() {
+            let [note, within, hit] = self.bands[k].apart.clone();
+            let stands_out = |over: &std::ops::Range<usize>| {
+                loud[k] >= STARTS && strength[over.clone()].iter().all(|s| *s <= strength[k])
+            };
+            let falls = |mut side: std::ops::Range<usize>| {
+                side.any(|j| strength[j] < NOTE_FALLS * strength[k])
+            };
+            let is_note = NOTES.contains(&self.bands[k].hz)
+                && falls(within.start..k)
+                && falls(k + 1..within.end);
+            let round = if is_note { note } else { hit };
+            if !stands_out(&round) {
+                self.bands[k].alone = 0.0;
+                continue;
+            }
+            let has = |v: &Voice| v.sounds.is_some_and(|at| round.contains(&at));
+            let had = self.voices.iter().position(has);
+            let hz = self.bands[k].hz;
+            self.bands[k].alone += TICK;
+            if had.is_some() {
+                self.bands[k].alone = 0.0;
+            }
+            let since = self.now - self.bands[k].struck;
+            let settled = if NOTES.contains(&hz) { SETTLES } else { 0.0 };
+            let due = match had {
+                Some(i) => strength[k] > self.voices[i].was * STRUCK,
+                None => (settled..JUST_NOW).contains(&since) || self.bands[k].alone > SWELLED,
+            };
+            let lately = self.now - self.bands[k].started < again(hz);
+            if !due || lately || is_overtone(&self.bands, k, strength) {
+                continue;
+            }
+            // Struck again: that voice ends, and a new one starts.
+            if let Some(i) = had {
+                self.voices[i].sounds = None;
+            }
+            for b in &mut self.bands[round] {
+                b.started = self.now;
+            }
+            self.voices.push(Voice {
+                number: self.next,
+                hz,
+                loud: loud[k],
+                was: strength[k],
+                age: 0.0,
+                sounds: Some(k),
+            });
+            self.next = self.next.wrapping_add(1);
+        }
+    }
+}
+
+/// Whether band `k` sounds a harmonic of a clearly louder, lower sound struck with it: one note, not two.
+fn is_overtone(bands: &[Band], k: usize, strength: &[f32]) -> bool {
+    let own = &bands[k];
+    NOTES.contains(&own.hz)
+        && bands[..k].iter().zip(strength).any(|(b, s)| {
+            let times = own.hz / b.hz;
+            *s > 0.0
+                && b.power > 2.0 * own.power
+                && (b.struck - own.struck).abs() < TOGETHER
+                && times.round() >= 2.0
+                && (times / times.round()).log2().abs() < 1.0 / FINE
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: f32 = 48_000.0;
+    const TASTE: Taste = Taste {
+        lows_to: 200.0,
+        highs_from: 3000.0,
+        quietest: -24.0,
+        fall: 0.12,
+    };
+
+    fn tone(hz: f32, t: f32) -> f32 {
+        (TAU * hz * t).sin()
+    }
+
+    /// A kick drum's hit, `t` s after it: a tone falling from 145 to 45 Hz.
+    fn kick(t: f32) -> f32 {
+        let waves = 45.0 * t + 100.0 * 0.04 * (1.0 - (-t / 0.04).exp());
+        // (Swelling in 5 ms: one that starts at once clicks, which is a high sound of its own.)
+        let swell = (0.5 * TAU * (t / 0.005).min(1.0) / 2.0).sin().powi(2);
+        0.8 * swell * (TAU * waves).sin() * (-t / 0.12).exp()
+    }
+
+    fn noise(i: usize) -> f32 {
+        let mut v = (i as u32).wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995;
+        v = (v ^ (v >> 15)).wrapping_mul(0x85eb_ca6b);
+        v = (v ^ (v >> 13)).wrapping_mul(0xc2b2_ae35);
+        (v ^ (v >> 16)) as f32 / u32::MAX as f32 * 2.0 - 1.0
+    }
+
+    /// Hears `seconds` of `sound` in the pieces a frame at 60 Hz brings; what `each` makes of the
+    /// voices then, a frame.
+    fn listen<T>(
+        seconds: f32,
+        sound: impl Fn(usize, f32) -> f32,
+        each: impl Fn(&[Voice]) -> T,
+    ) -> Vec<T> {
+        let all: Vec<f32> = (0..(seconds * RATE) as usize)
+            .map(|i| sound(i, i as f32 / RATE))
+            .collect();
+        let mut ear = Ear::new(RATE);
+        all.chunks(800)
+            .map(|c| {
+                ear.hear(c, &TASTE);
+                each(ear.voices())
+            })
+            .collect()
+    }
+
+    /// The pitches of the voices sounding after `seconds`, low to high.
+    fn sounding(seconds: f32, sound: impl Fn(usize, f32) -> f32) -> Vec<f32> {
+        let held = |v: &[Voice]| -> Vec<f32> {
+            let mut hz: Vec<f32> = v
+                .iter()
+                .filter(|v| v.sounds.is_some())
+                .map(|v| v.hz)
+                .collect();
+            hz.sort_by(f32::total_cmp);
+            hz
+        };
+        listen(seconds, sound, held).pop().expect("frames")
+    }
+
+    /// How many voices of `part` have started after `seconds`.
+    fn started(part: Part, seconds: f32, sound: impl Fn(usize, f32) -> f32) -> usize {
+        // (By what each has become: a kick's click is high for a moment.)
+        let frames = listen(seconds, sound, |v| {
+            v.iter().map(|v| (v.number, v.hz)).collect::<Vec<_>>()
+        });
+        let last: std::collections::BTreeMap<u32, f32> = frames.into_iter().flatten().collect();
+        last.values().filter(|hz| TASTE.part(**hz) == part).count()
+    }
+
+    #[test]
+    fn a_held_bass_is_one_voice_as_long_as_it_sounds() {
+        let bass = |_: usize, t: f32| if t < 3.0 { 0.4 * tone(60.0, t) } else { 0.0 };
+        let numbers = listen(4.0, bass, |v| {
+            v.iter()
+                .filter(|v| v.sounds.is_some())
+                .map(|v| v.number)
+                .collect::<Vec<_>>()
+        });
+        assert!(numbers[20..175]
+            .iter()
+            .all(|n| *n == numbers[20] && n.len() == 1));
+        assert!(
+            numbers[220..].iter().all(Vec::is_empty),
+            "it ended with its sound"
+        );
+    }
+
+    #[test]
+    fn a_voice_is_as_loud_as_its_sound_is_at_that_moment() {
+        // Swelling and fading, twice.
+        let bass = |_: usize, t: f32| 0.4 * (0.55 - 0.45 * (TAU * 0.5 * t).cos()) * tone(60.0, t);
+        let loud = listen(4.0, bass, |v| v.iter().map(|v| v.loud).fold(0.0, f32::max));
+        // (The loudest at 1 and 3 s, the quietest at 2 s, a tenth as strong: a quarter as loud.)
+        assert!(
+            loud[60] > 0.95 && loud[180] > 0.85,
+            "{} {}",
+            loud[60],
+            loud[180]
+        );
+        assert!(loud[122] < 0.25 && loud[122] > 0.0, "{}", loud[122]);
+    }
+
+    #[test]
+    fn each_kick_is_a_new_low_voice_and_only_that() {
+        let hits = |_: usize, t: f32| kick(t % 0.5);
+        assert_eq!(started(Part::Lows, 4.0, hits), 8);
+        assert_eq!(started(Part::Mids, 4.0, hits), 0);
+        assert_eq!(started(Part::Highs, 4.0, hits), 0);
+    }
+
+    #[test]
+    fn a_chords_notes_are_voices_of_their_own() {
+        let notes = [262.0, 330.0, 392.0, 523.0];
+        let heard = sounding(1.0, |_, t| notes.iter().map(|hz| 0.1 * tone(*hz, t)).sum());
+        assert_eq!(heard.len(), 4, "{heard:?}");
+        for (hz, note) in heard.iter().zip(notes) {
+            assert!((hz / note).log2().abs() < 1.0 / FINE, "{hz} for {note}");
+        }
+    }
+
+    #[test]
+    fn a_notes_harmonics_are_not_voices_beside_it() {
+        // A string's: each harmonic as weak as it is high.
+        let string = |_: usize, t: f32| -> f32 {
+            (1..10)
+                .map(|h| 0.3 / h as f32 * tone(220.0 * h as f32, t))
+                .sum()
+        };
+        let heard = sounding(0.4, string);
+        assert_eq!(heard.len(), 1, "{heard:?}");
+    }
+
+    #[test]
+    fn each_hat_is_a_burst_of_a_few_high_voices() {
+        let hats = |i: usize, t: f32| 0.2 * noise(i) * (-(t % 0.25) / 0.03).exp();
+        let n = started(Part::Highs, 4.0, hats);
+        assert!((16..=40).contains(&n), "{n} for 16 hats");
+    }
+
+    #[test]
+    fn a_whole_band_is_heard_part_by_part() {
+        let chord = |t: f32| -> f32 {
+            [262.0, 330.0, 392.0]
+                .iter()
+                .map(|hz| 0.08 * tone(*hz, t))
+                .sum()
+        };
+        let band = |i: usize, t: f32| {
+            let hat = 0.15 * noise(i) * (-(t % 0.25) / 0.03).exp();
+            kick(t % 0.5) + 0.3 * tone(55.0, t) + chord(t) + hat
+        };
+        let lows = started(Part::Lows, 4.0, band);
+        assert!((8..=10).contains(&lows), "{lows} for 8 kicks over a bass");
+        let highs = started(Part::Highs, 4.0, band);
+        assert!((16..=45).contains(&highs), "{highs} for 16 hats");
+        let mids = started(Part::Mids, 4.0, band);
+        assert!((3..=24).contains(&mids), "{mids}");
+    }
+
+    #[test]
+    fn the_songs_volume_does_not_matter_but_hiss_is_silence() {
+        let at = |volume: f32| {
+            listen(
+                2.0,
+                |_, t| volume * kick(t % 0.5),
+                |v| v.iter().map(|v| v.loud).fold(0.0, f32::max),
+            )
+        };
+        for (a, b) in at(1.0).iter().zip(at(0.1)) {
+            assert!((a - b).abs() < 0.02, "{a} {b}");
+        }
+        assert!(listen(2.0, |i, _| 1e-4 * noise(i), <[Voice]>::len)
+            .iter()
+            .all(|n| *n == 0));
+    }
+
+    #[test]
+    fn a_song_that_stops_coming_dies_away() {
+        let mut ear = Ear::new(RATE);
+        let bass: Vec<f32> = (0..RATE as usize)
+            .map(|i| 0.4 * tone(60.0, i as f32 / RATE))
+            .collect();
+        ear.hear(&bass, &TASTE);
+        ear.keep(0.0, &TASTE);
+        ear.keep(0.1, &TASTE);
+        assert_eq!(
+            ear.voices().len(),
+            1,
+            "a gap between two pieces is no silence"
+        );
+        for k in 2..20 {
+            ear.keep(0.1 * f64::from(k), &TASTE);
+        }
+        assert!(ear.voices().is_empty());
+    }
+}

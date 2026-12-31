@@ -188,6 +188,14 @@ impl Lab {
         }
     }
 
+    /// The next samples of the music the page plays (one channel, -1..1, `rate` a second): the gas's
+    /// jets blow to it. A liquid has none.
+    pub fn hear(&mut self, rate: f32, samples: &[f32]) {
+        if self.look == Look::Vinyl {
+            self.gas.hear(&mut self.gases, rate, samples);
+        }
+    }
+
     /// Whether a picture is due `dt` seconds after the last call, on a screen of `hz`: as often as
     /// the running level's frame rate asks, on the screen's own frames. The time to draw it for.
     pub fn due(&mut self, dt: f32, hz: f32) -> Option<f32> {

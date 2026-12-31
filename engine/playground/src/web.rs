@@ -157,6 +157,11 @@ impl WebLab {
         self.lab.tap(x, y);
     }
 
+    /// The next samples of the music, one channel, `rate` a second (`Lab::hear`).
+    pub fn hear(&mut self, rate: f32, samples: &[f32]) {
+        self.lab.hear(rate, samples);
+    }
+
     /// The liquid thrown as a tab switch throws it.
     pub fn shake(&mut self) {
         self.lab.goo.shake();

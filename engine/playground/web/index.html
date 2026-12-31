@@ -37,7 +37,7 @@ h1 small { font-size: 13px; font-weight: 400; color: var(--muted); }
 .wrap { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #find { display: flex; gap: 8px; }
 #search { flex: 1; min-height: 40px; padding: 0 12px; }
-#only[aria-pressed=true], #speed[aria-pressed=true] { background: var(--pink); color: #1b0419; border-color: var(--pink); }
+#only[aria-pressed=true], #bar button[aria-pressed=true] { background: var(--pink); color: #1b0419; border-color: var(--pink); }
 #list { overflow-y: auto; flex: 1; padding: 0 16px 24px; }
 details { border-bottom: 1px solid var(--line); }
 summary { cursor: pointer; padding: 12px 0; font-weight: 600; display: flex; justify-content: space-between; list-style: none; }
@@ -87,6 +87,10 @@ textarea { width: 100%; height: 110px; font-size: 13px; padding: 8px; }
       <button id="reset" type="button">Start afresh</button>
       <button id="speed" type="button" aria-pressed="false">Slow motion</button>
       <button id="shake" type="button">Shake</button>
+      <button id="tune" type="button" aria-pressed="false" hidden>Play a tune</button>
+      <button id="song" type="button" aria-pressed="false" hidden>Your song…</button>
+      <button id="mic" type="button" aria-pressed="false" hidden>Microphone</button>
+      <input id="file" type="file" accept="audio/*,video/*" aria-label="A song from this device" hidden>
       <button id="compare" type="button">Hold for the app's values</button>
       <span id="hint"></span>
     </div>
@@ -320,6 +324,8 @@ function startLook(k) {
   $("hint").textContent = LOOKS[k].hint;
   const liquid = "text" in LOOKS[k];
   $("shake").hidden = !liquid;
+  for (const id of ["tune", "song", "mic"]) $(id).hidden = liquid;
+  if (liquid) quiet();
   $("words").value = liquid ? saved.text[LOOKS[k].name] ?? LOOKS[k].text : "";
   textKey = "";
   panel();
@@ -506,6 +512,100 @@ $("copy").onclick = async () => {
   const text = JSON.stringify({ look: LOOKS[look].name, engine: engine_version(), set: changed() }, null, 2);
   try { await navigator.clipboard.writeText(text); $("copied").hidden = true; say("Copied. Paste it to Claude to use these values."); }
   catch { $("copied").hidden = false; $("copied").value = text; $("copied").select(); say("Copy it from here:"); }
+};
+
+// ---- The music: what the page plays or hears goes to the engine as it is, sample by sample --------
+
+let audio = null, playing = null;
+const SOUNDS = ["tune", "song", "mic"];
+const showSound = () => SOUNDS.forEach((id) => $(id).setAttribute("aria-pressed", String(playing?.id === id)));
+function quiet() {
+  playing?.stop();
+  playing = null;
+  showSound();
+}
+// The music's jets blow only with their Strength up: the look that has them, if they are off.
+function wantJets() {
+  const power = settings.find((s) => s.name === "music_power");
+  const music = begins.find((b) => b.set.music_power > 0);
+  if (power && music && !(valueOf(power) > 0)) startTest({ ...music, look: LOOKS[look].name });
+}
+const TAP = 1024;
+// Plays `node` (`aloud`: on the speakers too) with every sample handed to the engine. A script
+// processor, old as it is, gives them all in order on the page's own thread, where the engine runs.
+function listen(id, node, aloud, stop) {
+  quiet();
+  const ears = audio.createScriptProcessor(TAP, 2, 1), mono = new Float32Array(TAP);
+  ears.onaudioprocess = ({ inputBuffer: b }) => {
+    const l = b.getChannelData(0), r = b.getChannelData(b.numberOfChannels - 1);
+    for (let i = 0; i < TAP; i++) mono[i] = (l[i] + r[i]) / 2;
+    if (moves) lab?.hear(b.sampleRate, mono);
+  };
+  node.connect(ears);
+  ears.connect(audio.destination);
+  if (aloud) node.connect(audio.destination);
+  playing = { id, stop() { stop(); node.disconnect(); ears.disconnect(); ears.onaudioprocess = null; } };
+  setMoves(true);
+  wantJets();
+  showSound();
+}
+function loop(id, buffer) {
+  const from = new AudioBufferSourceNode(audio, { buffer, loop: true });
+  listen(id, from, true, () => from.stop());
+  from.start();
+}
+const wake = async () => { audio ??= new AudioContext(); await audio.resume(); };
+
+// The built-in tune: eight bars of a kick, a held bass, chords, a melody and hats, that start one after
+// another, so each one's jets show by themselves first.
+function tune(rate) {
+  const BPM = 104, beat = 60 / BPM, bars = 8, long = bars * 4 * beat, n = Math.round(long * rate);
+  const out = new Float32Array(n), hz = (note) => 440 * 2 ** ((note - 69) / 12);
+  const add = (at, s, f) => { for (let i = Math.round(at * rate), t = 0; t < s && i < n; i++, t += 1 / rate) out[i] += f(t) * Math.min(1, t / 0.004) * Math.min(1, (s - t) / 0.02); };
+  const wave = (f, t) => Math.sin(2 * Math.PI * f * t);
+  let seed = 1;
+  const noise = () => { seed = (seed * 16807) % 2147483647; return seed / 1073741823.5 - 1; };
+  const ROOTS = [33, 29, 36, 31], CHORDS = [[57, 60, 64], [57, 60, 65], [55, 60, 64], [55, 59, 62]];
+  const MELODY = [76, 72, 74, 69, 77, 76, 72, 74];
+  for (let bar = 0; bar < bars; bar++) {
+    const t0 = bar * 4 * beat, k = bar % 4;
+    for (let b = 0; b < 4; b++) {
+      if (bar !== 3 || b < 2) add(t0 + b * beat, 0.32, (t) => 0.75 * wave(1, 46 * t + 3.6 * (1 - Math.exp(-t / 0.035))) * Math.exp(-t / 0.11));
+      if (bar >= 2) for (let h = 0; h < 2; h++) { let was = 0; add(t0 + (b + h / 2) * beat, 0.09, (t) => { const x = noise(), y = x - was; was = x; return (h ? 0.13 : 0.07) * y * Math.exp(-t / 0.022); }); }
+    }
+    if (bar >= 1) for (const [at, beats] of [[0.5, 2.2], [3, 0.9]]) add(t0 + at * beat, beats * beat, (t) => 0.3 * (wave(hz(ROOTS[k]), t) + 0.25 * wave(2 * hz(ROOTS[k]), t)));
+    if (bar >= 2) for (const note of CHORDS[k]) add(t0, 3.6 * beat, (t) => 0.07 * wave(hz(note), t) * Math.min(1, t / 0.1));
+    if (bar >= 4) for (let m = 0; m < 4; m++) add(t0 + (m + 0.25) * beat, 0.7 * beat, (t) => 0.13 * wave(hz(MELODY[(bar * 4 + m * 3) % 8]), t) * Math.exp(-t / 0.25));
+  }
+  return out;
+}
+let tuned = null;
+$("tune").onclick = async () => {
+  if (playing?.id === "tune") return quiet();
+  await wake();
+  if (!tuned) { const s = tune(audio.sampleRate); tuned = audio.createBuffer(1, s.length, audio.sampleRate); tuned.copyToChannel(s, 0); }
+  loop("tune", tuned);
+};
+$("song").onclick = () => (playing?.id === "song" ? quiet() : $("file").click());
+$("file").onchange = async () => {
+  const file = $("file").files[0];
+  $("file").value = "";
+  if (!file) return;
+  try {
+    await wake();
+    say(`Reading ${file.name}…`);
+    loop("song", await audio.decodeAudioData(await file.arrayBuffer()));
+    say(`${file.name} plays. It stays on this device.`);
+  } catch (e) { say(`The browser can't play ${file.name}.`); console.warn(e); }
+};
+$("mic").onclick = async () => {
+  if (playing?.id === "mic") return quiet();
+  try {
+    await wake();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    listen("mic", audio.createMediaStreamSource(stream), false, () => stream.getTracks().forEach((t) => t.stop()));
+    say("Listening: play music in the room. The sound stays on this device.");
+  } catch (e) { say("The microphone isn't available here."); console.warn(e); }
 };
 
 // ---- The frames -------------------------------------------------------------------------------

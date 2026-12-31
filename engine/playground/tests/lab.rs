@@ -201,3 +201,60 @@ fn every_named_start_and_test_runs_with_settings_its_look_has() {
         assert!(shown.chunks(4).any(|p| p[0] > 100), "{name}: dark");
     }
 }
+
+/// Every note and hit of the music blows a jet; without it the air stays clear. LAB_SOUND (32-bit floats,
+/// 48,000 a second) plays another sound, LAB_PICTURES saves a picture every half second.
+#[test]
+fn music_blows_the_records_jets() {
+    const RATE: usize = 48_000;
+    let (device, queue) = device();
+    let mut lab = Lab::new(device.clone(), queue, FORMAT);
+    lab.size(SIDE as f32, SIDE as f32, 1.0);
+    lab.start(Look::Vinyl);
+    let set = std::env::var("LAB_SET").unwrap_or_default();
+    let given = set.split(',').filter_map(|s| s.split_once('='));
+    let given = given.map(|(name, v)| (name, v.parse().expect("a number")));
+    let music = [
+        ("jet_count", 0.0),
+        ("jet_haze", 0.0),
+        ("music_power", 60.0),
+        ("record_size", 160.0),
+    ];
+    for (name, v) in music.into_iter().chain(given) {
+        assert!(lab.set(name, v), "{name}");
+    }
+    let sound: Vec<f32> = match std::env::var_os("LAB_SOUND") {
+        Some(file) => std::fs::read(file)
+            .expect("the sound")
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect(),
+        None => (0..RATE)
+            .map(|i| 0.4 * (std::f32::consts::TAU * 60.0 * i as f32 / RATE as f32).sin())
+            .collect(),
+    };
+    let seconds = std::env::var("LAB_SECONDS").map_or(0.5, |s| s.parse().expect("seconds"));
+    let frames = (seconds / FRAME) as usize;
+    let mut step = |lab: &mut Lab, n: usize| {
+        for _ in 0..n {
+            lab.step(FRAME);
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("stepped");
+        }
+    };
+    step(&mut lab, 6);
+    let silent = picture(&mut lab, &device);
+    let pieces: Vec<&[f32]> = sound.chunks((RATE as f32 * FRAME) as usize).collect();
+    for k in 0..frames {
+        lab.hear(RATE as f32, pieces[k % pieces.len()]);
+        step(&mut lab, 1);
+        if k % 30 == 29 {
+            let now = picture(&mut lab, &device);
+            save(Look::Vinyl, &format!("music-{:03}", k / 30), &now);
+        }
+    }
+    assert_eq!(lab.error(), None);
+    let loud = picture(&mut lab, &device);
+    assert!(moved(&silent, &loud) > 500, "the bass blew no jet");
+}
