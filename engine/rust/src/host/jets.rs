@@ -275,6 +275,7 @@ pub(super) enum Die {
     Width,
     Lean,
     Sway,
+    #[cfg(feature = "gpu")]
     Zone,
 }
 
