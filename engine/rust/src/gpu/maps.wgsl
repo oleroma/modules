@@ -183,23 +183,32 @@ const FIT_MOST: f32 = 7.0;
 const FIT_NEAR: f32 = 3.0;
 // A cell this near a wall is beside it, cells: the stair is felt that far in.
 const FIT_FROM: f32 = 2.5;
+// Cell `c`'s height, and what its thin film has besides what that depth makes of it (`film_deep`): the
+// film shown is the one the depth shown makes, and this.
+fn over(c: vec2<i32>) -> vec2<f32> {
+    let v = textureLoad(t_hgt, c, 0);
+    return vec2<f32>(v.x, select(0.0, v.z - film_deep(v.x / u.k3.x), u.film.x > 0.5));
+}
 // The surface at cell `c` by a wall, or in one: its slope (x, y: a unit of height over a radius) and
-// height (z), off the plane that lies closest to all the open cells round it, the nearer the more.
+// height and film (z, w: `over`), off the planes that lie closest to all the open cells round it, the nearer the more.
 // The wall takes the cells one side of `c`, and along a round or slanted edge it takes other ones at
 // each step of its stair, and the liquid runs unevenly over those steps; a difference between two
 // places, one of them in the wall, and the one cell's own height jumped from cell to cell, and the
 // light on them broke the edge into teeth a cell wide.
-fn by_wall(c: vec2<i32>, span: f32) -> vec3<f32> {
+fn by_wall(c: vec2<i32>, span: f32) -> vec4<f32> {
     let reach = max(FIT_WIDE * span, 3.0);
     let step = max(i32(ceil(reach / FIT_MOST)), 1);
     let far = i32(floor(reach / f32(step)));
     var n = 0.0;
     var m = vec2<f32>(0.0);
-    var h = 0.0;
+    // Of the height (x) and the film (y).
+    var h = vec2<f32>(0.0);
     var dd = vec3<f32>(0.0);
-    var dh = vec2<f32>(0.0);
-    // The near ones': how much, their middle and their height.
+    var dx = vec2<f32>(0.0);
+    var dy = vec2<f32>(0.0);
+    // The near ones': their height and film, their middle, and how much.
     var near = vec4<f32>(0.0);
+    var much = 0.0;
     for (var y = -far; y <= far; y++) {
         for (var x = -far; x <= far; x++) {
             let o = vec2<i32>(x, y) * step;
@@ -209,35 +218,40 @@ fn by_wall(c: vec2<i32>, span: f32) -> vec3<f32> {
                 continue;
             }
             let w = part * part;
-            let v = textureLoad(t_hgt, c + o, 0).x;
+            let v = over(c + o);
             n += w;
             m += w * d;
             h += w * v;
             dd += w * vec3<f32>(d.x * d.x, d.y * d.y, d.x * d.y);
-            dh += w * d * v;
+            dx += w * d.x * v;
+            dy += w * d.y * v;
             let close = max(1.0 - dot(d, d) / (FIT_NEAR * FIT_NEAR), 0.0);
-            near += close * close * vec4<f32>(d, v, 1.0);
+            near += close * close * vec4<f32>(v, d);
+            much += close * close;
         }
     }
     if (n <= 0.0) {
-        return vec3<f32>(0.0);
+        return vec4<f32>(0.0);
     }
     let xx = dd.x - m.x * m.x / n;
     let yy = dd.y - m.y * m.y / n;
     let xy = dd.z - m.x * m.y / n;
-    let r = dh - m * h / n;
+    let rx = dx - m.x * h / n;
+    let ry = dy - m.y * h / n;
     let det = xx * yy - xy * xy;
-    // All in one line: no slope but along it.
-    var g = r / max(xx + yy, 1e-6);
+    // How both change across and down. (All in one line: along it alone.)
+    var gx = rx / max(xx + yy, 1e-6);
+    var gy = ry / max(xx + yy, 1e-6);
     if (det > 1e-4 * (xx + yy) * (xx + yy)) {
-        g = vec2<f32>(yy * r.x - xy * r.y, xx * r.y - xy * r.x) / det;
+        gx = (yy * rx - xy * ry) / det;
+        gy = (xx * ry - xy * rx) / det;
     }
     // (None near: a wall further off, past the shape.)
-    var deep = h / n - dot(g, m) / n;
-    if (near.w > 1e-6) {
-        deep = (near.z - dot(g, near.xy)) / near.w;
+    var at = (h - gx * m.x - gy * m.y) / n;
+    if (much > 1e-6) {
+        at = (near.xy - gx * near.z - gy * near.w) / much;
     }
-    return vec3<f32>(g * span / H_REF, deep);
+    return vec4<f32>(vec2<f32>(gx.x, gy.x) * span / H_REF, at);
 }
 
 // How thick the liquid shows (0 dry, 0.5 at rest, 1 the most) that stands `past` its rest depth.
@@ -255,13 +269,17 @@ fn thick_of(past: f32) -> f32 {
 const FILM_REMADE: f32 = 0.25;
 // The shear of a fast stream, a second (the look's FLOW_SHEAR).
 const FILM_SHEAR: f32 = 20.0;
+// How much thicker than laid the depth alone makes the film where the liquid stands `past` its rest depth.
+fn film_deep(past: f32) -> f32 {
+    return mix(1.0, 2.0 * thick_of(past), u.film.y) - 1.0;
+}
 // The thin film over cell `c`, `deep` (1 at rest) and sheared `shear` a second now, `kept` lately, that
 // was `was` thicker than laid where it came from, a step on.
 fn film_on(was: f32, deep: f32, shear: f32, kept: f32, dt: f32) -> f32 {
     if (u.film.x < 0.5) {
         return 0.0;
     }
-    let made = mix(1.0, 2.0 * thick_of(deep - 1.0), u.film.y) / (1.0 + u.film.z * kept / FILM_SHEAR) - 1.0;
+    let made = (1.0 + film_deep(deep - 1.0)) / (1.0 + u.film.z * kept / FILM_SHEAR) - 1.0;
     let stirred = was + (made - was) * (1.0 - exp(-FILM_REMADE * shear * shear / FILM_SHEAR * dt));
     // What the liquid doesn't carry of it is as thick as the depth and the stir make it right now.
     return mix(made, stirred * exp(-u.film.w * dt), u.film.x - 1.0);
@@ -781,7 +799,7 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     let down = open_round(at + vec2<f32>(0.0, taps)) * open_round(at - vec2<f32>(0.0, taps));
     let clear = across * down;
     var slope = vec2<f32>(0.0);
-    var stands = textureLoad(t_hgt, s, 0).x;
+    var stands = over(s);
     if (clear > 0.0) {
         slope = clear * k * vec2<f32>(
             between(t_hgt, at + vec2<f32>(span, 0.0), s).x - between(t_hgt, at - vec2<f32>(span, 0.0), s).x,
@@ -791,7 +809,7 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     if (clear < 1.0) {
         let wall = by_wall(c, span);
         slope += (1.0 - clear) * wall.xy;
-        stands = mix(wall.z, stands, clear);
+        stands = mix(wall.zw, stands, clear);
     }
     var hx = slope.x;
     var hy = slope.y;
@@ -814,7 +832,7 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     // cell's mass is of the thinner water there, so what it holds past its rest raises the
     // surface only that share as high.
     let room = 1.0 - cover_at(s) * u.k3.z;
-    let past = stands / u.k3.x * room;
+    let past = stands.x / u.k3.x * room;
     let thick = thick_of(past);
     let b = clamp(floor(64.0 + 191.0 * thick), 64.0, 255.0) / 255.0;
     // Alpha: whole but where there is a thin film, then that film's thickness against what was laid, a
@@ -822,6 +840,6 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     // and an app's bitmap scales every colour by its alpha (Android's `setPixels` premultiplies):
     // the floor's cover here made Swipely read the depth and slope as next to none under its
     // icons, a ring of depth round each (Olex 2026-12-17, build 619: "banding like before").
-    let film = clamp(floor(127.0 * (1.0 + textureLoad(t_hgt, s, 0).z) + 0.5), 0.0, 254.0) / 255.0;
+    let film = clamp(floor(127.0 * (1.0 + film_deep(stands.x / u.k3.x) + stands.y) + 0.5), 0.0, 254.0) / 255.0;
     textureStore(o_height, c, vec4<f32>(tilt, b, select(1.0, film, u.film.x > 0.5)));
 }
