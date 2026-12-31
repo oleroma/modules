@@ -12,6 +12,7 @@ pub const THIN_FILM: f32 = 0.04f32;
 pub const SKY_FLAT: f32 = 0.2925f32;
 pub const LAMP_Z0: f32 = 0.66063f32;
 pub const LAMP_FLAT: f32 = 0.75071f32;
+pub const SHADE_TOE: f32 = 0.15f32;
 pub const DOME_CELLS: f32 = 40.0f32;
 pub const DOME_LOW: f32 = 0.25f32;
 pub const FILM_LAMP: f32 = 4.0f32;
@@ -416,6 +417,11 @@ pub trait Goo {
     }
 
     #[inline]
+    fn shadeLeft(&self, mut t: f32) -> f32 {
+        return if t >= SHADE_TOE { t } else { SHADE_TOE * exp(t / SHADE_TOE - 1.0f32) };
+    }
+
+    #[inline]
     fn toLin(&self, mut c: V3) -> V3 {
         return pow(max(c, V3::make(0.0f32)), V3::make(2.2f32));
     }
@@ -602,6 +608,7 @@ pub trait Goo {
         let mut s0: f32 = self.skinSpec(n0, a2);
         let mut sF: f32 = self.skinSpec(V3::make((0.0f32, 0.0f32, 1.0f32)), a2);
         let mut s1: f32 = s0;
+        let mut relief: f32 = 0.0f32;
         let mut f0: f32 = 0.02f32 + 0.9f32 * mt;
         let mut om: f32 = 1.0f32 - clamp(nk.z, 0.0f32, 1.0f32);
         let mut om2: f32 = om * om;
@@ -614,16 +621,16 @@ pub trait Goo {
             if tight > 0.0f32 {
                 let mut dk: f32 = (self.skinLight(nk, wr) - e0) * 3.5f32;
                 let mut dg: f32 = (self.skinLight(n, wr) - e0) * 3.5f32 + sf.z * 2.0f32 * lt;
-                shade += ss * (dk + (dg - dk) * (1.0f32 - 0.7f32 * tight));
+                relief = ss * (dk + (dg - dk) * (1.0f32 - 0.7f32 * tight));
                 let mut ai: f32 = mix(al, 0.7f32, 0.3f32 * tight);
                 let mut a2i: f32 = ai * ai;
                 s1 = self.skinSpec(nk, a2) * (1.0f32 + 0.5f32 * tight) + max(self.skinSpec(n, a2i) - self.skinSpec(nk, a2i), 0.0f32) * (1.0f32 - 0.4f32 * tight) * tr;
             } else {
-                shade += ss * ((self.skinLight(n, wr) - e0) * 3.5f32 + sf.z * 2.0f32 * lt);
+                relief = ss * ((self.skinLight(n, wr) - e0) * 3.5f32 + sf.z * 2.0f32 * lt);
                 s1 = self.skinSpec(n, a2);
             }
         }
-        shade = max(shade, 0.0f32);
+        shade *= self.shadeLeft(1.0f32 + relief / max(shade, 0.0001f32));
         let mut hl: f32 = lt * clamp((gloss * gloss * 0.9f32 + 0.05f32) * (s1 - sF), 0.0f32, 1.0f32);
         let mut up: f32 = clamp(0.5f32 - 0.5f32 * nk.y, 0.0f32, 1.0f32);
         let mut rf: f32 = lt * clamp(fr * (0.08f32 + 0.85f32 * up * up) - f0 * SKY_FLAT, 0.0f32, 1.0f32);
@@ -857,7 +864,7 @@ pub trait Goo {
                     let mut dy: V4 = V4::make(0.0f32);
                     if self.wdy() > 0.5f32 {
                         dy = self.liquidsAt(g, ca.xyz());
-                        mixGlow = lm.z * 4.0f32;
+                        mixGlow = lm.z * lm.z * 4.0f32;
                     } else {
                         dy = self.dyeAt(g, ca.xyz());
                         if self.glw().z != self.glw().w {
@@ -968,9 +975,9 @@ pub trait Goo {
             if ss > 0.0f32 {
                 let mut gd: V3 = normalize(mix(V3::make((0.0f32, 0.0f32, 1.0f32)), self.lamp().xyz(), clamp(self.lightCol().w, 0.0f32, 1.0f32)));
                 if self.skinK().x > 0.0f32 {
-                    kk *= max(1.0f32 + self.surfaceLight(V3::make((kr, sf.z)), ss, gd), 0.0f32);
+                    kk *= self.shadeLeft(1.0f32 + self.surfaceLight(V3::make((kr, sf.z)), ss, gd));
                 } else {
-                    kk *= max(1.0f32 + self.surfaceLight(sf, ss, gd), 0.0f32);
+                    kk *= self.shadeLeft(1.0f32 + self.surfaceLight(sf, ss, gd));
                 }
             }
             let mut eg: f32 = sg.x * max(kk, 0.0f32);

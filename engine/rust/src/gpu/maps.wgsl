@@ -38,6 +38,8 @@ struct Maps {
     // (1 to 2), how much its thickness follows the liquid's
     // depth, how much stirring stretches it thinner, how fast it evens out (a share a second; 0 never)
     film: vec4<f32>,
+    // How far the pour moved since the last step, to where it is now (x, y: radii).
+    pour_way: vec4<f32>,
 };
 // The water's liquids, each cell: how much of the water each poured liquid is (its share), and
 // nothing else of what it is: its dye and glow are
@@ -600,6 +602,27 @@ fn side_flux(
     return f * s.floor;
 }
 
+// How hard the pour pours `d` from where it is now (1 at its middle), over a step: the mean along the way
+// it moved since the last (the area under (1 - q^2)^2 between its two ends). A pour that moves
+// further than it is wide in a step lays a line, not a row of dots.
+fn pour_at(d: vec2<f32>) -> f32 {
+    let r = sqrt(u.pour.w);
+    let way = length(u.pour_way.xy);
+    if (way < 1e-3 * r) {
+        let s = max(1.0 - dot(d, d) / u.pour.w, 0.0);
+        return s * s;
+    }
+    let along = dot(d, u.pour_way.xy) / way;
+    let a = 1.0 - max(dot(d, d) - along * along, 0.0) / u.pour.w;
+    if (a <= 0.0) {
+        return 0.0;
+    }
+    let most = sqrt(a);
+    let q = clamp(vec2<f32>(along, along + way) / r, vec2<f32>(-most), vec2<f32>(most));
+    let area = q * (a * a - q * q * (2.0 / 3.0 * a - 0.2 * q * q));
+    return (area.y - area.x) * r / way;
+}
+
 // How much the pour turns the water in cell `c` into what it pours in a substep of `dt` seconds (an
 // e-fold each 1): what it does all along the way the water came, which a fast flow crosses in a hop
 // or two.
@@ -609,11 +632,15 @@ fn poured_into(c: vec2<i32>, dt: f32) -> f32 {
     }
     let v = textureLoad(t_read, c, 0).yz;
     let here = place(c) - u.pour.xy;
+    // Too far off for any of it.
+    let near = sqrt(u.pour.w) + length(u.pour_way.xy) + length(v) * dt;
+    if (dot(here, here) > near * near) {
+        return 0.0;
+    }
     var share = 0.0;
     for (var j = 0; j < POUR_POINTS; j++) {
         let d = here - v * dt * (f32(j) + 0.5) / f32(POUR_POINTS);
-        let s = max(1.0 - dot(d, d) / u.pour.w, 0.0);
-        share += s * s / f32(POUR_POINTS);
+        share += pour_at(d) / f32(POUR_POINTS);
     }
     return (u.pour.z + PASSED * length(v) / sqrt(u.pour.w)) * dt * share;
 }
@@ -769,7 +796,10 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     let kept = floor(254.0 * sqrt(clamp(textureLoad(t_hgt, s, 0).y / STIR_MOST, 0.0, 1.0)) + 0.5) / 255.0;
     // The water's liquids, mixed: the base's by its share and each poured one's. Its dye (alpha)
     // and colour times it (sRGB, a straight blend of the colours by how much dye each brings),
-    // and how much it glows for its dye (the flow map's blue, a quarter: Bucket::glow).
+    // and how much it glows for its dye (the flow map's blue, the square root of a quarter of it: by
+    // the root its steps are finest where the light is faint, which is where the eye sees a step. Held
+    // straight, a glowing ink's last trace was one step, and it ended a whole cell at a time, a stair along
+    // the swirl's edge: Bucket::glow).
     var f = fields_at(s);
     if (u.k.w < 0.5) {
         f = array<vec4<f32>, 10>();
@@ -787,7 +817,7 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
         light += u.liq[k + 1].y * sh[k];
     }
     let glows = select(0.0, light / dye, dye > 1e-4);
-    textureStore(o_flow, c, vec4<f32>(rg, clamp(glows / 4.0, 0.0, 1.0), kept));
+    textureStore(o_flow, c, vec4<f32>(rg, sqrt(clamp(glows / 4.0, 0.0, 1.0)), kept));
     textureStore(o_ink, c, clamp(vec4<f32>(colour, dye), vec4<f32>(0.0), vec4<f32>(1.0)));
     // The surface: its tilt (red, green), thickness (blue).
     let at = vec2<f32>(c) + 0.5;

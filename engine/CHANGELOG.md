@@ -20,6 +20,20 @@ Needs an app change: Wall
   `hear(key, rate, samples)` (one channel, -1 to 1), and lists the new settings (`gas::all`). An engine file
   from before 0.69.0 passes the samples over. Oryx and Swipely nothing.
 
+## 0.68.1
+
+- The edges of swirls stay smooth on coarse grids (Olex 2026-12-31: "there's still some tearing occasionally on
+  edges of swirls"). Three things broke them, all at Cell size 1.5 and up the most:
+  - The shade of a steep slope was cut off at full black, a hard line round the shadow beside a swirl. It fades
+    out now (`shadeLeft`, `engine/spec/look/SPEC.md`).
+  - A glowing ink's faint edge ended at the first of the flow map's 255 steps, a whole cell at a time. The map
+    holds the square root of the glow now, so its first step is far too faint to see.
+  - A finger that moved further in a step than its pour is wide left a row of dots of ink, and a dent at each. Ink
+    and push go all along its way now, as much in all (`engine/spec/blocks/FLUID.md`, "A pour").
+- What looks different with the settings as they were: the darkest shadows are a little softer, and a very fast
+  finger draws a line. A slow one draws as before.
+- What an app must change: nothing.
+
 ## 0.68.0
 
 - The edge of a round shape stays smooth on coarse grids (Olex 2026-12-31: "it's still tearing ... I would

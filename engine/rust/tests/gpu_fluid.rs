@@ -4008,6 +4008,51 @@ mod liquid {
     }
 
     #[test]
+    fn a_fast_fingers_ink_is_a_line_not_dots() {
+        // Olex 2026-12-31: "there's still some tearing occasionally on edges of swirls". A finger that
+        // moved further than its pour is wide in a step left a dot of ink and a dent at each step.
+        let (device, queue, _turn) = device();
+        let mut run = run_as(&device, "swipely", &[("power", 2.0), ("detail", 1.5)]);
+        run.ink = Some(0xff20_c0ffu32 as i32);
+        run.shape = Shape {
+            cx: 200.0,
+            cy: 200.0,
+            hx: 132.0,
+            hy: 132.0,
+            rc: 132.0,
+        };
+        let fast = 1500.0;
+        for k in 0..8 {
+            let x = -100.0 + fast / 60.0 * k as f32;
+            run.go(&device, &queue, 1.01 / 60.0, |_| {
+                Some(Finger {
+                    x,
+                    y: 0.0,
+                    vx: fast,
+                    vy: 0.0,
+                })
+            });
+        }
+        let ink = run.map(&device, &queue, 1);
+        let base = f32::from(ink[ink.len() / 2][ink[0].len() - 6][1]);
+        // The most ink across the finger's way, along it from its second place to its last but one.
+        let mid = ink.len() / 2;
+        let at = |x: f32| (ink[0].len() as f32 / 2.0 + x / 1.5) as usize;
+        let line: Vec<f32> = (at(-70.0)..at(45.0))
+            .map(|i| {
+                (mid - 8..mid + 8)
+                    .map(|j| (f32::from(ink[j][i][1]) - base).abs())
+                    .fold(0.0, f32::max)
+            })
+            .collect();
+        let least = line.iter().copied().fold(f32::MAX, f32::min);
+        let most = line.iter().copied().fold(0.0, f32::max);
+        eprintln!("ink {least} to {most}");
+        assert!(most > 20.0, "it pours: {most}");
+        assert!(least > 0.6 * most, "gaps in the ink: {least} to {most}");
+    }
+
+    #[test]
     fn ink_stirred_on_a_fine_grid_never_ripples_from_cell_to_cell() {
         // Engine 0.67.0 (2026-12-31): the ink went whole cells through a side, and what evens it out was
         // worked out at the wrong edge of the cell it came from, so a ripple two cells wide turned over

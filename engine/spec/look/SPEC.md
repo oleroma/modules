@@ -18,12 +18,19 @@ app: swipely's phone (AGSL), oryx-win's graphics card (HLSL) and processor (Rust
   swallows. With `wdy` = 1 (the chip liquid) the ink map holds the water's liquids already mixed:
   alpha their dye (0 clear water, 1 full ink), rgb their colours times it (premultiplied, sRGB: a
   straight blend by how much dye each brings), read between cells as the map is (`liquidsAt`), and
-  the flow map's blue how much that dye glows (a quarter of Bucket › Glow, mixed by dye), in place of
+  the flow map's blue how much that dye glows (the square root of a quarter of Bucket › Glow, mixed by dye: fine steps where it is faint, so its edge doesn't end a cell at a time), in place of
   `glw.zw`. With 0 the map holds the mix (`dyeAt`, `inkShareAt`).
 - **Each app's own, the shapes:** swipely works out its dot, panels, icons, rings and holes from its list
   of shapes; oryx-win reads its frame's distance field. Each hands `look` the shape at the pixel
   (distance, colour, skin glow, middle, radius, coverage) and gives it, by the `@host` lines at the top
   of goo.look, its uniforms and how to read the liquid's maps and grids.
+
+## Steep slopes
+
+The relief tilts a face further than its light can follow, so its shade would go below none. From `SHADE_TOE`
+(0.15 of the light on the face) down it fades by an exponential instead, as steep as it comes in, and reaches none only far
+out (`shadeLeft`, the skin glow's too). Cut off at none, it ended in a line round each steep swirl's
+shadow, and on a coarse grid that line was a stair (`tests/look_golden.rs`, `a_steep_slope_fades_into_its_shadow`).
 
 ## Dry spots and the film
 
