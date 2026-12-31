@@ -17,7 +17,7 @@
 #                     main. When the app has to change for it (the API number changed since the app's
 #                     engine, or tools/app-change.sh names the app), he couldn't have tested it that way,
 #                     so it gets the PR all the same
-#     --test          send this branch's engine for a test, before its merge, once engine/build.sh built
+#     --test          send this branch's engine for a test, before its merge, once agent-build ci built
 #                     it. Without it, only a released version is sent (engine/release.sh release)
 # This repo must be on the commit to send: for a release, one of main's own, and the one its version's
 # tag is on (engine/release.sh checks both).

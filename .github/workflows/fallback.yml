@@ -1,16 +1,20 @@
 name: Fallback build
 
-# The full checks in CI, started by agent-check ci on a feature branch right after its merge:
-#   gh workflow run fallback.yml --ref <branch> -f checks=true
-# It never runs on a push. This repo has no app to build: its engine is built by phone-engine.yml (engine/build.sh).
-# What it does is in build.yml, the same in every repo; this file says on which machine.
+# The build in CI, or with checks the full checks alone. It never runs on a push:
+#   agent-build ci and Pipe start a branch's engine: phone-engine.yml, which publishes it for "Update engine"
+#   agent-check ci starts the full checks, right after a merge: build.yml, the same in every repo
+# This repo has no app, so no build hook: .agents/build-form.json says it builds here, and which words it takes.
 on:
   workflow_dispatch:
     inputs:
       checks:
-        description: Always the full checks here (agent-check passes it, as in every repo)
+        description: Only the full checks, no build
         type: boolean
-        default: true
+        default: false
+      args:
+        description: The words for the engine's build (engine/plan.sh), such as "--only phone"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -22,8 +26,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # This job and the last one ping Pipe, once for the whole run.
+  # Pings Pipe itself, once at the start and once at the end.
+  engine:
+    if: ${{ !inputs.checks }}
+    permissions:
+      contents: write # the engine-live release's files
+      actions: read # the earlier runs and their files
+      statuses: read # whether the full checks passed
+      pull-requests: read # whether the newest engine's branch is still open
+      id-token: write # signs in to Google for a few minutes to ping Pipe; no key is stored
+    uses: ./.github/workflows/phone-engine.yml
+    with:
+      args: ${{ inputs.args }}
+    secrets:
+      ENGINE_SIGNING_KEY: ${{ secrets.ENGINE_SIGNING_KEY }}
+
+  # The full checks: this job and the last one ping Pipe, once for the whole run.
   started:
+    if: ${{ inputs.checks }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -34,6 +54,7 @@ jobs:
           state: started
 
   checks:
+    if: ${{ inputs.checks }}
     # The liquid's tests take most of the time, on a software graphics chip: four machines share them
     # evenly, by how long each took (engine/rust/tests/gpu_fluid.times).
     strategy:
@@ -48,7 +69,7 @@ jobs:
 
   checked:
     needs: checks
-    if: always()
+    if: ${{ always() && inputs.checks }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -103,13 +103,13 @@ settings! {
     JET_RANDOM_PLACE = "Jet randomness" "jet_random_place" "Random place" 0.0, 0.0, 100.0, 1.0,
         "Where a new jet starts, %: 0 evenly spaced, 100 anywhere on the edge.";
     JET_RANDOM_START = "Jet randomness" "jet_random_start" "Random start" 0.0, 0.0, 100.0, 1.0,
-        "When a new jet starts, %: 0 in the order Firing waves sets, 100 at any moment.";
+        "When a new jet starts, %: 0 in the order Firing waves sets, 100 at any moment, now several at once and now none for a while.";
     JET_RANDOM_LIFE = "Jet randomness" "jet_random_life" "Random life" 0.0, 0.0, 100.0, 1.0,
         "How unlike the jets' lives are in length, %: at 100 from a tenth to nearly twice Life.";
     JET_RANDOM_POWER = "Jet randomness" "jet_random_power" "Random strength" 0.0, 0.0, 100.0, 1.0,
-        "How unlike the jets are in strength, %: at 100 from none to twice Strength.";
+        "How unlike the jets are in strength, %: at 100 most are weaker than Strength and a few up to four times as strong.";
     JET_RANDOM_GAS = "Jet randomness" "jet_random_gas" "Random gas" 0.0, 0.0, 100.0, 1.0,
-        "How unlike the jets are in how much gas they carry, %: at 100 from none to twice Gas.";
+        "How unlike the jets are in how much gas they carry, %: at 100 most carry less than Gas and a few up to four times as much.";
     JET_RANDOM_WIDTH = "Jet randomness" "jet_random_width" "Random width" 0.0, 0.0, 100.0, 1.0,
         "How unlike the jets are in width, %: at 100 from a tenth to nearly twice Width.";
     JET_RANDOM_LEAN = "Jet randomness" "jet_random_lean" "Random lean" 0.0, 0.0, 80.0, 1.0,

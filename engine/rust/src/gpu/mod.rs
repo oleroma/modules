@@ -282,6 +282,8 @@ const PICTURE_SAMPLER_BINDING: u32 = 11;
 const MIXTURE_BINDING: u32 = 12;
 /// What leaves the body's rim ([`Fluid::rim`]).
 const RIM_BINDING: u32 = 13;
+/// The binding of the last step's pressure, for [`Pass::Force`] (none for the other passes).
+const PUSH_BINDING: u32 = 14;
 /// What `gas_thickness` is where the app's WGSL has none: as thick as the fluid's viscosity says.
 const NO_THICKNESS: &str = "fn gas_thickness(c: vec2<i32>) -> f32 {\n    return 1.0;\n}\n";
 /// What `gas_colour` is where the app's WGSL has none: no colour.
@@ -388,8 +390,8 @@ const STEP_REF: f64 = 1.0 / 60.0;
 const LONGEST_STEP: f64 = 1.0 / 20.0;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
 pub const APP_UNIFORMS_MAX: usize = 512;
-/// The grid's own uniforms: fourteen `vec4<f32>`, the last a stage's of the gas's blur.
-const SIM_BYTES: usize = 224;
+/// The grid's own uniforms: fifteen `vec4<f32>`.
+const SIM_BYTES: usize = 240;
 /// The buffer holds them once for every pass, and once again for each stage of the gas's blur
 /// ([`spread_stages`]), this far apart (what a binding's offset is a multiple of).
 const BLOCK_BYTES: usize = 256;
@@ -399,6 +401,11 @@ const BUFFER_BYTES: usize = APP_UNIFORMS_MAX + BLOCK_BYTES * (1 + SPREAD_STAGES_
 /// twentieth of a second long.
 const SPREAD_A_STAGE: f32 = 0.24;
 const SPREAD_STAGES_MOST: usize = 48;
+/// The share of a step's push that a gas takes after it is carried ([`Effects::halved`]), and of the
+/// last step's pressure that it takes before.
+const HALF: f32 = 0.5;
+/// Where the share of the last step's pressure goes (`k12.y`), for [`Pass::Force`].
+const LAST_PUSH: usize = 57;
 /// Where the step's length over the last step's goes (`k5.z`), for [`Pass::Rescale`].
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
 /// What the uniform buffer holds for a step: the app's own (`app`), the grid's (`block`), and the
@@ -540,6 +547,11 @@ pub struct Effects {
     /// pressure's push across each cell's sides (sealed: it moves nothing). Off, the lift pulls
     /// each cell by the gas it holds (gas rising where there is more of it).
     pub lift_tilts: bool,
+    /// Whether what the sources push is shared between before and after the flow is carried, with
+    /// half the last step's pressure before it: a gas's, whose steps are long (its jets came out
+    /// thick and knotted at 30 steps a second, thinner at 60 and thinner yet at 240). Off, all of
+    /// it goes in before: a liquid's, stepped in parts when it runs fast.
+    pub halved: bool,
 }
 
 impl Default for Effects {
@@ -568,6 +580,7 @@ impl Default for Effects {
             shallow: 0.0,
             walls_give_back: false,
             lift_tilts: false,
+            halved: false,
         }
     }
 }
@@ -795,7 +808,7 @@ impl Step {
         size: [u32; 2],
         dt: f32,
         friction: bool,
-    ) -> [f32; 56] {
+    ) -> [f32; 60] {
         let r = self.rect;
         let (corner, ring_k) = match self.ring() {
             Some([a, b]) => (
@@ -862,6 +875,10 @@ impl Step {
             0.0,
             1.0,
             if e.unread_swirl { 1.0 } else { 0.0 },
+            if e.halved { HALF } else { 0.0 },
+            0.0,
+            0.0,
+            0.0,
         ]
     }
 }
@@ -884,7 +901,7 @@ struct Sim {
     app_bytes: u64,
     /// Bind groups by the grids a pass reads, the one it writes and its stage (0, or the gas's
     /// blur's).
-    binds: HashMap<([usize; 3], usize, usize), wgpu::BindGroup>,
+    binds: HashMap<([usize; 4], usize, usize), wgpu::BindGroup>,
     v: usize,
     d: usize,
     p: usize,
@@ -1125,6 +1142,7 @@ impl Fluid {
                         },
                         grid_entry(MIXTURE_BINDING),
                         grid_entry(RIM_BINDING),
+                        grid_entry(PUSH_BINDING),
                     ],
                 });
                 let pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1526,7 +1544,8 @@ impl Fluid {
             _ => 1.0,
         };
         // A fluid that starts, or starts afresh: its eddies have taken nothing yet to give back.
-        let starts = sim.dt.is_none();
+        let last_dt = sim.dt;
+        let starts = last_dt.is_none();
         sim.soft_dt = soft_dt;
         sim.squeezable = squeezable;
         sim.dt = Some(dt);
@@ -1548,6 +1567,10 @@ impl Fluid {
             block[43] = 0.0;
         }
         block[(RESCALE - APP_UNIFORMS_MAX) / 4] = rescale;
+        // (None from a pressure that starts afresh.)
+        if let Some(last) = last_dt.filter(|_| e.halved && rescale > 0.0) {
+            block[LAST_PUSH] = HALF * (dt / last) as f32;
+        }
         queue.write_buffer(&sim.uniforms, 0, &uniforms(&s.uniforms, &block, stages));
 
         // Colour starts afresh each time it is turned on: what it held is long gone with the gas.
@@ -2343,7 +2366,12 @@ impl<'a> Run<'a> {
         let (device, out) = (self.device, which.writes());
         let layout = &self.layouts[out as usize].0;
         let [a, b, c] = reads;
-        let bind = sim.binds.entry((reads, into, stage)).or_insert_with(|| {
+        let push = match which {
+            Pass::Force => P[sim.p],
+            _ => NONE,
+        };
+        let key = ([a, b, c, push], into, stage);
+        let bind = sim.binds.entry(key).or_insert_with(|| {
             let block = |offset, size| {
                 wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                     buffer: uniforms,
@@ -2401,6 +2429,10 @@ impl<'a> Run<'a> {
                     wgpu::BindGroupEntry {
                         binding: RIM_BINDING,
                         resource: wgpu::BindingResource::TextureView(rim),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: PUSH_BINDING,
+                        resource: wgpu::BindingResource::TextureView(&views[push]),
                     },
                 ],
             })

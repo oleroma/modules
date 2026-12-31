@@ -39,14 +39,14 @@ Apps never fetch this repo. Each engine release (`engine/release.sh release` on 
 `engine-v<version>` and publishes the signed downloads for each app's "Update engine"
 ([PHONE-UPDATES.md](PHONE-UPDATES.md)). It changes no app.
 
-**An engine is built once**, by `phone-engine.yml` (`engine/build.sh <branch>`). "Update engine", an app's PR
+**An engine is built once**, by `phone-engine.yml` (`agent-build ci <branch>`, or Pipe). "Update engine", an app's PR
 and the release all take that build; only a change to what the engine ships makes a new one
 (`tools/same-module.sh`: docs, scripts and tests don't count). Sending and releasing never build or test. A
 release needs the full checks passed on the same engine; one that was never built is built first.
 
 **An engine that needs an app change** has a line of its own right under its version in `CHANGELOG.md`:
 `Needs an app change: swipely` (or several, with commas). It then goes only to those apps, as a PR.
-`engine/build.sh` and the release don't publish it for "Update engine", and `engine/send.sh --tested` opens a PR
+Neither the branch's build nor the release publishes it for "Update engine", and `engine/send.sh --tested` opens a PR
 there too (`tools/app-change.sh` reads the line). The next version without the line is published as usual.
 
 Then `engine/send.sh` on the PC (or `sync-engine.yml` with `apps="<app>"`, started on the release's tag) puts
@@ -77,13 +77,13 @@ than the app's install and speaks the same calls.
 
 **On the phone alone** (no PC, no app build): CI builds, signs and publishes the phone's library
 (`phone-engine.yml`), and Swipely's "Update engine" downloads it, checks it and restarts with it. Every
-release starts it, unless the engine needs an app change. `engine/build.sh <branch>` starts it on a branch, to try that branch's engine: that is
+release starts it, unless the engine needs an app change. `agent-build ci <branch>`, or Pipe, starts it on a branch, to try that branch's engine: that is
 this repo's build. It won't replace another open branch's
-engine unless told to.
+engine unless told to (`-- --replace-engine`; `engine/plan.sh` has the words and the stops).
 The address, format and checks are in `engine/PHONE-UPDATES.md`.
 
 **Testing an engine in the apps before its merge:** on the branch, with `engine/VERSION` already
-bumped and `engine/build.sh` done, start `sync-engine.yml` with `test=true` (for the apps its changelog line
+bumped and built (`agent-build ci <branch>`), start `sync-engine.yml` with `test=true` (for the apps its changelog line
 names, or else all; `apps="swipely Wall"` for others), or run
 `engine/send.sh --test <app>` on the PC. Each app gets a PR named "TEST Engine `<version>`: don't merge" which its
 own project builds. Nothing is tagged. A new commit is tested by sending it again: it goes on the
