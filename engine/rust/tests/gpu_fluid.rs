@@ -5059,7 +5059,7 @@ mod host_chip {
 
 /// The jets from a gas's body's rim (`host::jets`), blown by the solver whatever the app's source.
 mod jets {
-    use super::{densities, device};
+    use super::{densities, device, most_and_all};
     use engine::host::gas::{GasPlace, Gases};
 
     const SIDE: f32 = 100.0;
@@ -5071,6 +5071,11 @@ mod jets {
 
     /// The gas in each cell after half a second with settings `set`.
     fn gas(set: &[(&str, f32)]) -> Vec<Vec<f32>> {
+        gas_at(60, 100, set)
+    }
+
+    /// The same in `fps` steps a second, on a grid of `cells` across.
+    fn gas_at(fps: u32, cells: u32, set: &[(&str, f32)]) -> Vec<Vec<f32>> {
         let (device, queue, _turn) = device();
         let mut gases = Gases::new(&device);
         for (name, v) in set {
@@ -5080,13 +5085,13 @@ mod jets {
             uniforms: vec![0; 16],
             rect: [0.0, 0.0, SIDE, SIDE],
             ring: None,
-            cells: 100,
+            cells,
             body: Some([SIDE / 2.0, SIDE / 2.0, RADIUS]),
             mm: 0.16,
             colour: false,
         };
-        for k in 1..=30 {
-            let t = f64::from(k) / 60.0;
+        for k in 1..=fps / 2 {
+            let t = f64::from(k) / f64::from(fps);
             gases
                 .step(&device, &queue, "k", ONLY_A_DISC, &at, t)
                 .unwrap();
@@ -5138,6 +5143,30 @@ mod jets {
         assert!(most > 0.8 * all, "one jet went every way: {one:?}");
         let twice: f32 = with(&[("jet_count", 1.0), ("jet_gas", 100.0)]).iter().sum();
         assert!((1.6..2.4).contains(&(twice / all)), "{twice} of {all}");
+    }
+
+    #[test]
+    fn a_strong_jet_is_as_thick_in_few_long_steps_as_in_many() {
+        // Olex 2026-12-28: "why swirl strands become jagged when it's low" (the steps a second).
+        // Its whole push went in before the gas was carried, so the longer the step, the more gas
+        // ran together at the jet's foot.
+        let thickest = |fps| {
+            let set = [
+                ("jet_count", 4.0),
+                ("jet_life", 20.0),
+                ("jet_sway", 0.0),
+                ("jet_power", 150.0),
+                ("ink_spread", 0.0),
+                ("turbulence", 0.0),
+                ("nu", 0.005),
+                ("wave", 500.0),
+            ];
+            let g = gas_at(fps, 200, &set);
+            most_and_all(&g).0
+        };
+        let [few, many] = [30, 240].map(thickest);
+        eprintln!("30 steps a second: {few:.2}; 240: {many:.2}");
+        assert!(few < 1.25 * many, "{few} thick, {many} in short steps");
     }
 
     #[test]

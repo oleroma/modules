@@ -56,6 +56,9 @@ struct FluidSim {
     // one before that it keeps, and the share of the step it blurs by; and whether nothing reads how
     // fast the gas swirls (1: `sim_out` leaves it at 0)
     k11: vec4<f32>,
+    // the share of what the sources push that goes in after the flow is carried (0: all of it goes
+    // in before), and how much of the last step's pressure pushes the flow before it is carried
+    k12: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;
 @group(0) @binding(2) var t_a: texture_2d<f32>;
@@ -94,6 +97,9 @@ fn sim_mixture(c: vec2<i32>) -> vec4<f32> {
     }
     return textureLoad(t_mixture, c, 0);
 }
+
+// The pressure the last step ended with, for the forces (none for the other passes).
+@group(0) @binding(14) var t_push: texture_2d<f32>;
 
 // What leaves the body's rim (`engine::gpu::Fluid::rim`; none: one empty texel), in places evenly
 // round it, clockwise from the left: gas, and the push on it straight out and clockwise.

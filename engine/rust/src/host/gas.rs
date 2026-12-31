@@ -272,6 +272,7 @@ pub fn effects_of(v: &[f32], mm: f32, colour: bool) -> Effects {
         // Prandtl's mixing length: a jet's eddies are 0.075 × its width.
         turbulence: length(g(S::TURBULENCE).max(0.0) * MIXING_LENGTH * MIXING_WIDTH_MM),
         backscatter: g(S::BACKSCATTER).max(0.0),
+        halved: true,
         // What a layer has besides (a floor under it, its depth; shallows) stays off: a gas has
         // none.
         ..Default::default()
