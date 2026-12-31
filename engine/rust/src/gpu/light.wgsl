@@ -16,7 +16,7 @@ struct Lamp {
     gas: vec4<f32>,
     // the coarse grid's cells across and down, a cell's sizes (design units)
     grid: vec4<f32>,
-    // how thick the dust in the air is, everywhere
+    // how thick the dust in the air is, everywhere; one over how far from the rim the light is half
     air: vec4<f32>,
 };
 // A level of the cascades: which quarter turn, its number (rays 2^n cells long), the grid's cells along
@@ -30,7 +30,7 @@ struct Level { turn: u32, n: u32, along: i32, across: i32, cell: f32, a: f32, b:
 @group(0) @binding(4) var t_tint: texture_2d<f32>;
 @group(0) @binding(5) var t_medium: texture_2d<f32>;
 @group(0) @binding(6) var t_glow: texture_2d<f32>;
-@group(0) @binding(7) var<storage, read> rim: array<f32>;
+@group(0) @binding(7) var<storage, read> rim: array<vec4<f32>>;
 @group(0) @binding(8) var<storage, read> beams: array<f32>;
 @group(0) @binding(9) var<storage, read_write> o_beams: array<f32>;
 @group(0) @binding(10) var<storage, read> near: array<vec2<u32>>;
@@ -60,8 +60,14 @@ fn colour_at(uv: vec2<f32>) -> vec3<f32> {
     return mix(u.gas.rgb, full, clamp(had.a, 0.0, 1.0));
 }
 
-// Each beam from the rim out: its light at every place along it, spread the wider the further, and
-// thinned by the gas on the way.
+// How much of the light is left `far` times as far as where half of it is: as on a wall with a lamp in
+// front of it, going round the place it faces.
+fn left(far: f32) -> f32 {
+    return 1.0 / (1.0 + far * far);
+}
+
+// Each beam from the rim out: its light at every place along it, spread the wider the further, faded
+// with Falloff, and thinned by the gas on the way.
 @compute @workgroup_size(32)
 fn cs_beams(@builtin(global_invocation_id) id: vec3<u32>) {
     let ray = i32(id.x);
@@ -71,11 +77,13 @@ fn cs_beams(@builtin(global_invocation_id) id: vec3<u32>) {
     let turn = (f32(ray) / f32(RAYS) - 0.5) * TURN;
     let way = vec2<f32>(cos(turn), sin(turn));
     let step = (u.body.w - u.body.z) / f32(PLACES - 1);
-    let from_rim = rim[ray] * u.body.z;
+    let given = rim[ray];
     var met = 0.0;
     for (var k = 0; k < PLACES; k++) {
         let r = u.body.z + f32(k) * step;
-        o_beams[ray * PLACES + k] = from_rim / max(r, 1e-3) * exp(-met * u.gas.w);
+        let far = (r - u.body.z) * u.air.y;
+        let light = given.x * left(far) + given.y * left(far / given.z);
+        o_beams[ray * PLACES + k] = light * u.body.z / max(r, 1e-3) * exp(-met * u.gas.w);
         met += gas_at(u.body.xy + way * (r + 0.5 * step)) * step;
     }
 }

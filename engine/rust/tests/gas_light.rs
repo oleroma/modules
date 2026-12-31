@@ -163,6 +163,39 @@ fn a_cloud_is_lit_on_the_lamps_side_and_throws_a_shadow() {
 }
 
 #[test]
+fn falloff_keeps_the_light_near_the_edge() {
+    // (0.16 mm a design unit: 4 mm is 25 of them.)
+    let light = |mm| {
+        let s = shown(200, &[("back_falloff", mm)]).expect("lit");
+        [s.at(200.0, 250.0), s.at(200.0, 380.0)]
+    };
+    let ([close, far], [close_all, far_all]) = (light(4.0), light(300.0));
+    assert!(close > 0.7 * close_all, "at the edge: {close} {close_all}");
+    assert!(far < 0.1 * far_all, "far from it: {far} {far_all}");
+    let [_, between] = light(30.0);
+    assert!(between > 2.0 * far && between < far_all);
+}
+
+#[test]
+fn zones_light_the_rim_unevenly() {
+    let round = |set: &[(&str, f32)]| {
+        let s = shown(200, set).expect("lit");
+        let at = |k: i32| (k as f32 * 15.0).to_radians().sin_cos();
+        // (Not where the cloud is.)
+        let lit = (3..=21)
+            .map(at)
+            .map(|(y, x)| s.at(200.0 + 60.0 * x, 200.0 + 60.0 * y));
+        lit.fold((f32::MAX, 0.0), |a: (f32, f32), b| (a.0.min(b), a.1.max(b)))
+    };
+    let (least, most) = round(&[]);
+    assert!(most < 1.2 * least, "even: {least} {most}");
+    let (least, most) = round(&[("back_uneven", 100.0)]);
+    assert!(most > 3.0 * least, "zones: {least} {most}");
+    let (least, most) = round(&[("back_uneven_reach", 100.0), ("back_falloff", 4.0)]);
+    assert!(most > 1.5 * least, "uneven falloff: {least} {most}");
+}
+
+#[test]
 fn light_passed_on_inside_the_gas_fills_the_shadow() {
     let shadow = |inside| {
         shown(200, &[("back_inside", inside)])

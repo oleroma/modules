@@ -31,12 +31,15 @@ const RAY_BYTES: u64 = 8;
 #[derive(Clone, Debug)]
 pub struct Lamp {
     /// The light that leaves the rim round it, [`RAYS`] places clockwise from the left, 1 as bright
-    /// as white is.
-    pub rim: Vec<f32>,
+    /// as white is: the beams', the even light, how many times [`Lamp::falloff`] that one goes, and
+    /// nothing.
+    pub rim: Vec<[f32; 4]>,
     /// Its colour, linear.
     pub colour: [f32; 3],
     /// The gas's own colour, linear, where it carries none.
     pub gas: [f32; 3],
+    /// How far from the rim the light has faded to half; endless: it only spreads.
+    pub falloff: f32,
     /// How far light gets through gas as thick as 1 before a third of it is left (1 / e).
     pub reach: f32,
     /// How much of the light the gas stops goes on inside it, 0..1; the rest leaves it.
@@ -71,7 +74,7 @@ impl Lamp {
             lr, lg, lb, self.inside,
             gr, gg, gb, 1.0 / self.reach.max(1e-3),
             across, down, w / across, h / down,
-            self.dust, 0.0, 0.0, 0.0,
+            self.dust, 1.0 / self.falloff.max(1e-3), 0.0, 0.0,
         ];
         block
     }
@@ -156,8 +159,8 @@ impl Light {
         let Some(lit) = self.lit.get(key) else { return };
         queue.write_buffer(&lit.lamp, 0, &f32_bytes(&lamp.block(cells)));
         let mut rim = lamp.rim.clone();
-        rim.resize(RAYS, 0.0);
-        queue.write_buffer(&lit.rim, 0, &f32_bytes(&rim));
+        rim.resize(RAYS, [0.0, 0.0, 1.0, 0.0]);
+        queue.write_buffer(&lit.rim, 0, &f32_bytes(rim.as_flattened()));
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -381,7 +384,7 @@ impl Lit {
         let uniform = wgpu::BufferUsages::UNIFORM;
         let storage = wgpu::BufferUsages::STORAGE;
         let numbers = buffer(device, "lamp", size_of_val(&block) as u64, uniform);
-        let rim = buffer(device, "lamp rim", (RAYS * 4) as u64, storage);
+        let rim = buffer(device, "lamp rim", (RAYS * 16) as u64, storage);
         let beams = buffer(device, "beams", (RAYS * PLACES * 4) as u64, storage);
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let shown = grid(device, size, READ_FORMAT);
@@ -477,6 +480,7 @@ mod tests {
                 rim: Vec::new(),
                 colour: [1.0; 3],
                 gas: [1.0; 3],
+                falloff: f32::INFINITY,
                 reach: 100.0,
                 inside: 0.5,
                 dust: 0.0,
