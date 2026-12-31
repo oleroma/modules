@@ -29,7 +29,7 @@ where it does.
 | `carry` | the flow carries itself | ✓ MacCormack, clamped to its neighbours | ✓ cubic, clamped to its neighbours, traced in hops of at most a cell (a corrected carry measured no sharper, see below) |
 | `squeeze` | the flow can't be crushed | ✓ over-relaxed sweeps, `give` | ✓ one multigrid V-cycle a step (red-black sweeps on coarser and coarser grids, walls kept on each, every cell in a coarser one), so grid-wide pressure settles every step; `Effects::squeeze` lets it be crushed: ∇²q − soft q = div − soft q₀, q₀ the pressure carried along by the flow that carried the gas, read only from cells that held gas (a wall has no pressure) |
 | `carry_field` | a field rides the flow | ✓ | ✓ one field, the gas (`sim_dye`), squeezable, as thick as its pressure packs it (`sim_pack`: the gas carried times exp(soft·dt·q / cell²), read from the pressure each step, never added up step by step, so it stays bounded and lets go when the push ends) |
-| `colour` | the field rides with colours: what each source pours is its own colour, and colours mix where gases meet | – | ✓ (`Effects::colour`: the app's `gas_colour` gives the colour of the gas poured and how much of it is coloured; carried as red, green, blue times the coloured gas and that gas, as the gas is (`sim_tint`), mixing besides the gas's spread by the amount asked; shaders read the colour and the share coloured (`Fluid::colour`). A source can read a picture the app hands over, `sim_picture(uv)` (`Fluid::picture`), such as a record's cover) |
+| `colour` | the field rides with colours: what each source pours is its own colour, and colours mix where gases meet | – | ✓ (`Effects::colour`: the app's `gas_colour` gives the colour of the gas poured and how much of it is coloured; carried as red, green, blue times the coloured gas and that gas, as the gas is (`sim_dye_tint`, both in one pass), mixing besides the gas's spread by the amount asked; shaders read the colour and the share coloured (`Fluid::colour`). A source can read a picture the app hands over, `sim_picture(uv)` (`Fluid::picture`), such as a record's cover) |
 | `settle` | a field sinks through the air toward a body and gathers against its edge | – | ✓ (`Effects::cling`: a drift toward the body's centre, as 1 / r², moved across cell sides from the side it leaves (never made or lost), at most a fifth of a cell a step; nothing crosses a wall, so the gas piles up against the body's edge) |
 | `fade` | a field drifts to `to` | ✓ | ✓ to 0 (`k.y`) |
 | `spread` | a field blurs | ✓ | ✓ (`Effects::spread`, after the carry, in stages: as wide as asked on any grid, see "Spread on any grid") |
@@ -108,7 +108,8 @@ equations with different materials; the plan is the doc "Physically based fluid 
   length: so the coarser grids' answers are read between their cells' true middles (an odd count's
   last cell is narrower; past an open edge the pressure is none half a cell of the grid out,
   `sim_between`), and the coarsest grid is swept until settled (24 sweeps in one pass, over-relaxed
-  for its size). (Until 0.58.1 neither held, and an open gas ran away from its right and bottom
+  for its size). The pressure's coarsest is the first of at most 1,024 cells and 52 across, which one
+  workgroup sweeps in its own memory (`bottom_level`); friction goes further down. (Until 0.58.1 neither held, and an open gas ran away from its right and bottom
   edges at any Wave speed from about 400 mm/s to just under sealed; test
   `vinyls_gas_holds_at_every_stiff_wave_speed_as_it_does_sealed`.)
 - **Poured gas brings its air.** A gas's source pours at rest pressure: it fills a cell the flow has
@@ -321,7 +322,7 @@ about twice the motion 6 s on, the speed still falling and no cell emptied (test
 `backscatter_keeps_the_layer_lively_and_never_runs_away`). In a thin layer (the default
 1.5 mm) both are small, as they are in nature.
 
-**Spread on any grid.** A gas's blur (`sim_spread`, and `sim_spread_tint` for its colours, mixing
+**Spread on any grid.** A gas's blur (`sim_spread`; with colours `cs_sim_spread_both`, which mix
 besides by Colour mixing) crosses each side of a cell from the fuller to the emptier, so gas is
 moved and never made; nothing crosses a wall. One explicit step stays smooth up to a quarter of a
 cell's area, so the step takes `s` stages of the first-order Runge-Kutta-Legendre scheme (Meyer,
@@ -377,9 +378,16 @@ goes with that water as its share of it. So a liquid's share in a cell is always
 shares it came from: never below none or past all, however the flow gathers or spreads the
 water, and what's poured stays in the water exactly; only Fade and pours take it out. The water
 levels out across each side as its weight would push it, and liquids spread into each other
-(Spread, as far as it says on any grid: substeps are added so that each spreads at most 0.24 of a
-cell's area; test `inks_spread_as_far_as_spread_says_on_any_grid`). Substeps sweep at most a quarter of a cell through a side, so a cell never gives more
-than half its water in one. History (all 2026-12-14): the ink was traced back in half floats and
+(Spread, as far as it says on any grid: substeps are added so that each spreads at most 0.2 of a
+cell's area; test `inks_spread_as_far_as_spread_says_on_any_grid`). A frame is carried in substeps, each reaching at most 2.5 cells (whole cells go through
+a side with all they hold, a part of the next by its slope, never from beyond a wall) and emptying a
+cell by at most 0.35 of it, counting only how much faster the flow leaves the cell than it comes in.
+The levelling and the spread cross at the cell edge nearest the place the water came from, and with
+what the carry itself evens out never come to half a cell (`EVENED_MOST`). (In 0.67.0 they crossed at
+the front of a whole-cell hop: a ripple two cells wide turned over each substep and grew, and ink on
+fine cells broke into stripes; test `ink_stirred_on_a_fine_grid_never_ripples_from_cell_to_cell`.)
+(Until 0.67.0 a side passed a part of one cell at most, so a flow that ran straight through a cell
+counted as emptying it: three to five times the substeps for the same picture.) History (all 2026-12-14): the ink was traced back in half floats and
 every pour drained; then each liquid was carried on its own, its shares came to more than the
 water in one cell and less in the next (a grain) and, set back to none where they went below,
 made liquid out of nothing (a little pour took over the shape); then substeps of two cells let a
@@ -388,9 +396,15 @@ of dots. Tests `a_pour_keeps_all_of_itself_however_the_water_moves`,
 `a_little_poured_stays_a_little_however_long_it_mixes`,
 `buckets_poured_into_thin_stirred_water_stay_within_the_water`.
 
+A pour that moves pours all along its way since the last step, as much in all, and so does a finger's push
+(`pour_way`; `FluidInput::finger_dx`): at its end alone, a finger that moved further in a step than its pour is
+wide left a row of dots (test `a_fast_fingers_ink_is_a_line_not_dots`).
+
 A pour takes the place of what's under it at Pour's rate and at the rate the water flows through
 it, so a stream carries off only the poured liquid (test
-`a_stream_poured_over_other_liquids_carries_only_its_own`). Colour is a straight blend by how
+`a_stream_poured_over_other_liquids_carries_only_its_own`). It dyes the water all along the way it
+came in a substep, so a stream that crosses the pour in a hop or two takes as much
+(`poured_into`). Colour is a straight blend by how
 much dye each brings (premultiplied, sRGB); dye and glow by share (glow by dye). No surface
 tension, oily liquids or reagents (Olex 2026-12-14: "lets take them out and focus on mixing just
 liquids"). Tests also `a_pour_of_the_base_liquid_itself_cannot_be_seen`,
@@ -417,6 +431,25 @@ opening and closing would blur the liquid.
 A wall that moves pushes the liquid once, by how fast it moved (radii a second), in the step it
 moves (`FluidCore::feed`). Sloshing is held to `SLOSH_RUN` by the chip's own mean flow, read back a
 step late (`FluidCore::flows`).
+
+### The surface beside a wall
+
+The height map's slope and depth within a few cells of a wall come off the plane that lies closest to all
+the open cells round (`by_wall`): the slope to those within 5.5 × `H_REF` (a size on the screen, at least
+three cells), the depth to those within three cells. (Until 0.68.0 they were a difference between two
+places, one of them in the wall, and the one cell's own depth. Along a round or slanted edge both jumped
+at each step of the grid's stair, and the light on a thrown shape's edge broke into teeth a cell wide,
+plain to see from Cell size 1.5; test
+`a_thrown_round_shape_has_no_teeth_along_its_edge_on_any_grid`.) The liquid itself moves as before.
+
+## A gas's own time
+
+Flow speed (`flow_speed`, %, 5 to 100) runs a gas's time slower than ours (`host::gas`'s `Clock`):
+everything in it is that much slower, its jets' lives, its drift, curls and fade, so it is the same gas in slow
+motion and no thicker (Olex 2026-12-31: "make gas slower without increasing viscosity ... slowly
+propagating smoke from sigarette"). The solid in it moves and spins in our time, and its jets travel
+round it in ours. A liquid has none: what moves it moves in our time. Test
+`slower_flow_is_the_same_gas_in_slow_motion`.
 
 ## Jets
 
@@ -470,6 +503,16 @@ life, lean and sway; no setting moves two of these, and each has a randomness of
 
 Tests: `host::jets` (what each setting does to the rim), `gpu_fluid.rs`'s `jets` (none by default; as many
 as asked, on their own sides; a stronger one reaches further and carries as much).
+
+## Swirl's push
+
+Swirl (`sim_force`) pushes round a whirl, across the way the spin grows. In the middle of a whirl, and along
+the middle of a stream's edge, the spin is as strong either side, so there is no such way: a push of full
+length there turns about from one cell to the next. On coarse cells that tore the gas into teeth a cell
+wide, about twice as many as without Swirl. So the push fades out toward there: its length is
+|∇ω| / √(|∇ω|² + (½ ω)²), ω the spin and ∇ω how much it grows over a whirl's half (Swirl size). It still
+never gives more energy than the carry took. Test: `swirl_never_tears_the_gas_into_teeth_on_coarse_cells`
+(Vinyl's jets at Cell size 4: at most 1.4 times the teeth there are without Swirl; 2 before).
 
 ## Safety nets removed
 

@@ -59,7 +59,7 @@ float shoalAt(float2 p) { return 0.0; }
 // @host optional uniform float4 iri      the thin film on the skin (filmShine): x how bright the room it mirrors is (0 none, an app may leave it out), y its thickness (nm), z its refractive index
 // @host optional uniform float4 iriV     what makes that film thicker or thinner (filmThick): x Follow depth, z Drainage
 // @host optional float shoalAt(float2 p)   Shallows' cover at p (px), 0..1, from the app's shapes, exact at every pixel; an app may leave it out (0)
-// @host optional uniform float wdy       1: the dye map holds the water's liquids mixed (alpha: their dye, 0 clear water to 1 full ink; rgb: their colours times it, a straight blend) and the flow map's blue how much they glow for their dye, a quarter (the liquid on the graphics chip); 0: the map holds the dye itself (an app may leave it out)
+// @host optional uniform float wdy       1: the dye map holds the water's liquids mixed (alpha: their dye, 0 clear water to 1 full ink; rgb: their colours times it, a straight blend) and the flow map's blue how much they glow for their dye, the square root of a quarter (the liquid on the graphics chip); 0: the map holds the dye itself (an app may leave it out)
 // @host optional uniform float mapSmooth   1: the flow and height maps read smooth (liqSmooth, hgtSmooth), 0: straight; an app may leave it out (0)
 // @host float2 flowN2()           the liquid's cells across (x) and down (y)
 // @host float2 reach2()           the liquid's reach each way from its middle, radii
@@ -468,6 +468,16 @@ float surfaceLight(float3 sf, float str, float3 l) {
     return str * ((dot(nd3, l) - l.z) * 1.6 + sf.z);
 }
 
+// How bright a face is that the relief leaves [t] of its light (1 all; below 0, turned further from the light
+// than any light would go: the relief is lit stronger than it is). It comes down to dark in a curve, as steep
+// as it comes in, never cut off at none: the eye sees the last of a light most, so where a steep swirl's
+// shade ended at none it ended in a line, and that line showed the coarse grid's every cell (Olex 2026-12-31:
+// "there's still some tearing occasionally on edges of swirls").
+const float SHADE_TOE = 0.15;
+float shadeLeft(float t) {
+    return t >= SHADE_TOE ? t : SHADE_TOE * exp(t / SHADE_TOE - 1.0);
+}
+
 // Colours are worked out in linear light and turned back at the end (a 2.2 power each way).
 float3 toLin(float3 c) {
     return pow(max(c, float3(0.0)), float3(2.2));
@@ -777,6 +787,7 @@ float4 gelLit(float4 c, float2 p, float d, float rr, float wl, float2 ce, float 
     // face shows more than that is light added to it. So a flat film is its colour, exactly.
     float sF = skinSpec(float3(0.0, 0.0, 1.0), a2);
     float s1 = s0;
+    float relief = 0.0;
     // The sky mirrored (Schlick's Fresnel): from water's few percent face on to all of it at a grazing edge.
     float f0 = 0.02 + 0.9 * mt;
     float om = 1.0 - clamp(nk.z, 0.0, 1.0);
@@ -790,7 +801,7 @@ float4 gelLit(float4 c, float2 p, float d, float rr, float wl, float2 ce, float 
             // The membrane's own relief shades it; what the gel's adds to that shows through the film, softened.
             float dk = (skinLight(nk, wr) - e0) * 3.5;
             float dg = (skinLight(n, wr) - e0) * 3.5 + sf.z * 2.0 * lt;
-            shade += ss * (dk + (dg - dk) * (1.0 - 0.7 * tight));
+            relief = ss * (dk + (dg - dk) * (1.0 - 0.7 * tight));
             // The light's mirror image is the membrane's: one clean sheen, up to half again as bright
             // as a film drawn taut is smoother than the gel's own face. The gel's glints are an inner
             // layer's, on a wider lobe and dimmer, only where the membrane doesn't glint itself.
@@ -798,11 +809,11 @@ float4 gelLit(float4 c, float2 p, float d, float rr, float wl, float2 ce, float 
             float a2i = ai * ai;
             s1 = skinSpec(nk, a2) * (1.0 + 0.5 * tight) + max(skinSpec(n, a2i) - skinSpec(nk, a2i), 0.0) * (1.0 - 0.4 * tight) * tr;
         } else {
-            shade += ss * ((skinLight(n, wr) - e0) * 3.5 + sf.z * 2.0 * lt);
+            relief = ss * ((skinLight(n, wr) - e0) * 3.5 + sf.z * 2.0 * lt);
             s1 = skinSpec(n, a2);
         }
     }
-    shade = max(shade, 0.0);
+    shade *= shadeLeft(1.0 + relief / max(shade, 0.0001));
     // The light's mirror image on the dome and its relief (more than a flat face's).
     float hl = lt * clamp((gloss * gloss * 0.9 + 0.05) * (s1 - sF), 0.0, 1.0);
     // The sky is mirrored by the same face as the light: the membrane's (the gel's own with none).
@@ -1173,7 +1184,7 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
                 float4 dy = float4(0.0);
                 if (wdy > 0.5) {
                     dy = liquidsAt(g, ca.rgb);
-                    mixGlow = lm.b * 4.0;
+                    mixGlow = lm.b * lm.b * 4.0;
                 } else {
                     dy = dyeAt(g, ca.rgb);
                     if (glw.z != glw.w) inkShare = ow * inkShareAt(g, ca.rgb, ca.a);
@@ -1340,8 +1351,8 @@ float4 look(float2 p, float4 o, float da, float4 ca, float pa, float ow, float i
             // (It is the skin's light: with a membrane, by the membrane's own relief.) As the lamp
             // dims, the relief's tilt counts for less: with it off only its height does.
             float3 gd = normalize(mix(float3(0.0, 0.0, 1.0), lamp.xyz, clamp(lightCol.a, 0.0, 1.0)));
-            if (skinK.x > 0.0) kk *= max(1.0 + surfaceLight(float3(kr, sf.z), ss, gd), 0.0);
-            else kk *= max(1.0 + surfaceLight(sf, ss, gd), 0.0);
+            if (skinK.x > 0.0) kk *= shadeLeft(1.0 + surfaceLight(float3(kr, sf.z), ss, gd));
+            else kk *= shadeLeft(1.0 + surfaceLight(sf, ss, gd));
         }
         float eg = sg.x * max(kk, 0.0);
         // Half of it comes from the near skin, in front of everything, and is added as light is. The

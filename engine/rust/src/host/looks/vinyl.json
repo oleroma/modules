@@ -1,7 +1,7 @@
 {
   "every": {
     "nu": 0.005, "flow": 1, "compressible": 1, "wave": 500, "turbulence": 0, "backscatter": 0,
-    "drag": 0, "swirl": 4, "swirl_size": 2, "rise_y": -1, "grip": 2, "spin": 6,
+    "drag": 0, "swirl": 4, "swirl_size": 2, "flow_speed": 100, "rise_y": -1, "grip": 2, "spin": 6,
     "ink_spread": 0.3, "ink_fade": 3, "colour_mix": 3.1,
     "jet_count": 24, "jet_power": 50, "jet_gas": 50, "jet_width": 7, "jet_strands": 1, "jet_haze": 5,
     "jet_life": 2, "jet_rise": 30, "jet_fall": 50, "jet_waves": 0, "jet_travel": 0,

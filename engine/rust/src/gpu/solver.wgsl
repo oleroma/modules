@@ -6,7 +6,7 @@ fn sim_n() -> vec2<i32> {
     return vec2<i32>(u_sim.grid.xy);
 }
 fn sim_is_ring() -> bool {
-    return u_sim.ring.x > 0.5;
+    return SIM_RING;
 }
 // Round a ring, the cells join up; past any other edge, the edge cell.
 fn sim_wrap(c: vec2<i32>) -> vec2<i32> {
@@ -338,6 +338,8 @@ fn sim_last_push(c: vec2<i32>) -> vec2<f32> {
     let at = sim_place(vec2<f32>(c) + 0.5);
     return ((q.y - q.x) * at.ex + (q.w - q.z) * at.ey) / (2.0 * at.size);
 }
+// How little the spin grows across a whirl, a share of itself, for swirl's push to fade there.
+const SIM_WHIRL_FADE: f32 = 0.5;
 // Eddies are kept spinning (vorticity confinement) with at most `share` of the energy the carry's
 // smoothing took from this cell: they last, and the gas never gains energy it wasn't given.
 // (Drag's is the gas's own friction, gone for good: a hard push dies away.)
@@ -355,33 +357,40 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     }
     let lost = here.w;
 
-    // Which way the spin grows over whirls `k5.w` cells wide: the spin averaged over that width
-    // (each cell's own at 1, the finest).
-    let h = 0.5 * max(u_sim.k5.w - 1.0, 0.0);
-    let p = pos.xy;
-    let dx = vec2<f32>(max(h, 1.0), 0.0);
-    let dy = vec2<f32>(0.0, max(h, 1.0));
-    let grad = vec2<f32>(
-        abs(sim_whirl(p + dx, h)) - abs(sim_whirl(p - dx, h)),
-        abs(sim_whirl(p + dy, h)) - abs(sim_whirl(p - dy, h)),
-    ) * 0.5;
-    // The whirl's way round, from the spin averaged over its width; its strength, the cell's own.
-    // (The average itself was weak wherever swirls of both ways shared the width: a wide Swirl
-    // size only weakened the push and hardly made bigger rolls.)
-    let spin = sign(sim_whirl(p, h)) * abs(aux.y);
-    let n = grad / (length(grad) + 1e-5);
-    let turn = dt * u_sim.k.x * vec2<f32>(n.y, -n.x) * spin * at.size;
-    let dv = turn.x * at.ex + turn.y * at.ey;
-    // The most of `dv` that keeps the energy gained within the allowance:
-    // 2 v·dv s + |dv|² s² <= allowed.
-    let allowed = u_sim.k.w * lost;
-    let cross = dot(v, dv);
-    let own = dot(dv, dv);
-    var much = 1.0;
-    if (2.0 * cross + own > allowed) {
-        much = clamp((sqrt(max(cross * cross + own * allowed, 0.0)) - cross) / max(own, 1e-12), 0.0, 1.0);
+    if (u_sim.k.x > 0.0) {
+        // Which way the spin grows over whirls `k5.w` cells wide: the spin averaged over that width
+        // (each cell's own at 1, the finest).
+        let h = 0.5 * max(u_sim.k5.w - 1.0, 0.0);
+        let p = pos.xy;
+        let dx = vec2<f32>(max(h, 1.0), 0.0);
+        let dy = vec2<f32>(0.0, max(h, 1.0));
+        let grad = vec2<f32>(
+            abs(sim_whirl(p + dx, h)) - abs(sim_whirl(p - dx, h)),
+            abs(sim_whirl(p + dy, h)) - abs(sim_whirl(p - dy, h)),
+        ) * 0.5;
+        // The whirl's way round, from the spin averaged over its width; its strength, the cell's own.
+        // (The average itself was weak wherever swirls of both ways shared the width: a wide Swirl
+        // size only weakened the push and hardly made bigger rolls.)
+        let spin = sign(sim_whirl(p, h)) * abs(aux.y);
+        // Where the spin is as strong either side (the middle of a whirl, or of a stream's edge) there
+        // is no way to push: the push fades out toward it, over where the spin grows by less than
+        // SIM_WHIRL_FADE of itself. (At its full length right up to there, it turned about from one cell
+        // to the next, and tore the edges of a gas's curls into teeth the size of a cell.)
+        let soft = SIM_WHIRL_FADE * aux.y;
+        let n = grad / sqrt(dot(grad, grad) + soft * soft + 1e-10);
+        let turn = dt * u_sim.k.x * vec2<f32>(n.y, -n.x) * spin * at.size;
+        let dv = turn.x * at.ex + turn.y * at.ey;
+        // The most of `dv` that keeps the energy gained within the allowance:
+        // 2 v·dv s + |dv|² s² <= allowed.
+        let allowed = u_sim.k.w * lost;
+        let cross = dot(v, dv);
+        let own = dot(dv, dv);
+        var much = 1.0;
+        if (2.0 * cross + own > allowed) {
+            much = clamp((sqrt(max(cross * cross + own * allowed, 0.0)) - cross) / max(own, 1e-12), 0.0, 1.0);
+        }
+        v += dv * much;
     }
-    v += dv * much;
 
     let src = sim_source(at.p);
     // Gas rises along the grid's y, or the way the app says (gravity's).
@@ -718,7 +727,11 @@ fn sim_div(pos: vec4<f32>) -> vec4<f32> {
         + sim_side_open(c, c + SIM_Y) * sim_side_flow(t_a, c, SIM_Y)
         + sim_side_open(c, c - SIM_Y) * sim_side_flow(t_a, c, -SIM_Y);
     let size = sim_place(pos.xy).size;
-    let spin = 0.5 * ((fr.y - fl.y) - (fu.x - fd.x)) / (size * size);
+    // (Only Swirl reads the spin.)
+    var spin = 0.0;
+    if (u_sim.k.x > 0.0) {
+        spin = 0.5 * ((fr.y - fl.y) - (fu.x - fd.x)) / (size * size);
+    }
     // What the pressure has to undo: squeezable, the mass the flow packed in (carried,
     // `sim_carry_second`); sealed, the fluid can't be packed at all, and the pressure takes away
     // what the flow would pack.
@@ -747,6 +760,9 @@ fn sim_in(c: vec2<i32>, n: vec2<i32>) -> bool {
 // A cell of a grid of any size that holds it (round a ring, the cells join up).
 fn sim_cell(t: texture_2d<f32>, c: vec2<i32>) -> vec4<f32> {
     let n = sim_size(t);
+    if (!sim_is_ring()) {
+        return textureLoad(t, c, 0);
+    }
     return textureLoad(t, vec2<i32>(((c.x % n.x) + n.x) % n.x, c.y), 0);
 }
 // How many of the grid's cells one of grid `t`'s cells is across: 2, 4, 8… on the coarser grids
@@ -844,15 +860,18 @@ fn sim_round(c: vec2<i32>, p: f32) -> vec2<f32> {
 // each step runs one multigrid cycle: a sweep, then what it left (`sim_rest`) is solved on a grid
 // of half the cells the same way (`sim_sweep2`, `sim_rest2`), down to a few cells, and each
 // coarser answer is added back (`sim_lift`) and swept again.
-fn sim_sweep(pos: vec4<f32>, colour: i32) -> vec4<f32> {
+// (`from_last`: what the pressure it starts from is scaled by.)
+fn sim_sweep(pos: vec4<f32>, colour: i32, from_last: f32) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
-    let here = textureLoad(t_a, c, 0);
+    let last = textureLoad(t_a, c, 0);
+    let here = last * from_last;
     let p = here.x;
     if (((c.x + c.y) & 1) != colour) {
         return here;
     }
     let soft = u_sim.k2.x;
-    let round = sim_round(c, p);
+    let sides = sim_round(c, last.x);
+    let round = vec2<f32>(sides.x * from_last, sides.y);
     // No side open (sealed, under a floor at the surface): nothing pushes in or out of it.
     if (round.y + soft < 1e-4) {
         return vec4<f32>(0.0);
@@ -861,15 +880,15 @@ fn sim_sweep(pos: vec4<f32>, colour: i32) -> vec4<f32> {
     return vec4<f32>(mix(p, settled, u_sim.k3.y), 0.0, 0.0, 0.0);
 }
 // The last step's pressure, a push over that step, scaled to this step's length (`k5.z`): where
-// the sweeps start. a: pressure.
-fn sim_rescale(pos: vec4<f32>) -> vec4<f32> {
-    return vec4<f32>(textureLoad(t_a, vec2<i32>(floor(pos.xy)), 0).x * u_sim.k5.z, 0.0, 0.0, 0.0);
+// the sweeps start, scaled as the first of them reads it. a: pressure, b: its aux.
+fn sim_red_first(pos: vec4<f32>) -> vec4<f32> {
+    return sim_sweep(pos, 0, u_sim.k5.z);
 }
 fn sim_red(pos: vec4<f32>) -> vec4<f32> {
-    return sim_sweep(pos, 0);
+    return sim_sweep(pos, 0, 1.0);
 }
 fn sim_black(pos: vec4<f32>) -> vec4<f32> {
-    return sim_sweep(pos, 1);
+    return sim_sweep(pos, 1, 1.0);
 }
 
 // The coarser grids of the pressure solve. Each holds, beside its pressure (x; y: 1 where any of
@@ -1046,56 +1065,95 @@ fn sim_black2(pos: vec4<f32>) -> vec4<f32> {
     return sim_sweep2(pos, 1);
 }
 // The coarsest grid's pressure swept in one pass, by one workgroup (`cs_sim_bottom`): its
-// SIM_BOTTOM_SWEEPS sweeps (`sim_sweep2`, the red half then the black) on the grid held in the
-// workgroup's memory, twice (each half reads one and writes the other, as a pass reads a grid
-// and writes another). Each pass cost the graphics chip as much as a big grid's, and the
-// coarsest is a few dozen cells. The same arithmetic as the passes', to the bit.
+// SIM_BOTTOM_SWEEPS sweeps (`sim_sweep2`, the red half then the black), in place, on the grid held
+// in the workgroup's memory with all a sweep reads of it: what its pressure has to undo and how open
+// its sides are (as its aux has them). Each pass cost the graphics chip as much as a big grid's.
 // a: its pressure (none), b: its aux.
 const SIM_BOTTOM_GROUP: i32 = 256;
-var<workgroup> sim_bottom: array<f32, 2 * SIM_BOTTOM_MOST>;
-// The pressure in cell `c` of the coarsest grid's copy at `src` (as `sim_coarse`: none past
-// the edge).
-fn sim_bottom_at(src: i32, c: vec2<i32>, n: vec2<i32>) -> f32 {
+var<workgroup> sim_bottom: array<f32, SIM_BOTTOM_MOST>;
+var<workgroup> sim_bottom_left: array<f32, SIM_BOTTOM_MOST>;
+var<workgroup> sim_bottom_x: array<f32, SIM_BOTTOM_MOST>;
+var<workgroup> sim_bottom_y: array<f32, SIM_BOTTOM_MOST>;
+// How open the four sides of cell `c` (`j` in the workgroup's memory) are, as `sim_sides`.
+fn sim_bottom_sides(c: vec2<i32>, j: i32, n: vec2<i32>) -> vec4<f32> {
+    var k = vec4<f32>(sim_bottom_x[j], 0.0, sim_bottom_y[j], 0.0);
+    if (c.x > 0) {
+        k.y = sim_bottom_x[j - 1];
+    } else if (sim_is_ring()) {
+        k.y = sim_bottom_x[j + n.x - 1];
+    } else {
+        k.y = textureLoad(t_b, c, 0).w;
+    }
+    if (c.y > 0) {
+        k.w = sim_bottom_y[j - n.x];
+    } else {
+        k.w = textureLoad(t_b, c, 0).w;
+    }
+    return k;
+}
+// The pressure in cell `c` (none past the edge).
+fn sim_bottom_at(c: vec2<i32>, n: vec2<i32>) -> f32 {
     if (!sim_in(c, n)) {
         return 0.0;
     }
-    return sim_bottom[src + c.y * n.x + ((c.x % n.x) + n.x) % n.x];
+    var x = c.x;
+    if (sim_is_ring()) {
+        x = ((c.x % n.x) + n.x) % n.x;
+    }
+    return sim_bottom[c.y * n.x + x];
+}
+// Cell `c` swept, on the grid of `n` cells, each `span` of the fluid's across.
+fn sim_bottom_sweep(c: vec2<i32>, n: vec2<i32>, span: f32) {
+    let j = c.y * n.x + c.x;
+    let k = sim_bottom_sides(c, j, n);
+    let all = k.x + k.y + k.z + k.w;
+    let asked = k.x * sim_bottom_at(c + SIM_X, n) + k.y * sim_bottom_at(c - SIM_X, n)
+        + k.z * sim_bottom_at(c + SIM_Y, n) + k.w * sim_bottom_at(c - SIM_Y, n);
+    let held = sim_held(c, span);
+    let soft = u_sim.k2.x * span * span * held.x * held.y;
+    let settled = (asked - sim_bottom_left[j]) / max(all + soft, 1e-4);
+    sim_bottom[j] = mix(sim_bottom[j], settled, u_sim.k4.y) * step(1e-4, all);
 }
 @compute @workgroup_size(16, 16)
 fn cs_sim_bottom(@builtin(local_invocation_index) lid: u32) {
     let n = sim_size(t_a);
     let count = n.x * n.y;
     for (var j = i32(lid); j < count; j += SIM_BOTTOM_GROUP) {
-        sim_bottom[j] = textureLoad(t_a, vec2<i32>(j % n.x, j / n.x), 0).x;
+        let aux = textureLoad(t_b, vec2<i32>(j % n.x, j / n.x), 0);
+        sim_bottom[j] = 0.0;
+        sim_bottom_left[j] = aux.x;
+        sim_bottom_x[j] = aux.y;
+        sim_bottom_y[j] = aux.z;
     }
     workgroupBarrier();
-    let over = select(u_sim.k3.y, u_sim.k4.y, n.x == i32(u_sim.k4.z));
+    let span = sim_span(t_a);
+    // Round a ring of an odd number of cells the last cell of a row has the first one's colour: it is
+    // swept after the rest of them.
+    let seam = sim_is_ring() && (n.x & 1) == 1;
+    let across = select(n.x, n.x - 1, seam);
+    // A row's cells of one colour.
+    let wide = (across + 1) / 2;
     for (var half = 0; half < 2 * SIM_BOTTOM_SWEEPS; half++) {
-        let src = (half & 1) * SIM_BOTTOM_MOST;
-        let dst = SIM_BOTTOM_MOST - src;
-        for (var j = i32(lid); j < count; j += SIM_BOTTOM_GROUP) {
-            let c = vec2<i32>(j % n.x, j / n.x);
-            let p = sim_bottom[src + j];
-            var now = p;
-            if (((c.x + c.y) & 1) == (half & 1)) {
-                let k = sim_sides(c);
-                let all = k.x + k.y + k.z + k.w;
-                let live = step(1e-4, all);
-                let asked = k.x * sim_bottom_at(src, c + SIM_X, n)
-                    + k.y * sim_bottom_at(src, c - SIM_X, n)
-                    + k.z * sim_bottom_at(src, c + SIM_Y, n)
-                    + k.w * sim_bottom_at(src, c - SIM_Y, n);
-                let soft = sim_soft(t_a, c);
-                let settled = (asked - textureLoad(t_b, c, 0).x) / max(all + soft, 1e-4);
-                now = mix(p, settled, over) * live;
+        for (var t = i32(lid); t < wide * n.y; t += SIM_BOTTOM_GROUP) {
+            let y = t / wide;
+            let c = vec2<i32>(2 * (t % wide) + ((y + half) & 1), y);
+            if (c.x < across) {
+                sim_bottom_sweep(c, n, span);
             }
-            sim_bottom[dst + j] = now;
         }
         workgroupBarrier();
+        if (seam) {
+            for (var y = i32(lid); y < n.y; y += SIM_BOTTOM_GROUP) {
+                if (((n.x - 1 + y + half) & 1) == 0) {
+                    sim_bottom_sweep(vec2<i32>(n.x - 1, y), n, span);
+                }
+            }
+            workgroupBarrier();
+        }
     }
     for (var j = i32(lid); j < count; j += SIM_BOTTOM_GROUP) {
         let c = vec2<i32>(j % n.x, j / n.x);
-        let k = sim_sides(c);
+        let k = sim_bottom_sides(c, j, n);
         let live = step(1e-4, k.x + k.y + k.z + k.w);
         textureStore(o_1, c, vec4<f32>(sim_bottom[j], live, 0.0, 0.0));
     }
@@ -1234,10 +1292,13 @@ fn sim_settle(t: texture_2d<f32>, solid: texture_2d<f32>, c: vec2<i32>) -> vec4<
 // turbulent Schmidt number, 0.7: eddies mix what they carry a little faster than they mix the
 // flow), the eddies' at most SIM_EDDIES_MOST of a cell a step. b: velocity.
 const SIM_EDDIES_MOST: f32 = 0.24;
-fn sim_spread_in(c: vec2<i32>, more: f32) -> f32 {
+fn sim_spread_at(c: vec2<i32>, v: vec4<f32>) -> f32 {
+    if (u_sim.k8.z <= 0.0) {
+        return u_sim.k3.x;
+    }
     let size = sim_place(vec2<f32>(c) + 0.5).size;
-    let eddies = u_sim.k8.z * length(sim_ld(t_b, c).xy) / 0.7;
-    return u_sim.k3.x + more + min(eddies, SIM_EDDIES_MOST * size * size / u_sim.grid.z);
+    let eddies = u_sim.k8.z * length(v.xy) / 0.7;
+    return u_sim.k3.x + min(eddies, SIM_EDDIES_MOST * size * size / u_sim.grid.z);
 }
 // One stage of the blur (`k11`: what it keeps of the stage before it and of the one before that,
 // and the share of the step it blurs by): what crosses each of the cell's sides, from the fuller
@@ -1248,14 +1309,14 @@ fn sim_spread_in(c: vec2<i32>, more: f32) -> f32 {
 // not where it came from, a puff that had moved on lost gas its cells no longer held, and
 // the cut-off at 0 made it up, into checkered white blobs. a: the stage before, b: velocity,
 // c: the one before that.
-fn sim_spread_stage(pos: vec4<f32>, more: f32) -> vec4<f32> {
+fn sim_spread(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
-    let here = sim_ld(t_a, c);
-    let open = 1.0 - sim_ld(t_b, c).z;
+    let here = sim_ld(t_a, c).x;
+    let v = sim_ld(t_b, c);
     let size = sim_place(pos.xy).size;
-    let own = sim_spread_in(c, more);
+    let own = sim_spread_at(c, v);
     let sides = array<vec2<i32>, 4>(SIM_X, -SIM_X, SIM_Y, -SIM_Y);
-    var sum = vec4<f32>(0.0);
+    var sum = 0.0;
     for (var k = 0; k < 4; k++) {
         let n = c + sides[k];
         if (!sim_inside(n)) {
@@ -1265,18 +1326,11 @@ fn sim_spread_stage(pos: vec4<f32>, more: f32) -> vec4<f32> {
             }
             continue;
         }
-        sum += 0.5 * (own + sim_spread_in(n, more)) * (1.0 - sim_ld(t_b, n).z)
-            * (sim_ld(t_a, n) - here);
+        let w = sim_ld(t_b, n);
+        sum += 0.5 * (own + sim_spread_at(n, w)) * (1.0 - w.z) * (sim_ld(t_a, n).x - here);
     }
-    let by = u_sim.k11.z * u_sim.grid.z / (size * size) * open;
-    return max(u_sim.k11.x * here + u_sim.k11.y * sim_ld(t_c, c) + by * sum, vec4<f32>(0.0));
-}
-fn sim_spread(pos: vec4<f32>) -> vec4<f32> {
-    return vec4<f32>(sim_spread_stage(pos, 0.0).x, 0.0, 0.0, 1.0);
-}
-// The colour's: mixing by `k6.w` besides the gas's spread.
-fn sim_spread_tint(pos: vec4<f32>) -> vec4<f32> {
-    return sim_spread_stage(pos, u_sim.k6.w);
+    let by = u_sim.k11.z * u_sim.grid.z / (size * size) * (1.0 - v.z);
+    return vec4<f32>(max(u_sim.k11.x * here + u_sim.k11.y * sim_ld(t_c, c).x + by * sum, 0.0), 0.0, 0.0, 1.0);
 }
 
 // How many times over a gas fades in a step to be made anew each step (MADE_ANEW in
@@ -1330,30 +1384,9 @@ fn sim_clear(pos: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
 
-// The gas's colour carried as the gas is (`sim_dye`: sharp, fading) and what the sources
-// pour, each at its colour (`gas_colour`): red, green and blue times the coloured gas, and that
-// gas. Gases of two colours that meet mix, as their amounts say (`sim_spread_tint`).
-// a: colour, b: velocity.
-fn sim_tint(pos: vec4<f32>) -> vec4<f32> {
-    let dt = u_sim.grid.z;
-    let c = vec2<i32>(floor(pos.xy));
-    let at = sim_place(pos.xy);
-    let v = sim_ld(t_b, c);
-    let came = sim_back(t_b, pos.xy, v.xy, dt);
-    var k = sim_sharp(t_a, t_b, came, 0.0);
-    let poured = dt * max(sim_source(at.p).x, 0.0);
-    let col = gas_colour(at.p);
-    let share = clamp(col.a, 0.0, 1.0);
-    k = k * exp(-u_sim.k.y * dt)
-        + poured * share * vec4<f32>(clamp(col.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
-    return max(k, vec4<f32>(0.0)) * (1.0 - v.z);
-}
-// What shaders read of the colour: red, green, blue (linear) and how much of the gas is coloured.
-// a: colour, b: gas.
-fn sim_hue(pos: vec4<f32>) -> vec4<f32> {
-    let c = vec2<i32>(floor(pos.xy));
-    let k = sim_ld(t_a, c);
-    let g = sim_ld(t_b, c).x;
+// What shaders read of the gas's colour `k` (red, green and blue times the coloured gas, and that
+// gas) where there is `g` gas: red, green, blue (linear) and how much of the gas is coloured.
+fn sim_hue_of(k: vec4<f32>, g: f32) -> vec4<f32> {
     if (k.w <= 1e-6) {
         return vec4<f32>(0.0);
     }
@@ -1819,11 +1852,11 @@ fn sim_tilted(c: vec2<i32>) -> vec4<f32> {
 // The share of what cell `c`'s pressure pushes out that it can give: all of it, or all the cell
 // holds when the push asks for more (a cell empties, it never goes below empty). Sealed, the
 // fluid is at rest mass everywhere and gives whatever the pressure asks.
-fn sim_giving(c: vec2<i32>) -> f32 {
+fn sim_giving(c: vec2<i32>, pushed: vec4<f32>) -> f32 {
     if (!sim_squeezable() || !sim_inside(c) || sim_ld(t_b, c).z > 0.5) {
         return 1.0;
     }
-    let out = max(sim_pushed(c), vec4<f32>(0.0));
+    let out = max(pushed, vec4<f32>(0.0));
     let holds = max(1.0 + sim_ld(t_a, c).x, 0.0);
     return min(1.0, holds / max(out.x + out.y + out.z + out.w, 1e-6));
 }
@@ -1834,16 +1867,20 @@ fn sim_giving(c: vec2<i32>) -> f32 {
 // rang, cell against cell, without bound.) a: mass carried (ρ − 1), b: velocity (walls),
 // c: pressure.
 fn sim_moved(c: vec2<i32>) -> vec4<f32> {
-    let pushed = sim_pushed(c);
+    if (!sim_squeezable()) {
+        // Sealed, the fluid gives whatever the pressure asks (c: the pressure).
+        return sim_pushed(c);
+    }
+    let pushed = sim_ld(t_c, c);
     let sides = array<vec2<i32>, 4>(SIM_X, -SIM_X, SIM_Y, -SIM_Y);
-    let own = sim_giving(c);
+    let own = sim_giving(c, pushed);
     var moved = vec4<f32>(0.0);
     for (var k = 0; k < 4; k++) {
         let a = pushed[k];
         if (a > 0.0) {
             moved[k] = a * own;
-        } else if (a < 0.0 && (!sim_squeezable() || sim_mass_of(c + sides[k]).y > 0.5)) {
-            moved[k] = a * sim_giving(c + sides[k]);
+        } else if (a < 0.0 && sim_mass_of(c + sides[k]).y > 0.5) {
+            moved[k] = a * sim_giving(c + sides[k], sim_ld(t_c, c + sides[k]));
         }
     }
     return moved;
@@ -1852,17 +1889,15 @@ fn sim_moved(c: vec2<i32>) -> vec4<f32> {
 // fluid at rest mass, as the sweeps solved it (the sweeps' own sides: a wall's passes nothing, an
 // open edge's what is left past it; `sim_moved`). a: mass carried (ρ − 1), b: velocity (walls),
 // c: pressure.
-fn sim_mass(pos: vec4<f32>) -> vec4<f32> {
-    let c = vec2<i32>(floor(pos.xy));
+fn sim_mass(c: vec2<i32>, solid: f32, moved: vec4<f32>) -> f32 {
     if (!sim_squeezable()) {
-        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        return 0.0;
     }
     let here = sim_ld(t_a, c).x;
-    if (sim_ld(t_b, c).z > 0.5) {
-        return vec4<f32>(here, 0.0, 0.0, 1.0);
+    if (solid > 0.5) {
+        return here;
     }
-    let moved = sim_moved(c);
-    return vec4<f32>(here - (moved.x + moved.y + moved.z + moved.w), 0.0, 0.0, 1.0);
+    return here - (moved.x + moved.y + moved.z + moved.w);
 }
 
 // The flow made incompressible (or, squeezable, pushed by the gas's pressure): the flow the
@@ -1878,11 +1913,9 @@ fn sim_mass(pos: vec4<f32>) -> vec4<f32> {
 // there was a film, or nothing. That flow then swept the deep liquid behind it along, emptied
 // more cells, and the layer ran away, its mass growing without bound.) a: mass carried (ρ − 1),
 // b: velocity, c: pressure.
-fn sim_project(pos: vec4<f32>) -> vec4<f32> {
+fn sim_project(pos: vec4<f32>, here: vec4<f32>, moved: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
-    let here = sim_ld(t_b, c);
     let at = sim_place(pos.xy);
-    let moved = sim_moved(c);
     let w = sim_faces(t_a, c);
     let carried = vec2<f32>(w.x + w.y, w.z + w.w);
     // Cells' worth across the sides along x and y, as a speed: cells a step, design units a second.
@@ -1905,3 +1938,165 @@ fn sim_project(pos: vec4<f32>) -> vec4<f32> {
 }
 // Below this share of its rest depth a cell counts as running dry (`sim_project`).
 const SIM_DRY: f32 = 0.05;
+
+// What the pressure asks across each cell's sides (`sim_pushed`), for `sim_land` to read: a cell
+// needs its own and its four neighbours', each a dozen reads. a: mass carried (ρ − 1), b: velocity
+// (walls), c: pressure.
+fn sim_push(pos: vec4<f32>) -> vec4<f32> {
+    return sim_pushed(vec2<i32>(floor(pos.xy)));
+}
+// The pressure's push landed: the flow (`sim_project`) and the mass (`sim_mass`) it leaves, by the
+// same fluid moved across the same sides, in one pass. a: mass carried (ρ − 1), b: velocity
+// (walls), c: what the pressure asks (`sim_push`).
+struct SimLanded {
+    flow: vec4<f32>,
+    mass: f32,
+};
+fn sim_landed(id: vec2<i32>) -> SimLanded {
+    let here = sim_ld(t_b, id);
+    let moved = sim_moved(id);
+    var out: SimLanded;
+    out.flow = sim_project(vec4<f32>(vec2<f32>(id) + 0.5, 0.0, 1.0), here, moved);
+    out.mass = sim_mass(id, here.z, moved);
+    return out;
+}
+@compute @workgroup_size(8, 8)
+fn cs_sim_land(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = vec2<i32>(id.xy);
+    if (any(c >= sim_n())) {
+        return;
+    }
+    let l = sim_landed(c);
+    textureStore(o_0, c, l.flow);
+    textureStore(o_2, c, vec4<f32>(l.mass, 0.0, 0.0, 1.0));
+}
+// The same, and what shaders read of a gas made anew each step (`sim_dye`, `sim_out`: nothing of it
+// to carry), a liquid's.
+@compute @workgroup_size(8, 8)
+fn cs_sim_land_anew(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = vec2<i32>(id.xy);
+    if (any(c >= sim_n())) {
+        return;
+    }
+    let l = sim_landed(c);
+    textureStore(o_0, c, l.flow);
+    textureStore(o_2, c, vec4<f32>(l.mass, 0.0, 0.0, 1.0));
+    let poured = u_sim.grid.z * max(sim_source(sim_place(vec2<f32>(c) + 0.5).p).x, 0.0);
+    let gas = poured * (1.0 - l.flow.z);
+    textureStore(o_3, c, vec4<f32>(gas * max(1.0 + l.mass, 0.0), l.flow.xy, 0.0));
+}
+
+// The gas and its colour carried (as `sim_dye`) in one pass: both come from the same place
+// along the same path. The colour is red, green and blue times the coloured gas, and that gas; what
+// a source pours has its own (`gas_colour`), and gases of two colours that meet mix, as their
+// amounts say. a: gas, b: velocity, d: colour.
+@compute @workgroup_size(8, 8)
+fn cs_sim_dye_tint(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = vec2<i32>(id.xy);
+    if (any(c >= sim_n())) {
+        return;
+    }
+    let pos = vec2<f32>(c) + 0.5;
+    let dt = u_sim.grid.z;
+    let at = sim_place(pos);
+    let v = sim_ld(t_b, c);
+    let came = sim_back(t_b, pos, v.xy, dt);
+    let keeps = exp(-u_sim.k.y * dt);
+    let poured = dt * max(sim_source(at.p).x, 0.0);
+    let col = gas_colour(at.p);
+    let share = clamp(col.a, 0.0, 1.0);
+    let read = sim_sharp2(came);
+    let gas = read.gas * keeps + poured;
+    let tint = read.tint * keeps
+        + poured * share * vec4<f32>(clamp(col.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    textureStore(o_2, c, vec4<f32>(max(gas, 0.0) * (1.0 - v.z), 0.0, 0.0, 1.0));
+    textureStore(o_0, c, max(tint, vec4<f32>(0.0)) * (1.0 - v.z));
+}
+// The gas and its colour at `p`, each as `sim_sharp` reads it. a: gas, b: velocity (walls), d:
+// colour.
+struct SimGas {
+    gas: f32,
+    tint: vec4<f32>,
+};
+fn sim_sharp2(p: vec2<f32>) -> SimGas {
+    let q = p - 0.5;
+    let i = vec2<i32>(floor(q));
+    let f = q - floor(q);
+    let e = array<vec2<i32>, 4>(vec2<i32>(0), SIM_X, SIM_Y, SIM_X + SIM_Y);
+    var g = vec4<f32>(0.0);
+    var t = array<vec4<f32>, 4>();
+    for (var k = 0; k < 4; k++) {
+        g[k] = sim_far(t_a, i + e[k], 0.0).x;
+        t[k] = sim_far(t_d, i + e[k], 0.0);
+    }
+    var out: SimGas;
+    let open = sim_open(t_b, i, f);
+    if (min(min(open.x, open.y), min(open.z, open.w)) < 1.0) {
+        let w = sim_near(open, f);
+        out.gas = dot(g, w);
+        out.tint = t[0] * w.x + t[1] * w.y + t[2] * w.z + t[3] * w.w;
+        return out;
+    }
+    let wx = sim_cr(f.x);
+    let wy = sim_cr(f.y);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let w = wx[x] * wy[y];
+            let n = i + vec2<i32>(x - 1, y - 1);
+            out.gas += w * sim_far(t_a, n, 0.0).x;
+            out.tint += w * sim_far(t_d, n, 0.0);
+        }
+    }
+    out.gas = clamp(out.gas, min(min(g.x, g.y), min(g.z, g.w)), max(max(g.x, g.y), max(g.z, g.w)));
+    out.tint = clamp(out.tint, min(min(t[0], t[1]), min(t[2], t[3])), max(max(t[0], t[1]), max(t[2], t[3])));
+    return out;
+}
+// A stage of the gas's and its colour's blur (`sim_spread`), both in one pass: the same sides
+// and the same flow, the colour mixing by `k6.w` besides the gas's spread. a: the gas a stage before, b: velocity, c: the gas the stage before that, d and
+// e: the colour alike.
+@compute @workgroup_size(8, 8)
+fn cs_sim_spread_both(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = vec2<i32>(id.xy);
+    if (any(c >= sim_n())) {
+        return;
+    }
+    let v = sim_ld(t_b, c);
+    let gas = sim_ld(t_a, c).x;
+    let tint = sim_ld(t_d, c);
+    let own = sim_spread_at(c, v);
+    let more = u_sim.k6.w;
+    let sides = array<vec2<i32>, 4>(SIM_X, -SIM_X, SIM_Y, -SIM_Y);
+    var gases = 0.0;
+    var tints = vec4<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        let n = c + sides[k];
+        if (!sim_inside(n)) {
+            if (!(sim_is_ring() && n.y < 0)) {
+                gases -= own * gas;
+                tints -= (own + more) * tint;
+            }
+            continue;
+        }
+        let w = sim_ld(t_b, n);
+        let side = 0.5 * (own + sim_spread_at(n, w));
+        gases += side * (1.0 - w.z) * (sim_ld(t_a, n).x - gas);
+        tints += (side + more) * (1.0 - w.z) * (sim_ld(t_d, n) - tint);
+    }
+    let size = sim_place(vec2<f32>(c) + 0.5).size;
+    let by = u_sim.k11.z * u_sim.grid.z / (size * size) * (1.0 - v.z);
+    let g = u_sim.k11.x * gas + u_sim.k11.y * sim_ld(t_c, c).x + by * gases;
+    let t = u_sim.k11.x * tint + u_sim.k11.y * sim_ld(t_e, c) + by * tints;
+    textureStore(o_2, c, vec4<f32>(max(g, 0.0), 0.0, 0.0, 1.0));
+    textureStore(o_0, c, max(t, vec4<f32>(0.0)));
+}
+// What shaders read of a coloured gas (`sim_out`) and of its colour (`sim_hue_of`) in one pass. a: gas, b: velocity,
+// c: mass (ρ − 1), d: colour.
+@compute @workgroup_size(8, 8)
+fn cs_sim_shown(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = vec2<i32>(id.xy);
+    if (any(c >= sim_n())) {
+        return;
+    }
+    textureStore(o_3, c, sim_out(vec4<f32>(vec2<f32>(c) + 0.5, 0.0, 1.0)));
+    textureStore(o_hue, c, sim_hue_of(sim_ld(t_d, c), sim_ld(t_a, c).x));
+}

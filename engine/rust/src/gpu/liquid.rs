@@ -11,7 +11,7 @@
 //! Its sparkles and the readings an app's sound and push follow are worked out on the card
 //! too ([`super::sparkles`]): only those few numbers come back.
 
-use super::fastest::{self, Fastest};
+use super::fastest::{self, Fastest, Speeds};
 use super::regrid::{Carried, Move, Place, Regrid};
 use super::rest::{Asked, Rest};
 use super::{Effects, Fluid, Step};
@@ -30,31 +30,35 @@ const MAPS: &str = include_str!("maps.wgsl");
 /// liquid's depth over its rest depth.
 const TOP_UP: f32 = 1e4;
 const GROUP: u32 = 8;
-const MAPS_BYTES: u64 = 20 * 16;
+const MAPS_BYTES: u64 = 21 * 16;
 /// The most liquids that pour (maps.wgsl's fields 0 on): the base liquid in a colour of its own,
 /// and each bucket there may be.
 const POURED: usize = 1 + FluidInput::BUCKETS;
-/// The most of a cell the flow takes out of it in one substep of the ink's carry (maps.wgsl's
+/// The most the flow empties a cell in one substep of the ink's carry, of a cell (maps.wgsl's
 /// `taken`), so its liquids' shares stay within those they came from (at two cells a cell could
 /// give all its water, and its shares over the crumb left ran away: Olex's "grainy glitch",
 /// 2026-12-14). Well under a whole cell: the flow may have sped up since it was read (a frame
-/// late), and the water levels out and the inks spread out of the cell besides. (A quarter, of the
-/// flow's full speed and half as much again, until 2026-12-23: 2.4 times the substeps for the same
-/// picture within a hundredth.) And the most substeps a frame.
+/// late), and the water levels out and the inks spread out of the cell besides.
 const TAKEN_STEP: f32 = 0.35;
+/// The furthest the flow carries the ink in one substep, cells: whole cells and a part of the next
+/// go through a side at once (maps.wgsl's `side`). (Until 2026-12-31 a side passed a part of one
+/// cell at most, so a flow running straight through a cell counted as emptying it: 3 to 5 times the
+/// substeps for the same picture within a hundredth. Past 2.5 the ink cuts corners.) And the most
+/// substeps a frame.
+const REACH: f32 = 2.5;
 const MOST_SUBSTEPS: usize = 64;
 /// How much the ink's water levels out, of the difference across a side, for each cell the flow
 /// goes; the least of it a step (a still liquid's), and the most a substep (past it, with what the
 /// flow takes, a cell would give more than it holds).
 const LEVEL_A_CELL: f32 = 0.6;
 const LEVEL_LEAST: f32 = 0.1;
-const LEVEL_MOST: f32 = 0.25;
+const LEVEL_MOST: f32 = 0.35;
 /// How many times over its fade's time what was poured is gone, its share under what a map's
 /// eighth bit holds.
 const FADED: f32 = 7.0;
-/// The most the inks spread across a side in one substep, cells² (about a quarter: past it a cell
-/// would pass on more than it holds of a liquid).
-const SPREAD_STEP: f32 = 0.24;
+/// The most the inks spread across a side in one substep, cells² (with what the flow evens out,
+/// maps.wgsl's EVENED_MOST: past it a ripple a cell wide would stay).
+const SPREAD_STEP: f32 = 0.2;
 
 const DYE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 const WATER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -450,6 +454,17 @@ fn fed_cells(feed: &Feed<'_>, zone: &[f32], back: &[[f32; 2]], pushed: bool) -> 
         .collect()
 }
 
+/// How many substeps the ink's carry takes in a frame of `dt` seconds whose flow runs as `flow`
+/// says and whose inks spread `blur` cells²: each empties a cell by at most TAKEN_STEP, reaches at
+/// most REACH cells and spreads at most SPREAD_STEP.
+fn substeps(flow: Speeds, blur: f32, dt: f32) -> usize {
+    let sweeps = (flow.taken * dt / TAKEN_STEP).max(flow.flow * dt / REACH);
+    let spreads = (blur / SPREAD_STEP).ceil() as usize;
+    (sweeps.ceil() as usize)
+        .clamp(1, MOST_SUBSTEPS)
+        .max(spreads)
+}
+
 /// Whether step `i` pours anything into the water.
 fn pours(i: &FluidInput) -> bool {
     alpha(i.ink_color) > 0.0 && i.look.ink_pour > 0.0
@@ -825,15 +840,11 @@ impl Liquid {
             // (`fresh_from`).
             self.pouring = remove_all(device, queue, g, &i.removed, self.pouring);
         }
-        // The ink carried in substeps, each taking at most TAKEN_STEP out of a cell, and as many
-        // as Spread takes, each spreading at most SPREAD_STEP. None while the water holds nothing
-        // poured, but to clear what a new field held.
         let flow = self.fastest.read();
-        let sweeps = (flow.taken * dt / TAKEN_STEP).ceil() as usize;
-        let spreads = (blur_of(i, h, dt) / SPREAD_STEP).ceil() as usize;
         let substeps = if self.inked.is_some() {
-            sweeps.clamp(1, MOST_SUBSTEPS).max(spreads)
+            substeps(flow, blur_of(i, h, dt), dt)
         } else {
+            // None while the water holds nothing poured, but to clear what a new field held.
             usize::from(fresh || faded || pouring > self.pouring)
         };
         let level = (LEVEL_A_CELL * flow.flow * dt).max(LEVEL_LEAST) / substeps.max(1) as f32;
@@ -1387,6 +1398,7 @@ fn uniforms(
     let film = &i.film;
     let laid = if film.on { 1.0 + film.carried } else { 0.0 };
     floats.extend([laid, film.follow, film.stretch, film.evens()]);
+    floats.extend([i.pour_dx, i.pour_dy, 0.0, 0.0]);
     debug_assert_eq!(floats.len() * 4, MAPS_BYTES as usize);
     floats.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
@@ -1402,4 +1414,21 @@ fn text_zone(zone: &mut Vec<f32>, cover: Option<&[f32]>, solid: &[bool]) {
     zone.clear();
     let Some(c) = cover else { return };
     zone.extend(c.iter().zip(solid).map(|(&c, &s)| if s { 0.0 } else { c }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ink_takes_as_many_substeps_as_its_flow_and_spread_ask() {
+        let dt = 0.01;
+        let of = |flow, taken, blur| substeps(Speeds { flow, taken }, blur, dt);
+        assert_eq!(of(0.0, 0.0, 0.0), 1, "a still liquid's");
+        // Running straight through its cells, a flow empties none: only how far it reaches counts.
+        assert_eq!(of(2.0 * REACH / dt, 0.0, 0.0), 2);
+        assert_eq!(of(0.0, 3.0 * TAKEN_STEP / dt, 0.0), 3);
+        assert_eq!(of(0.0, 0.0, 4.0 * SPREAD_STEP), 4);
+        assert_eq!(of(1e9, 1e9, 0.0), MOST_SUBSTEPS);
+    }
 }

@@ -1,5 +1,60 @@
 # engine changelog
 
+## 0.68.2
+
+- A gas's curls keep smooth edges on coarse cells (Olex 2026-12-31: "I was curious about gas in a first place
+  relative to tearing, since it's most noticable on big canvas like vinyl has"). Swirl's push, which keeps
+  whirls spinning, turned about at full strength from one cell to the next in the middle of a whirl and of a
+  stream's edge, and tore the gas into teeth a cell wide. It fades out toward there now
+  (`engine/spec/blocks/FLUID.md`, "Swirl's push"). Liquids don't use that push and look the same.
+- What looks different with the settings as they were: a gas with Swirl on curls in rounder, less ragged
+  shapes, the more the bigger the Cell size.
+- What an app must change: nothing.
+
+## 0.68.1
+
+- The edges of swirls stay smooth on coarse grids (Olex 2026-12-31: "there's still some tearing occasionally on
+  edges of swirls"). Three things broke them, all at Cell size 1.5 and up the most:
+  - The shade of a steep slope was cut off at full black, a hard line round the shadow beside a swirl. It fades
+    out now (`shadeLeft`, `engine/spec/look/SPEC.md`).
+  - A glowing ink's faint edge ended at the first of the flow map's 255 steps, a whole cell at a time. The map
+    holds the square root of the glow now, so its first step is far too faint to see.
+  - A finger that moved further in a step than its pour is wide left a row of dots of ink, and a dent at each. Ink
+    and push go all along its way now, as much in all (`engine/spec/blocks/FLUID.md`, "A pour").
+- What looks different with the settings as they were: the darkest shadows are a little softer, and a very fast
+  finger draws a line. A slow one draws as before.
+- What an app must change: nothing.
+
+## 0.68.0
+
+- The edge of a round shape stays smooth on coarse grids (Olex 2026-12-31: "it's still tearing ... I would
+  say 1.5 cell size is edge where tearing start be quite visible"). When a shape was thrown, the light on its
+  edge broke into teeth a cell wide: the surface's slope and depth beside the edge were read off single
+  cells, which jump at each step of the grid's stair. They are fitted to the cells round now
+  (`engine/spec/blocks/FLUID.md`, "The surface beside a wall").
+- Fixed: 0.67.0 broke ink into stripes and blobs on fine cells (Cell size 0.8). Don't use 0.67.0.
+- New setting for gases, Flow speed (`flow_speed`, 5 to 100 %, 100 by default, group Gas): the gas in slow
+  motion, the same strands and curls that much slower, and no thicker (Olex 2026-12-31: "make gas slower
+  without increasing viscosity"). The record still moves and turns at its own speed.
+- What looks different with the settings as they were: the edges of a thrown or stirred shape are smooth.
+- What an app must change: nothing. An app that lists a gas's settings (`host::gas::all`) shows Flow speed.
+
+## 0.67.0
+
+- The engine draws the same picture with about half the work (Olex 2026-12-31: "120 percent faster while
+  having all simulations smooth, beautiful and pixel perfect while costing little to no battery"). On
+  software graphics, old and new in turns, a finger stirring and pouring: Goo lab's liquid 1.9 to 2.1
+  times as fast (48 passes a step, now 32), an Oryx panel 1.9 to 2.05 (54, now 38), Swipely's dot 1.7 to
+  1.9 (34, now 24), Vinyl's gas 1.5 (47, now 41). Not measured on a phone or a real graphics card.
+- The ink is carried in fewer, longer substeps: whole cells pass a side at once, and only what a flow
+  empties a cell by counts, not what runs straight through it (`engine/spec/blocks/FLUID.md`). A pour dyes the water all along the way it came, so a fast stream takes as much as before.
+- The flow takes a third fewer passes: the pressure stops at the first grid that one pass settles, its
+  first sweep scales the last step's pressure, the flow, the mass and what shaders read land in one pass,
+  a gas and its colour are carried, blurred and shown together, and Swirl's passes run only when Swirl is on.
+- What looks different with the settings as they were: nothing to the eye. The flow is the same; the ink
+  differs by 1 to 2 in 255 on average while stirred hard, most at the edge of a fast stream.
+- What an app must change: nothing. No new settings, none changed.
+
 ## 0.66.0
 
 Needs an app change: swipely
