@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Goo lab</title>
-<meta name="claude:search" content="Goo lab: a live fluid simulation in the browser. Drag a glowing liquid shape or a vinyl record, stir ink or smoke with the mouse or a finger, and change every physical setting on sliders. Dark page, a big picture beside a settings panel. Also known as the fluid playground or physics sandbox.">
+<meta name="claude:search" content="Goo lab: a live fluid simulation in the browser. Drag a glowing liquid shape or a vinyl record, stir ink or smoke with the mouse or a finger, play a song whose notes and beats blow jets of smoke from the record, and change every physical setting on sliders. Dark page, a big picture beside a settings panel. Also known as the fluid playground or physics sandbox.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap">
 <style>
@@ -17,10 +17,8 @@ main { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 380px;
 canvas { position: absolute; left: 0; top: 0; image-rendering: pixelated; cursor: grab; touch-action: none; }
 canvas:active { cursor: grabbing; }
 #words { position: absolute; margin: 0; padding: 0; border: 0; outline: 0; background: none; color: #fffffff0; caret-color: #fff; font-family: inherit; font-weight: 500; text-align: center; text-shadow: 0 1px 2px #0006; }
-#bar { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; pointer-events: none; }
-#bar button { pointer-events: auto; }
 #stats { position: absolute; left: 16px; top: 14px; right: 16px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; pointer-events: none; }
-#hint { color: var(--muted); font-size: 13px; }
+#hint { position: absolute; left: 16px; right: 16px; bottom: 14px; pointer-events: none; color: var(--muted); font-size: 13px; }
 #note { position: absolute; inset: 0; display: grid; place-items: center; padding: 32px; text-align: center; color: var(--ink); background: #09090bd9; white-space: pre-line; overflow-wrap: anywhere; }
 button, input[type=search], input[type=text], textarea { font: inherit; color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
 button { min-height: 40px; padding: 0 14px; font-weight: 500; font-size: 14px; cursor: pointer; touch-action: manipulation; }
@@ -28,7 +26,7 @@ button:hover { border-color: var(--muted); }
 :focus-visible { outline: 2px solid var(--pink); outline-offset: 2px; }
 #words:focus-visible { outline: 0; }
 aside { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-#top { padding: 16px 16px 12px; display: grid; gap: 12px; border-bottom: 1px solid var(--line); }
+#top { padding: 16px; display: grid; gap: 12px; border-bottom: 1px solid var(--line); }
 h1 { margin: 0; font-size: 20px; line-height: 1.1; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; }
 h1 small { font-size: 13px; font-weight: 400; color: var(--muted); }
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; background: var(--ground); border-radius: 10px; padding: 4px; }
@@ -37,8 +35,13 @@ h1 small { font-size: 13px; font-weight: 400; color: var(--muted); }
 .wrap { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #find { display: flex; gap: 8px; }
 #search { flex: 1; min-height: 40px; padding: 0 12px; }
-#only[aria-pressed=true], #speed[aria-pressed=true] { background: var(--pink); color: #1b0419; border-color: var(--pink); }
-#list { overflow-y: auto; flex: 1; padding: 0 16px 24px; }
+button[aria-pressed=true] { background: var(--pink); color: #1b0419; border-color: var(--pink); }
+#scroll { overflow-y: auto; flex: 1; padding: 0 16px 24px; }
+#deck { padding: 12px 0; display: grid; gap: 8px; border-bottom: 1px solid var(--line); }
+.keys { display: flex; flex-wrap: wrap; gap: 8px; }
+.keys button { flex: 1 1 auto; }
+.keys button, #find button { padding: 0 6px; }
+#compare { touch-action: none; user-select: none; -webkit-user-select: none; }
 details { border-bottom: 1px solid var(--line); }
 summary { cursor: pointer; padding: 12px 0; font-weight: 600; display: flex; justify-content: space-between; list-style: none; }
 summary::-webkit-details-marker { display: none; }
@@ -60,19 +63,16 @@ summary span { color: var(--muted); font-weight: 400; font-size: 13px; }
 .tests button { text-align: left; padding: 10px 14px; line-height: 1.35; }
 .tests button span { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
 #starts { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
-#foot { border-top: 1px solid var(--line); padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px; }
-#said { flex-basis: 100%; font-size: 13px; color: var(--muted); }
+#said { font-size: 13px; color: var(--muted); }
 #said:empty { display: none; }
 textarea { width: 100%; height: 110px; font-size: 13px; padding: 8px; }
 @media (max-width: 820px) {
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 52% minmax(0, 1fr); }
   aside { border-left: 0; border-top: 1px solid var(--line); }
   #hint, h1 small { display: none; }
-  #top { padding: 10px 16px; gap: 8px; }
+  #top { padding: 8px 16px; }
   h1 { display: none; }
-  #bar { left: 10px; right: 10px; bottom: 10px; }
   input[type=search], .val { font-size: 16px; }
-  #foot { padding: 8px 16px; }
 }
 </style>
 </head>
@@ -82,32 +82,42 @@ textarea { width: 100%; height: 110px; font-size: 13px; padding: 8px; }
     <canvas id="view" aria-label="The live fluid: drag the shape or the record, stir beside it"></canvas>
     <input id="words" type="text" maxlength="60" spellcheck="false" autocomplete="off" aria-label="Text in the shape" hidden>
     <div id="stats" role="status"></div>
-    <div id="bar">
-      <button id="play" type="button">Pause</button>
-      <button id="reset" type="button">Start afresh</button>
-      <button id="speed" type="button" aria-pressed="false">Slow motion</button>
-      <button id="shake" type="button">Shake</button>
-      <button id="compare" type="button">Hold for the app's values</button>
-      <span id="hint"></span>
-    </div>
+    <div id="hint"></div>
     <div id="note">Starting the engine…</div>
   </div>
   <aside>
     <div id="top">
       <h1>Goo lab <small id="version"></small></h1>
       <div class="seg" id="looks" role="radiogroup" aria-label="Start from"></div>
-      <div class="seg" id="starts" role="radiogroup" aria-label="Start from these values"></div>
-      <div id="find">
-        <input id="search" type="search" placeholder="Find a setting" aria-label="Find a setting">
-        <button id="only" type="button" aria-pressed="false">Changed</button>
-      </div>
     </div>
-    <div id="list"></div>
-    <div id="foot">
-      <button id="copy" type="button">Copy what I changed</button>
-      <button id="back" type="button">All back to the app's</button>
-      <div id="said" role="status"></div>
-      <textarea id="copied" aria-label="What you changed" readonly hidden></textarea>
+    <div id="scroll">
+      <div id="deck">
+        <div class="seg" id="starts" role="radiogroup" aria-label="Start from these values"></div>
+        <div class="keys">
+          <button id="play" type="button">Pause</button>
+          <button id="reset" type="button">Start afresh</button>
+          <button id="speed" type="button" aria-pressed="false">Slow motion</button>
+          <button id="shake" type="button">Shake</button>
+        </div>
+        <div class="keys" id="sounds" hidden>
+          <button id="tune" type="button" aria-pressed="false">Play a tune</button>
+          <button id="song" type="button" aria-pressed="false">Your song…</button>
+          <button id="mic" type="button" aria-pressed="false">Microphone</button>
+          <input id="file" type="file" accept="audio/*,video/*" aria-label="A song from this device" hidden>
+        </div>
+        <div class="keys">
+          <button id="compare" type="button">Hold for the app's values</button>
+          <button id="back" type="button">All back to the app's</button>
+        </div>
+        <div id="find">
+          <input id="search" type="search" placeholder="Find a setting" aria-label="Find a setting">
+          <button id="only" type="button" aria-pressed="false">Changed</button>
+          <button id="copy" type="button">Copy changes</button>
+        </div>
+        <div id="said" role="status"></div>
+        <textarea id="copied" aria-label="What you changed" readonly hidden></textarea>
+      </div>
+      <div id="list"></div>
     </div>
   </aside>
 </main>
@@ -189,6 +199,8 @@ function refresh() {
   const idle = new Set(JSON.parse(lab.idle()));
   const words = $("search").value.trim().toLowerCase();
   const only = $("only").getAttribute("aria-pressed") === "true";
+  const tests = $("list").querySelector("details:not([data-group])");
+  if (tests) tests.hidden = !!words || only;
   for (const group of $("list").querySelectorAll("details[data-group]")) {
     let shown = 0, differ = 0, acting = 0;
     for (const { s, row } of group.rows) {
@@ -320,6 +332,8 @@ function startLook(k) {
   $("hint").textContent = LOOKS[k].hint;
   const liquid = "text" in LOOKS[k];
   $("shake").hidden = !liquid;
+  $("sounds").hidden = liquid;
+  if (liquid) quiet();
   $("words").value = liquid ? saved.text[LOOKS[k].name] ?? LOOKS[k].text : "";
   textKey = "";
   panel();
@@ -499,13 +513,109 @@ compare.onpointerup = compare.onpointercancel = () => comparing(false);
 compare.onkeydown = (e) => { if (e.key === " " && !e.repeat) comparing(true); };
 compare.onkeyup = (e) => { if (e.key === " ") comparing(false); };
 compare.oncontextmenu = (e) => e.preventDefault();
-$("search").oninput = refresh;
+// (What it finds shows under it, not below the keyboard.)
+$("search").oninput = () => { refresh(); $("find").scrollIntoView({ block: "start" }); };
 $("only").onclick = () => { const b = $("only"); b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true")); refresh(); };
 $("back").onclick = () => { stopPlay(); saved.changed[LOOKS[look].name] = {}; saved.view[LOOKS[look].name] = null; saved.speed[LOOKS[look].name] = 1; showSpeed(); hand(false); for (const r of rows.values()) r.show(); refresh(); fit(); save(); say("Every setting is the app's again."); };
 $("copy").onclick = async () => {
   const text = JSON.stringify({ look: LOOKS[look].name, engine: engine_version(), set: changed() }, null, 2);
   try { await navigator.clipboard.writeText(text); $("copied").hidden = true; say("Copied. Paste it to Claude to use these values."); }
   catch { $("copied").hidden = false; $("copied").value = text; $("copied").select(); say("Copy it from here:"); }
+};
+
+// ---- The music: what the page plays or hears goes to the engine as it is, sample by sample --------
+
+let audio = null, playing = null;
+const SOUNDS = ["tune", "song", "mic"];
+const showSound = () => SOUNDS.forEach((id) => $(id).setAttribute("aria-pressed", String(playing?.id === id)));
+function quiet() {
+  playing?.stop();
+  playing = null;
+  showSound();
+}
+// The music's jets blow only with their Strength up: the look that has them, if they are off.
+function wantJets() {
+  const power = settings.find((s) => s.name === "music_power");
+  const music = begins.find((b) => b.set.music_power > 0);
+  if (power && music && !(valueOf(power) > 0)) startTest({ ...music, look: LOOKS[look].name });
+}
+const TAP = 1024;
+// Plays `node` (`aloud`: on the speakers too) with every sample handed to the engine. A script
+// processor, old as it is, gives them all in order on the page's own thread, where the engine runs.
+function listen(id, node, aloud, stop) {
+  quiet();
+  const ears = audio.createScriptProcessor(TAP, 2, 1), mono = new Float32Array(TAP);
+  ears.onaudioprocess = ({ inputBuffer: b }) => {
+    const l = b.getChannelData(0), r = b.getChannelData(b.numberOfChannels - 1);
+    for (let i = 0; i < TAP; i++) mono[i] = (l[i] + r[i]) / 2;
+    if (moves) lab?.hear(b.sampleRate, mono);
+  };
+  node.connect(ears);
+  ears.connect(audio.destination);
+  if (aloud) node.connect(audio.destination);
+  playing = { id, stop() { stop(); node.disconnect(); ears.disconnect(); ears.onaudioprocess = null; } };
+  setMoves(true);
+  wantJets();
+  showSound();
+}
+function loop(id, buffer) {
+  const from = new AudioBufferSourceNode(audio, { buffer, loop: true });
+  listen(id, from, true, () => from.stop());
+  from.start();
+}
+const wake = async () => { audio ??= new AudioContext(); await audio.resume(); };
+
+// The built-in tune: eight bars of a kick, a held bass, chords, a melody and hats, that start one after
+// another, so each one's jets show by themselves first.
+function tune(rate) {
+  const BPM = 104, beat = 60 / BPM, bars = 8, long = bars * 4 * beat, n = Math.round(long * rate);
+  const out = new Float32Array(n), hz = (note) => 440 * 2 ** ((note - 69) / 12);
+  const add = (at, s, f) => { for (let i = Math.round(at * rate), t = 0; t < s && i < n; i++, t += 1 / rate) out[i] += f(t) * Math.min(1, t / 0.004) * Math.min(1, (s - t) / 0.02); };
+  const wave = (f, t) => Math.sin(2 * Math.PI * f * t);
+  let seed = 1;
+  const noise = () => { seed = (seed * 16807) % 2147483647; return seed / 1073741823.5 - 1; };
+  const ROOTS = [33, 29, 36, 31], CHORDS = [[57, 60, 64], [57, 60, 65], [55, 60, 64], [55, 59, 62]];
+  const MELODY = [76, 72, 74, 69, 77, 76, 72, 74];
+  for (let bar = 0; bar < bars; bar++) {
+    const t0 = bar * 4 * beat, k = bar % 4;
+    for (let b = 0; b < 4; b++) {
+      if (bar !== 3 || b < 2) add(t0 + b * beat, 0.32, (t) => 0.75 * wave(1, 46 * t + 3.6 * (1 - Math.exp(-t / 0.035))) * Math.exp(-t / 0.11));
+      if (bar >= 2) for (let h = 0; h < 2; h++) { let was = 0; add(t0 + (b + h / 2) * beat, 0.09, (t) => { const x = noise(), y = x - was; was = x; return (h ? 0.13 : 0.07) * y * Math.exp(-t / 0.022); }); }
+    }
+    if (bar >= 1) for (const [at, beats] of [[0.5, 2.2], [3, 0.9]]) add(t0 + at * beat, beats * beat, (t) => 0.3 * (wave(hz(ROOTS[k]), t) + 0.25 * wave(2 * hz(ROOTS[k]), t)));
+    if (bar >= 2) for (const note of CHORDS[k]) add(t0, 3.6 * beat, (t) => 0.07 * wave(hz(note), t) * Math.min(1, t / 0.1));
+    if (bar >= 4) for (let m = 0; m < 4; m++) add(t0 + (m + 0.25) * beat, 0.7 * beat, (t) => 0.13 * wave(hz(MELODY[(bar * 4 + m * 3) % 8]), t) * Math.exp(-t / 0.25));
+  }
+  // (Room for all of it at once under full scale.)
+  return out.map((x) => 0.75 * x);
+}
+let tuned = null;
+$("tune").onclick = async () => {
+  if (playing?.id === "tune") return quiet();
+  await wake();
+  if (!tuned) { const s = tune(audio.sampleRate); tuned = audio.createBuffer(1, s.length, audio.sampleRate); tuned.copyToChannel(s, 0); }
+  loop("tune", tuned);
+};
+$("song").onclick = () => (playing?.id === "song" ? quiet() : $("file").click());
+$("file").onchange = async () => {
+  const file = $("file").files[0];
+  $("file").value = "";
+  if (!file) return;
+  try {
+    await wake();
+    say(`Reading ${file.name}…`);
+    loop("song", await audio.decodeAudioData(await file.arrayBuffer()));
+    say(`${file.name} plays. It stays on this device.`);
+  } catch (e) { say(`The browser can't play ${file.name}.`); console.warn(e); }
+};
+$("mic").onclick = async () => {
+  if (playing?.id === "mic") return quiet();
+  try {
+    await wake();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    listen("mic", audio.createMediaStreamSource(stream), false, () => stream.getTracks().forEach((t) => t.stop()));
+    say("Listening: play music in the room. The sound stays on this device.");
+  } catch (e) { say("The microphone isn't available here."); console.warn(e); }
 };
 
 // ---- The frames -------------------------------------------------------------------------------
@@ -562,7 +672,7 @@ async function main() {
   $("version").textContent = `engine ${engine_version()}`;
   lab = await openLab(canvas);
   LOOKS.forEach((l, k) => {
-    const b = el("button", { type: "button", onclick: () => { say(""); startLook(k); } }, l.name);
+    const b = el("button", { type: "button", onclick: () => { say(""); startLook(k); $("scroll").scrollTop = 0; } }, l.name);
     b.setAttribute("role", "radio");
     $("looks").append(b);
   });

@@ -1,5 +1,25 @@
 # engine changelog
 
+## 0.69.0
+
+Needs an app change: Wall
+
+- Jets that play the music (Olex 2026-12-31: "jet creation is binded to music. Lows control thick jets, they
+  persist as long a low and they as strong as any low at any moment ... the thinner the stream the faster
+  it goes with same pressure"). The engine listens to the app's sound itself (`host::music`): each note and
+  each hit opens a jet somewhere on the rim, which blows as hard as that sound is loud at that moment and
+  closes when it ends. A bass's jet is wide and slow, a voice's or a chord's thinner, a hat's a thin fast
+  needle.
+- New settings, after the other jets': the group Music jets (Strength `music_power`, 0 by default: none; Gas,
+  Thinner is faster, Die away), the group Music's lows, mids and highs (a strength and a width for each), and
+  the group Listening (Lows up to, Highs from, Quietest heard). Lean, Sway, Random lean, Travel, Strands,
+  Gas between the jets and Dice are the music's jets' too. Both kinds of jets can blow at once.
+- A new look for Vinyl, "Music" (`gas::looks`).
+- What looks different with the settings as they were: nothing, and nothing is listened to.
+- What an app must change: Wall, to have them, hands its gas the music's samples as they come,
+  `hear(key, rate, samples)` (one channel, -1 to 1), and lists the new settings (`gas::all`). An engine file
+  from before 0.69.0 passes the samples over. Oryx and Swipely nothing.
+
 ## 0.68.2
 
 - A gas's curls keep smooth edges on coarse cells (Olex 2026-12-31: "I was curious about gas in a first place

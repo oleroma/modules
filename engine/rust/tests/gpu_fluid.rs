@@ -5323,6 +5323,67 @@ mod jets {
         densities(&device, &queue, gases.read("k").expect("a grid"))
     }
 
+    /// The gas after a second of hats and a bass at 30 steps a second, with settings `set`.
+    fn gas_of_music(cells: u32, set: &[(&str, f32)]) -> Vec<Vec<f32>> {
+        const RATE: usize = 48_000;
+        let (device, queue, _turn) = device();
+        let mut gases = Gases::new(&device);
+        for (name, v) in set {
+            assert!(gases.set("k", name, *v), "{name}");
+        }
+        let at = GasPlace {
+            uniforms: vec![0; 16],
+            rect: [0.0, 0.0, SIDE, SIDE],
+            ring: None,
+            cells,
+            body: Some([SIDE / 2.0, SIDE / 2.0, RADIUS]),
+            mm: 0.16,
+            colour: false,
+        };
+        let mut noise = 1u32;
+        let mut sound = |i: usize| {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let t = i as f32 / RATE as f32;
+            let hat = 0.2 * (-(t % 0.125) / 0.03).exp() * (noise as f32 / u32::MAX as f32 - 0.5);
+            0.4 * (std::f32::consts::TAU * 60.0 * t).sin() + hat
+        };
+        for k in 1..=30 {
+            let piece: Vec<f32> = (0..RATE / 30)
+                .map(|i| sound((k - 1) * RATE / 30 + i))
+                .collect();
+            gases.hear("k", RATE as f32, &piece);
+            let t = k as f64 / 30.0;
+            gases
+                .step(&device, &queue, "k", ONLY_A_DISC, &at, t)
+                .unwrap();
+        }
+        densities(&device, &queue, gases.read("k").expect("a grid"))
+    }
+
+    #[test]
+    fn music_blows_jets_only_when_asked_and_its_thinnest_and_fastest_hold() {
+        let all = |g: &[Vec<f32>]| g.iter().flatten().sum::<f32>();
+        assert_eq!(all(&gas_of_music(100, &[("jet_haze", 0.0)])), 0.0);
+        let calm = gas_of_music(100, &[("music_power", 60.0)]);
+        assert!(all(&calm) > 0.0);
+        // All the way up: thrown far, and nowhere torn, piled up or no number.
+        for cells in [50, 200] {
+            let set = [
+                ("music_power", 400.0),
+                ("music_thin_faster", 100.0),
+                ("swirl", 4.0),
+            ];
+            let gas = gas_of_music(cells, &set);
+            let most = gas.iter().flatten().copied().fold(0.0, f32::max);
+            assert!(gas.iter().flatten().all(|g| g.is_finite() && *g >= 0.0));
+            eprintln!(
+                "{cells}: most {most} all {}",
+                all(&gas) / (cells * cells) as f32
+            );
+            assert!(most < 10.0, "{most} at {cells} cells");
+        }
+    }
+
     /// The gas above, right of, below and left of the middle, by which it lies most towards.
     fn sides(gas: &[Vec<f32>]) -> [f32; 4] {
         let middle = gas.len() as f32 / 2.0;

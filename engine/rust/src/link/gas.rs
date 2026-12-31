@@ -14,6 +14,12 @@ use std::collections::HashMap;
 
 type Picture = ([u32; 2], Vec<u8>);
 
+/// Music handed over since the last step.
+struct Sound {
+    rate: f32,
+    samples: Vec<f32>,
+}
+
 // ---------------------------------------------------------------------------------------------
 // The engine's side.
 
@@ -83,6 +89,9 @@ impl Served {
         for (name, v) in &asked.settings {
             gases.set(&asked.key, name, *v);
         }
+        if !asked.sound.is_empty() {
+            gases.hear(&asked.key, asked.rate, &asked.sound);
+        }
         gases.step(device, queue, &asked.key, &asked.wgsl, &asked.at, asked.t)?;
         out.text("", "status", &gases.status());
         let grids = [
@@ -132,6 +141,9 @@ struct Asked<'a> {
     at: GasPlace,
     t: f64,
     settings: Vec<(&'a str, f32)>,
+    /// The music since the last step, and its samples a second.
+    sound: Vec<f32>,
+    rate: f32,
     freed: Vec<i64>,
 }
 
@@ -155,6 +167,8 @@ impl<'a> Asked<'a> {
             },
             t: 0.0,
             settings: Vec::new(),
+            sound: Vec::new(),
+            rate: 0.0,
             freed: Vec::new(),
         };
         let mut settings = &[][..];
@@ -170,6 +184,8 @@ impl<'a> Asked<'a> {
             "colour" => a.at.colour = v.bool().unwrap_or(false),
             "t" => a.t = f64::from_bits(v.i64().unwrap_or(0) as u64),
             "settings" => settings = v.bytes(),
+            "sound" => a.sound = v.f32s().collect(),
+            "rate" => a.rate = v.f32().unwrap_or(0.0),
             "freed" => a.freed.extend(v.i64()),
             _ => {}
         })?;
@@ -252,6 +268,14 @@ fn put_step(key: &str, wgsl: &str, at: &GasPlace, t: f64, set: &[(String, f32)])
     }
     p.bs("", "settings", s.bytes());
     p
+}
+
+/// The music in a step (an engine file from before 0.69.0 passes it over).
+fn put_sound(p: &mut Pack, sound: Option<&Sound>) {
+    if let Some(s) = sound {
+        p.f("", "rate", s.rate);
+        p.fs("", "sound", &s.samples);
+    }
 }
 
 /// One of the file's grids, as the app reads it.
@@ -384,6 +408,8 @@ pub struct Gas {
     /// What each gas was set to and shown, for the next engine.
     settings: HashMap<String, Vec<(String, f32)>>,
     pictures: HashMap<String, Picture>,
+    /// The music each gas is to hear with its next step.
+    sounds: HashMap<String, Sound>,
 }
 
 impl Gas {
@@ -393,7 +419,22 @@ impl Gas {
             generation: 0,
             settings: HashMap::new(),
             pictures: HashMap::new(),
+            sounds: HashMap::new(),
         }
+    }
+
+    /// As [`Gases::hear`], heard with gas `key`'s next step.
+    pub fn hear(&mut self, key: &str, rate: f32, samples: &[f32]) {
+        let of = self.sounds.entry(key.to_owned()).or_insert(Sound {
+            rate,
+            samples: Vec::new(),
+        });
+        // Another rate is another sound; and one never stepped for keeps only its last second.
+        if of.rate != rate || of.samples.len() as f32 > rate {
+            of.samples.clear();
+        }
+        of.rate = rate;
+        of.samples.extend_from_slice(samples);
     }
 
     /// Sets gas `key`'s setting `name`; an engine without it leaves it.
@@ -483,8 +524,11 @@ impl Gas {
     ) -> Result<(), String> {
         self.follow(device, queue);
         let set = self.settings.get(key).map_or(&[][..], Vec::as_slice);
+        let sound = self.sounds.remove(key);
         if let Runs::There(f) = &mut self.runs {
-            let Err(e) = f.step(key, put_step(key, wgsl, at, t, set)) else {
+            let mut asked = put_step(key, wgsl, at, t, set);
+            put_sound(&mut asked, sound.as_ref());
+            let Err(e) = f.step(key, asked) else {
                 return Ok(());
             };
             failed(self.generation, &e);
@@ -495,6 +539,9 @@ impl Gas {
             Runs::Here(g) => {
                 for (name, v) in set {
                     g.set(key, name, *v);
+                }
+                if let Some(s) = &sound {
+                    g.hear(key, s.rate, &s.samples);
                 }
                 g.step(device, queue, key, wgsl, at, t)
             }
@@ -525,5 +572,33 @@ impl Gas {
             Runs::Here(g) => g.status(),
             Runs::There(f) => f.status.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_carries_the_music_since_the_last_one() {
+        let at = GasPlace {
+            uniforms: Vec::new(),
+            rect: [0.0, 0.0, 1.0, 1.0],
+            ring: None,
+            cells: 8,
+            body: None,
+            mm: 0.16,
+            colour: false,
+        };
+        let set = [("music_power".to_owned(), 60.0)];
+        let mut asked = put_step("k", "", &at, 1.0, &set);
+        let sound = Sound {
+            rate: 44_100.0,
+            samples: vec![0.0, 0.5, -0.5],
+        };
+        put_sound(&mut asked, Some(&sound));
+        let read = Asked::read(asked.bytes()).expect("a step");
+        assert_eq!((read.rate, read.sound), (sound.rate, sound.samples));
+        assert_eq!(read.settings, [("music_power", 60.0)]);
     }
 }

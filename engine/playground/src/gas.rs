@@ -176,6 +176,7 @@ impl GasScene {
         let beat = |g| 1.0 + self.get(g) / 100.0 * self.beat();
         let of = match s {
             S::SPIN | S::JET_HAZE => self.live,
+            S::MUSIC_POWER => self.live,
             S::JET_POWER => self.live * beat(G::BEAT_POWER),
             S::JET_GAS => self.live * beat(G::BEAT_FILL),
             _ => 1.0,
@@ -191,6 +192,11 @@ impl GasScene {
         let (w, h) = self.size;
         let light = self.get(G::LIGHT) / 100.0;
         [cx, cy, d, light, w, h, dpr, self.angle, r, g, b, self.live]
+    }
+
+    /// Hands the gas the music's next samples, `rate` a second.
+    pub fn hear(&self, gases: &mut Gases, rate: f32, samples: &[f32]) {
+        gases.hear(KEY, rate, samples);
     }
 
     /// Moves on by `dt` seconds on `gases`.
