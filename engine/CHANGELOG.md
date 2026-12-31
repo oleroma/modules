@@ -37,6 +37,17 @@ Needs an app change: Wall
   `hear(key, rate, samples)` (one channel, -1 to 1), and lists the new settings (`gas::all`). An engine file
   from before 0.69.0 passes the samples over. Oryx and Swipely nothing.
 
+## 0.68.2
+
+- A gas's curls keep smooth edges on coarse cells (Olex 2026-12-31: "I was curious about gas in a first place
+  relative to tearing, since it's most noticable on big canvas like vinyl has"). Swirl's push, which keeps
+  whirls spinning, turned about at full strength from one cell to the next in the middle of a whirl and of a
+  stream's edge, and tore the gas into teeth a cell wide. It fades out toward there now
+  (`engine/spec/blocks/FLUID.md`, "Swirl's push"). Liquids don't use that push and look the same.
+- What looks different with the settings as they were: a gas with Swirl on curls in rounder, less ragged
+  shapes, the more the bigger the Cell size.
+- What an app must change: nothing.
+
 ## 0.68.1
 
 - The edges of swirls stay smooth on coarse grids (Olex 2026-12-31: "there's still some tearing occasionally on

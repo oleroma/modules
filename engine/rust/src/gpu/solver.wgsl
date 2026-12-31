@@ -338,6 +338,8 @@ fn sim_last_push(c: vec2<i32>) -> vec2<f32> {
     let at = sim_place(vec2<f32>(c) + 0.5);
     return ((q.y - q.x) * at.ex + (q.w - q.z) * at.ey) / (2.0 * at.size);
 }
+// How little the spin grows across a whirl, a share of itself, for swirl's push to fade there.
+const SIM_WHIRL_FADE: f32 = 0.5;
 // Eddies are kept spinning (vorticity confinement) with at most `share` of the energy the carry's
 // smoothing took from this cell: they last, and the gas never gains energy it wasn't given.
 // (Drag's is the gas's own friction, gone for good: a hard push dies away.)
@@ -370,7 +372,12 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
         // (The average itself was weak wherever swirls of both ways shared the width: a wide Swirl
         // size only weakened the push and hardly made bigger rolls.)
         let spin = sign(sim_whirl(p, h)) * abs(aux.y);
-        let n = grad / (length(grad) + 1e-5);
+        // Where the spin is as strong either side (the middle of a whirl, or of a stream's edge) there
+        // is no way to push: the push fades out toward it, over where the spin grows by less than
+        // SIM_WHIRL_FADE of itself. (At its full length right up to there, it turned about from one cell
+        // to the next, and tore the edges of a gas's curls into teeth the size of a cell.)
+        let soft = SIM_WHIRL_FADE * aux.y;
+        let n = grad / sqrt(dot(grad, grad) + soft * soft + 1e-10);
         let turn = dt * u_sim.k.x * vec2<f32>(n.y, -n.x) * spin * at.size;
         let dv = turn.x * at.ex + turn.y * at.ey;
         // The most of `dv` that keeps the energy gained within the allowance:
