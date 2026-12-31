@@ -574,3 +574,31 @@ impl Gas {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_carries_the_music_since_the_last_one() {
+        let at = GasPlace {
+            uniforms: Vec::new(),
+            rect: [0.0, 0.0, 1.0, 1.0],
+            ring: None,
+            cells: 8,
+            body: None,
+            mm: 0.16,
+            colour: false,
+        };
+        let set = [("music_power".to_owned(), 60.0)];
+        let mut asked = put_step("k", "", &at, 1.0, &set);
+        let sound = Sound {
+            rate: 44_100.0,
+            samples: vec![0.0, 0.5, -0.5],
+        };
+        put_sound(&mut asked, Some(&sound));
+        let read = Asked::read(asked.bytes()).expect("a step");
+        assert_eq!((read.rate, read.sound), (sound.rate, sound.samples));
+        assert_eq!(read.settings, [("music_power", 60.0)]);
+    }
+}
