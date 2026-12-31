@@ -3,9 +3,13 @@
 # phone-engine.yml.
 #   engine/phone.sh build <folder>                       builds the phone's libengine_jni.so (arm64) into it
 #   engine/phone.sh build-windows <folder>               builds Windows' engine_dll.dll into it
-#   engine/phone.sh built <phone|windows>                prints the phone-engine.yml run that already built this
+#   engine/phone.sh built <phone|windows>                prints the run that already built this
 #                                                        very engine, nothing without one. Its library is
 #                                                        published, or sent to an app, instead of building one
+#   engine/phone.sh next-build                           prints the next build number: one more than the
+#                                                        highest published. Not the run's number: runs of
+#                                                        phone-engine.yml and fallback.yml count apart, and an
+#                                                        app only takes a higher number than it has
 #   engine/phone.sh sign <folder> <build number> <ref>   names each library there after the build, and writes
 #                                                        its text (engine.txt, engine-windows.txt): what
 #                                                        it is, and the signature. The private key (PEM)
@@ -23,8 +27,9 @@ WINDOWS_ABI=x86_64-windows
 FORMAT=1
 # Libraries of each kind kept on the release, so an app that read the text just before a new one still gets its file.
 KEPT=5
-usage="usage: engine/phone.sh build <folder> | build-windows <folder> | built <phone|windows> | sign <folder> <build number> <ref> | publish <folder>"
-dir="${2:?$usage}"
+usage="usage: engine/phone.sh build <folder> | build-windows <folder> | built <phone|windows> | next-build | sign <folder> <build number> <ref> | publish <folder>"
+dir="${2:-}"
+[ -n "$dir" ] || [ "${1:-}" = next-build ] || { echo "$usage" >&2; exit 2; }
 
 build() {
   export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
@@ -55,11 +60,12 @@ built() {
     git -C "$repo" merge-base --is-ancestor "$commit" HEAD 2>/dev/null || continue
     same_library "$kind" "$commit" || continue
     # A file of the same name from another workflow doesn't count, nor one whose tests failed. One that was
-    # only not published does.
+    # only not published does, or whose last ping to Pipe failed or hasn't run yet.
+    # (fallback.yml calls phone-engine.yml, whose jobs are then named "engine / <job>".)
     workflow="$(gh api "repos/$SLUG/actions/runs/$run" --jq .path)"
-    [ "$workflow" = .github/workflows/phone-engine.yml ] || continue
+    case "$workflow" in .github/workflows/phone-engine.yml | .github/workflows/fallback.yml) ;; *) continue ;; esac
     passed="$(gh api "repos/$SLUG/actions/runs/$run/jobs" \
-      --jq '[.jobs[] | select(.name != "publish") | .conclusion] | all(. == "success" or . == "skipped")')"
+      --jq '[.jobs[] | select(.name | test("(^| / )(publish|ended)$") | not) | .conclusion] | all(. == "success" or . == "skipped")')"
     [ "$passed" = true ] || continue
     echo "$run"
     return
@@ -71,6 +77,14 @@ same_library() {
   bash "$repo/tools/same-module.sh" engine "$2" HEAD || return 1
   # Windows' library is engine/dll, which same-module.sh leaves out.
   [ "$1" = phone ] || git -C "$repo" diff --quiet "$2" HEAD -- engine/dll ':!engine/dll/*.md'
+}
+
+next_build() {
+  local names newest
+  names="$(gh release view "$RELEASE" -R "$SLUG" --json assets --jq '.assets[].name')"
+  newest="$(sed -n 's/^libengine_jni-\([0-9]*\)\.so$/\1/p; s/^engine-\([0-9]*\)\.dll$/\1/p' <<<"$names" | sort -n | tail -n 1)"
+  [ -n "$newest" ] || { echo "No engine on the $RELEASE release to count on from." >&2; return 1; }
+  echo "$((newest + 1))"
 }
 
 sign() {
@@ -118,9 +132,6 @@ publish() {
     if [ -f "$dir/$text" ]; then texts+=("$dir/$text"); fi
   done
   [ "${#texts[@]}" -gt 0 ] || { echo "Nothing signed in $dir." >&2; exit 1; }
-  gh release view "$RELEASE" -R "$SLUG" >/dev/null 2>&1 ||
-    gh release create "$RELEASE" -R "$SLUG" --prerelease --title "Newest engine" \
-      --notes "The newest engine for each app's \"Update engine\", signed: Swipely and Wall (engine.txt), Oryx (engine-windows.txt). The apps download it themselves: see engine/PHONE-UPDATES.md."
   # The libraries first: a text never names a file that isn't there yet.
   for text in "${texts[@]}"; do
     file="$(sed -n 1p "$text" | jq -r .file)"
@@ -147,6 +158,7 @@ case "$1" in
       *) echo "$usage" >&2; exit 2 ;;
     esac
     ;;
+  next-build) next_build ;;
   sign) sign "${3:?$usage}" "${4:?$usage}" ;;
   publish) publish ;;
   *) echo "$usage" >&2; exit 2 ;;

@@ -3,28 +3,40 @@ run-name: Phone engine${{ inputs.publish == false && ', not published' || '' }}
 
 # The only place an engine is built, and once: "Update engine", a release and what engine/send.sh puts in
 # an app all take this build. Builds the engine's libraries for the phone and for Windows from the ref it's started on, signs them,
-# and publishes them for the apps' "Update engine" (engine/PHONE-UPDATES.md): no app build, no PC. A release starts it on its
-# tag (engine/release.sh tag); start it by hand on a branch to try that branch's engine in the apps, or in one kind of them
-# (`only`). An engine it built before is published again as it is: a merge or a release builds nothing, unless
+# and publishes them for the apps' "Update engine" (engine/PHONE-UPDATES.md): no app build, no PC. A branch's engine is
+# started by agent-build ci or from Pipe, through fallback.yml, which calls this; a release starts it on its
+# tag (engine/release.sh). engine/plan.sh decides first what is built and published, and when it may not be.
+# An engine built before is published again as it is: a merge or a release builds nothing, unless
 # what the library is made of changed since (engine/phone.sh built). Without `publish`, or when the engine
 # needs an app change (tools/app-change.sh), it is only built, for engine/send.sh.
 #
 # The build runs tools from outside (Rust crates, cargo-ndk), so it gets no key; the publish job has
 # the signing key, and runs only openssl, gh and this repo's script.
 on:
+  workflow_call:
+    inputs:
+      args:
+        description: The words of the build (engine/plan.sh), joined by spaces
+        type: string
+        default: ""
+      publish:
+        type: boolean
+        default: true
+    secrets:
+      ENGINE_SIGNING_KEY:
+        required: true
   workflow_dispatch:
     inputs:
-      only:
-        description: Build and publish for one kind of app only
-        type: choice
-        options: [both, phone, windows]
-        default: both
+      args:
+        description: The words of the build, such as "--only phone" (engine/plan.sh)
+        type: string
+        default: ""
       publish:
         description: Publish it for "Update engine" (off, it is only built)
         type: boolean
         default: true
 
-# One at a time and in order, so the newest build number is the one published last.
+# One at a time and in order, whoever starts it: each publishes under the next build number.
 concurrency:
   group: phone-engine
   cancel-in-progress: false
@@ -33,6 +45,7 @@ permissions:
   contents: read
 
 jobs:
+  # This job and the last one ping Pipe, once for the whole run.
   built:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -40,39 +53,38 @@ jobs:
       contents: read
       actions: read # the earlier runs and their files
       statuses: read # whether the full checks passed
+      pull-requests: read # whether the newest engine's branch is still open
+      id-token: write # signs in to Google for a few minutes to ping Pipe; no key is stored
     outputs:
-      tested: ${{ steps.built.outputs.tested }}
-      publish: ${{ steps.built.outputs.publish }}
-      phone: ${{ steps.built.outputs.phone }}
-      windows: ${{ steps.built.outputs.windows }}
+      tested: ${{ steps.plan.outputs.tested }}
+      publish: ${{ steps.plan.outputs.publish }}
+      # The run that built it already, "build", or empty when it's left out.
+      phone: ${{ steps.plan.outputs.phone }}
+      windows: ${{ steps.plan.outputs.windows }}
     steps:
       # All of the history: the engine may be built on a commit of the merged branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Is this engine built already?
-        id: built
+      - name: Ping, started
+        uses: ./.agents/ci/ping
+        with:
+          state: started
+      - name: What to build and publish
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          ONLY: ${{ inputs.only }}
+          ARGS: ${{ inputs.args }}
           PUBLISH: ${{ inputs.publish }}
         run: |
-          apps="$(bash tools/app-change.sh HEAD)"
-          [ -z "$apps" ] || { echo "Not published: it needs a change in" $apps; PUBLISH=false; }
-          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
-          echo "tested=$(bash engine/release.sh tested)" >> "$GITHUB_OUTPUT"
-          for kind in phone windows; do
-            case "$ONLY" in both | "$kind") ;; *) continue ;; esac
-            run="$(bash engine/phone.sh built "$kind")"
-            echo "$kind: ${run:-not built yet}"
-            echo "$kind=$run" >> "$GITHUB_OUTPUT"
-          done
+          read -ra words <<<"$ARGS"
+          bash engine/plan.sh "$PUBLISH" "${words[@]}"
 
   # (A built one's tests ran with that build; the full checks run them too.)
   test:
     needs: built
-    if: needs.built.outputs.tested != 'yes' && ((inputs.only != 'windows' && !needs.built.outputs.phone) || (inputs.only != 'phone' && !needs.built.outputs.windows))
+    if: needs.built.outputs.tested != 'yes' && (needs.built.outputs.phone == 'build' || needs.built.outputs.windows == 'build')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -93,7 +105,7 @@ jobs:
 
   build:
     needs: built
-    if: inputs.only != 'windows' && !needs.built.outputs.phone
+    if: needs.built.outputs.phone == 'build'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -120,7 +132,7 @@ jobs:
 
   build-windows:
     needs: built
-    if: inputs.only != 'phone' && !needs.built.outputs.windows
+    if: needs.built.outputs.windows == 'build'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -141,7 +153,7 @@ jobs:
 
   publish:
     needs: [built, test, build, build-windows]
-    # (One left out by `only`, or built already, is skipped, which would skip this too.)
+    # (A kind left out, or built already, is skipped, which would skip this too.)
     if: ${{ !cancelled() && !failure() && needs.built.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -166,7 +178,7 @@ jobs:
         run: |
           for built in "phone $PHONE_RUN" "windows $WINDOWS_RUN"; do
             read -r kind run <<<"$built"
-            [ -n "$run" ] || continue
+            case "$run" in "" | build) continue ;; esac
             gh run download "$run" -R "$GITHUB_REPOSITORY" -n "engine-$kind" -D "$RUNNER_TEMP/engines"
           done
       - name: Sign and publish
@@ -174,5 +186,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ENGINE_SIGNING_KEY: ${{ secrets.ENGINE_SIGNING_KEY }}
         run: |
-          bash engine/phone.sh sign "$RUNNER_TEMP/engines" "$GITHUB_RUN_NUMBER" "$GITHUB_REF_NAME"
+          number="$(bash engine/phone.sh next-build)"
+          bash engine/phone.sh sign "$RUNNER_TEMP/engines" "$number" "$GITHUB_REF_NAME"
           bash engine/phone.sh publish "$RUNNER_TEMP/engines"
+
+  ended:
+    needs: [built, test, build, build-windows, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # signs in to Google for a few minutes to ping Pipe; no key is stored
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Ping, ended
+        if: always()
+        uses: ./.agents/ci/ping
+        with:
+          state: ended

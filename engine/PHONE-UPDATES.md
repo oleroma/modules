@@ -14,7 +14,7 @@ checks it and runs it. Windows has its own library (see "Windows" below); the ph
 ## What is published
 
 `phone-engine.yml` runs `engine/phone.sh`, for each release (on its tag) and for any branch it's started
-on by hand (its input `only`, `phone` or `windows`, leaves the other kind as it is). An engine that needs an app
+on with `agent-build ci <branch>` or from Pipe (`--only phone` or `--only windows` leaves the other kind as it is). An engine that needs an app
 change, or one started without `publish`, is built and not published ([README.md](README.md), "How apps get the engine"). A library it already built
 from the same engine, on that commit or one before it, is signed and published again under the new build
 number, not built again: so a release holds the very library that was tested on the branch. The `engine-live` release always holds the newest one, whichever ref it came from. No
@@ -34,7 +34,7 @@ Windows' text is `engine-windows.txt`, beside them.
 | Manifest | |
 |---|---|
 | `format` | 1. An app that knows another number says it needs an app build |
-| `build` | goes up with every build, whatever its ref: the newest is the highest |
+| `build` | goes up with every engine published, whatever its ref: one more than the highest on the release (`engine/phone.sh next-build`) |
 | `version` | `engine/VERSION`, such as `0.55.0` |
 | `kind` | `release`, or `test` for a branch |
 | `ref`, `commit`, `built` | the tag or branch, its commit, and when it was signed (UTC, ISO 8601) |
