@@ -58,6 +58,8 @@ settings! {
         "How wide the whirls Swirl keeps spinning are, mm: a size, so a smaller Cell size draws the same whirls sharper. (A grid can't hold a whirl smaller than a cell: on cells bigger than this they are a cell wide.)";
     SWIRL_ENERGY = "Liquid" "swirl_energy" "Swirl energy" 1.0, 0.0, 1.0, 0.01,
         "How much of the energy the flow's drag and viscosity take Swirl may put back, 0 to 1.";
+    FLOW_SPEED = "Gas" "flow_speed" "Flow speed" 100.0, 5.0, 100.0, 1.0,
+        "How fast a gas's time runs, %: below 100 it is in slow motion. It takes the same shapes, but its jets blow, it drifts, curls and fades that much slower, as smoke hanging in still air (no thicker: Viscosity stops the curls instead). The solid in it moves and turns as fast as ever.";
     RISE = "Rise" "rise" "Rise" 0.0, -250.0, 250.0, 1.0,
         "How hard the fluid is pulled along the screen, mm a second² for each unit of it (below 0 the other way): smoke rising in air, or a liquid sliding as its glass tilts (with Rise across and down following the phone's gravity); round a ring, outward.";
     RISE_X = "Rise" "rise_x" "Rise across" 0.0, -1.0, 1.0, 0.01,
@@ -491,11 +493,12 @@ pub fn last_stop(name: &str) -> Option<&'static str> {
 
 /// The settings a liquid layer has no use for: nothing it carries settles onto a solid inside
 /// it (Cling: it has none, only its vessel's walls), and its colours are its buckets' own, mixed
-/// by Spread (Colour mixing is a gas's: its colour rides apart from how much gas there is), nor
+/// by Spread (Colour mixing is a gas's: its colour rides apart from how much gas there is), nor does its time run
+/// slower (Flow speed: what moves it, the finger and its shape, moves in ours), nor
 /// are there jets, which blow from that solid ([`JETS`]). A
 /// gas uses them ([`super::gas`]). Every other setting works the same in both (Olex 2026-12-18:
 /// "nothing that controls simulation should be app specific").
-pub const NOT_LIQUID: [S; 2] = [S::CLING, S::COLOUR_MIX];
+pub const NOT_LIQUID: [S; 3] = [S::CLING, S::COLOUR_MIX, S::FLOW_SPEED];
 
 /// The jets' settings ([`super::jets`]), as an app shows them.
 pub const JETS: [S; 24] = [

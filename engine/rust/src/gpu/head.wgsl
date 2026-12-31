@@ -132,3 +132,7 @@ fn sim_rim(p: vec2<f32>) -> vec3<f32> {
     let push = out * leaves.y + vec2<f32>(-out.y, out.x) * leaves.z;
     return vec3<f32>(leaves.x * SIM_RIM_GAS, push * radius * SIM_RIM_PUSH);
 }
+
+// Two grids more, for the passes that carry the gas and its colour together.
+@group(0) @binding(15) var t_d: texture_2d<f32>;
+@group(0) @binding(16) var t_e: texture_2d<f32>;

@@ -47,7 +47,7 @@ const HEAD: &str = include_str!("head.wgsl");
 const SOLVER: &str = include_str!("solver.wgsl");
 
 /// One of the solver's passes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Pass {
     WhirlX,
     WhirlY,
@@ -68,7 +68,6 @@ enum Pass {
     Black2,
     Rest2,
     Lift,
-    Project,
     Dye,
     Reaches,
     UncrossX,
@@ -79,22 +78,24 @@ enum Pass {
     CarryY,
     Carry2X,
     Carry2Y,
-    Mass,
-    Rescale,
+    RedFirst,
+    Push,
+    Land,
+    LandAnew,
     Out,
     Clear,
-    Tint,
-    Hue,
+    DyeTint,
+    Shown,
     Sink,
     SinkTint,
     Bottom,
     Taken,
     Spread,
-    SpreadTint,
+    SpreadBoth,
 }
 
 impl Pass {
-    const ALL: [Pass; 42] = [
+    const ALL: [Pass; 43] = [
         Pass::WhirlX,
         Pass::WhirlY,
         Pass::Force,
@@ -114,7 +115,6 @@ impl Pass {
         Pass::Black2,
         Pass::Rest2,
         Pass::Lift,
-        Pass::Project,
         Pass::Dye,
         Pass::Reaches,
         Pass::UncrossX,
@@ -125,18 +125,20 @@ impl Pass {
         Pass::CarryY,
         Pass::Carry2X,
         Pass::Carry2Y,
-        Pass::Mass,
-        Pass::Rescale,
+        Pass::RedFirst,
+        Pass::Push,
+        Pass::Land,
+        Pass::LandAnew,
         Pass::Out,
         Pass::Clear,
-        Pass::Tint,
-        Pass::Hue,
+        Pass::DyeTint,
+        Pass::Shown,
         Pass::Sink,
         Pass::SinkTint,
         Pass::Bottom,
         Pass::Taken,
         Pass::Spread,
-        Pass::SpreadTint,
+        Pass::SpreadBoth,
     ];
 
     /// Its function in the solver's WGSL; its entry point is `cs_` and this.
@@ -161,7 +163,6 @@ impl Pass {
             Pass::Black2 => "sim_black2",
             Pass::Rest2 => "sim_rest2",
             Pass::Lift => "sim_lift",
-            Pass::Project => "sim_project",
             Pass::Dye => "sim_dye",
             Pass::Reaches => "sim_reaches",
             Pass::UncrossX => "sim_uncross_x",
@@ -172,31 +173,39 @@ impl Pass {
             Pass::CarryY => "sim_carry_y",
             Pass::Carry2X => "sim_carry2_x",
             Pass::Carry2Y => "sim_carry2_y",
-            Pass::Rescale => "sim_rescale",
-            Pass::Mass => "sim_mass",
+            Pass::RedFirst => "sim_red_first",
+            Pass::Push => "sim_push",
+            Pass::Land => "sim_land",
+            Pass::LandAnew => "sim_land_anew",
             Pass::Out => "sim_out",
             Pass::Clear => "sim_clear",
-            Pass::Tint => "sim_tint",
-            Pass::Hue => "sim_hue",
+            Pass::DyeTint => "sim_dye_tint",
+            Pass::Shown => "sim_shown",
             Pass::Sink => "sim_sink",
             Pass::SinkTint => "sim_sink_tint",
             Pass::Bottom => "sim_bottom",
             Pass::Taken => "sim_taken",
             Pass::Spread => "sim_spread",
-            Pass::SpreadTint => "sim_spread_tint",
+            Pass::SpreadBoth => "sim_spread_both",
         }
+    }
+
+    /// Whether solver.wgsl writes its entry point itself: it writes several grids, or sweeps in the
+    /// workgroup's memory.
+    fn has_own_entry(self) -> bool {
+        self == Pass::Bottom || self.writes().each().len() > 1
     }
 
     /// The kind of grid the pass writes.
     fn writes(self) -> Out {
         match self {
-            Pass::Out | Pass::Hue => Out::Read,
+            Pass::Out => Out::Read,
             Pass::Red
             | Pass::Black
             | Pass::Red2
             | Pass::Black2
             | Pass::Lift
-            | Pass::Rescale
+            | Pass::RedFirst
             | Pass::Clear
             | Pass::ThickRed
             | Pass::ThickBlack
@@ -208,7 +217,6 @@ impl Pass {
             Pass::Dye
             | Pass::Carry2X
             | Pass::Carry2Y
-            | Pass::Mass
             | Pass::WhirlX
             | Pass::ThickBy
             | Pass::Taken
@@ -222,15 +230,16 @@ impl Pass {
             | Pass::Div
             | Pass::Rest
             | Pass::Rest2
-            | Pass::Project
+            | Pass::Push
             | Pass::Reaches
             | Pass::UncrossX
             | Pass::UncrossY
             | Pass::Uncross2X
             | Pass::Uncross2Y
-            | Pass::Tint
-            | Pass::SpreadTint
             | Pass::SinkTint => Out::Grid,
+            Pass::Land | Pass::LandAnew => Out::Landed,
+            Pass::DyeTint | Pass::SpreadBoth => Out::Mixed,
+            Pass::Shown => Out::Shown,
         }
     }
 }
@@ -243,22 +252,56 @@ enum Out {
     Pressure,
     Gas,
     Read,
+    /// What a step ends with, in one pass: the flow, the mass and what shaders read.
+    Landed,
+    /// The gas's colour and the gas.
+    Mixed,
+    /// The colour shaders read.
+    Hue,
+    /// What shaders read, and its colour.
+    Shown,
 }
 
 impl Out {
-    const ALL: [Out; 4] = [Out::Grid, Out::Pressure, Out::Gas, Out::Read];
+    const ALL: [Out; 8] = [
+        Out::Grid,
+        Out::Pressure,
+        Out::Gas,
+        Out::Read,
+        Out::Landed,
+        Out::Mixed,
+        Out::Hue,
+        Out::Shown,
+    ];
+
+    /// The grids it writes, each through a binding of its own.
+    fn each(self) -> &'static [Out] {
+        match self {
+            Out::Grid => &[Out::Grid],
+            Out::Pressure => &[Out::Pressure],
+            Out::Gas => &[Out::Gas],
+            Out::Read => &[Out::Read],
+            Out::Landed => &[Out::Grid, Out::Gas, Out::Read],
+            Out::Mixed => &[Out::Grid, Out::Gas],
+            Out::Hue => &[Out::Hue],
+            Out::Shown => &[Out::Read, Out::Hue],
+        }
+    }
 
     fn format(self) -> wgpu::TextureFormat {
         match self {
             Out::Grid => GRID_FORMAT,
             Out::Pressure => PRESSURE_FORMAT,
             Out::Gas => GAS_FORMAT,
-            Out::Read => READ_FORMAT,
+            Out::Read | Out::Landed | Out::Mixed | Out::Hue | Out::Shown => READ_FORMAT,
         }
     }
 
     fn binding(self) -> u32 {
-        OUT_BINDING + self as u32
+        match self {
+            Out::Hue => HUE_BINDING,
+            _ => OUT_BINDING + self as u32,
+        }
     }
 
     fn wgsl_format(self) -> &'static str {
@@ -266,13 +309,17 @@ impl Out {
             Out::Grid => "rgba32float",
             Out::Pressure => "rg32float",
             Out::Gas => "r32float",
-            Out::Read => "rgba16float",
+            Out::Read | Out::Landed | Out::Mixed | Out::Hue | Out::Shown => "rgba16float",
         }
     }
 }
 
 /// The first binding a pass writes its grid through ([`Out`] picks which).
 const OUT_BINDING: u32 = 5;
+/// The binding [`Out::Hue`] is written through, and those of the two grids more that the passes of
+/// a gas and its colour read.
+const HUE_BINDING: u32 = 17;
+const MORE_BINDINGS: [u32; 2] = [15, 16];
 /// The binding of what the app feeds the fluid cell by cell ([`Fluid::feed`]).
 const FEED_BINDING: u32 = 9;
 /// The bindings of the picture the app hands over ([`Fluid::picture`]) and its sampler.
@@ -297,7 +344,7 @@ const GROUP: u32 = 8;
 /// grid it writes.
 fn entry_points() -> String {
     let mut out = String::new();
-    for o in Out::ALL {
+    for o in [Out::Grid, Out::Pressure, Out::Gas, Out::Read] {
         out += &format!(
             "@group(0) @binding({}) var o_{}: texture_storage_2d<{}, write>;\n",
             o.binding(),
@@ -305,12 +352,16 @@ fn entry_points() -> String {
             o.wgsl_format()
         );
     }
+    out += &format!(
+        "@group(0) @binding({HUE_BINDING}) var o_hue: texture_storage_2d<{}, write>;\n",
+        Out::Hue.wgsl_format()
+    );
     // The coarsest grid's sweeps, all in one pass (solver.wgsl's own entry point).
     out += &format!(
         "const SIM_BOTTOM_SWEEPS: i32 = {BOTTOM_SWEEPS};\n\
          const SIM_BOTTOM_MOST: i32 = {BOTTOM_MOST};\n"
     );
-    for pass in Pass::ALL.into_iter().filter(|p| !matches!(p, Pass::Bottom)) {
+    for pass in Pass::ALL.into_iter().filter(|p| !p.has_own_entry()) {
         let (name, o) = (pass.name(), pass.writes() as u32);
         out += &format!(
             "@compute @workgroup_size({GROUP}, {GROUP})\n\
@@ -373,15 +424,19 @@ pub(crate) const READ_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16F
 const SWEEPS: [usize; 2] = [1, 1];
 const BOTTOM_SWEEPS: usize = 24;
 /// The most cells a coarsest grid has to be swept in one pass ([`Pass::Bottom`], by one
-/// workgroup, its pressure twice in the workgroup's memory): a bigger one gets a coarser one
-/// still ([`coarser`]). (A ring's that can't be halved is swept pass by pass.)
+/// workgroup, all a sweep reads of it in the workgroup's memory, 16 KB: the least every device
+/// has): a bigger one gets a coarser one still ([`coarser`]). (A ring's that can't be halved is
+/// swept pass by pass.)
 const BOTTOM_MOST: u32 = 1024;
+/// The most cells across or down it may have for its sweeps to settle what spans it
+/// ([`bottom_level`]).
+const BOTTOM_ACROSS: u32 = 52;
 /// How far each cell moves past what its neighbours ask: 1, plain Gauss-Seidel, smooths best (the
 /// coarser grids settle what spans more than a few cells). The coarsest grid has no coarser one
 /// for what spans it: there the sweeps over-relax ([`bottom_over_relax`]).
 const OVER_RELAX: f32 = 1.0;
 /// A grid gets a coarser one of half the cells while it is at least this many cells across and
-/// rows out: the coarsest is 8 to 15 across, which its sweeps settle.
+/// rows out: the coarsest, friction's, is 8 to 15 across (the pressure's sweeps settle a finer one).
 const COARSEN_MIN: [u32; 2] = [16, 4];
 /// The step squeeze is tuned at, and the first step's length, seconds.
 const STEP_REF: f64 = 1.0 / 60.0;
@@ -406,7 +461,7 @@ const SPREAD_STAGES_MOST: usize = 48;
 const HALF: f32 = 0.5;
 /// Where the share of the last step's pressure goes (`k12.y`), for [`Pass::Force`].
 const LAST_PUSH: usize = 57;
-/// Where the step's length over the last step's goes (`k5.z`), for [`Pass::Rescale`].
+/// Where the step's length over the last step's goes (`k5.z`), for [`Pass::RedFirst`].
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
 /// What the uniform buffer holds for a step: the app's own (`app`), the grid's (`block`), and the
 /// grid's again for each of the `stages` of the gas's blur, with what that stage does.
@@ -817,7 +872,10 @@ impl Step {
             ),
             None => ([r[0], r[1]], [0.0; 4]),
         };
-        let bottom = coarser(size, self.ring().is_some()).last().copied();
+        let ring = self.ring().is_some();
+        let bottom = bottom_level(size, ring)
+            .checked_sub(1)
+            .map(|k| coarser(size, ring)[k]);
         [
             size[0] as f32,
             size[1] as f32,
@@ -901,7 +959,7 @@ struct Sim {
     app_bytes: u64,
     /// Bind groups by the grids a pass reads, the one it writes and its stage (0, or the gas's
     /// blur's).
-    binds: HashMap<([usize; 4], usize, usize), wgpu::BindGroup>,
+    binds: HashMap<([usize; 6], [usize; 3], usize), wgpu::BindGroup>,
     v: usize,
     d: usize,
     p: usize,
@@ -971,6 +1029,19 @@ fn coarser(size: [u32; 2], ring: bool) -> Vec<[u32; 2]> {
     out
 }
 
+/// How many of [`coarser`]'s grids the pressure is solved on: down to the first that one pass
+/// settles ([`Pass::Bottom`]: at most [`BOTTOM_MOST`] cells, none further apart than its sweeps
+/// reach). Each grid more is six passes. (Friction, whose coarser sweeps are few, may go
+/// further down.)
+fn bottom_level(size: [u32; 2], ring: bool) -> usize {
+    let grids = coarser(size, ring);
+    let settled = |s: &[u32; 2]| s[0] * s[1] <= BOTTOM_MOST && s[0].max(s[1]) <= BOTTOM_ACROSS;
+    grids
+        .iter()
+        .position(settled)
+        .map_or(grids.len(), |k| k + 1)
+}
+
 /// How the body in the gas moves between frames.
 #[derive(Default)]
 struct Motion {
@@ -1020,7 +1091,7 @@ pub struct Fluid {
     sims: HashMap<String, Made>,
     /// Each fluid's passes, compiled once for its source: a new grid size makes only new grids
     /// (a phone's graphics chip takes seconds to compile them all, Swipely 2026-12-15).
-    programs: HashMap<String, (String, Vec<wgpu::ComputePipeline>)>,
+    programs: HashMap<String, (String, bool, Vec<wgpu::ComputePipeline>)>,
     /// How many times a fluid's passes were compiled ([`Fluid::compiled`]).
     compiled: u32,
     /// What each fluid is fed next step ([`Fluid::feed`]): the grid's size and its cells' four
@@ -1117,33 +1188,40 @@ impl Fluid {
                 let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("fluid"),
                     entries: &[
-                        uniform_entry(0),
-                        uniform_entry(1),
-                        grid_entry(2),
-                        grid_entry(3),
-                        grid_entry(4),
-                        out_entry(o),
-                        grid_entry(FEED_BINDING),
-                        wgpu::BindGroupLayoutEntry {
-                            binding: PICTURE_BINDING,
-                            visibility: wgpu::ShaderStages::COMPUTE,
-                            ty: wgpu::BindingType::Texture {
-                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                                view_dimension: wgpu::TextureViewDimension::D2,
-                                multisampled: false,
+                        &[
+                            uniform_entry(0),
+                            uniform_entry(1),
+                            grid_entry(2),
+                            grid_entry(3),
+                            grid_entry(4),
+                            grid_entry(FEED_BINDING),
+                            wgpu::BindGroupLayoutEntry {
+                                binding: PICTURE_BINDING,
+                                visibility: wgpu::ShaderStages::COMPUTE,
+                                ty: wgpu::BindingType::Texture {
+                                    sample_type: wgpu::TextureSampleType::Float {
+                                        filterable: true,
+                                    },
+                                    view_dimension: wgpu::TextureViewDimension::D2,
+                                    multisampled: false,
+                                },
+                                count: None,
                             },
-                            count: None,
-                        },
-                        wgpu::BindGroupLayoutEntry {
-                            binding: PICTURE_SAMPLER_BINDING,
-                            visibility: wgpu::ShaderStages::COMPUTE,
-                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                            count: None,
-                        },
-                        grid_entry(MIXTURE_BINDING),
-                        grid_entry(RIM_BINDING),
-                        grid_entry(PUSH_BINDING),
-                    ],
+                            wgpu::BindGroupLayoutEntry {
+                                binding: PICTURE_SAMPLER_BINDING,
+                                visibility: wgpu::ShaderStages::COMPUTE,
+                                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                                count: None,
+                            },
+                            grid_entry(MIXTURE_BINDING),
+                            grid_entry(RIM_BINDING),
+                            grid_entry(PUSH_BINDING),
+                            grid_entry(MORE_BINDINGS[0]),
+                            grid_entry(MORE_BINDINGS[1]),
+                        ][..],
+                        &o.each().iter().map(|&o| out_entry(o)).collect::<Vec<_>>(),
+                    ]
+                    .concat(),
                 });
                 let pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("fluid"),
@@ -1502,7 +1580,7 @@ impl Fluid {
             Some(Ok(sim)) if sim.size == size && sim.ring == ring);
         if fresh && !matches!(self.sims.get(key), Some(Err(_))) {
             let made = self
-                .program(device, key, wgsl)
+                .program(device, key, wgsl, ring)
                 .and_then(|p| self.make(device, p, size, ring, s.uniforms.len()));
             let failed = made.as_ref().err().cloned();
             self.sims.insert(key.to_owned(), made);
@@ -1596,6 +1674,12 @@ impl Fluid {
             self.clock.pass(),
         );
         let does = Does {
+            swirls: s.swirl > 0.0,
+            anew: s.fade * dt as f32 > MADE_ANEW
+                && e.unread_swirl
+                && e.lift_tilts
+                && e.cling <= 0.0
+                && !colour,
             sink: e.cling > 0.0 && s.body.is_some(),
             friction,
             taken: s.keeps_taken(e),
@@ -1603,7 +1687,6 @@ impl Fluid {
         };
         sim.step_once(&mut run, &does);
         sim.passes = run.passes;
-        run.pass_with(sim, Pass::Out, [D[sim.d], V[sim.v], MASS[sim.m]], READ);
         if self.hold {
             self.held.push(run.finish());
         } else {
@@ -1697,9 +1780,10 @@ impl Fluid {
         device: &wgpu::Device,
         key: &str,
         wgsl: &str,
+        ring: bool,
     ) -> Result<Vec<wgpu::ComputePipeline>, String> {
-        if let Some((src, pipelines)) = self.programs.get(key) {
-            if src == wgsl {
+        if let Some((src, was, pipelines)) = self.programs.get(key) {
+            if src == wgsl && *was == ring {
                 return Ok(pipelines.clone());
             }
         }
@@ -1714,7 +1798,7 @@ impl Fluid {
             NO_THICKNESS
         };
         let code = format!(
-            "{HEAD}\n{wgsl}\n{no_colour}\n{no_thickness}\n{SOLVER}\n{}",
+            "{HEAD}\nconst SIM_RING: bool = {ring};\n{wgsl}\n{no_colour}\n{no_thickness}\n{SOLVER}\n{}",
             entry_points()
         );
         let failed = |e: wgpu::Error| format!("fluid {key} didn't compile: {e}");
@@ -1731,7 +1815,7 @@ impl Fluid {
         let pipelines = pipelines.into_iter().collect::<Result<Vec<_>, _>>()?;
         self.compiled += 1;
         self.programs
-            .insert(key.to_owned(), (wgsl.to_owned(), pipelines.clone()));
+            .insert(key.to_owned(), (wgsl.to_owned(), ring, pipelines.clone()));
         Ok(pipelines)
     }
 
@@ -2033,8 +2117,10 @@ impl Sim {
     /// with viscosity), divergence (less what the mass past its rest asks), the pressure solved,
     /// the flow pushed by it, the mass moved by the flow, and the gas carried and blurred.
     fn step_once(&mut self, run: &mut Run, does: &Does) {
-        run.pass(self, Pass::WhirlX, AUX, AUX, WHIRL[0]);
-        run.pass_with(self, Pass::WhirlY, [WHIRL[0], AUX, TAKEN], WHIRL[1]);
+        if does.swirls {
+            run.pass(self, Pass::WhirlX, AUX, AUX, WHIRL[0]);
+            run.pass_with(self, Pass::WhirlY, [WHIRL[0], AUX, TAKEN], WHIRL[1]);
+        }
         let v = self.v;
         run.pass_with(self, Pass::Force, [V[v], AUX, WHIRL[1]], V[1 - v]);
         run.pass(self, Pass::Advect, V[1 - v], AUX, V[v]);
@@ -2048,59 +2134,67 @@ impl Sim {
             self.carry(run);
         }
         run.pass_with(self, Pass::Div, [V[v], D[self.d], MASS[self.m]], AUX);
-        run.pass(self, Pass::Rescale, P[self.p], AUX, P[1 - self.p]);
-        self.p = 1 - self.p;
         self.settle(run);
-        run.pass_with(
-            self,
-            Pass::Project,
-            [MASS[self.m], V[v], P[self.p]],
-            V[1 - v],
-        );
+        // What the pressure asks across the sides, then all it moves in one pass: the flow, the
+        // mass and, of a gas with nothing to carry, what shaders read.
+        // (Sealed, nothing holds back what it asks: it is worked out as it is moved.)
+        let asks = if self.squeezable {
+            run.pass_with(self, Pass::Push, [MASS[self.m], V[v], P[self.p]], REACH);
+            REACH
+        } else {
+            P[self.p]
+        };
+        let land = if does.anew {
+            Pass::LandAnew
+        } else {
+            Pass::Land
+        };
+        run.pass_with(self, land, [MASS[self.m], V[v], asks], V[1 - v]);
         self.v = 1 - v;
-        run.pass_with(
-            self,
-            Pass::Mass,
-            [MASS[self.m], V[v], P[self.p]],
-            MASS[1 - self.m],
-        );
         self.m = 1 - self.m;
-        let d = self.d;
-        run.pass(self, Pass::Dye, D[d], V[self.v], D[1 - d]);
+        if does.anew {
+            return;
+        }
+        // The gas and its colour, carried and blurred, both at once.
+        let v = V[self.v];
+        let (d, t) = (self.d, self.t);
+        if self.coloured {
+            let reads = [D[d], v, v, TINT[t], NONE];
+            run.pass_of(self, Pass::DyeTint, 0, reads, [TINT[1 - t], D[1 - d], NONE]);
+            self.t = 1 - t;
+        } else {
+            run.pass(self, Pass::Dye, D[d], v, D[1 - d]);
+        }
         self.d = 1 - d;
-        let blurred = self.blur(
-            run,
-            Pass::Spread,
-            [D[self.d], D[1 - self.d], WHIRL[0]],
-            does.stages,
-        );
-        self.d = if blurred == D[0] { 0 } else { 1 };
+        self.blur(run, does.stages);
         // Settling, a step of its own after the carry (worked out from the gas before it was
         // carried, it moved gas that had already gone and made bright blobs and stripes).
         if does.sink {
-            run.pass(self, Pass::Sink, D[self.d], V[self.v], D[1 - self.d]);
+            run.pass(self, Pass::Sink, D[self.d], v, D[1 - self.d]);
             self.d = 1 - self.d;
-        }
-        // The colour, carried as the gas is, and what shaders read of it.
-        if self.coloured {
-            let t = self.t;
-            run.pass(self, Pass::Tint, TINT[t], V[self.v], TINT[1 - t]);
-            self.t = 1 - t;
-            let grids = [TINT[self.t], TINT[1 - self.t], REACH];
-            let blurred = self.blur(run, Pass::SpreadTint, grids, does.stages);
-            self.t = if blurred == TINT[0] { 0 } else { 1 };
-            if does.sink {
-                let t = self.t;
-                run.pass(self, Pass::SinkTint, TINT[t], V[self.v], TINT[1 - t]);
-                self.t = 1 - t;
+            if self.coloured {
+                run.pass(self, Pass::SinkTint, TINT[self.t], v, TINT[1 - self.t]);
+                self.t = 1 - self.t;
             }
-            run.pass(self, Pass::Hue, TINT[self.t], D[self.d], HUE);
+        }
+        let shown = [D[self.d], v, MASS[self.m]];
+        if self.coloured {
+            let [a, b, c] = shown;
+            let reads = [a, b, c, TINT[self.t], NONE];
+            run.pass_of(self, Pass::Shown, 0, reads, [READ, HUE, NONE]);
+        } else {
+            run.pass_with(self, Pass::Out, shown, READ);
         }
     }
 }
 
 /// What a step does besides ([`Sim::step_once`]).
 struct Does {
+    /// Eddies are kept spinning ([`Step::swirl`]).
+    swirls: bool,
+    /// The gas is made anew each step and nothing reads it but shaders (a liquid's): it isn't
+    /// carried, and what shaders read is written as the step lands ([`Pass::LandAnew`]).
+    anew: bool,
     /// The gas settles toward the body ([`Effects::cling`]).
     sink: bool,
     friction: Option<Friction>,
@@ -2111,16 +2205,31 @@ struct Does {
 }
 
 impl Sim {
-    /// The gas in grid `g[0]` (or its colour) blurred in `stages`, `g[1]` and `g[2]` to work in:
-    /// the grid it ends in (one of the first two, as many stages as [`spread_stages`] says).
-    fn blur(&mut self, run: &mut Run, pass: Pass, g: [usize; 3], stages: usize) -> usize {
+    /// The gas, and its colour if it has one, blurred in `stages`, each between its two grids and a
+    /// borrowed one: it ends in one of its own, as many stages as [`spread_stages`] says.
+    fn blur(&mut self, run: &mut Run, stages: usize) {
+        let v = V[self.v];
+        let gas = [D[self.d], D[1 - self.d], WHIRL[0]];
+        let tint = [TINT[self.t], TINT[1 - self.t], REACH];
         for j in 1..=stages {
             // (The first stage keeps nothing of one before the last.)
-            let before = if j == 1 { g[0] } else { g[(j - 2) % 3] };
-            let reads = [g[(j - 1) % 3], V[self.v], before];
-            run.pass_stage(self, pass, j, reads, g[j % 3]);
+            let (now, into) = ((j - 1) % 3, j % 3);
+            let before = if j == 1 { 0 } else { (j - 2) % 3 };
+            if self.coloured {
+                let reads = [gas[now], v, gas[before], tint[now], tint[before]];
+                let into = [tint[into], gas[into], NONE];
+                run.pass_of(self, Pass::SpreadBoth, j, reads, into);
+            } else {
+                let reads = [gas[now], v, gas[before], NONE, NONE];
+                run.pass_of(self, Pass::Spread, j, reads, [gas[into], NONE, NONE]);
+            }
         }
-        g[stages % 3]
+        if stages % 3 == 1 {
+            self.d = 1 - self.d;
+            if self.coloured {
+                self.t = 1 - self.t;
+            }
+        }
     }
 
     /// The mass carried by the flow before the pressure's push (in `V[self.v]`): how far each
@@ -2217,18 +2326,17 @@ impl Sim {
     /// more, and the gas rang with it.
     fn settle(&mut self, run: &mut Run) {
         let ([pre, post], bottom) = (SWEEPS, BOTTOM_SWEEPS);
-        let levels = self.levels.clone();
+        let levels = self.levels[..bottom_level(self.size, self.ring)].to_vec();
         let p = self.p;
         let fine = [Pass::Red, Pass::Black];
         let coarse = [Pass::Red2, Pass::Black2];
         // The grid's sweeps weigh each side by the mass it holds.
         let mass = MASS[self.m];
-        self.sweeps(
-            run,
-            fine,
-            [P[p], P[1 - p], AUX, mass],
-            if levels.is_empty() { bottom } else { pre },
-        );
+        let n = if levels.is_empty() { bottom } else { pre };
+        let g = [P[p], P[1 - p], AUX, mass];
+        run.pass_with(self, Pass::RedFirst, [g[0], g[2], g[3]], g[1]);
+        run.pass_with(self, fine[1], [g[1], g[2], g[3]], g[0]);
+        self.sweeps(run, fine, g, n - 1);
         // Down: each level's pressure ends in its first grid.
         let (mut from, mut aux) = (P[p], AUX);
         for (k, l) in levels.iter().enumerate() {
@@ -2346,17 +2454,21 @@ impl<'a> Run<'a> {
 
     /// Pass `which` from grids `reads` (its a, b and c) into grid `into`.
     fn pass_with(&mut self, sim: &mut Sim, which: Pass, reads: [usize; 3], into: usize) {
-        self.pass_stage(sim, which, 0, reads, into);
+        let [a, b, c] = reads;
+        // (What a step lands: the flow, the mass's other grid and the one shaders read.)
+        let into = [into, MASS[1 - sim.m], READ];
+        self.pass_of(sim, which, 0, [a, b, c, NONE, NONE], into);
     }
 
-    /// Pass `which` as [`Run::pass_with`], stage `stage` of the gas's blur (0: no stage's).
-    fn pass_stage(
+    /// Pass `which`, stage `stage` of the gas's blur (0: no stage's), from grids `reads` (its a to
+    /// e) into as many of grids `into` as it writes ([`Out::each`]).
+    fn pass_of(
         &mut self,
         sim: &mut Sim,
         which: Pass,
         stage: usize,
-        reads: [usize; 3],
-        into: usize,
+        reads: [usize; 5],
+        into: [usize; 3],
     ) {
         self.passes += 1;
         let (uniforms, views, app_bytes) = (&sim.uniforms, &sim.views, sim.app_bytes);
@@ -2365,12 +2477,15 @@ impl<'a> Run<'a> {
         let (mixture, rim) = (self.mixture, self.rim);
         let (device, out) = (self.device, which.writes());
         let layout = &self.layouts[out as usize].0;
-        let [a, b, c] = reads;
+        let [a, b, c, d, e] = reads;
         let push = match which {
             Pass::Force => P[sim.p],
             _ => NONE,
         };
-        let key = ([a, b, c, push], into, stage);
+        let writes = out.each();
+        let mut wrote = [NONE; 3];
+        wrote[..writes.len()].copy_from_slice(&into[..writes.len()]);
+        let key = ([a, b, c, push, d, e], wrote, stage);
         let bind = sim.binds.entry(key).or_insert_with(|| {
             let block = |offset, size| {
                 wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -2379,65 +2494,46 @@ impl<'a> Run<'a> {
                     size: wgpu::BufferSize::new(size),
                 })
             };
+            let grid = |binding, view| wgpu::BindGroupEntry {
+                binding,
+                resource: wgpu::BindingResource::TextureView(view),
+            };
+            let reads = [
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: block(0, app_bytes),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: block(
+                        (APP_UNIFORMS_MAX + stage * BLOCK_BYTES) as u64,
+                        SIM_BYTES as u64,
+                    ),
+                },
+                grid(2, &views[a]),
+                grid(3, &views[c]),
+                grid(4, &views[b]),
+                grid(FEED_BINDING, feed),
+                grid(PICTURE_BINDING, picture),
+                wgpu::BindGroupEntry {
+                    binding: PICTURE_SAMPLER_BINDING,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                grid(MIXTURE_BINDING, mixture),
+                grid(RIM_BINDING, rim),
+                grid(PUSH_BINDING, &views[push]),
+                grid(MORE_BINDINGS[0], &views[d]),
+                grid(MORE_BINDINGS[1], &views[e]),
+            ];
+            let writes = writes.iter().zip(into);
+            let writes = writes.map(|(o, into)| grid(o.binding(), &views[into]));
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("fluid"),
                 layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: block(0, app_bytes),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: block(
-                            (APP_UNIFORMS_MAX + stage * BLOCK_BYTES) as u64,
-                            SIM_BYTES as u64,
-                        ),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&views[a]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(&views[c]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: wgpu::BindingResource::TextureView(&views[b]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: out.binding(),
-                        resource: wgpu::BindingResource::TextureView(&views[into]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: FEED_BINDING,
-                        resource: wgpu::BindingResource::TextureView(feed),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: PICTURE_BINDING,
-                        resource: wgpu::BindingResource::TextureView(picture),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: PICTURE_SAMPLER_BINDING,
-                        resource: wgpu::BindingResource::Sampler(sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: MIXTURE_BINDING,
-                        resource: wgpu::BindingResource::TextureView(mixture),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: RIM_BINDING,
-                        resource: wgpu::BindingResource::TextureView(rim),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: PUSH_BINDING,
-                        resource: wgpu::BindingResource::TextureView(&views[push]),
-                    },
-                ],
+                entries: &reads.into_iter().chain(writes).collect::<Vec<_>>(),
             })
         });
-        let size = sim.grids[into].size();
+        let size = sim.grids[into[0]].size();
         let groups = match which {
             Pass::Bottom => [1, 1],
             _ => [size.width.div_ceil(GROUP), size.height.div_ceil(GROUP)],
@@ -2507,6 +2603,23 @@ mod tests {
             [[96, 209], [48, 105], [24, 53], [12, 27]]
         );
         assert!(coarser([15, 30], false).is_empty());
+    }
+
+    #[test]
+    fn the_pressure_stops_at_the_first_grid_one_pass_settles() {
+        let last = |size, ring| {
+            let k = bottom_level(size, ring);
+            (k > 0).then(|| coarser(size, ring)[k - 1])
+        };
+        // Swipely's dot, Goo lab and an Oryx panel: one coarser grid, two and three.
+        assert_eq!(last([56, 56], false), Some([28, 28]));
+        assert_eq!(last([138, 72], false), Some([35, 18]));
+        assert_eq!(last([402, 50], false), Some([51, 7]));
+        // Friction goes further down.
+        assert!(coarser([138, 72], false).len() > bottom_level([138, 72], false));
+        // A ring that can't be halved to so few cells is swept pass by pass on its last grid.
+        assert_eq!(last([1030, 128], true), Some([515, 64]));
+        assert_eq!(last([15, 30], false), None);
     }
 
     #[test]
