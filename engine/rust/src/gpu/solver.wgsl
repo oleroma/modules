@@ -322,6 +322,22 @@ fn sim_backscatter(pos: vec4<f32>) -> vec2<f32> {
 fn sim_source(p: vec2<f32>) -> vec4<f32> {
     return gas_source(p) + vec4<f32>(sim_rim(p), 0.0);
 }
+// How the last step's pressure pushed the flow at open cell `c`, design units a second (`sim_project`,
+// for an evenly packed gas): its slope between the cell's neighbours, a wall's or one past the edge
+// as the cell itself. a: velocity (walls).
+fn sim_last_push(c: vec2<i32>) -> vec2<f32> {
+    let own = sim_ld(t_push, c).x;
+    let sides = array<vec2<i32>, 4>(SIM_X, -SIM_X, SIM_Y, -SIM_Y);
+    var q = vec4<f32>(own);
+    for (var k = 0; k < 4; k++) {
+        let n = c + sides[k];
+        if (sim_inside(n) && sim_ld(t_a, n).z < 0.5) {
+            q[k] = sim_ld(t_push, n).x;
+        }
+    }
+    let at = sim_place(vec2<f32>(c) + 0.5);
+    return ((q.y - q.x) * at.ex + (q.w - q.z) * at.ey) / (2.0 * at.size);
+}
 // Eddies are kept spinning (vorticity confinement) with at most `share` of the energy the carry's
 // smoothing took from this cell: they last, and the gas never gains energy it wasn't given.
 // (Drag's is the gas's own friction, gone for good: a hard push dies away.)
@@ -372,7 +388,15 @@ fn sim_force(pos: vec4<f32>) -> vec4<f32> {
     let way = select(at.ey, u_sim.k6.xy, u_sim.k6.z > 0.5);
     // A liquid's pull tilts its level (`sim_tilted`) instead: it goes in with the pressure's push.
     let lift = select(u_sim.k2.w * aux.w * way, vec2<f32>(0.0), sim_lift_tilts());
-    v += dt * (src.yz + lift);
+    // A gas's sources push half before it is carried and half after (`sim_advect`), and the pressure
+    // that answers them half before too (the last step's): so the flow it is carried by is the one
+    // halfway through the step, neither the one before the push nor the one after. (All pushed
+    // before, and not yet answered, a jet ran together at its foot: the gas heaped up there and
+    // left in knots, one a step, the thicker the longer the step.)
+    v += dt * ((1.0 - u_sim.k12.x) * src.yz + lift);
+    if (u_sim.k12.y > 0.0 && here.z < 0.5) {
+        v += u_sim.k12.y * sim_last_push(c);
+    }
     // Flow along a wall is held to the wall's own motion (a still wall slows it, a spinning one
     // drags it round).
     let wall_v = sim_solid_v(pos.xy);
@@ -418,7 +442,8 @@ fn sim_dragged(v: vec2<f32>, c: vec2<i32>) -> vec2<f32> {
 // left as it is. What does wear a fast small eddy down is carrying and pressing in turn, once
 // each a step: an eddy turning a quarter of a radian a step loses about 2 % of its energy a
 // step.) What the carry smoothed away (the energy at the point it came from, less the energy
-// that arrived) is kept for the next step's swirl. a: velocity.
+// that arrived) is kept for the next step's swirl. The rest of the sources' push goes in here
+// (`sim_force`). a: velocity.
 fn sim_advect(pos: vec4<f32>) -> vec4<f32> {
     let here = sim_ld(t_a, vec2<i32>(floor(pos.xy)));
     let came = sim_back(t_a, pos.xy, here.xy, u_sim.grid.z);
@@ -433,6 +458,9 @@ fn sim_advect(pos: vec4<f32>) -> vec4<f32> {
         + w.w * sim_e(i + vec2<i32>(1, 1));
     let lost = max(e - dot(v, v), 0.0);
     var moved = v;
+    if (u_sim.k12.x > 0.0) {
+        moved += u_sim.k12.x * u_sim.grid.z * sim_source(sim_place(pos.xy).p).yz;
+    }
     if (here.z > 0.0) {
         moved = mix(moved, sim_solid_v(pos.xy), here.z);
     }

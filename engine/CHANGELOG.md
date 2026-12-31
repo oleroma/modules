@@ -17,6 +17,31 @@ Needs an app change: swipely
   declares them); until then it draws none. With a film on, the height map's alpha is the film's
   thickness (whole with none, as before), so that map must not be premultiplied.
 
+## 0.65.0
+
+- A gas's jets come truly at random where their randomness says so (Olex 2026-12-28: "they don't produce
+  random bursts in different places around rim organically, it looks somewhat stable"). A jet's start
+  strayed half a life from its turn at most, so nearly as many always blew, all about as strong. Now, at
+  Random start 100, they start at any moment, now several at once and now few; and with Random strength
+  and Random gas most jets are small and a few are big (up to 4 times the mean). How many blow and how
+  hard stays the same on average.
+- What looks different with the settings as they were: gases with Random start, Random strength or
+  Random gas above 0 (Vinyl's "Random bursts"). The looks with those at 0 are the same to the bit.
+- What an app must change: nothing. No new settings.
+
+## 0.64.0
+
+- A gas's strands stay smooth when it takes few steps a second (Olex 2026-12-28: "why swirl strands
+  become jagged when it's low"). What the sources push now goes in half before the gas is carried and
+  half after, with half the last step's pressure before (`Effects::halved`). Pushed all before, the
+  gas ran together at a jet's foot and left in knots, one a step: 58 % too thick at 30 steps a second
+  where it is now 9 % (test `a_strong_jet_is_as_thick_in_few_long_steps_as_in_many`). A step takes as
+  many passes as before.
+- What looks different with the settings as they were: every gas with jets or a push, at any rate of
+  steps. Jets are a little wider and less glaring at the foot, as they already came out in very short
+  steps. Liquids: nothing.
+- What an app must change: nothing.
+
 ## 0.63.0
 
 Needs an app change: swipely

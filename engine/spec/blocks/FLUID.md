@@ -96,6 +96,13 @@ equations with different materials; the plan is the doc "Physically based fluid 
   sources' kick counted too: a step crosses at most 2.5 cells, the kick it gives in the step
   included. Sealed, a gas carries no mass and takes one step. (Until 0.58.1 a gas took one step a
   frame whatever its speed; test `strong_jets_never_tear_the_gas_on_a_slow_screen`.)
+- **A gas's push is shared round the carry** (`Effects::halved`, 0.64.0). A gas's steps are long (30
+  a second, one a frame), and its sources push hard. Half of what they push goes in before the flow is
+  carried and half after, and with the first half goes half the last step's pressure, so the gas is
+  carried by the flow halfway through the step. (All of it pushed before, not yet answered by the
+  pressure, a jet's gas ran together at its foot and left in knots, the thicker the longer the step.
+  All of it after, the strands were smooth but blurred.) A liquid takes it all before: it is stepped
+  in parts when it runs fast.
 - **What the pressure solve leaves is mass.** A step's unsettled pressure is fluid packed or thinned
   that shouldn't be, and with stiff waves it grows step by step unless each cycle settles every
   length: so the coarser grids' answers are read between their cells' true middles (an odd count's
@@ -436,10 +443,10 @@ life, lean and sway; no setting moves two of these, and each has a randomness of
 | Sway time (`jet_sway_time`) | s | 0.2–20 | 2 | How long one swing there and back takes, seconds. |
 | Sway offset (`jet_sway_offset`) | ° | 0–180 | 0 | How far each jet's swing is behind its neighbour's, degrees of a swing: 0 all swing together, 180 neighbours swing opposite ways. Rounded so that it closes all the way round. |
 | Random place (`jet_random_place`) | % | 0–100 | 0 | Where a new jet starts, %: 0 evenly spaced, 100 anywhere on the edge. |
-| Random start (`jet_random_start`) | % | 0–100 | 0 | When a new jet starts, %: 0 in the order Firing waves sets, 100 at any moment. |
+| Random start (`jet_random_start`) | % | 0–100 | 0 | When a new jet starts, %: 0 in the order Firing waves sets, 100 at any moment, now several at once and now none for a while. |
 | Random life (`jet_random_life`) | % | 0–100 | 0 | How unlike the jets' lives are in length, %: at 100 from a tenth to nearly twice Life. |
-| Random strength (`jet_random_power`) | % | 0–100 | 0 | How unlike the jets are in strength, %: at 100 from none to twice Strength. |
-| Random gas (`jet_random_gas`) | % | 0–100 | 0 | How unlike the jets are in how much gas they carry, %: at 100 from none to twice Gas. |
+| Random strength (`jet_random_power`) | % | 0–100 | 0 | How unlike the jets are in strength, %: at 100 most are weaker than Strength and a few up to four times as strong. |
+| Random gas (`jet_random_gas`) | % | 0–100 | 0 | How unlike the jets are in how much gas they carry, %: at 100 most carry less than Gas and a few up to four times as much. |
 | Random width (`jet_random_width`) | % | 0–100 | 0 | How unlike the jets are in width, %: at 100 from a tenth to nearly twice Width. |
 | Random lean (`jet_random_lean`) | ° | 0–80 | 0 | How far a jet may point to either side of Lean, degrees. |
 | Random sway (`jet_random_sway`) | % | 0–100 | 0 | How far out of step the jets swing, %: 0 as Sway offset sets, 100 each on its own. |
@@ -449,6 +456,11 @@ life, lean and sway; no setting moves two of these, and each has a randomness of
   as a smooth step, then the next one starts in its place, its dice thrown anew. Firing waves k starts
   jet i of n at i k / n of a life. At Life's last stop the jets are always at full strength, so Swell,
   Die away, Firing waves, Random start and Random life do nothing (`gas::acts`).
+- **Chance as in nature** (0.65.0). At Random start 100 a jet starts up to 6 lives from its turn, to either
+  side (`START_FAR`), so starts fall like rain: at times many jets, at times few, with Jets at once as the
+  mean. Lower down it stays near its turn (half a life at most, plus 5.5 lives times the share to the
+  fourth). Random strength and Random gas mix the mean with an exponential's share, at most 4 times it:
+  most jets are small and a few are big, and the mean stays.
 - **What leaves the rim** is worked out on the processor once a frame at 1,024 places round it, clockwise
   from the left: gas, and the push on it straight out and clockwise (`Jets::rim`). The solver
   reads it as a texture (`Fluid::rim`, `sim_rim`) and gives it to the air just outside the rim, thinning as
