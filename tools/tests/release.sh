@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests how releases reach the apps (engine/build.sh, engine/release.sh, engine/send.sh, tools/module-status.sh) on
+# Tests how releases reach the apps (engine/plan.sh, engine/release.sh, engine/send.sh, tools/module-status.sh) on
 # throwaway repos, with stand-ins for cargo, the .aar's packing, curl and gh. Nothing leaves this computer.
 # Run by .agents/hooks/full-check.
 set -euo pipefail
@@ -70,7 +70,7 @@ case "$call" in
   */pulls\?*number*title*) [ ! -e "$ROOT/pr" ] || echo "7 $(cat "$ROOT/pr")" ;;
 esac
 SH
-# The newest engine published, as build.sh reads it.
+# The newest engine published, as plan.sh reads it.
 cat >"$root/bin/curl" <<'SH'
 #!/usr/bin/env bash
 read -r ref commit <"$ROOT/published"
@@ -106,7 +106,7 @@ fresh() {
   git init -q --bare "$root/app.git"
   git clone -q "$root/modules.git" "$root/modules" 2>/dev/null
   mkdir -p "$root/modules/engine/rust/src" "$root/modules/engine/android" "$root/modules/engine/spec/look" "$root/modules/tools"
-  cp "$repo"/engine/{build,release,send,sync,phone}.sh "$root/modules/engine/"
+  cp "$repo"/engine/{plan,release,send,sync,phone}.sh "$root/modules/engine/"
   cp "$repo"/tools/*.sh "$root/modules/tools/"
   echo '[ { "repo": "me/app", "kind": "source", "dest": "engine" } ]' >"$root/modules/engine/apps.json"
   echo 1.0.0 >"$root/modules/engine/VERSION"
@@ -150,7 +150,14 @@ fix() {
   echo "$1" >"$root/modules/engine/rust/src/lib.rs"
   commit_all "$root/modules" "${2:-Fix}"
 }
-build() { git -C "$root/modules" push -q origin "$1"; bash "$root/modules/engine/build.sh" "$@"; }
+# plan <branch> [<word>...]: what a build of that branch does, in $root/plan.
+plan() {
+  local branch="$1"
+  shift
+  : >"$root/plan"
+  GITHUB_OUTPUT="$root/plan" GITHUB_REF_TYPE=branch GITHUB_REF_NAME="$branch" bash "$root/modules/engine/plan.sh" true "$@"
+}
+planned() { sed -n "s/^$1=//p" "$root/plan"; }
 an_aar_app() {
   sed -i 's/"source"/"aar"/' "$root/modules/engine/apps.json"
   commit_all "$root/modules" "An app that takes the .aar"
@@ -242,7 +249,7 @@ commit_all "$root/modules" "Docs"
 git -C "$root/modules" checkout -q feature
 git -C "$root/modules" merge -q --no-edit main
 echo docs >"$root/modules/engine/README.md"
-echo "# changed" >>"$root/modules/engine/build.sh"
+echo "# changed" >>"$root/modules/engine/plan.sh"
 commit_all "$root/modules" "Docs and a script"
 merge_branch feature
 passes release
@@ -310,35 +317,78 @@ refuses send --test app
 says "isn't built yet"
 expect "$(git -C "$root/app.git" branch --list engine-sync)" ""
 
-fresh "a branch's engine is built for \"Update engine\""
+fresh "a branch's engine is built and published for \"Update engine\""
 branch feature 1.1.0 two
-passes build feature
-expect "$(cat "$root/phone")" "feature true"
+rm "$root/engines"
+passes plan feature
+expect "$(planned publish) $(planned phone) $(planned windows)" "true build build"
+
+fresh "an engine built already is published as it is"
+branch feature 1.1.0 two
+passes plan feature
+expect "$(planned publish) $(planned phone) $(planned windows)" "true 5 5"
+
+fresh "a build for one kind of app leaves the other out"
+branch feature 1.1.0 two
+passes plan feature --only windows
+expect "$(planned phone) $(planned windows)" " 5"
+passes plan feature --only both
+expect "$(planned phone) $(planned windows)" "5 5"
+
+fresh "wrong words stop the build"
+refuses plan feature --only linux
+says "--only takes both, phone or windows"
+refuses plan feature --only
+says "--only takes both, phone or windows"
+refuses plan feature --fast
+says 'not "--fast"'
+expect "$(cat "$root/plan")" ""
 
 fresh "a branch's engine doesn't replace another open branch's"
 branch feature 1.1.0 two
 echo "other 0123456789012345678901234567890123456789" >"$root/published"
-refuses build feature
-says "result: other-engine"
-passes build feature --replace
+refuses plan feature
+says "the newest engine is from other"
+expect "$(cat "$root/plan")" ""
+passes plan feature --replace-engine
+expect "$(planned publish)" true
+
+fresh "a branch's engine replaces another's it holds"
+branch other 1.1.0 two
+echo "other $(git -C "$root/modules" rev-parse HEAD)" >"$root/published"
+git -C "$root/modules" checkout -q -b feature
+fix three
+passes plan feature
+expect "$(planned publish)" true
+
+fresh "main's engine is published by its release alone"
+refuses plan main
+says "published by its release"
+
+fresh "a build GitHub can't answer for stops"
+branch feature 1.1.0 two
+echo "other 0123456789012345678901234567890123456789" >"$root/published"
+touch "$root/gh-fails"
+refuses plan feature
+says "GitHub can't say"
 
 fresh "an engine that needs an app change is built and sent there, never published"
 branch feature 1.1.0 two app
 echo "other 0123456789012345678901234567890123456789" >"$root/published"
-passes build feature
-says "only for app"
-expect "$(cat "$root/phone")" "feature false"
+passes plan feature
+says "needs a change in app"
+expect "$(planned publish) $(planned phone)" "false 5"
 passes send --test app
 merge_branch feature
 passes release
 says "it needs a change in app"
-expect "$(cat "$root/phone")" "feature false"
+expect "$(cat "$root/phone" 2>/dev/null)" ""
 expect "$(released 1.1.0)" "$(git -C "$root/modules" rev-parse HEAD)"
 
 fresh "a changelog that names an unknown app stops the build"
 branch feature 1.1.0 two nobody
-refuses build feature
-says "isn't an app of engine/apps.json"
+refuses plan feature
+says "names an app that isn't in engine/apps.json"
 
 fresh "a shallow clone of an app with an old engine-sync takes the release"
 git -C "$root/app" checkout -q -b engine-sync
