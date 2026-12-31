@@ -56,9 +56,9 @@ const LEVEL_MOST: f32 = 0.35;
 /// How many times over its fade's time what was poured is gone, its share under what a map's
 /// eighth bit holds.
 const FADED: f32 = 7.0;
-/// The most the inks spread across a side in one substep, cells² (about a quarter: past it a cell
-/// would pass on more than it holds of a liquid).
-const SPREAD_STEP: f32 = 0.24;
+/// The most the inks spread across a side in one substep, cells² (with what the flow evens out,
+/// maps.wgsl's EVENED_MOST: past it a ripple a cell wide would stay).
+const SPREAD_STEP: f32 = 0.2;
 
 const DYE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 const WATER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;

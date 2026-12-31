@@ -378,10 +378,14 @@ goes with that water as its share of it. So a liquid's share in a cell is always
 shares it came from: never below none or past all, however the flow gathers or spreads the
 water, and what's poured stays in the water exactly; only Fade and pours take it out. The water
 levels out across each side as its weight would push it, and liquids spread into each other
-(Spread, as far as it says on any grid: substeps are added so that each spreads at most 0.24 of a
+(Spread, as far as it says on any grid: substeps are added so that each spreads at most 0.2 of a
 cell's area; test `inks_spread_as_far_as_spread_says_on_any_grid`). A frame is carried in substeps, each reaching at most 2.5 cells (whole cells go through
 a side with all they hold, a part of the next by its slope, never from beyond a wall) and emptying a
 cell by at most 0.35 of it, counting only how much faster the flow leaves the cell than it comes in.
+The levelling and the spread cross at the cell edge nearest the place the water came from, and with
+what the carry itself evens out never come to half a cell (`EVENED_MOST`). (In 0.67.0 they crossed at
+the front of a whole-cell hop: a ripple two cells wide turned over each substep and grew, and ink on
+fine cells broke into stripes; test `ink_stirred_on_a_fine_grid_never_ripples_from_cell_to_cell`.)
 (Until 0.67.0 a side passed a part of one cell at most, so a flow that ran straight through a cell
 counted as emptying it: three to five times the substeps for the same picture.) History (all 2026-12-14): the ink was traced back in half floats and
 every pour drained; then each liquid was carried on its own, its shares came to more than the
@@ -423,6 +427,25 @@ opening and closing would blur the liquid.
 A wall that moves pushes the liquid once, by how fast it moved (radii a second), in the step it
 moves (`FluidCore::feed`). Sloshing is held to `SLOSH_RUN` by the chip's own mean flow, read back a
 step late (`FluidCore::flows`).
+
+### The surface beside a wall
+
+The height map's slope and depth within a few cells of a wall come off the plane that lies closest to all
+the open cells round (`by_wall`): the slope to those within 5.5 × `H_REF` (a size on the screen, at least
+three cells), the depth to those within three cells. (Until 0.68.0 they were a difference between two
+places, one of them in the wall, and the one cell's own depth. Along a round or slanted edge both jumped
+at each step of the grid's stair, and the light on a thrown shape's edge broke into teeth a cell wide,
+plain to see from Cell size 1.5; test
+`a_thrown_round_shape_has_no_teeth_along_its_edge_on_any_grid`.) The liquid itself moves as before.
+
+## A gas's own time
+
+Flow speed (`flow_speed`, %, 5 to 100) runs a gas's time slower than ours (`host::gas`'s `Clock`):
+everything in it is that much slower, its jets' lives, its drift, curls and fade, so it is the same gas in slow
+motion and no thicker (Olex 2026-12-31: "make gas slower without increasing viscosity ... slowly
+propagating smoke from sigarette"). The solid in it moves and spins in our time, and its jets travel
+round it in ours. A liquid has none: what moves it moves in our time. Test
+`slower_flow_is_the_same_gas_in_slow_motion`.
 
 ## Jets
 

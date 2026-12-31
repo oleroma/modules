@@ -61,6 +61,9 @@ const POURED: i32 = 9;
 // number: whole cells and a part of the next). The substeps are counted for less (liquid.rs's
 // REACH): it holds only a flow that sped up since.
 const MOST_REACH: f32 = 3.999;
+// The most a cell gives across a side in a substep by levelling out, spreading and half of what the
+// flow evens out, of the difference (at a half a cell-wide ripple turns over whole).
+const EVENED_MOST: f32 = 0.45;
 @group(0) @binding(0) var<uniform> u: Maps;
 // The flow (depth, flow in radii a second, spin), what was fed (x: wall), the surface (x: its height, y: the
 // shear the water remembers, a second, z: how much thicker than laid the thin film is, a share) as the last step left it (or, for the maps, as this one did).
@@ -155,6 +158,86 @@ fn between(t: texture_2d<f32>, p: vec2<f32>, own: vec2<i32>) -> vec4<f32> {
         return textureLoad(t, own, 0);
     }
     return sum / wt;
+}
+
+// How much of a reading at `p` (`between`) is the liquid's: 1 where all the cells it reads are open.
+fn open_round(p: vec2<f32>) -> f32 {
+    let q = p - 0.5;
+    let i = vec2<i32>(floor(q));
+    let f = q - floor(q);
+    var wt = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let d = vec2<i32>(k & 1, k >> 1u);
+        let w = select(1.0 - f.x, f.x, d.x == 1) * select(1.0 - f.y, f.y, d.y == 1);
+        wt += w * select(0.0, 1.0, open(i + d));
+    }
+    return min(wt, 1.0);
+}
+
+// The surface beside a wall is fitted to the open cells round it (`by_wall`): its slope to those within
+// this many H_REF, a size on the screen whatever the cells, and at least three cells;
+const FIT_WIDE: f32 = 5.5;
+// at most this many places each way;
+const FIT_MOST: f32 = 7.0;
+// and its height to those this near, cells.
+const FIT_NEAR: f32 = 3.0;
+// A cell this near a wall is beside it, cells: the stair is felt that far in.
+const FIT_FROM: f32 = 2.5;
+// The surface at cell `c` by a wall, or in one: its slope (x, y: a unit of height over a radius) and
+// height (z), off the plane that lies closest to all the open cells round it, the nearer the more.
+// The wall takes the cells one side of `c`, and along a round or slanted edge it takes other ones at
+// each step of its stair, and the liquid runs unevenly over those steps; a difference between two
+// places, one of them in the wall, and the one cell's own height jumped from cell to cell, and the
+// light on them broke the edge into teeth a cell wide.
+fn by_wall(c: vec2<i32>, span: f32) -> vec3<f32> {
+    let reach = max(FIT_WIDE * span, 3.0);
+    let step = max(i32(ceil(reach / FIT_MOST)), 1);
+    let far = i32(floor(reach / f32(step)));
+    var n = 0.0;
+    var m = vec2<f32>(0.0);
+    var h = 0.0;
+    var dd = vec3<f32>(0.0);
+    var dh = vec2<f32>(0.0);
+    // The near ones': how much, their middle and their height.
+    var near = vec4<f32>(0.0);
+    for (var y = -far; y <= far; y++) {
+        for (var x = -far; x <= far; x++) {
+            let o = vec2<i32>(x, y) * step;
+            let d = vec2<f32>(o);
+            let part = 1.0 - dot(d, d) / ((reach + 1.0) * (reach + 1.0));
+            if (part <= 0.0 || !open(c + o)) {
+                continue;
+            }
+            let w = part * part;
+            let v = textureLoad(t_hgt, c + o, 0).x;
+            n += w;
+            m += w * d;
+            h += w * v;
+            dd += w * vec3<f32>(d.x * d.x, d.y * d.y, d.x * d.y);
+            dh += w * d * v;
+            let close = max(1.0 - dot(d, d) / (FIT_NEAR * FIT_NEAR), 0.0);
+            near += close * close * vec4<f32>(d, v, 1.0);
+        }
+    }
+    if (n <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let xx = dd.x - m.x * m.x / n;
+    let yy = dd.y - m.y * m.y / n;
+    let xy = dd.z - m.x * m.y / n;
+    let r = dh - m * h / n;
+    let det = xx * yy - xy * xy;
+    // All in one line: no slope but along it.
+    var g = r / max(xx + yy, 1e-6);
+    if (det > 1e-4 * (xx + yy) * (xx + yy)) {
+        g = vec2<f32>(yy * r.x - xy * r.y, xx * r.y - xy * r.x) / det;
+    }
+    // (None near: a wall further off, past the shape.)
+    var deep = h / n - dot(g, m) / n;
+    if (near.w > 1e-6) {
+        deep = (near.z - dot(g, near.xy)) / near.w;
+    }
+    return vec3<f32>(g * span / H_REF, deep);
 }
 
 // How thick the liquid shows (0 dry, 0.5 at rest, 1 the most) that stands `past` its rest depth.
@@ -345,12 +428,14 @@ struct Row {
 
 // A side between two cells along a row. The flow sweeps through it `whole` cells, all they hold
 // (`passed`, of the water; below 0 against `w`), and `part` of the next one (cells), read along
-// that cell's slope: at the middle of the part, `half` from the cell's middle. The rest is of the
-// two cells either side of that part's front edge, `whole` cells back from the side itself:
-// `near`, the water in the cell before them, in the two and in the one after; `behind`, whether
-// the cell the slope reads behind is open; `wet`, the water the part takes, of a cell; `level`, the
-// water levelling out between the two; `spread`, how much of a share spreads between them; and
-// `floor`, what of it all a floor under the text lets through (0 for a wall's side).
+// that cell's slope: at the middle of the part, `half` from the cell's middle. `near` is the water
+// in the four cells round the part's front edge, two either side; `behind`, whether the cell the
+// slope reads behind is open; `wet`, the water the part takes, of a cell. The water levels out
+// (`level`) and shares spread (`spread`) between two cells at the edge nearest to where the flow
+// comes from: the part's front edge, or past half a cell the one behind it (`far`; none if a wall
+// is there). (Always at the front edge, a part near a whole cell undid what the carry evened
+// out, and ink on a fine grid broke into stripes a cell wide, 0.67.0.) `floor`: what of it all a
+// floor under the text lets through (0 for a wall's side).
 struct Side {
     whole: i32,
     part: f32,
@@ -359,6 +444,7 @@ struct Side {
     near: vec4<f32>,
     behind: bool,
     wet: f32,
+    far: bool,
     level: f32,
     spread: f32,
     floor: f32,
@@ -392,14 +478,27 @@ fn side_of(c: vec2<i32>, w: vec2<i32>) -> Side {
     s.near = vec4<f32>(water(at - w), water(at), water(at + w), water(at + 2 * w));
     let n = s.near;
     s.wet = max(slope_at(s, vec4<f32>(n.x), vec4<f32>(n.y), vec4<f32>(n.z), vec4<f32>(n.w)).x, 0.0);
-    // (Less of it through a side the flow takes over half a cell through, so the two never take
-    // more than the cell holds.)
-    s.level = min(u.k5.w, 0.5 * (1.0 - abs(s.part))) * (n.y - n.z);
-    s.spread = spread() * (0.5 * (n.y + n.z));
+    s.far = abs(s.part) > 0.5;
+    let two = side_pair(s);
+    let here = select(0.0, 1.0, s.behind || !s.far);
+    // (The carry evens out a cell-wide ripple by itself, all of it half a cell through; with the
+    // spread and the levelling it must not turn it over whole, or it stays.)
+    let evened = min(abs(s.part), 1.0 - abs(s.part));
+    let room = max(EVENED_MOST - 0.5 * evened - spread(), 0.0);
+    s.level = here * min(u.k5.w, room) * (two.x - two.y);
+    s.spread = here * spread() * (0.5 * (two.x + two.y));
     for (var j = 0; j < abs(s.whole); j++) {
         s.passed += select(water(c - j * w), -water(c + (1 + j) * w), backward);
     }
     return s;
+}
+
+// The water in the two cells side `s` levels out between, along the row.
+fn side_pair(s: Side) -> vec2<f32> {
+    if (!s.far) {
+        return s.near.yz;
+    }
+    return select(s.near.xy, s.near.zw, s.half < 0.0);
 }
 
 // What the part of a cell side `s` sweeps holds, a cell's worth, read along its slope: of what the
@@ -466,8 +565,14 @@ fn side_flux(
     q0: vec4<f32>, q1: vec4<f32>, q2: vec4<f32>, q3: vec4<f32>,
 ) -> vec4<f32> {
     var f = s.part * s.wet * slope_at(s, q0, q1, q2, q3);
-    f += s.level * select(q2, q1, s.level > 0.0);
-    f -= s.spread * (q2 - q1);
+    var a = q1;
+    var b = q2;
+    if (s.far) {
+        a = select(q0, q2, s.half < 0.0);
+        b = select(q1, q3, s.half < 0.0);
+    }
+    f += s.level * select(b, a, s.level > 0.0);
+    f -= s.spread * (b - a);
     for (var j = 0; j < s.whole; j++) {
         f += textureLoad(t_src, c - j * w, k, 0);
     }
@@ -667,12 +772,29 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(o_flow, c, vec4<f32>(rg, clamp(glows / 4.0, 0.0, 1.0), kept));
     textureStore(o_ink, c, clamp(vec4<f32>(colour, dye), vec4<f32>(0.0), vec4<f32>(1.0)));
     // The surface: its tilt (red, green), thickness (blue).
-    let at = vec2<f32>(s) + 0.5;
+    let at = vec2<f32>(c) + 0.5;
     let span = u.k2.z;
     // The surface's slope, read over the dot's own spacing (H_REF) whatever the grid's cells.
     let k = 1.0 / (2.0 * H_REF);
-    var hx = (between(t_hgt, at + vec2<f32>(span, 0.0), s).x - between(t_hgt, at - vec2<f32>(span, 0.0), s).x) * k;
-    var hy = (between(t_hgt, at + vec2<f32>(0.0, span), s).x - between(t_hgt, at - vec2<f32>(0.0, span), s).x) * k;
+    let taps = max(span, FIT_FROM);
+    let across = open_round(at + vec2<f32>(taps, 0.0)) * open_round(at - vec2<f32>(taps, 0.0));
+    let down = open_round(at + vec2<f32>(0.0, taps)) * open_round(at - vec2<f32>(0.0, taps));
+    let clear = across * down;
+    var slope = vec2<f32>(0.0);
+    var stands = textureLoad(t_hgt, s, 0).x;
+    if (clear > 0.0) {
+        slope = clear * k * vec2<f32>(
+            between(t_hgt, at + vec2<f32>(span, 0.0), s).x - between(t_hgt, at - vec2<f32>(span, 0.0), s).x,
+            between(t_hgt, at + vec2<f32>(0.0, span), s).x - between(t_hgt, at - vec2<f32>(0.0, span), s).x,
+        );
+    }
+    if (clear < 1.0) {
+        let wall = by_wall(c, span);
+        slope += (1.0 - clear) * wall.xy;
+        stands = mix(wall.z, stands, clear);
+    }
+    var hx = slope.x;
+    var hy = slope.y;
     let e = 127.0 / SLOPE;
     let tm = length(vec2<f32>(hx, hy)) * e;
     if (soft > 0.0 && tm > 0.0) {
@@ -692,7 +814,7 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
     // cell's mass is of the thinner water there, so what it holds past its rest raises the
     // surface only that share as high.
     let room = 1.0 - cover_at(s) * u.k3.z;
-    let past = (r.x - 1.0) * room;
+    let past = stands / u.k3.x * room;
     let thick = thick_of(past);
     let b = clamp(floor(64.0 + 191.0 * thick), 64.0, 255.0) / 255.0;
     // Alpha: whole but where there is a thin film, then that film's thickness against what was laid, a

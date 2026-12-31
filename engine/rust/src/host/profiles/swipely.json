@@ -12,6 +12,7 @@
     "swirl": 0,
     "swirl_size": 0.29,
     "swirl_energy": 1,
+    "flow_speed": 100,
     "rise": 0,
     "rise_x": 0,
     "rise_y": 0,
