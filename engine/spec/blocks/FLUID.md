@@ -396,6 +396,10 @@ of dots. Tests `a_pour_keeps_all_of_itself_however_the_water_moves`,
 `a_little_poured_stays_a_little_however_long_it_mixes`,
 `buckets_poured_into_thin_stirred_water_stay_within_the_water`.
 
+A pour that moves pours all along its way since the last step, as much in all, and so does a finger's push
+(`pour_way`; `FluidInput::finger_dx`): at its end alone, a finger that moved further in a step than its pour is
+wide left a row of dots (test `a_fast_fingers_ink_is_a_line_not_dots`).
+
 A pour takes the place of what's under it at Pour's rate and at the rate the water flows through
 it, so a stream carries off only the poured liquid (test
 `a_stream_poured_over_other_liquids_carries_only_its_own`). It dyes the water all along the way it

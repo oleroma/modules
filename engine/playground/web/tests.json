@@ -6,5 +6,5 @@
   {"name": "Oil on dark water", "look": "Swipely", "note": "The same film as oil (index 1.47) on black liquid, where its colours are strongest.", "set": {"iri_light": 4, "iri_index": 1.47, "iri_thickness": 380, "liquid_dye": 100, "liquid_brightness": 0.03, "glow_liquid": 0, "power": 4, "light_detail": 4, "light_fps": 60, "light_steps": 60}, "view": [292, 292], "speed": 0.5, "play": {"hold": 24}},
   {"name": "Thin film on Oryx", "look": "Oryx win", "note": "The film over Oryx win's own look.", "set": {"iri_light": 4, "iri_thickness": 450, "power": 4, "light_detail": 4, "light_fps": 60, "light_steps": 60}, "view": [700, 80], "speed": 0.5, "play": {"hold": 24}},
   {"name": "Slow smoke", "look": "Vinyl", "note": "The gas in slow motion: Flow speed at 30 %, thin strands that drift and curl like cigarette smoke. Set Flow speed to 100 to compare.", "set": {"flow_speed": 30, "jet_count": 10, "jet_width": 4, "jet_power": 40, "jet_life": 6, "swirl": 2}},
-  {"name": "Coarse cells", "look": "Swipely", "note": "Cell size 2.6: throw the circle to and fro. Its edge stays smooth.", "set": {"power": 2, "detail": 2.6}}
+  {"name": "Coarse cells", "look": "Swipely", "note": "Cell size 2.6: throw the circle to and fro and stir it fast. Its edge, the shadows beside the swirls and the ink's edges stay smooth.", "set": {"power": 2, "detail": 2.6}}
 ]

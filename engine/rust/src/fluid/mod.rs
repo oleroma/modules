@@ -291,6 +291,12 @@ pub struct FluidInput {
     /// middle; the dot's middle in swipely).
     pub pour_x: f32,
     pub pour_y: f32,
+    /// How far the pour and the finger moved over the liquid since the last step, to where they are now
+    /// (radii; 0, 0: from no other place): they work all along that way, not only at its end.
+    pub pour_dx: f32,
+    pub pour_dy: f32,
+    pub finger_dx: f32,
+    pub finger_dy: f32,
     /// When the shape changes: where the new shape's middle is in the old one's (radii). A shape
     /// that grows or shrinks on one side keeps its liquid where it was, and its walls that moved
     /// push the liquid by them in or draw it out after them.
@@ -386,6 +392,10 @@ impl Default for FluidInput {
             domain: None,
             pour_x: 0.0,
             pour_y: 0.0,
+            pour_dx: 0.0,
+            pour_dy: 0.0,
+            finger_dx: 0.0,
+            finger_dy: 0.0,
             shift_x: 0.0,
             shift_y: 0.0,
             most_cells: 40_000,
@@ -651,6 +661,8 @@ impl FluidCore {
     pub const TURBULENCE: f32 = 0.6;
     /// How far a finger's push reaches (to 1/e), of its width at half strength.
     pub const FINGER_REACH: f32 = 0.6;
+    /// At most this many places along a fast finger's way in a step does it push at.
+    const FINGER_PLACES: f32 = 32.0;
     pub const EDDY_TURN: f32 = 0.5;
     pub const SWIRL_KEEP: f32 = 3.0;
     pub const SWIRL_SHARE: f32 = 0.5;

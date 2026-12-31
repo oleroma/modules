@@ -309,13 +309,21 @@ impl FluidCore {
         }
         let mvx = i.finger_vx / rr - self.last_vx;
         let mvy = i.finger_vy / rr - self.last_vy;
-        self.splat(
-            lx,
-            ly,
-            Self::FINGER_REACH * i.finger_width,
-            mvx * m.drive * 0.8,
-            mvy * m.drive * 0.8,
-        );
+        // A finger that moved further than its own push is wide since the last step pushes all along its
+        // way, as much in all: at its end alone a fast one left a row of dents, one a step.
+        let wide = Self::FINGER_REACH * i.finger_width;
+        let way = jm::hypot(i.finger_dx, i.finger_dy);
+        let places = (way / (0.5 * wide)).ceil().clamp(1.0, Self::FINGER_PLACES);
+        for k in 0..places as usize {
+            let back = k as f32 / places;
+            self.splat(
+                lx - i.finger_dx * back,
+                ly - i.finger_dy * back,
+                wide,
+                mvx * m.drive * 0.8 / places,
+                mvy * m.drive * 0.8 / places,
+            );
+        }
     }
 
     /// After the flow: the sparkles, the ink's picture, the flow's and the surface's.
