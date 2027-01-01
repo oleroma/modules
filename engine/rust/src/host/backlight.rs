@@ -5,7 +5,7 @@
 //! as a natural light's behind it would be. What the gas does with that light is the solver's
 //! (`gpu::light`): this says what the lamp gives, from the settings ([`settings::BACKLIGHT`]).
 
-use super::jets::{dice, Control, Die, Jets, Random};
+use super::jets::{self, dice, Control, Die, Jets, Random};
 use super::settings::{S, SETTINGS};
 use crate::gpu::light::{Lamp, BUMPS_AGAIN, RAYS};
 use std::f32::consts::TAU;
@@ -19,15 +19,18 @@ const ZONE_PLACES: usize = 256;
 /// How far the light's edge bulges out and dents in at Uneven rim light 100, a share of Falloff.
 const BULGE_MOST: f32 = 0.8;
 
-/// The beams as settings `v` ([`SETTINGS`]' order) have them; none: the lamp is off.
-fn beams(v: &[f32]) -> Option<Control> {
+/// The beams as settings `set` ([`SETTINGS`]' order) have them, which the music leaves at `v` now;
+/// none: the lamp is off.
+fn beams(set: &[f32], v: &[f32]) -> Option<Control> {
     let g = |s: S| v[s as usize];
     let share = |s: S| g(s) / 100.0;
     (g(S::BACK_LIGHT) > 0.0).then(|| Control {
-        count: g(S::BACK_BEAMS).round() as usize,
+        count: set[S::BACK_BEAMS as usize].round() as usize,
+        now: jets::now(S::BACK_BEAMS, set, v),
         strength: 0.0,
         gas: 1.0,
         width: g(S::BACK_WIDTH).max(SETTINGS[S::BACK_WIDTH as usize].min),
+        faster: 0.0,
         strands: 1.0,
         haze: 0.0,
         life: Some(g(S::BACK_LIFE).max(SETTINGS[S::BACK_LIFE as usize].min)),
@@ -47,7 +50,7 @@ fn beams(v: &[f32]) -> Option<Control> {
             ..Random::default()
         },
         seed: g(S::BACK_DICE) as u32,
-        music: None,
+        notes: None,
     })
 }
 
@@ -160,16 +163,16 @@ pub struct Backlight {
 }
 
 impl Backlight {
-    /// The lamp at time `t` (s) as settings `v` have it, behind the solid `body` in a gas that lies in
+    /// The lamp at time `t` (s) as settings `set` have it, which the music leaves at `v`, behind the solid `body` in a gas that lies in
     /// `rect` (design units, `mm` millimetres each) and is of the linear colour `gas`; none: off.
     pub fn lamp(
         &mut self,
-        v: &[f32],
+        (set, v): (&[f32], &[f32]),
         t: f64,
         (rect, body, mm): ([f32; 4], Option<[f32; 3]>, f32),
         gas: [f32; 3],
     ) -> Option<Lamp> {
-        let c = beams(v)?;
+        let c = beams(set, v)?;
         self.beams.advance(&c, t);
         let g = |s: S| v[s as usize];
         let gone = (t - self.last.replace(t).unwrap_or(t)).max(0.0);
@@ -238,7 +241,9 @@ mod tests {
     #[test]
     fn the_lamp_is_off_until_it_has_some_brightness() {
         let v = set(&[]);
-        assert!(Backlight::default().lamp(&v, 0.0, AT, [1.0; 3]).is_none());
+        assert!(Backlight::default()
+            .lamp((&v, &v), 0.0, AT, [1.0; 3])
+            .is_none());
         assert!(acts(S::BACK_LIGHT, &v) && !acts(S::BACK_REACH, &v));
         let v = set(&[(S::BACK_LIGHT, 100.0), (S::BACK_BEAMS, 0.0)]);
         assert!(acts(S::BACK_REACH, &v) && !acts(S::BACK_WIDTH, &v));
@@ -249,7 +254,7 @@ mod tests {
         let v = set(&[(S::BACK_LIGHT, 100.0), (S::BACK_REACH, 30.0)]);
         let mut b = Backlight::default();
         let rims: Vec<Vec<f32>> = (0..120)
-            .filter_map(|k| b.lamp(&v, f64::from(k) / 30.0, AT, [1.0; 3]))
+            .filter_map(|k| b.lamp((&v, &v), f64::from(k) / 30.0, AT, [1.0; 3]))
             .inspect(|l| assert_eq!((l.rim.len(), l.reach), (RAYS, 150.0)))
             .map(|l| l.rim.iter().map(|r| r[0] + r[1]).collect())
             .collect();
@@ -274,8 +279,8 @@ mod tests {
         ];
         let v = set(&[&alone, pairs].concat());
         let mut b = Backlight::default();
-        b.lamp(&v, 0.0, AT, [1.0; 3]);
-        b.lamp(&v, t, AT, [1.0; 3]).expect("on")
+        b.lamp((&v, &v), 0.0, AT, [1.0; 3]);
+        b.lamp((&v, &v), t, AT, [1.0; 3]).expect("on")
     }
     fn ends(v: &[f32]) -> (f32, f32) {
         let f = |a: (f32, f32), b: &f32| (a.0.min(*b), a.1.max(*b));

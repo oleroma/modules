@@ -7,9 +7,10 @@
 //! is the app's WGSL.
 
 use super::backlight::{self, Backlight};
+use super::follow::{self, Beats};
 use super::freeze::{self, Freeze};
-use super::jets::{self, Control, Jets, Music};
-use super::music::Ear;
+use super::jets::{self, Control, Jets, Notes};
+use super::music::{Ear, Taste};
 use super::settings::{self, S, SETTINGS};
 use crate::bank::json::Json;
 use crate::gpu::{Effects, Fluid, Step};
@@ -50,12 +51,25 @@ pub const USES: [S; 20] = [
 ];
 
 /// Every setting a gas runs on, in the order an app shows them: the flow's ([`USES`]), the jets'
-/// ([`settings::JETS`]), the light's behind it ([`settings::BACKLIGHT`]) and the freeze's ([`settings::FREEZE`]).
+/// ([`settings::JETS`]), the light's behind it ([`settings::BACKLIGHT`]) and the freeze's
+/// ([`settings::FREEZE`]); each with what belongs to it right after it: its randomness, then how it
+/// follows the music.
 pub fn all() -> impl Iterator<Item = S> {
-    USES.into_iter()
-        .chain(settings::JETS)
-        .chain(settings::BACKLIGHT)
-        .chain(settings::FREEZE)
+    let own = USES.into_iter();
+    let own = own.chain(settings::JETS).chain(settings::BACKLIGHT);
+    own.chain(settings::FREEZE).flat_map(|s| {
+        let random = settings::RANDOMNESS.iter();
+        // (After its randomness, where it has any.)
+        let of = random
+            .clone()
+            .find(|(_, r)| *r == s)
+            .map_or(s, |(of, _)| *of);
+        let waits = of == s && random.clone().any(|(of, _)| *of == s);
+        let follows = settings::FOLLOWS.iter().find(|f| f.setting == of);
+        let follows = follows.filter(|_| !waits);
+        let music = follows.into_iter().flat_map(|f| [f.source, f.by]);
+        std::iter::once(s).chain(music)
+    })
 }
 
 /// Whether a gas runs on setting `name` ([`all`]).
@@ -70,8 +84,107 @@ pub fn acts(s: S, vals: &[f32]) -> bool {
         s if settings::JETS.contains(&s) => jets::acts(s, vals),
         s if settings::BACKLIGHT.contains(&s) => backlight::acts(s, vals),
         s if settings::FREEZE.contains(&s) => freeze::acts(s, vals),
-        _ => true,
+        s => {
+            let mut follows = settings::FOLLOWS.iter();
+            match follows.find(|f| f.source == s || f.by == s) {
+                Some(f) => acts(f.setting, vals) && follow::acts(f, s, vals),
+                None => true,
+            }
+        }
     }
+}
+
+/// Whether anything of a gas with settings `vals` hears the music: an app listens, and hands it on
+/// ([`Gases::hear`]), only while it does.
+pub fn hears(vals: &[f32]) -> bool {
+    Notes::of(vals).is_some() || follow::any(vals)
+}
+
+/// What an engine before 0.72.0 had the music's jets set to ([`carried`]), by name, and its defaults.
+const MUSIC_BEFORE: [(&str, f32); 13] = [
+    ("music_power", 0.0),
+    ("music_gas", 50.0),
+    ("music_thin_faster", 50.0),
+    ("music_fall", 0.12),
+    ("music_lows", 100.0),
+    ("music_lows_width", 24.0),
+    ("music_mids", 100.0),
+    ("music_mids_width", 9.0),
+    ("music_highs", 100.0),
+    ("music_highs_width", 3.0),
+    ("music_lows_to", 200.0),
+    ("music_highs_from", 3000.0),
+    ("music_quietest", -24.0),
+];
+
+/// The music's jets as they were saved before 0.72.0, when they had sliders of their own, as today's
+/// settings: what to set so that they blow as they did. `saved` gives a setting's value by its name, the
+/// old ones' where saved and today's as they are now. Empty when nothing old is saved.
+///
+/// Alone, the music's jets come out as they were. Beside others they now share those's Gas and randomness.
+pub fn carried(saved: impl Fn(&str) -> Option<f32>) -> Vec<(S, f32)> {
+    if MUSIC_BEFORE.iter().all(|(name, _)| saved(name).is_none()) {
+        return Vec::new();
+    }
+    let was = |name: &str| {
+        let default = MUSIC_BEFORE.iter().find(|(n, _)| *n == name);
+        saved(name).unwrap_or(default.map_or(0.0, |(_, v)| *v))
+    };
+    let now = |s: S| saved(SETTINGS[s as usize].name).unwrap_or(SETTINGS[s as usize].default);
+    let mut set = vec![
+        (S::NOTE_FALL, was("music_fall")),
+        (S::LOWS_TO, was("music_lows_to")),
+        (S::HIGHS_FROM, was("music_highs_from")),
+        (S::QUIETEST, was("music_quietest")),
+    ];
+    let power = was("music_power");
+    if power > 0.0 {
+        let faster = was("music_thin_faster") / 100.0;
+        let alone = now(S::JETS) < 0.5;
+        let wide = |s: f32| s.max(SETTINGS[S::JET_WIDTH as usize].min);
+        let width = wide(if alone {
+            was("music_mids_width")
+        } else {
+            now(S::JET_WIDTH)
+        });
+        // (Thinner was faster from 24 degrees on; now it is from Width on.)
+        let speed = (24.0 / width).powf(faster);
+        let push = power * speed * speed;
+        let strength = if alone {
+            push.min(SETTINGS[S::JET_POWER as usize].max)
+        } else {
+            now(S::JET_POWER).max(1.0)
+        };
+        let times = push / strength;
+        set.push((S::JET_THIN_FASTER, 100.0 * faster));
+        if alone {
+            set.extend([
+                (S::JET_POWER, strength),
+                (S::JET_GAS, was("music_gas") * speed / times),
+                (S::JET_WIDTH, width),
+                (S::JET_RANDOM_POWER, 0.0),
+                (S::JET_RANDOM_GAS, 0.0),
+                (S::JET_RANDOM_WIDTH, 0.0),
+                // (Nor did they follow what the other jets do.)
+                (S::JET_POWER_FOLLOWS, 0.0),
+                (S::JET_GAS_FOLLOWS, 0.0),
+                (S::JET_WIDTH_FOLLOWS, 0.0),
+            ]);
+        }
+        for (note, note_width, part) in [
+            (S::NOTE_LOWS, S::NOTE_LOWS_WIDTH, "music_lows"),
+            (S::NOTE_MIDS, S::NOTE_MIDS_WIDTH, "music_mids"),
+            (S::NOTE_HIGHS, S::NOTE_HIGHS_WIDTH, "music_highs"),
+        ] {
+            set.push((note, was(part) * times));
+            set.push((note_width, 100.0 * was(&format!("{part}_width")) / width));
+        }
+    }
+    for (s, v) in &mut set {
+        let d = &SETTINGS[*s as usize];
+        *v = v.clamp(d.min, d.max);
+    }
+    set
 }
 
 /// The settings at their defaults, in [`SETTINGS`]' order.
@@ -214,12 +327,6 @@ impl Gases {
         effects_of(self.vals.get(key).unwrap_or(&d), mm, colour)
     }
 
-    /// How fast gas `key` thins away, a share a second ([`fade_of`]).
-    fn fade_rate(&self, key: &str) -> f32 {
-        let d = gas_defaults();
-        fade_of(self.vals.get(key).unwrap_or(&d))
-    }
-
     /// Hands gas `key`'s source the picture it reads (straight rgba, rows top first), or none.
     pub fn picture(
         &mut self,
@@ -243,20 +350,24 @@ impl Gases {
     }
 
     /// Hands gas `key` the next of the music's samples (one channel, -1..1, `rate` a second), all that
-    /// have come since the last call: each note and hit in them blows a jet (the group Music jets).
-    /// Costs nothing while the music blows none.
+    /// have come since the last call: each note and hit in them may blow a jet (the group Jets from
+    /// notes), and each setting may follow how loud they are. An app calls it while [`hears`] says so, or
+    /// while it wants the beats itself ([`Gases::beats`]).
     pub fn hear(&mut self, key: &str, rate: f32, samples: &[f32]) {
-        let Some(music) = self.vals.get(key).and_then(|v| Music::of(v)) else {
-            self.ears.remove(key);
-            return;
-        };
+        let taste = Taste::of(self.vals.get(key).unwrap_or(&gas_defaults()));
         let new = self.ears.get(key).is_none_or(|e| e.rate() != rate);
         if new {
             self.ears.insert(key.to_owned(), Ear::new(rate));
         }
         if let Some(ear) = self.ears.get_mut(key) {
-            ear.hear(samples, &music.taste);
+            ear.hear(samples, &taste);
         }
+    }
+
+    /// How hard the music gas `key` hears beats now, 0..1: all of it, its lows, mids and highs
+    /// ([`follow::Source::ALL`]), for what an app moves itself.
+    pub fn beats(&self, key: &str) -> Beats {
+        self.ears.get(key).map_or([0.0; 4], Ear::beats)
     }
 
     /// Steps gas `key` up to time `t` (s), poured by its source `wgsl` and by the jets from its
@@ -270,35 +381,36 @@ impl Gases {
         at: &GasPlace,
         t: f64,
     ) -> Result<(), String> {
-        let g = |s: S| self.get(key, SETTINGS[s as usize].name).unwrap_or(0.0);
+        let set = self.vals.get(key).cloned().unwrap_or_else(gas_defaults);
+        if let Some(ear) = self.ears.get_mut(key) {
+            ear.keep(t, &Taste::of(&set));
+        }
+        // What the music makes of the settings now.
+        let vals = follow::driven(&set, &self.beats(key));
+        let g = |s: S| vals[s as usize];
         let mut step = Step {
             uniforms: at.uniforms.clone(),
             rect: at.rect,
             ring: at.ring,
             cells: at.cells,
             swirl: g(S::SWIRL),
-            fade: self.fade_rate(key),
+            fade: fade_of(&vals),
             drag: g(S::DRAG),
             body: at.body,
         };
         // The solid turns, and its jets go round it, in our time: in the gas's, faster by as much.
         let speed = speed_of(g(S::FLOW_SPEED));
-        let mut e = self.effects(key, at.mm, at.colour);
+        let mut e = effects_of(&vals, at.mm, at.colour);
         e.spin /= speed;
         // (The lamp is no part of the gas: its beams move in our time.)
-        let defaults = gas_defaults();
         let lamp = self.lamps.entry(key.to_owned()).or_default().lamp(
-            self.vals.get(key).unwrap_or(&defaults),
+            (&set, &vals),
             t,
             (at.rect, at.body, at.mm),
             self.tints.get(key).copied().unwrap_or([1.0; 3]),
         );
-        let music = self.vals.get(key).and_then(|v| Music::of(v));
-        if let (Some(ear), Some(music)) = (self.ears.get_mut(key), music) {
-            ear.keep(t, &music.taste);
-        }
         let freeze = self.freezes.entry(key.to_owned()).or_default();
-        let frozen = freeze.advance(self.vals.get(key).unwrap_or(&defaults), at.mm, t);
+        let frozen = freeze.advance(&set, at.mm, t);
         // Frozen and left alone, no step would change it: none is taken, and its time stands still.
         let rests = freeze.rests(frozen, &step);
         if let Some(f) = &frozen {
@@ -307,7 +419,7 @@ impl Gases {
         let speed = if rests { 0.0 } else { speed };
         let t = self.clocks.entry(key.to_owned()).or_default().at(t, speed);
         let _timing = Timing::of(Count::StepNs);
-        let blowing = self.vals.get(key).and_then(|v| Control::of(v));
+        let blowing = Control::of(&set, &vals);
         // (At rest nothing blows and the jets stand still too, where they are on the rim.)
         let rim = blowing.filter(|_| !rests).map(|mut c| {
             c.travel /= speed;
@@ -459,7 +571,12 @@ mod tests {
         let every = named(file.get("every").expect("every"));
         // Left at the engine's own: nothing Vinyl moves.
         let own = [S::SWIRL_ENERGY, S::RISE, S::RISE_X, S::CLING];
-        for s in all().filter(|s| !own.contains(s)) {
+        let follows = |s: &S| {
+            settings::FOLLOWS
+                .iter()
+                .any(|f| f.source == *s || f.by == *s)
+        };
+        for s in all().filter(|s| !own.contains(s) && !follows(s)) {
             let name = SETTINGS[s as usize].name;
             assert!(every.iter().any(|n| n == name), "{name} is missing");
         }
@@ -473,6 +590,59 @@ mod tests {
         assert_eq!(looks[0].vals[S::JETS as usize], 16.0);
         assert_eq!(looks[1].vals[S::JETS as usize], 24.0);
         assert_eq!(looks[1].vals[S::JET_RANDOM_PLACE as usize], 0.0);
+    }
+
+    #[test]
+    fn each_setting_stands_right_by_what_belongs_to_it() {
+        // Olex 2027-01-01: "each parameter that can be randomized should go near parameter it relates to".
+        let all: Vec<S> = all().collect();
+        let at = |s: S| all.iter().position(|a| *a == s).expect("in the list");
+        for (i, s) in all.iter().enumerate() {
+            assert_eq!(at(*s), i, "{s:?} is there once");
+        }
+        for (s, (of, part)) in settings::parts() {
+            assert!(at(s) > at(of) && at(s) - at(of) <= 3, "{s:?} by {of:?}");
+            let (s, of) = (&SETTINGS[s as usize], &SETTINGS[of as usize]);
+            assert_eq!(s.group, of.group, "{part:?} {}", s.name);
+        }
+    }
+
+    /// The music's jets saved with sliders of their own blow as they did.
+    #[test]
+    fn what_was_saved_of_the_musics_jets_is_carried_over() {
+        let carry = |saved: &[(&str, f32)]| {
+            carried(|name| saved.iter().find(|(n, _)| *n == name).map(|(_, v)| *v))
+        };
+        let of = |set: &[(S, f32)], s: S| set.iter().find(|(k, _)| *k == s).expect("set").1;
+        assert!(carry(&[("jet_count", 16.0), ("jet_power", 80.0)]).is_empty());
+        // Alone: the old look "Music".
+        let set = carry(&[
+            ("jet_count", 0.0),
+            ("music_power", 300.0),
+            ("music_gas", 150.0),
+            ("music_lows", 170.0),
+        ]);
+        let music = &looks()[4];
+        assert_eq!(music.name, "Music");
+        for (s, v) in &set {
+            let look = music.vals[*s as usize];
+            assert!(
+                (v - look).abs() <= 0.02 * look.abs() + 2.0,
+                "{s:?} {v} {look}"
+            );
+        }
+        // Beside others, whose sliders stay: a bass at 24 degrees was pushed by Strength alone.
+        let set = carry(&[
+            ("jet_count", 16.0),
+            ("jet_width", 8.0),
+            ("music_power", 100.0),
+        ]);
+        assert!(set
+            .iter()
+            .all(|(s, _)| *s != S::JET_POWER && *s != S::JET_WIDTH));
+        let slower = 8.0 / (8.0 * of(&set, S::NOTE_LOWS_WIDTH) / 100.0);
+        let push = 50.0 * of(&set, S::NOTE_LOWS) / 100.0 * slower;
+        assert!((push - 100.0).abs() < 1.0, "{push}");
     }
 
     #[test]

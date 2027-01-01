@@ -9,6 +9,8 @@
 //! away once it ends. All of it runs in the sound's own time, 200 times a second, so it is the same at
 //! every frame rate.
 
+use super::follow::Beats;
+use super::settings::{S, SETTINGS};
 use std::f32::consts::TAU;
 
 /// The pitches the filters cover, Hz, and where notes are told apart finely.
@@ -59,6 +61,13 @@ const STARTS: f32 = 0.08;
 const HEARD: f32 = 0.02;
 /// How fast a voice's pitch follows its sound's, s.
 const GLIDE: f32 = 0.03;
+/// A beat ([`Beat`]): how long it takes to die down, s, how long what it was lately is remembered, s, and
+/// how much of it is how loud the sound is and how much that it just got louder, by how much at once.
+const BEAT_FALL: f32 = 0.12;
+const BEAT_LATELY: f32 = 0.8;
+const BEAT_LOUD: f32 = 0.6;
+const BEAT_HIT: f32 = 0.7;
+const BEAT_RISE: f32 = 1.0 / 3.0;
 /// With no samples for this long, s, it is silent: sound comes in pieces, not one each frame.
 const PATIENCE: f64 = 0.15;
 
@@ -83,6 +92,18 @@ pub struct Taste {
 }
 
 impl Taste {
+    /// How to listen as settings `v` have it.
+    pub fn of(v: &[f32]) -> Taste {
+        let g = |s: S| v[s as usize];
+        let lows_to = g(S::LOWS_TO).max(1.5 * LOWEST);
+        Taste {
+            lows_to,
+            highs_from: g(S::HIGHS_FROM).clamp(1.5 * lows_to, HIGHEST / 1.5),
+            quietest: g(S::QUIETEST),
+            fall: g(S::NOTE_FALL).max(SETTINGS[S::NOTE_FALL as usize].min),
+        }
+    }
+
     pub fn part(&self, hz: f32) -> Part {
         if hz < self.lows_to {
             Part::Lows
@@ -181,9 +202,35 @@ struct Band {
     alone: f32,
 }
 
+/// How loud a strength `share` of the loudest is, 0..1: nothing below the quietest heard.
+fn above(share: f32, taste: &Taste) -> f32 {
+    let least = 10f32.powf(taste.quietest.min(-1.0) / 20.0).powf(LOUDNESS);
+    ((share.powf(LOUDNESS) - least) / (1.0 - least)).max(0.0)
+}
+
 /// The least time between two starts of voices at `hz`, s: a drum roll's, or a few of its waves.
 fn again(hz: f32) -> f32 {
     (4.0 / hz).max(0.08)
+}
+
+/// How hard a sound beats: a held one moves it some, a hit fully, and it dies down after.
+#[derive(Clone, Copy, Debug, Default)]
+struct Beat {
+    loud: f32,
+    lately: f32,
+}
+
+impl Beat {
+    /// A tick on, the sound as loud as `loud` (0..1).
+    fn tick(&mut self, loud: f32) {
+        self.loud = loud.min(1.0).max(self.loud * (-TICK / BEAT_FALL).exp());
+        self.lately += (self.loud - self.lately) * (1.0 - (-TICK / BEAT_LATELY).exp());
+    }
+
+    fn now(&self) -> f32 {
+        let hit = ((self.loud - self.lately) / BEAT_RISE).clamp(0.0, 1.0);
+        (BEAT_LOUD * self.loud + BEAT_HIT * hit).min(1.0)
+    }
 }
 
 /// Listens to one sound.
@@ -194,6 +241,10 @@ pub struct Ear {
     hides: Vec<f32>,
     /// The loudest strength lately in the lows, mids and highs.
     loudest: [f32; 3],
+    /// The same of all of it at once.
+    loudest_whole: f32,
+    /// How hard it all beats, then its lows, mids and highs ([`super::follow::Source::ALL`]).
+    beats: [Beat; 4],
     voices: Vec<Voice>,
     next: u32,
     /// Its clock, s, and how far it is into the next tick.
@@ -263,6 +314,8 @@ impl Ear {
             bands,
             hides,
             loudest: [LOUDEST_LEAST; 3],
+            loudest_whole: LOUDEST_LEAST,
+            beats: [Beat::default(); 4],
             voices: Vec::new(),
             next: 0,
             now: 0.0,
@@ -280,6 +333,16 @@ impl Ear {
     /// The voices sounding or dying away now.
     pub fn voices(&self) -> &[Voice] {
         &self.voices
+    }
+
+    /// How hard the music beats now: all of it, and its lows, mids and highs.
+    pub fn beats(&self) -> Beats {
+        self.beats.map(|b| b.now())
+    }
+
+    /// Whether anything of what it heard is still to die away.
+    fn rings(&self) -> bool {
+        !self.voices.is_empty() || self.beats.iter().any(|b| b.loud > HEARD)
     }
 
     /// Hears the next `samples` (-1..1).
@@ -310,7 +373,7 @@ impl Ear {
         self.kept = Some(t);
         self.waited = if self.fresh { 0.0 } else { self.waited + dt };
         self.fresh = false;
-        if self.waited > PATIENCE && !self.voices.is_empty() {
+        if self.waited > PATIENCE && self.rings() {
             self.hear(&vec![0.0; (dt * f64::from(self.rate)) as usize], taste);
             self.fresh = false;
         }
@@ -343,13 +406,12 @@ impl Ear {
             *l = l.max(s);
         }
         let most = self.loudest.iter().copied().fold(0.0, f32::max);
-        let least = 10f32.powf(taste.quietest.min(-1.0) / 20.0).powf(LOUDNESS);
         self.bands
             .iter()
             .zip(s)
             .map(|(b, s)| {
                 let l = self.loudest[taste.part(b.hz) as usize].max(PART_LEAST * most);
-                (((s / l).powf(LOUDNESS) - least) / (1.0 - least)).max(0.0)
+                above(s / l, taste)
             })
             .collect()
     }
@@ -358,10 +420,27 @@ impl Ear {
         self.now += TICK;
         let strength = self.strengths();
         let loud = self.loudness(&strength, taste);
+        self.beat(&strength, &loud, taste);
         self.strikes(&strength, &loud);
         self.follow(&strength, &loud, taste);
         self.start(&strength, &loud);
         self.voices.retain(|v| v.sounds.is_some() || v.loud > HEARD);
+    }
+
+    /// Each beat goes on with what sounds.
+    fn beat(&mut self, strength: &[f32], loud: &[f32], taste: &Taste) {
+        let whole = strength.iter().map(|s| s * s).sum::<f32>().sqrt();
+        let kept = self.loudest_whole * (-TICK / REMEMBERED).exp();
+        self.loudest_whole = kept.max(LOUDEST_LEAST).max(whole);
+        let mut now = [0.0; 4];
+        now[0] = above(whole / self.loudest_whole, taste);
+        for (b, loud) in self.bands.iter().zip(loud) {
+            let part = &mut now[1 + taste.part(b.hz) as usize];
+            *part = part.max(*loud);
+        }
+        for (beat, loud) in self.beats.iter_mut().zip(now) {
+            beat.tick(loud);
+        }
     }
 
     /// Marks the bands struck now. What a band just had is taken with its neighbours', so a sound
@@ -663,6 +742,48 @@ mod tests {
             .all(|n| *n == 0));
     }
 
+    /// The beats after each frame of `sound`.
+    fn beats(seconds: f32, sound: impl Fn(usize, f32) -> f32) -> Vec<Beats> {
+        let all: Vec<f32> = (0..(seconds * RATE) as usize)
+            .map(|i| sound(i, i as f32 / RATE))
+            .collect();
+        let mut ear = Ear::new(RATE);
+        let pieces = all.chunks(800);
+        pieces
+            .map(|c| {
+                ear.hear(c, &TASTE);
+                ear.beats()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_kick_beats_in_the_lows_and_the_whole_and_dies_down() {
+        let b = beats(2.0, |_, t| kick(t % 1.0));
+        let most = |k: usize| b[60..70].iter().map(|b| b[k]).fold(0.0, f32::max);
+        assert!(most(0) > 0.9 && most(1) > 0.9, "{} {}", most(0), most(1));
+        assert!(b[115][0] < 0.1 && b[115][1] < 0.1, "{:?}", b[115]);
+        assert!(b.iter().flatten().all(|b| (0.0..=1.0).contains(b)));
+    }
+
+    #[test]
+    fn a_hat_beats_in_the_highs_and_not_in_the_lows() {
+        let b = beats(2.0, |i, t| {
+            // (A hat has no lows: each sample less the one before.)
+            let hiss = noise(i) - noise(i.saturating_sub(1));
+            0.2 * hiss * (-(t % 0.5) / 0.03).exp() + 0.3 * tone(440.0, t)
+        });
+        let most = |k: usize| b[60..].iter().map(|b| b[k]).fold(0.0, f32::max);
+        assert!(most(3) > 0.9 && most(1) < 0.5, "{} {}", most(3), most(1));
+    }
+
+    #[test]
+    fn a_held_sound_moves_it_some_and_a_hit_fully() {
+        let b = beats(4.0, |_, t| 0.4 * tone(60.0, t));
+        let (held, hit) = (b[235][1], b[..30].iter().map(|b| b[1]).fold(0.0, f32::max));
+        assert!(hit > 0.95 && (0.5..0.7).contains(&held), "{hit} {held}");
+    }
+
     #[test]
     fn a_song_that_stops_coming_dies_away() {
         let mut ear = Ear::new(RATE);
@@ -681,5 +802,6 @@ mod tests {
             ear.keep(0.1 * f64::from(k), &TASTE);
         }
         assert!(ear.voices().is_empty());
+        assert!(ear.beats().iter().all(|b| *b < 0.05), "{:?}", ear.beats());
     }
 }

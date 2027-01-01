@@ -124,7 +124,8 @@ function wav(seconds, f) {
       }
       await p.waitForFunction(() => document.getElementById("note").hidden, null, { timeout: 90000, polling: 50 });
       await frames(p, 25);
-      if (!(await p.evaluate(() => +document.getElementById("v-music_power").value > 0))) problems.push(`${look}: music plays and its jets are off`);
+      // (Its jets follow the lows as the look has them.)
+      if (!(await p.evaluate(() => [...document.querySelectorAll(".row.follows [aria-checked=true]")].some((b) => b.textContent !== "None")))) problems.push(`${look}: music plays and nothing follows it`);
     }
     const said = await p.evaluate(() => ({ note: document.getElementById("note").hidden ? "" : document.getElementById("note").textContent, stats: document.getElementById("stats").textContent }));
     const lost = await p.evaluate(() => window.gooLab.lost());

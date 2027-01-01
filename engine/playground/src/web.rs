@@ -117,6 +117,11 @@ impl WebLab {
         self.lab.settings()
     }
 
+    /// `Lab::carried`.
+    pub fn carried(&self, names: Vec<String>, vals: Vec<f32>) -> String {
+        self.lab.carried(&names, &vals)
+    }
+
     pub fn idle(&self) -> String {
         self.lab.idle()
     }

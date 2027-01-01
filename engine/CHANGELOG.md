@@ -1,5 +1,36 @@
 # engine changelog
 
+## 0.72.0
+
+Needs an app change: Wall
+
+- One set of sliders for every jet (Olex 2027-01-01: "unify jet controls ... purge overlaps and inconsistencies").
+  The music's jets lose their own Strength, Gas and Thinner is faster, and take the jets' sliders, randomness
+  included. The group Jets from notes says only what notes add: how hard the lows', mids' and highs' jets blow and
+  how wide they are, both % of the jets' own, and how long one dies away after its note.
+- Each setting stands right by what belongs to it: its randomness, then its music. The groups Jet randomness,
+  Music jets and Music's lows, mids and highs are gone; the light behind is in three, Light behind, Rim light and
+  Light beams.
+- One music control everywhere: what a setting follows (None, Loudness, Lows, Mids, Highs) and by how much, as
+  Vinyl has had it, now the engine's (`host::follow`), for 25 settings of the gas, the jets and the light.
+- New: Random number, how far the number of jets wanders. Thinner is faster is for every jet, from Width on. Strength
+  goes to 400.
+- Settings: gone are `music_power`, `music_gas`, `music_thin_faster`, `music_fall`, `music_lows`, `music_mids`,
+  `music_highs`, their `_width`s, `music_lows_to`, `music_highs_from`, `music_quietest`. New are
+  `jet_random_count`, `jet_thin_faster`, `note_lows`, `note_mids`, `note_highs`, their `_width`s, `note_fall`,
+  `lows_to`, `highs_from`, `quietest`, and `<name>_follows` and `<name>_by` for each that may follow the music. All
+  other names stay.
+- What looks different with the settings as they were: nothing without music. Vinyl's looks (`gas::looks`) but Music now
+  blow harder and thicker on the lows and swirl with the mids, as Wall has them. Notes' jets beside
+  other jets share those's Gas and randomness.
+- What an app must change: Wall. It lists the settings as `gas::all` gives them, each with `settings::parts` (or `of`
+  and `part` in the JSON: random, follows, by) to draw it by the one it belongs to. It hands over
+  each setting as set, no longer moved by its own bands (`driven`), and its saved band and amount become
+  `<name>_follows` (None 0, Low 2, Mid 3, High 4) and `<name>_by`. It calls `hear` while `gas::hears` says so or
+  it wants the beats, and takes `beats(key)` for its own sliders (brightness, bloom), so one listener with one
+  set of bands drives everything. Saved `music_*` values go through `gas::carried` once. Oryx and Swipely
+  nothing.
+
 ## 0.71.1
 
 - After a pause of about two seconds, with Freeze on pause on, a gas's jets never blew again and the gas was gone

@@ -456,34 +456,38 @@ round it in ours. A liquid has none: what moves it moves in our time. Test
 A solid in a gas (`Step::body`: Wall's record) blows jets from its rim (`host::jets`, 0.62.0; Olex
 2026-12-27: "each effect should be controlled separately ... dont overlap parameters and tangle them").
 They pour besides what the app's own source pours. Each jet has its own place, strength, gas, width,
-life, lean and sway; no setting moves two of these, and each has a randomness of its own.
+life, lean and sway; no setting moves two of these, and each has a randomness of its own, which stands right
+by it (0.72.0; Olex 2027-01-01: "each parameter that can be randomized should go near parameter it relates to").
+Those with "yes" under Music may follow it ("Settings that follow the music").
 
-| Setting | Unit | Range | Default | What it is |
-|---|---|---|---|---|
-| Jets at once (`jet_count`) | – | 0–120 | 0 | How many jets blow at the same time out of the edge of the solid in the gas (a record's rim); 0 none. |
-| Strength (`jet_power`) | % | 0–200 | 50 | How hard each jet pushes the gas out, %. |
-| Gas (`jet_gas`) | % | 0–200 | 50 | How much gas each jet carries, %. How hard it blows stays as it is. |
-| Width (`jet_width`) | ° | 2–60 | 7 | How much of the edge each jet takes, degrees (all the way round is 360). |
-| Strands (`jet_strands`) | – | 1–6 | 1 | How many strands each jet comes out in, side by side within its width. A strand is never thinner than 1.5 degrees. |
-| Gas between the jets (`jet_haze`) | % | 0–50 | 5 | Gas that seeps from the whole edge without being blown, %. |
-| Life (`jet_life`) | s | 0.2–20 | 2 | How long a jet blows before it dies and the next one starts, seconds. At the last stop the jets never die. |
-| Swell (`jet_rise`) | % | 0–50 | 30 | How much of its life a jet takes to reach full strength, %: 0 bursts out at once. |
-| Die away (`jet_fall`) | % | 0–50 | 50 | How much of its life a jet takes to fade out at the end, %: 0 stops at once. |
-| Firing waves (`jet_waves`) | – | -8–8 | 0 | The order jets start in. 0: all together. 1: one after another, once round clockwise in one life. 3: at three places at a time. Below 0: anticlockwise. |
-| Travel (`jet_travel`) | turns/min | -60–60 | 0 | How fast the jets move along the edge while they blow, turns a minute (below 0: anticlockwise). At the solid's own speed they turn with it. |
-| Lean (`jet_lean`) | ° | -80–80 | 0 | Which way the jets point, degrees from straight out (above 0: clockwise). |
-| Sway (`jet_sway`) | ° | 0–80 | 15 | How far each jet swings to each side, degrees. |
-| Sway time (`jet_sway_time`) | s | 0.2–20 | 2 | How long one swing there and back takes, seconds. |
-| Sway offset (`jet_sway_offset`) | ° | 0–180 | 0 | How far each jet's swing is behind its neighbour's, degrees of a swing: 0 all swing together, 180 neighbours swing opposite ways. Rounded so that it closes all the way round. |
-| Random place (`jet_random_place`) | % | 0–100 | 0 | Where a new jet starts, %: 0 evenly spaced, 100 anywhere on the edge. |
-| Random start (`jet_random_start`) | % | 0–100 | 0 | When a new jet starts, %: 0 in the order Firing waves sets, 100 at any moment, now several at once and now none for a while. |
-| Random life (`jet_random_life`) | % | 0–100 | 0 | How unlike the jets' lives are in length, %: at 100 from a tenth to nearly twice Life. |
-| Random strength (`jet_random_power`) | % | 0–100 | 0 | How unlike the jets are in strength, %: at 100 most are weaker than Strength and a few up to four times as strong. |
-| Random gas (`jet_random_gas`) | % | 0–100 | 0 | How unlike the jets are in how much gas they carry, %: at 100 most carry less than Gas and a few up to four times as much. |
-| Random width (`jet_random_width`) | % | 0–100 | 0 | How unlike the jets are in width, %: at 100 from a tenth to nearly twice Width. |
-| Random lean (`jet_random_lean`) | ° | 0–80 | 0 | How far a jet may point to either side of Lean, degrees. |
-| Random sway (`jet_random_sway`) | % | 0–100 | 0 | How far out of step the jets swing, %: 0 as Sway offset sets, 100 each on its own. |
-| Dice (`jet_dice`) | – | 1–99 | 1 | Another number throws the dice again: other places and strengths, just as random. |
+| Group | Setting | Unit | Range | Default | Music | What it is |
+|---|---|---|---|---|---|---|
+| Jets | Jets at once (`jet_count`) | – | 0–120 | 0 | yes | How many jets blow at the same time out of the edge of the solid in the gas (a record's rim); 0 none. The music's notes blow more of them (Jets from notes). |
+| Jets | Random number (`jet_random_count`) | % | 0–100 | 0 |  | How far the number of jets wanders by chance, %: at 100 from none to twice as many, with as many on average. It takes about a jet's life to change. |
+| Jets | Strength (`jet_power`) | % | 0–400 | 50 | yes | How hard each jet pushes the gas out, %. |
+| Jets | Random strength (`jet_random_power`) | % | 0–100 | 0 |  | How unlike the jets are in strength, %: at 100 most are weaker than Strength and a few up to four times as strong. |
+| Jets | Gas (`jet_gas`) | % | 0–200 | 50 | yes | How much gas each jet carries, %. How hard it blows stays as it is. |
+| Jets | Random gas (`jet_random_gas`) | % | 0–100 | 0 |  | How unlike the jets are in how much gas they carry, %: at 100 most carry less than Gas and a few up to four times as much. |
+| Jets | Width (`jet_width`) | ° | 2–60 | 7 | yes | How much of the edge each jet takes, degrees (all the way round is 360). |
+| Jets | Random width (`jet_random_width`) | % | 0–100 | 0 |  | How unlike the jets are in width, %: at 100 from a tenth to nearly twice Width. |
+| Jets | Thinner is faster (`jet_thin_faster`) | % | 0–100 | 0 |  | How much faster a jet thinner than Width comes out, and a thicker one slower, as water from a narrower nozzle, %: 0 all as fast, 50 every jet has the same thrust, 100 every jet has the same flow, so one half as wide is twice as fast. |
+| Jets | Strands (`jet_strands`) | – | 1–6 | 1 |  | How many strands each jet comes out in, side by side within its width. A strand is never thinner than 1.5 degrees. |
+| Jets | Gas between the jets (`jet_haze`) | % | 0–50 | 5 | yes | Gas that seeps from the whole edge without being blown, %. |
+| Jets | Dice (`jet_dice`) | – | 1–99 | 1 |  | Another number throws the dice of everything random about the jets again: other places and strengths, just as random. |
+| Jet life | Life (`jet_life`) | s | 0.2–20 | 2 | yes | How long a jet blows before it dies and the next one starts, seconds. At the last stop the jets never die. A note's jet lives as long as the note. |
+| Jet life | Random life (`jet_random_life`) | % | 0–100 | 0 |  | How unlike the jets' lives are in length, %: at 100 from a tenth to nearly twice Life. |
+| Jet life | Swell (`jet_rise`) | % | 0–50 | 30 |  | How much of its life a jet takes to reach full strength, %: 0 bursts out at once. |
+| Jet life | Die away (`jet_fall`) | % | 0–50 | 50 |  | How much of its life a jet takes to fade out at the end, %: 0 stops at once. |
+| Jet life | Firing waves (`jet_waves`) | – | -8–8 | 0 |  | The order jets start in. 0: all together. 1: one after another, once round clockwise in one life. 3: at three places at a time. Below 0: anticlockwise. |
+| Jet life | Random start (`jet_random_start`) | % | 0–100 | 0 |  | When a new jet starts, %: 0 in the order Firing waves sets, 100 at any moment, now several at once and now none for a while. |
+| Jet place and direction | Travel (`jet_travel`) | turns/min | -60–60 | 0 | yes | How fast the jets move along the edge while they blow, turns a minute (below 0: anticlockwise). At the solid's own speed they turn with it. |
+| Jet place and direction | Random place (`jet_random_place`) | % | 0–100 | 0 |  | Where a new jet starts, %: 0 evenly spaced, 100 anywhere on the edge. A note's jet starts anywhere. |
+| Jet place and direction | Lean (`jet_lean`) | ° | -80–80 | 0 | yes | Which way the jets point, degrees from straight out (above 0: clockwise). |
+| Jet place and direction | Random lean (`jet_random_lean`) | ° | 0–80 | 0 |  | How far a jet may point to either side of Lean, degrees. |
+| Jet place and direction | Sway (`jet_sway`) | ° | 0–80 | 15 | yes | How far each jet swings to each side, degrees. |
+| Jet place and direction | Sway time (`jet_sway_time`) | s | 0.2–20 | 2 |  | How long one swing there and back takes, seconds. |
+| Jet place and direction | Sway offset (`jet_sway_offset`) | ° | 0–180 | 0 |  | How far each jet's swing is behind its neighbour's, degrees of a swing: 0 all swing together, 180 neighbours swing opposite ways. Rounded so that it closes all the way round. |
+| Jet place and direction | Random offset (`jet_random_sway`) | % | 0–100 | 0 |  | How far out of step the jets swing, %: 0 as Sway offset sets, 100 each on its own. |
 
 - **A jet's life.** A jet swells over the first Swell of its life and fades over the last Die away, both
   as a smooth step, then the next one starts in its place, its dice thrown anew. Firing waves k starts
@@ -494,6 +498,13 @@ life, lean and sway; no setting moves two of these, and each has a randomness of
   mean. Lower down it stays near its turn (half a life at most, plus 5.5 lives times the share to the
   fourth). Random strength and Random gas mix the mean with an exponential's share, at most 4 times it:
   most jets are small and a few are big, and the mean stays.
+- **Their number.** Jets at once are evenly spaced. When there are fewer (by the music, or by Random number, which
+  wanders from one chance number to the next in about a life), they go so that those left stay spread, and when
+  there are more, they come between the others. None of those that blow moves. The last of an uneven number blows in
+  part (`Control::places`).
+- **Thinner is faster**, for every jet: its speed goes as 1 / width to the power Thinner is faster / 100, from a jet as
+  wide as Width, so its push goes as the square of that. At 50 all jets have the same thrust, at 100 the same flow.
+  Its gas goes with its speed, so that it leaves as dense.
 - **What leaves the rim** is worked out on the processor once a frame at 1,024 places round it, clockwise
   from the left: gas, and the push on it straight out and clockwise (`Jets::rim`). The solver
   reads it as a texture (`Fluid::rim`, `sim_rim`) and gives it to the air just outside the rim, thinning as
@@ -504,28 +515,26 @@ life, lean and sway; no setting moves two of these, and each has a randomness of
 Tests: `host::jets` (what each setting does to the rim), `gpu_fluid.rs`'s `jets` (none by default; as many
 as asked, on their own sides; a stronger one reaches further and carries as much).
 
-### The music's jets
+### Jets from notes
 
-The engine listens to the app's sound and blows a jet for every note and hit in it (`host::music`, 0.69.0; Olex
+The engine listens to the app's sound (`host::music`, 0.69.0), and each note and hit in it may open a jet (Olex
 2026-12-31: "lows control thick jets, they persist as long a low and they as strong as any low at any moment").
-They blow beside the others, or alone (Jets at once 0). Lean, Sway, Sway time, Random lean, Travel, Strands,
-Gas between the jets and Dice are theirs too.
+They blow beside the others, or alone (Jets at once 0). They are jets as the others are (0.72.0; Olex 2027-01-01:
+"unify all that can be unified and organized, purge overlaps"): every slider of the jets is theirs too, but those
+of when and where a jet starts and how long it lives, which the note says.
 
-| Setting | Unit | Range | Default | What it is |
-|---|---|---|---|---|
-| Strength (`music_power`) | % | 0–400 | 0 | How hard the music's own jets blow at its loudest, %; 0 none. Each note and each hit in the music opens a jet somewhere on the edge, which blows as hard as that sound is loud at that moment and closes when it ends. |
-| Gas (`music_gas`) | % | 0–200 | 50 | How much gas the music's jets carry at its loudest, %. How hard they blow stays as it is. |
-| Thinner is faster (`music_thin_faster`) | % | 0–100 | 50 | How much faster a thin jet comes out than a thick one, as water from a narrower nozzle, %: 0 all as fast, 50 every jet has the same thrust, 100 every jet has the same flow, so one half as wide is twice as fast. A jet 24 degrees wide stays as it is. |
-| Die away (`music_fall`) | s | 0.02–2 | 0.12 | How long a jet takes to die away after its sound has ended, seconds. |
-| Lows strength (`music_lows`) | % | 0–200 | 100 | How hard the jets of the lows blow (kick drum, bass), % of Strength. |
-| Lows width (`music_lows_width`) | ° | 1.5–90 | 24 | How much of the edge a jet of the lows takes, degrees. Pitches between lows, mids and highs are as wide as they are high. |
-| Mids strength (`music_mids`) | % | 0–200 | 100 | How hard the jets of the mids blow (voices, chords, snare), % of Strength. |
-| Mids width (`music_mids_width`) | ° | 1.5–90 | 9 | How much of the edge a jet of the mids takes, degrees. |
-| Highs strength (`music_highs`) | % | 0–200 | 100 | How hard the jets of the highs blow (cymbals, hats), % of Strength. |
-| Highs width (`music_highs_width`) | ° | 1.5–90 | 3 | How much of the edge a jet of the highs takes, degrees. |
-| Lows up to (`music_lows_to`) | Hz | 60–500 | 200 | Sounds below this pitch are lows, Hz. |
-| Highs from (`music_highs_from`) | Hz | 1000–8000 | 3000 | Sounds above this pitch are highs, Hz. |
-| Quietest heard (`music_quietest`) | dB | -60–-6 | -24 | The quietest sound that opens a jet, dB below the loudest of the lows, mids or highs lately. |
+| Group | Setting | Unit | Range | Default | Music | What it is |
+|---|---|---|---|---|---|---|
+| Jets from notes | Lows (`note_lows`) | % | 0–1000 | 0 |  | Each low note and hit in the music (kick drum, bass) opens a jet of its own somewhere on the edge, which blows as hard as that sound is loud at that moment and closes when it ends: how hard at its loudest, % of Strength, and with as much more gas; 0 none. In all else it is a jet as the others are. |
+| Jets from notes | Lows width (`note_lows_width`) | % | 10–1000 | 270 |  | How wide the lows' jets are, % of Width. Pitches between lows, mids and highs are as wide as they are high. |
+| Jets from notes | Mids (`note_mids`) | % | 0–1000 | 0 |  | The same for the mids (voices, chords, snare): how hard their jets blow, % of Strength; 0 none. |
+| Jets from notes | Mids width (`note_mids_width`) | % | 10–1000 | 100 |  | How wide the mids' jets are, % of Width. |
+| Jets from notes | Highs (`note_highs`) | % | 0–1000 | 0 |  | The same for the highs (cymbals, hats): how hard their jets blow, % of Strength; 0 none. |
+| Jets from notes | Highs width (`note_highs_width`) | % | 10–1000 | 35 |  | How wide the highs' jets are, % of Width. |
+| Jets from notes | Die away after a note (`note_fall`) | s | 0.02–2 | 0.12 |  | How long a note's jet takes to die away after its sound has ended, seconds. |
+| Listening | Lows up to (`lows_to`) | Hz | 60–500 | 200 |  | Sounds below this pitch are lows, Hz, for everything that follows the music. |
+| Listening | Highs from (`highs_from`) | Hz | 1000–8000 | 3000 |  | Sounds above this pitch are highs, Hz, for everything that follows the music. |
+| Listening | Quietest heard (`quietest`) | dB | -60–-6 | -24 |  | The quietest sound that counts, dB below the loudest lately. |
 
 - **Heard as an ear hears.** 66 filters split the sound by pitch, 40 Hz to 14 kHz: 12 an octave among the notes
   (160 Hz to 3 kHz), 4 elsewhere. 200 times a second of the sound's own time, whatever the frame rate, each
@@ -539,14 +548,35 @@ Gas between the jets and Dice are theirs too.
   loudness is felt (strength to the power 0.6). So the song's volume doesn't matter, and quiet passages stay
   quieter. Hiss alone is silence. With no samples for 0.15 s the voices die away.
 - **Its jet** opens anywhere on the rim by the dice and stays there. Its strength and gas are its loudness
-  times the settings. Its width goes with its pitch, from Lows width over Mids width to Highs width.
-- **Thinner is faster.** A jet's speed goes as 1 / width to the power Thinner is faster / 100, from a jet 24 degrees
-  wide, so its push goes as the square of that. At 50 all jets have the same thrust, at 100 the same flow.
-  Its gas goes with its speed, so that it leaves as dense.
+  times its part's share (Lows, Mids or Highs) of Strength and Gas. Its width goes with its pitch, from Lows width
+  over Mids width to Highs width, shares of Width.
 
 Tests: `host::music` (a held bass, a swelling one, kicks, a chord, a string's harmonics, hats, a whole band,
 volume and hiss), `host::jets` (widths, speeds, places), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
 holds, on coarse and fine cells).
+
+## Settings that follow the music
+
+A gas's setting may follow the music (`host::follow`, 0.72.0; Olex 2027-01-01: "each parameter that can be driven by
+music loudness, mid high and lows ... should have that near them"), each by a control of its own, the same for
+all: those of the jets and the light behind marked in their tables, and Viscosity, Turbulence, Backscatter, Drag, Swirl, Flow speed, Rise, Grip, Cling, Spread, Fade.
+
+| Setting | Values | Default | What it is |
+|---|---|---|---|
+| Music (`<name>_follows`) | 0 None, 1 Loudness, 2 Lows, 3 Mids, 4 Highs | 0 | What in the music moves it. |
+| By how much (`<name>_by`) | -3–3 | 0.6 | How far. |
+
+- At a beat b (0 to 1) the setting is times 1 + b × By, or below 0 divided by 1 + b × -By: 1 doubles it on a full
+  beat, -1 halves it. It may go past its slider's end, never below its start. One at 0 stays at 0, and one at a last
+  stop that stands for more than its number (Life: for ever) stays there.
+- **A beat** is 0.6 of how loud the sound is, on the scale the notes are heard on, and 0.7 of how much louder it is
+  than lately (0.8 s), 1 at most: a held bass moves the setting some, each kick fully. It rises at once and
+  dies down in 0.12 s. Loudness is all the sound together; lows, mids and highs are split at Lows up to and
+  Highs from.
+- Notes' jets follow too: with Strength following the lows, every jet is harder on a kick.
+- An app gets the same beats for what it moves itself (`Gases::beats`).
+
+Tests: `host::follow`, `host::music` (a kick, a hat, a held bass), `gpu_fluid.rs`'s `jets`.
 
 ## The freeze
 
@@ -594,33 +624,33 @@ A lamp behind the solid in a gas shines out past its edge and through the gas (`
 0.70.0; Olex 2026-12-31: "a light source behind our vinyl that will shoot light of different intensity in
 random patterns ... and it will naturally light up our gas"). Off by default, and then nothing is worked out.
 
-| Setting | Unit | Range | Default | What it is |
-|---|---|---|---|---|
-| Brightness (`back_light`) | % | 0–1000 | 0 | How bright a lamp behind the solid in the gas (a record) is, %: its beams leave the solid's edge and show only where they meet gas. 0 off. |
-| Hue (`back_hue`) | ° | 0–360 | 40 | The lamp's colour, degrees round the colour wheel. |
-| Vividness (`back_vivid`) | % | 0–100 | 25 | How vivid that colour is, %: 0 white, 100 the pure hue. |
-| Even rim light (`back_between`) | % | 0–100 | 8 | Light all the way round the edge, besides the beams, % of Brightness. With Beams at once at 0 it is the only light. |
-| Falloff (`back_falloff`) | mm | 1–300 | none | How far from the edge the light has faded to half, mm: small, a thin glow close to the edge; big, it fills the screen. At the last stop it only thins out as it spreads. |
-| Uneven rim light (`back_uneven_reach`) | % | 0–100 | 0 | How far the rim light's outer edge bulges out and dents in, %: 0 a clean ring, 100 up to nearly twice as far as Falloff in one place and a fifth of it in another, with smooth ways between. Nothing while Falloff is at its last stop. |
-| Bump size (`back_bump_size`) | mm | 1–100 | 8 | How big those bulges are, mm: small, a frayed edge; big, a few wide swells. |
-| Bump detail (`back_bump_detail`) | % | 0–100 | 25 | How much finer bumps ride on the big ones, %: 0 round and smooth, 100 ragged like a flame. |
-| Bump speed (`back_bump_speed`) | times/min | 0–200 | 20 | How fast the bulges swell, sink and turn into others, times a minute; 0 they stand still. |
-| Uneven brightness (`back_uneven`) | % | 0–100 | 0 | How unlike the rim light is in brightness round the edge, %: 0 the same all round, 100 zones from dark to three times as bright that melt into each other. |
-| Bright zones (`back_zones`) | – | 1–8 | 3 | About how many brighter zones Uneven brightness makes round the edge; no two are alike. |
-| Zone drift (`back_zone_change`) | times/min | 0–30 | 2 | How fast those zones drift and turn into others, about how many times a minute; 0 they stand still. |
-| Reach through gas (`back_reach`) | mm | 0.5–300 | 3 | How far the light gets through thick gas before a third of it is left, mm. Short: clouds glow on the side the light comes from and throw dark shadows. Long: it shines through them all. |
-| Glow inside (`back_inside`) | % | 0–98 | 70 | How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds glow from within, and shadows fill with soft light. 0: only what the beams hit shows. |
-| Gas depth (`back_relief`) | mm | 0–20 | 6 | How far the thickest gas stands off the screen, mm, for the light to shade it round: bright on the side toward the record, dark on the far one. 0 flat. (A cheat: the gas itself is flat.) |
-| Dust in the air (`back_dust`) | % | 0–30 | 2 | Fine dust all through the air, % of thick gas: the beams show in it even where there is no gas, with the shadows the clouds throw. 0: light shows only on the gas. |
-| Beams at once (`back_beams`) | – | 0–60 | 9 | How many beams the lamp throws at the same time. |
-| Beam width (`back_width`) | ° | 2–120 | 22 | How wide each beam is, degrees (all the way round is 360). |
-| Beam life (`back_life`) | s | 0.1–20 | 3 | How long a beam shines before it is gone, seconds: short flickers, long drifts. |
-| Beam travel (`back_travel`) | turns/min | -60–60 | 0 | How fast the beams sweep round, turns a minute (below 0: anticlockwise). |
-| Random beam place (`back_random_place`) | % | 0–100 | 100 | Where a new beam comes, %: 0 evenly spaced, 100 anywhere round the edge. |
-| Random beam start (`back_random_start`) | % | 0–100 | 100 | When a new beam comes, %: 0 all together, 100 at any moment. |
-| Random beam brightness (`back_random_light`) | % | 0–100 | 100 | How unlike the beams are in brightness, %: at 100 most are dimmer than Brightness and a few up to four times as bright. |
-| Random beam width (`back_random_width`) | % | 0–100 | 70 | How unlike the beams are in width, %: at 100 from a tenth to nearly twice Beam width. |
-| Light dice (`back_dice`) | – | 1–99 | 1 | Another number throws the beams', the bumps' and the zones' dice again: other places and strengths, just as random. |
+| Group | Setting | Unit | Range | Default | Music | What it is |
+|---|---|---|---|---|---|---|
+| Light behind | Brightness (`back_light`) | % | 0–1000 | 0 | yes | How bright a lamp behind the solid in the gas (a record) is, %: its beams leave the solid's edge and show only where they meet gas. 0 off. |
+| Light behind | Hue (`back_hue`) | ° | 0–360 | 40 |  | The lamp's colour, degrees round the colour wheel. |
+| Light behind | Vividness (`back_vivid`) | % | 0–100 | 25 |  | How vivid that colour is, %: 0 white, 100 the pure hue. |
+| Light behind | Reach through gas (`back_reach`) | mm | 0.5–300 | 3 |  | How far the light gets through thick gas before a third of it is left, mm. Short: clouds glow on the side the light comes from and throw dark shadows. Long: it shines through them all. |
+| Light behind | Glow inside (`back_inside`) | % | 0–98 | 70 |  | How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds glow from within, and shadows fill with soft light. 0: only what the beams hit shows. |
+| Light behind | Gas depth (`back_relief`) | mm | 0–20 | 6 |  | How far the thickest gas stands off the screen, mm, for the light to shade it round: bright on the side toward the record, dark on the far one. 0 flat. (A cheat: the gas itself is flat.) |
+| Light behind | Dust in the air (`back_dust`) | % | 0–30 | 2 | yes | Fine dust all through the air, % of thick gas: the beams show in it even where there is no gas, with the shadows the clouds throw. 0: light shows only on the gas. |
+| Light behind | Dice (`back_dice`) | – | 1–99 | 1 |  | Another number throws the beams', the bumps' and the zones' dice again: other places and strengths, just as random. |
+| Rim light | Even rim light (`back_between`) | % | 0–100 | 8 | yes | Light all the way round the edge, besides the beams, % of Brightness. With Beams at once at 0 it is the only light. |
+| Rim light | Uneven brightness (`back_uneven`) | % | 0–100 | 0 |  | How unlike the rim light is in brightness round the edge, %: 0 the same all round, 100 zones from dark to three times as bright that melt into each other. |
+| Rim light | Bright zones (`back_zones`) | – | 1–8 | 3 |  | About how many brighter zones Uneven brightness makes round the edge; no two are alike. |
+| Rim light | Zone drift (`back_zone_change`) | times/min | 0–30 | 2 |  | How fast those zones drift and turn into others, about how many times a minute; 0 they stand still. |
+| Rim light | Falloff (`back_falloff`) | mm | 1–300 | none |  | How far from the edge the light has faded to half, mm: small, a thin glow close to the edge; big, it fills the screen. At the last stop it only thins out as it spreads. |
+| Rim light | Uneven rim light (`back_uneven_reach`) | % | 0–100 | 0 |  | How far the rim light's outer edge bulges out and dents in, %: 0 a clean ring, 100 up to nearly twice as far as Falloff in one place and a fifth of it in another, with smooth ways between. Nothing while Falloff is at its last stop. |
+| Rim light | Bump size (`back_bump_size`) | mm | 1–100 | 8 |  | How big those bulges are, mm: small, a frayed edge; big, a few wide swells. |
+| Rim light | Bump detail (`back_bump_detail`) | % | 0–100 | 25 |  | How much finer bumps ride on the big ones, %: 0 round and smooth, 100 ragged like a flame. |
+| Rim light | Bump speed (`back_bump_speed`) | times/min | 0–200 | 20 |  | How fast the bulges swell, sink and turn into others, times a minute; 0 they stand still. |
+| Light beams | Beams at once (`back_beams`) | – | 0–60 | 9 | yes | How many beams the lamp throws at the same time. |
+| Light beams | Random start (`back_random_start`) | % | 0–100 | 100 |  | When a new beam comes, %: 0 all together, 100 at any moment. |
+| Light beams | Random brightness (`back_random_light`) | % | 0–100 | 100 |  | How unlike the beams are in brightness, %: at 100 most are dimmer than Brightness and a few up to four times as bright. |
+| Light beams | Width (`back_width`) | ° | 2–120 | 22 | yes | How wide each beam is, degrees (all the way round is 360). |
+| Light beams | Random width (`back_random_width`) | % | 0–100 | 70 |  | How unlike the beams are in width, %: at 100 from a tenth to nearly twice Width. |
+| Light beams | Life (`back_life`) | s | 0.1–20 | 3 |  | How long a beam shines before it is gone, seconds: short flickers, long drifts. |
+| Light beams | Travel (`back_travel`) | turns/min | -60–60 | 0 |  | How fast the beams sweep round, turns a minute (below 0: anticlockwise). |
+| Light beams | Random place (`back_random_place`) | % | 0–100 | 100 |  | Where a new beam comes, %: 0 evenly spaced, 100 anywhere round the edge. |
 
 - **Beams.** What leaves the edge is worked out as the jets are (`host::jets`: lives, chance, dice), at 1,024
   places round it, in our time, not the gas's (Flow speed leaves it). Each ray is followed straight out through
