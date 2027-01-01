@@ -1,5 +1,26 @@
 # engine changelog
 
+## 0.74.0
+
+- A note's jet opens away from the jets that blow, and from those that closed up to 0.6 s ago (Olex 2027-01-01: "fire
+  next jet in space where further from any active jets so that they don't pile up"). New setting in Jets from notes:
+  Keep apart (`note_apart`, 0 to 100 %, default 60): 0 opens it anywhere, as before, 100 always where it is furthest
+  from them all. In between chance picks among the places clear enough, so two jets aren't always opposite.
+- A frozen gas takes one step a frame again while the record moves in it. Since 0.73.0 it took two in the fast part of
+  a swipe between pages at 60 frames a second, and more on slower ones. It is carried whole by the record and doesn't
+  tear.
+- What an app must change: nothing from 0.73.0 on. To let the person set Keep apart, Wall lists the slider.
+
+## 0.73.2
+
+- Loud, dense music no longer drags the frame rate down further and further (Olex 2027-01-01: "and it lags"). An
+  incompressible gas (Wave speed at its last stop) takes at most 3 steps a frame, where it took up to 8: a slow
+  frame asked for more steps, which made the next one slower still. A frame that asks for more runs the gas slower
+  for that moment, and no step crosses more than 20 cells, so hard jets don't tear.
+- What it costs in the look, in the hardest jets the sliders give on a grid of 500 x 500 cells: nothing at 60 frames
+  a second, and at 30 the gas runs 6 % slower over the song, with 18 % fewer steps. Not measured on a phone.
+- What an app must change: nothing from 0.73.0 on.
+
 ## 0.73.1
 
 - A kick over a bass that holds opens a jet of its own in a full song too (Olex 2027-01-01: "lows are not firing").
