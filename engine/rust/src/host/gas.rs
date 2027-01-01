@@ -308,7 +308,8 @@ impl Gases {
         let t = self.clocks.entry(key.to_owned()).or_default().at(t, speed);
         let _timing = Timing::of(Count::StepNs);
         let blowing = self.vals.get(key).and_then(|v| Control::of(v));
-        let rim = blowing.map(|mut c| {
+        // (At rest nothing blows and the jets stand still too, where they are on the rim.)
+        let rim = blowing.filter(|_| !rests).map(|mut c| {
             c.travel /= speed;
             let jets = self.jets.entry(key.to_owned()).or_default();
             jets.advance(&c, t);

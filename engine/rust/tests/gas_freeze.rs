@@ -357,3 +357,23 @@ fn the_thicker_the_frozen_gas_the_less_of_it_a_solid_stirs() {
         assert!(hot.1 > 0.01 && cold.1 < 0.01 && coldest.1 < 0.01, "{all}");
     }
 }
+
+/// (At rest the gas's time stood still, and the jets' place round the rim was divided by it: not a number
+/// ever after, so no jet blew again. Olex 2027-01-01: "Gas just disappeared and does not show even after app
+/// force restart".)
+#[test]
+fn the_jets_blow_again_after_a_long_pause() {
+    let mut a = Air::full_of(
+        1.0,
+        &[("jet_count", 24.0), ("jet_power", 80.0), ("jet_gas", 200.0)],
+    );
+    a.gases.pause(KEY, true);
+    a.run(120, 0.0, 0.0);
+    a.gases.pause(KEY, false);
+    a.run(30, 0.0, 0.0);
+    let gas = |a: &Air| mean(&a.cells(), ALL, |c| c[0]);
+    let before = gas(&a);
+    a.run(60, 0.0, 0.0);
+    let after = gas(&a);
+    assert!(after > 1.2 * before, "{before} {after}");
+}
