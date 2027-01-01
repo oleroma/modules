@@ -539,6 +539,8 @@ of when and where a jet starts and how long it lives, which the note says.
 | Jets from notes | Highs (`note_highs`) | % | 0–1000 | 0 |  | The same for the highs (cymbals, hats): how hard their jets blow, % of Strength; 0 none. |
 | Jets from notes | Highs width (`note_highs_width`) | % | 10–1000 | 35 |  | How wide the highs' jets are, % of Width. |
 | Jets from notes | Highs jets (`note_highs_jets`) | – | 1–12 | 1 |  | The most jets one high sound blows, a number by chance from 1 to this. |
+| Jets from notes | Louder is stronger (`note_loud`) | % | 0–200 | 100 |  | How much harder a loud sound's jet blows than a quiet one's, and with how much more gas, %: 100 as much as it is louder, by the loudest of its kind lately; 0 all alike; more, and the quiet ones blow hardly at all. |
+| Jets from notes | Louder is wider (`note_loud_width`) | % | 0–200 | 0 |  | How much wider a loud sound's jet is than a quiet one's, %: 0 all alike; 100 as much as it is louder. The loudest have the widths above, the others less. |
 | Jets from notes | Keep apart (`note_apart`) | % | 0–100 | 60 |  | How far from the jets that blow (or did a moment ago) a note's jet opens, %: 0 anywhere by chance, 100 always where it is furthest from them all, between them by chance among the places that are clear enough. |
 | Jets from notes | Room in sight (`note_room`) | mm | 0–50 | 0 |  | Notes' jets start only where at least this much of the gas in front of them is on the screen, mm, so none is lost past its edge when the record is half off it. 0: anywhere on the edge, seen or not. |
 | Jets from notes | Die away after a note (`note_fall`) | s | 0.02–2 | 0.12 |  | How long a note's jet takes to die away after its sound has ended, seconds. |

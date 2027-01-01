@@ -143,6 +143,8 @@ pub struct Voice {
     pub hz: f32,
     /// How loud it is now, 0..1 of its part's loudest.
     pub loud: f32,
+    /// The loudest it has been.
+    pub loudest: f32,
     /// Seconds since it started.
     pub age: f32,
     /// The strength it just had, by which it is told that it is struck again.
@@ -162,6 +164,7 @@ impl Voice {
             number,
             hz,
             loud,
+            loudest: loud,
             age: 0.0,
             was: strength,
             most: strength,
@@ -578,6 +581,7 @@ impl Ear {
             v.most = (v.most * (-TICK / MOST).exp()).max(v.was);
             v.hz *= (self.bands[to].hz / v.hz).powf(glide);
             v.loud = (v.loud * kept).max(loud[to]);
+            v.loudest = v.loudest.max(v.loud);
         }
         self.voices = voices;
     }
