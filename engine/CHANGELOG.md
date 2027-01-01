@@ -1,5 +1,15 @@
 # engine changelog
 
+## 0.73.1
+
+- A kick over a bass that holds opens a jet of its own in a full song too (Olex 2027-01-01: "lows are not firing").
+  It adds less to the bass than the 6 dB a strike took, so the listener missed nearly all of them. A sound below the
+  notes (160 Hz) is struck from 3.5 dB now, when it grew by that within 20 ms. In a dense mix made for it all 22
+  kicks are heard, where none was; a wobbling bass opens no more jets than before.
+- What looks different with the settings as they were: more low jets in full songs, and anything that follows the
+  notes. No setting, default or look changes.
+- What an app must change: nothing from 0.73.0 on. Wall from before it needs 0.73.0's change first.
+
 ## 0.73.0
 
 Needs an app change: Wall

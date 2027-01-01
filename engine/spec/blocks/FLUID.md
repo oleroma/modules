@@ -546,8 +546,8 @@ of when and where a jet starts and how long it lives, which the note says.
   (160 Hz to 3 kHz), 4 elsewhere. 200 times a second of the sound's own time, whatever the frame rate, each
   one's strength is read. Treble is made up for (3 dB an octave), and a loud sound hides much quieter ones
   beside it.
-- **A sound is one voice.** A peak struck just now (6 dB over what was there) starts a voice, and so does one that
-  swelled up and has stood out for 0.15 s. Struck again while it dies down, as a drum still ringing is, the old
+- **A sound is one voice.** A peak struck just now (6 dB over what was there; below the notes 3.5 dB within 20 ms,
+  as a kick adds little to a bass that holds, 0.73.1) starts a voice, and so does one that swelled up and has stood out for 0.15 s. Struck again while it dies down, as a drum still ringing is, the old
   one ends and a new one starts elsewhere. A gliding sound (a kick drum's) keeps its voice. A note's harmonics
   are part of it. Noise, such as a hat, is a voice or two, not one a filter.
 - **A voice lasts as long as its sound** (0.72.1). A held note goes on, as loud as it was, behind a hit that hides
@@ -565,7 +565,7 @@ of when and where a jet starts and how long it lives, which the note says.
 
 Tests: `host::music` (a held bass, a swelling one, kicks, a chord, a string's harmonics, hats, a whole band,
 volume and hiss, ringing kicks, notes held through drums, a kick over a bass, a trembling note, a note over a
-ringing kick, two notes a tone apart), `host::jets` (widths, speeds, places, several for one sound, places in sight), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
+ringing kick, two notes a tone apart, kicks over a held bass in a full song, a wobbling bass), `host::jets` (widths, speeds, places, several for one sound, places in sight), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
 holds, on coarse and fine cells).
 
 ## Settings that follow the music
