@@ -90,6 +90,7 @@ fn shown(cells: u32, set: &[(&str, f32)]) -> Option<Shown> {
         ("back_reach", 5.0),
         ("back_dust", 5.0),
         ("back_inside", 0.0),
+        ("back_relief", 0.0),
     ];
     for (name, v) in even.iter().chain(set) {
         assert!(gases.set(KEY, name, *v), "{name}");
@@ -227,6 +228,21 @@ fn the_rim_lights_edge_bulges_and_dents_smoothly() {
     let big = edge(&[&bumps[..], &[("back_bump_size", 30.0)]].concat());
     assert!(step(&big) < 0.7 * step(&bumpy));
     assert_ne!(edge(&[&bumps[..], &[("back_dice", 2.0)]].concat()), bumpy);
+}
+
+#[test]
+fn a_cloud_is_bright_toward_the_lamp_and_dark_behind() {
+    // (Light that gets through nearly all of it, so that only its depth tells the sides apart.)
+    let sides = |depth| {
+        let s = shown(200, &[("back_reach", 300.0), ("back_relief", depth)]).expect("lit");
+        [s.at(262.0, 200.0), s.at(298.0, 200.0)]
+    };
+    let ([near, far], [near_deep, far_deep]) = (sides(0.0), sides(6.0));
+    assert!(
+        near_deep > 1.2 * near,
+        "toward the lamp: {near} {near_deep}"
+    );
+    assert!(far_deep < 0.7 * far, "behind: {far} {far_deep}");
 }
 
 #[test]

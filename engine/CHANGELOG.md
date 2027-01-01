@@ -14,7 +14,8 @@ Needs an app change: Wall
   2026-12-31: "zones of stronger and weaker light around that reaches unevenly").
 - New settings, the group Light behind: Brightness (`back_light`, 0 by default: off), Hue, Vividness, Even rim
   light, Falloff, Uneven rim light, Bump size, Bump detail, Bump speed, Uneven brightness, Bright zones, Zone
-  drift, Reach through gas, Glow inside, Dust in the air, Beams at once, Beam width, Beam life, Beam travel, the beams' randomness and dice.
+  drift, Reach through gas, Glow inside, Gas depth, Dust in the air, Beams at once, Beam width, Beam life, Beam
+  travel, the beams' randomness and dice.
 - What looks different with the settings as they were: nothing, and nothing is worked out.
 - What an app must change: Wall, to have it, adds the picture `light(key)` (linear rgb, read as the gas's own
   grid is) to the gas's light, tells the gas its colour with `tint(key, rgb)` (linear), and lists the new
