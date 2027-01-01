@@ -322,10 +322,10 @@ fn a_paused_records_gas_freezes_and_a_push_stays_near_it() {
         p.chunks(row).flat_map(|r| &r[..row / 5]).copied().collect()
     };
     assert!(moved(&frozen, &later) < 500, "frozen, it hangs still");
+    let (off, all) = (moved(&far(&later), &far(&pushed)), moved(&later, &pushed));
     assert!(
-        moved(&far(&later), &far(&pushed)) < 100,
-        "a push stays near"
+        all > 5000 && off < all / 10,
+        "it moves near the record: {off} of {all}"
     );
-    assert!(moved(&later, &pushed) > 5000);
     assert!(moved(&back, &thawed) > 5000, "it flows again");
 }

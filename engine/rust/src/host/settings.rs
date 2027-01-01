@@ -507,7 +507,7 @@ settings! {
     BACK_DICE = "Light behind" "back_dice" "Light dice" 1.0, 1.0, 99.0, 1.0,
         "Another number throws the beams', the bumps' and the zones' dice again: other places and strengths, just as random.";
     FREEZE = "Freeze" "freeze" "Freeze on pause" 0.0, 0.0, 1.0, 1.0,
-        "On: while the solid in the gas is paused (a record that stops), the gas turns so thick that its swirls freeze where they are. The solid slides through it as through honey: it pushes aside only what is in its way, and that stays where it was pushed. Off: the gas drifts on and fades away.";
+        "On: while the solid in the gas is paused (a record that stops), the gas turns so thick that its swirls freeze where they are. It can still be stirred, as thick cold honey: it parts before a solid that moves, flows round it and closes behind it, and stops when it stops. Off: the gas drifts on and fades away.";
     FREEZE_TIME = "Freeze" "freeze_time" "Freezing time" 1.5, 0.05, 5.0, 0.05,
         "How long the gas takes to freeze through after the pause, seconds.";
     FREEZE_THAW = "Freeze" "freeze_thaw" "Thawing time" 0.8, 0.05, 5.0, 0.05,
@@ -515,7 +515,7 @@ settings! {
     FREEZE_NU = "Freeze" "freeze_nu" "Frozen viscosity" 100000.0, 10.0, 1000000.0, 0.0,
         "How thick the frozen gas is, mm² a second: at 1,000,000 it stops dead, at a hundred it creeps on like syrup.";
     FREEZE_REACH = "Freeze" "freeze_reach" "Push reach" 3.0, 0.5, 60.0, 0.5,
-        "How far into the frozen gas a push goes, mm: small, the solid cuts a clean path; big, it moves the swirls it comes near too.";
+        "How thick a layer of the frozen gas the moving solid drags along with it, mm: small, the gas slips past its edge; big, the swirls it comes near are smeared along too.";
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).

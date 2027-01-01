@@ -211,29 +211,40 @@ fn a_paused_gas_freezes_as_it_is_and_drifts_on_with_the_switch_off() {
 }
 
 #[test]
-fn the_solid_shoves_frozen_gas_near_it_along_and_leaves_the_rest() {
-    let mut a = Air::new(&[]);
-    a.gases.pause(KEY, true);
-    a.run(20, 0.0, 0.0);
-    let before = a.cells();
-    a.run(10, 8.0, 0.0);
-    let shoved = a.cells();
-    // (The solid has gone from 200 to 280; its reach is 19 units.)
-    let far = |x: f32, y: f32| x < 60.0 || !(60.0..340.0).contains(&y);
-    let close = |x: f32, y: f32| (x - 280.0).hypot(y - 200.0) < 60.0 && x > 280.0;
-    let (still, moved) = (
-        change(&before, &shoved, far),
-        change(&before, &shoved, close),
-    );
-    assert!(still < 0.1 * moved, "far off {still}, beside it {moved}");
-    let front = |x: f32, y: f32| (y - 200.0).abs() < 8.0 && (322.0..340.0).contains(&x);
-    let [had, has] = [&before, &shoved].map(|c| mean(c, front, |c| c[0]));
-    assert!(has > 1.2 * had, "it gathers in front of it: {had} {has}");
-    // It stays the way it was pushed.
-    a.run(60, 0.0, 0.0);
-    let left = a.cells();
-    let crept = change(&shoved, &left, ALL);
-    assert!(crept < 0.1 * change(&before, &shoved, ALL), "{crept}");
+fn honey_closes_behind_the_solid_and_goes_back_the_way_it_came() {
+    for by in [2.0, 8.0, 20.0] {
+        let mut a = Air::new(&[]);
+        a.gases.pause(KEY, true);
+        a.run(20, 0.0, 0.0);
+        let before = a.cells();
+        let n = (80.0 / by) as u32;
+        a.run(n, by, 0.0);
+        let there = a.cells();
+        // (The solid has gone from 200 to 280.)
+        let left = |x: f32, y: f32| (x - 200.0).hypot(y - 200.0) < 36.0 && x < 230.0;
+        let gas = |c: &[[f32; 3]], near: &dyn Fn(f32, f32) -> bool| mean(c, near, |c| c[0]);
+        let (behind, all) = (gas(&there, &left), gas(&before, &ALL));
+        assert!(
+            behind > 0.5 * all,
+            "{by} a frame: {behind} where it was, {all} all over"
+        );
+        let far = |x: f32, y: f32| x < 60.0 || !(60.0..340.0).contains(&y);
+        let close = |x: f32, y: f32| (x - 280.0).hypot(y - 200.0) < 60.0 && x > 280.0;
+        let (still, moved) = (change(&before, &there, far), change(&before, &there, close));
+        assert!(
+            still < 0.35 * moved,
+            "{by} a frame: far off {still}, beside it {moved}"
+        );
+        // So thick a flow has no swing of its own: taken back, the swirls are as they were.
+        a.run(n, -by, 0.0);
+        let back = change(&before, &a.cells(), close);
+        assert!(back < 0.4 * moved, "{by} a frame: {back} of {moved}");
+        // Let go, it stays as it is.
+        let then = a.cells();
+        a.run(60, 0.0, 0.0);
+        let crept = change(&then, &a.cells(), ALL);
+        assert!(crept < 0.01 * all, "{crept} of {all}");
+    }
 }
 
 #[test]
@@ -254,7 +265,7 @@ fn frozen_gas_left_alone_takes_no_steps_and_thaws_into_a_gas() {
 
 /// (The gas next to a moving solid was lost step by step, and a fast one swallowed all in its way.)
 #[test]
-fn what_is_in_the_solids_way_is_pushed_on_however_fast_it_goes() {
+fn what_is_in_the_solids_way_goes_round_it_however_fast_it_goes() {
     for by in [2.0, 8.0, 16.0] {
         let mut a = Air::full_of(1.0, &[]);
         a.gases.pause(KEY, true);
@@ -270,28 +281,9 @@ fn what_is_in_the_solids_way_is_pushed_on_however_fast_it_goes() {
     }
 }
 
+/// (A solid that packed the air let it burst as the gas thawed: it blew everything off the screen.)
 #[test]
-fn the_solid_slides_through_and_drags_nothing_along_its_sides() {
-    let mut a = Air::new(&[]);
-    a.gases.pause(KEY, true);
-    a.run(20, 0.0, 0.0);
-    a.run(5, 8.0, 0.0);
-    let x = a.x;
-    let now = a.cells();
-    let side = |px: f32, py: f32| (px - x).abs() < 4.0 && (244.0..250.0).contains(&py);
-    let front = |px: f32, py: f32| (py - 200.0).abs() < 4.0 && (x + 44.0..x + 50.0).contains(&px);
-    let behind = |px: f32, py: f32| (py - 200.0).abs() < 4.0 && (x - 50.0..x - 44.0).contains(&px);
-    let [side, front, behind] = [&side as &dyn Fn(f32, f32) -> bool, &front, &behind]
-        .map(|near| mean(&now, near, |c| c[1].abs()));
-    assert!(
-        side < 0.3 * front && behind < 0.3 * front,
-        "front {front}, side {side}, behind {behind}"
-    );
-}
-
-/// (Shoving packed the air too: it burst as the gas thawed and blew everything off the screen.)
-#[test]
-fn what_was_shoved_to_and_fro_thaws_without_a_burst() {
+fn what_was_stirred_to_and_fro_thaws_without_a_burst() {
     let vinyl = [("compressible", 1.0), ("wave", 500.0), ("freeze_thaw", 0.8)];
     let mut a = Air::new(&vinyl);
     a.gases.pause(KEY, true);

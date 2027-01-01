@@ -1,23 +1,20 @@
 //! A gas that freezes while its solid rests (a record paused) and thaws when it goes on: it turns
-//! stiffer and stiffer until its swirls hang where they are. What moves the solid still pushes the
-//! gas, but no further than Push reach round it: like a stiff gel, it stays the way it was pushed.
+//! thicker and thicker until its swirls hang where they are, as in thick cold honey. It can still be
+//! stirred: it parts before a solid that moves, goes round it and closes behind it, and stops with it.
 //!
 //! Two things hold a frozen flow: its viscosity ν drags neighbours along, and the drag ν / reach²
-//! holds it to where it is (Brinkman's law, a thick fluid in a fine mesh). A push dies away over
-//! their reach whatever ν is. (Viscosity alone would carry it further the thicker the gas is.)
+//! holds it to where it is (Brinkman's law, a thick fluid in a fine mesh). What the solid drags along
+//! dies away over their reach whatever ν is. (Viscosity alone would carry it further the thicker the
+//! gas is.) What makes room for the solid flows round it, further off the wider the solid is.
 
 use super::settings::{S, SETTINGS};
-use crate::gpu::{Effects, Step, Stiff};
+use crate::gpu::{Effects, Step};
 
 /// A flow held at a rate k has e^-this of its speed left after this / k seconds: at rest.
 const AT_REST: f32 = 8.0;
 /// How long a frozen gas is stepped on at least once it is left alone, s: for its last flow to die in
 /// what shaders read.
 const SETTLES: f32 = 0.1;
-/// How long packed air takes to creep apart by Push reach in a frozen gas, seconds: slow enough to look still.
-const SPREADS: f32 = 30.0;
-/// Held this hard, a second, and harder, a gas moves only as it is shoved.
-const SHOVED: f32 = 60.0;
 /// How fast a gas is held where its thickening just begins to show, a second.
 const SHOWS: f32 = 0.3;
 
@@ -136,17 +133,14 @@ impl Frozen {
         }
         e.spread *= blurs;
         e.colour = e.colour.map(|mix| mix * blurs);
-        // One that can't be squeezed can once it is frozen: a push would reach all of it at once. What
-        // was packed as it froze creeps apart, so far as the push reached in SPREADS seconds, whatever its
-        // Wave speed was: its waves squared over how fast it is held.
-        let waves = if e.wave > 0.0 { e.wave } else { self.fastest };
-        let creep = self.held() * self.reach * self.reach / SPREADS;
-        e.wave = (waves * waves * free + creep * self.share).sqrt();
-        e.stiff = Some(Stiff {
-            held: self.held(),
-            slides: self.share,
-            shoved: self.share >= 1.0 || self.held() > SHOVED,
-        });
+        // Honey keeps its volume: what the solid pushes aside flows round it and closes behind it.
+        // (A gas that can be squeezed evens out first, as its waves run faster and faster.)
+        if self.share >= 1.0 {
+            (e.wave, e.squeeze) = (0.0, 0.0);
+        } else if e.wave > 0.0 {
+            e.wave += (self.fastest - e.wave).max(0.0) * self.share;
+        }
+        e.follows = true;
     }
 }
 
