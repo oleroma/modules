@@ -14,6 +14,11 @@ pub(super) const MOST_CELLS_A_STEP: f32 = 4.0;
 /// The same for a gas, counted with a source's kick in the step (a jet's), which is what tears
 /// the air it starts from.
 pub(super) const MOST_CELLS_A_GAS_STEP: f32 = 2.5;
+/// The same for a sealed gas, which carries no air: its flow tears all the same where a jet starts from
+/// still gas, into black holes and specks. (Olex 2027-01-01: "a lot of tiny swirls that look like it's
+/// tearing". Filmed with the hardest jets at 30 frames a second: torn in one step a frame, clean at 12,
+/// 20 and 28 cells, the first wisps at 35.)
+pub(super) const MOST_CELLS_A_SEALED_STEP: f32 = 20.0;
 /// The most parts a frame is stepped in (the cost: each is a whole step).
 const MOST_PARTS: usize = 8;
 

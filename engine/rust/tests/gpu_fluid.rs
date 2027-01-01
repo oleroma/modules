@@ -5282,7 +5282,7 @@ mod host_chip {
 mod jets {
     use super::{densities, device, most_and_all};
     use engine::host::gas::{GasPlace, Gases};
-    use engine::host::settings::SETTINGS;
+    use engine::host::settings::{S, SETTINGS};
 
     const SIDE: f32 = 100.0;
     const RADIUS: f32 = 25.0;
@@ -5325,6 +5325,16 @@ mod jets {
 
     /// The gas after a second of hats and a bass at 30 steps a second, with settings `set`.
     fn gas_of_music(cells: u32, set: &[(&str, f32)]) -> Vec<Vec<f32>> {
+        gas_of_music_on(0.16, (30, 30), cells, set)
+    }
+
+    /// The same after `steps` steps, `fps` a second, on a screen of `mm` millimetres a design unit.
+    fn gas_of_music_on(
+        mm: f32,
+        (fps, steps): (usize, usize),
+        cells: u32,
+        set: &[(&str, f32)],
+    ) -> Vec<Vec<f32>> {
         const RATE: usize = 48_000;
         let (device, queue, _turn) = device();
         let mut gases = Gases::new(&device);
@@ -5337,7 +5347,7 @@ mod jets {
             ring: None,
             cells,
             body: Some([SIDE / 2.0, SIDE / 2.0, RADIUS]),
-            mm: 0.16,
+            mm,
             colour: false,
         };
         let mut noise = 1u32;
@@ -5347,17 +5357,50 @@ mod jets {
             let hat = 0.2 * (-(t % 0.125) / 0.03).exp() * (noise as f32 / u32::MAX as f32 - 0.5);
             0.4 * (std::f32::consts::TAU * 60.0 * t).sin() + hat
         };
-        for k in 1..=30 {
-            let piece: Vec<f32> = (0..RATE / 30)
-                .map(|i| sound((k - 1) * RATE / 30 + i))
+        for k in 1..=steps {
+            let piece: Vec<f32> = (0..RATE / fps)
+                .map(|i| sound((k - 1) * RATE / fps + i))
                 .collect();
             gases.hear("k", RATE as f32, &piece);
-            let t = k as f64 / 30.0;
+            let t = k as f64 / fps as f64;
             gases
                 .step(&device, &queue, "k", ONLY_A_DISC, &at, t)
                 .unwrap();
         }
         densities(&device, &queue, gases.read("k").expect("a grid"))
+    }
+
+    /// How rough the gas is: how far each cell is from its neighbours' mean, of all the gas.
+    fn rough(gas: &[Vec<f32>]) -> f32 {
+        let (mut off, mut all) = (0.0, 0.0);
+        for j in 1..gas.len() - 1 {
+            for i in 1..gas[0].len() - 1 {
+                let round = gas[j - 1][i] + gas[j + 1][i] + gas[j][i - 1] + gas[j][i + 1];
+                off += (gas[j][i] - 0.25 * round).abs();
+                all += gas[j][i];
+            }
+        }
+        off / all
+    }
+
+    /// Olex 2027-01-01: "A lot of tiny swirls that look like it's tearing". A sealed gas took one step a
+    /// frame however hard its jets blew, and they burst into black holes and specks.
+    #[test]
+    fn hard_jets_never_tear_a_sealed_gas_on_a_slow_screen() {
+        let set = [
+            ("wave", SETTINGS[S::WAVE as usize].max),
+            ("nu", 0.5),
+            ("jet_haze", 0.0),
+            ("jet_power", 400.0),
+            ("jet_width", 9.0),
+            ("note_lows", 1000.0),
+            ("note_lows_width", 300.0),
+            ("note_lows_jets", 3.0),
+        ];
+        let after = |fps: usize| gas_of_music_on(0.8, (fps, fps * 2 / 5), 300, &set);
+        let (slow, fast) = (rough(&after(30)), rough(&after(240)));
+        eprintln!("rough: {slow} at 30 fps, {fast} at 240");
+        assert!(slow < 1.5 * fast, "torn: {slow}, at 240 fps {fast}");
     }
 
     #[test]
@@ -5393,6 +5436,8 @@ mod jets {
                 ("jet_thin_faster", 100.0),
                 ("note_lows", 1000.0),
                 ("note_highs", 1000.0),
+                ("note_lows_jets", 12.0),
+                ("note_highs_jets", 12.0),
                 ("swirl", 4.0),
             ];
             let gas = gas_of_music(cells, &set);

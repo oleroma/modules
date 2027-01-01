@@ -168,14 +168,22 @@ settings! {
         "Each low note and hit in the music (kick drum, bass) opens a jet of its own somewhere on the edge, which blows as hard as that sound is loud at that moment and closes when it ends: how hard at its loudest, % of Strength, and with as much more gas; 0 none. In all else it is a jet as the others are.";
     NOTE_LOWS_WIDTH = "Jets from notes" "note_lows_width" "Lows width" 270.0, 10.0, 1000.0, 5.0,
         "How wide the lows' jets are, % of Width. Pitches between lows, mids and highs are as wide as they are high.";
+    NOTE_LOWS_JETS = "Jets from notes" "note_lows_jets" "Lows jets" 1.0, 1.0, 12.0, 1.0,
+        "The most jets one low sound blows: each sound throws the dice for a number from 1 to this. Each jet is as hard as one alone, starts somewhere of its own, and has its own throw of every Random slider (lean, strength, gas, width, swing).";
     NOTE_MIDS = "Jets from notes" "note_mids" "Mids" 0.0, 0.0, 1000.0, 5.0,
         "The same for the mids (voices, chords, snare): how hard their jets blow, % of Strength; 0 none.";
     NOTE_MIDS_WIDTH = "Jets from notes" "note_mids_width" "Mids width" 100.0, 10.0, 1000.0, 5.0,
         "How wide the mids' jets are, % of Width.";
+    NOTE_MIDS_JETS = "Jets from notes" "note_mids_jets" "Mids jets" 1.0, 1.0, 12.0, 1.0,
+        "The most jets one sound among the mids blows, a number by chance from 1 to this.";
     NOTE_HIGHS = "Jets from notes" "note_highs" "Highs" 0.0, 0.0, 1000.0, 5.0,
         "The same for the highs (cymbals, hats): how hard their jets blow, % of Strength; 0 none.";
     NOTE_HIGHS_WIDTH = "Jets from notes" "note_highs_width" "Highs width" 35.0, 10.0, 1000.0, 5.0,
         "How wide the highs' jets are, % of Width.";
+    NOTE_HIGHS_JETS = "Jets from notes" "note_highs_jets" "Highs jets" 1.0, 1.0, 12.0, 1.0,
+        "The most jets one high sound blows, a number by chance from 1 to this.";
+    NOTE_ROOM = "Jets from notes" "note_room" "Room in sight" 0.0, 0.0, 50.0, 0.5,
+        "Notes' jets start only where at least this much of the gas in front of them is on the screen, mm, so none is lost past its edge when the record is half off it. 0: anywhere on the edge, seen or not.";
     NOTE_FALL = "Jets from notes" "note_fall" "Die away after a note" 0.12, 0.02, 2.0, 0.01,
         "How long a note's jet takes to die away after its sound has ended, seconds.";
     LOWS_TO = "Listening" "lows_to" "Lows up to" 200.0, 60.0, 500.0, 5.0,
@@ -644,7 +652,7 @@ pub fn last_stop(name: &str) -> Option<&'static str> {
 pub const NOT_LIQUID: [S; 3] = [S::CLING, S::COLOUR_MIX, S::FLOW_SPEED];
 
 /// The jets' settings ([`super::jets`]), as an app shows them: each with its randomness after it.
-pub const JETS: [S; 36] = [
+pub const JETS: [S; 40] = [
     S::JETS,
     S::JET_RANDOM_COUNT,
     S::JET_POWER,
@@ -673,10 +681,14 @@ pub const JETS: [S; 36] = [
     S::JET_RANDOM_SWAY,
     S::NOTE_LOWS,
     S::NOTE_LOWS_WIDTH,
+    S::NOTE_LOWS_JETS,
     S::NOTE_MIDS,
     S::NOTE_MIDS_WIDTH,
+    S::NOTE_MIDS_JETS,
     S::NOTE_HIGHS,
     S::NOTE_HIGHS_WIDTH,
+    S::NOTE_HIGHS_JETS,
+    S::NOTE_ROOM,
     S::NOTE_FALL,
     S::LOWS_TO,
     S::HIGHS_FROM,
