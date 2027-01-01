@@ -1,5 +1,23 @@
 # engine changelog
 
+## 0.72.1
+
+Needs an app change: Wall
+
+- A note's jet lasts exactly as long as its sound (Olex 2027-01-01: "jets life should be driven by length of sound,
+  if it's punchy bass it produces one thick punch of gas, and if it some long mid, it's lives while that mid is
+  playing"). The listener (`host::music`) lost sounds and ran others together:
+  - Kicks that still rang as the next one hit were one endless jet in one place. Each hit is a jet of its own now.
+  - A held note under drums broke into several short jets, as each hit hid it or was taken for it. It goes on
+    behind the hit now, for up to 0.4 s, and a kick over a held bass is a jet beside the bass's.
+  - A note over a ringing kick or bass was often taken for one of its harmonics, and had no jet at all.
+  - A note beside a louder one, a whole tone away, ran into it.
+  - A sound that trembles about the quietest heard keeps its jet through holes of up to 60 ms.
+- Settings, their defaults and the looks: all as they were.
+- What looks different with the settings as they were: only the notes' jets (Jets from notes): held notes' blow
+  longer and in one place, and there are fewer short ones.
+- What an app must change: nothing from 0.72.0 on. Wall from before it needs 0.72.0's change.
+
 ## 0.72.0
 
 Needs an app change: Wall

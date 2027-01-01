@@ -541,9 +541,12 @@ of when and where a jet starts and how long it lives, which the note says.
   one's strength is read. Treble is made up for (3 dB an octave), and a loud sound hides much quieter ones
   beside it.
 - **A sound is one voice.** A peak struck just now (6 dB over what was there) starts a voice, and so does one that
-  swelled up and has stood out for 0.15 s. Struck again, the old one ends and a new one starts elsewhere. A
-  gliding sound (a kick drum's) keeps its voice. A note's harmonics are part of it. Noise, such as a hat, is
-  a voice or two, not one a filter.
+  swelled up and has stood out for 0.15 s. Struck again while it dies down, as a drum still ringing is, the old
+  one ends and a new one starts elsewhere. A gliding sound (a kick drum's) keeps its voice. A note's harmonics
+  are part of it. Noise, such as a hat, is a voice or two, not one a filter.
+- **A voice lasts as long as its sound** (0.72.1). A held note goes on, as loud as it was, behind a hit that hides
+  or covers it, for up to 0.4 s, and the hit is a voice beside it until it has come down to the note. A hole of
+  up to 60 ms in a sound doesn't end it.
 - **Its loudness** is 0 to 1 of the loudest of its part (lows, mids or highs) lately, with a memory of 12 s and as
   loudness is felt (strength to the power 0.6). So the song's volume doesn't matter, and quiet passages stay
   quieter. Hiss alone is silence. With no samples for 0.15 s the voices die away.
@@ -552,7 +555,8 @@ of when and where a jet starts and how long it lives, which the note says.
   over Mids width to Highs width, shares of Width.
 
 Tests: `host::music` (a held bass, a swelling one, kicks, a chord, a string's harmonics, hats, a whole band,
-volume and hiss), `host::jets` (widths, speeds, places), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
+volume and hiss, ringing kicks, notes held through drums, a kick over a bass, a trembling note, a note over a
+ringing kick, two notes a tone apart), `host::jets` (widths, speeds, places), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
 holds, on coarse and fine cells).
 
 ## Settings that follow the music
