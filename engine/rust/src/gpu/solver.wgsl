@@ -134,7 +134,7 @@ fn sim_sharp(t: texture_2d<f32>, solid: texture_2d<f32>, p: vec2<f32>, keep: f32
     let b = sim_far(t, i + vec2<i32>(1, 0), keep);
     let c = sim_far(t, i + vec2<i32>(0, 1), keep);
     let d = sim_far(t, i + vec2<i32>(1, 1), keep);
-    let open = sim_open(solid, i, f);
+    let open = sim_open_then(solid, i, f);
     if (min(min(open.x, open.y), min(open.z, open.w)) < 1.0) {
         let w = sim_near(open, f);
         return a * w.x + b * w.y + c * w.z + d * w.w;
@@ -161,6 +161,56 @@ fn sim_open(solid: texture_2d<f32>, i: vec2<i32>, f: vec2<f32>) -> vec4<f32> {
         sim_far(solid, i + vec2<i32>(1, 1), 0.0).z,
     );
 }
+// Whether the fluid follows the body closely (a frozen gas, `Effects::follows`).
+fn sim_follows() -> bool {
+    return u_sim.k13.x > 0.5;
+}
+// How open those cells were for what the flow carries now. Where the fluid follows the body, they count
+// as they were where the body stood before the step, whole cells in or out: what the cells it has just
+// covered hold is read and flows on round it. (Read as the body stands now, each step lost the layer of
+// gas next to it.)
+fn sim_open_then(solid: texture_2d<f32>, i: vec2<i32>, f: vec2<f32>) -> vec4<f32> {
+    if (!sim_follows()) {
+        return sim_open(solid, i, f);
+    }
+    // (One call in a loop: the app's source is long, and is compiled once for each.)
+    var open = vec4<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        open[k] = sim_was_open(solid, i + vec2<i32>(k & 1, k >> 1));
+    }
+    return open;
+}
+fn sim_was_open(solid: texture_2d<f32>, c: vec2<i32>) -> f32 {
+    let went = u_sim.k3.zw * u_sim.grid.z;
+    if (all(went == vec2<f32>(0.0))) {
+        return 1.0 - step(0.5, sim_far(solid, c, 0.0).z);
+    }
+    return 1.0 - step(0.5, gas_source(sim_place(vec2<f32>(c) + 0.5).p + u_sim.k12.zw + went).w);
+}
+// Where what flowed from `came` was: a place in the body as it stood is where it comes out of it, so
+// what closes behind the body is the fluid beside it. (Nothing was in the body: it left holes.)
+const SIM_OUT_MOST = 12;
+fn sim_outside(solid: texture_2d<f32>, came: vec2<f32>) -> vec2<f32> {
+    let went = u_sim.k3.zw * u_sim.grid.z;
+    if (!sim_follows() || all(went == vec2<f32>(0.0))) {
+        return came;
+    }
+    let at = sim_place(came);
+    let out = sim_cells(at, at.p - (u_sim.k5.xy - went));
+    let way = out / max(length(out), 1e-6);
+    var p = came;
+    for (var k = 0; k < SIM_OUT_MOST; k++) {
+        if (sim_was_open(solid, vec2<i32>(floor(p))) > 0.5) {
+            break;
+        }
+        p += way;
+    }
+    return p;
+}
+// How much of what a cell carries stays in it, `z` of it solid.
+fn sim_holds(z: f32) -> f32 {
+    return select(1.0 - z, 1.0 - step(0.5, z), sim_follows());
+}
 // The four cells' shares of a straight-line read at fraction `f` (the cell, the next along x,
 // the next along y, the one across).
 fn sim_shares(f: vec2<f32>) -> vec4<f32> {
@@ -182,6 +232,9 @@ fn sim_near(open: vec4<f32>, f: vec2<f32>) -> vec4<f32> {
 // more hops, up to 8), so it never jumps over a wall or a swirl. `t`: the velocity, `v` the
 // flow at `p` (design units a second).
 fn sim_back(t: texture_2d<f32>, p: vec2<f32>, v: vec2<f32>, dt: f32) -> vec2<f32> {
+    if (sim_follows()) {
+        return sim_back_by(t, p, v, dt);
+    }
     var w = sim_glide(p, v);
     let hops = clamp(ceil(length(w) * dt), 1.0, 8.0);
     let h = dt / hops;
@@ -192,6 +245,29 @@ fn sim_back(t: texture_2d<f32>, p: vec2<f32>, v: vec2<f32>, dt: f32) -> vec2<f32
         }
         at -= h * w;
         w = sim_glide(at, sim_at(t, at, sim_fall(2.0)).xy);
+    }
+    return at;
+}
+// The same where the fluid follows the body: the flow round it goes along with it, so at each moment
+// before the step's end it was what it is now that much further back. However far the body went in the
+// step, the fluid parts before it, goes round it and closes behind it.
+const SIM_HOPS_MOST = 32;
+fn sim_back_by(t: texture_2d<f32>, p: vec2<f32>, v: vec2<f32>, dt: f32) -> vec2<f32> {
+    let body = sim_glide(p, u_sim.k3.zw);
+    let hops = clamp(ceil(max(length(body), length(sim_glide(p, v))) * dt), 1.0, f32(SIM_HOPS_MOST));
+    let h = dt / hops;
+    // (Two looks a hop, at its start and by the flow half-way through it, with one call in the loop: two
+    // took a software graphics card 19 s to compile, in each of three passes.)
+    var at = p;
+    var half = vec2<f32>(0.0);
+    for (var i = 0; i < 2 * i32(hops); i++) {
+        let w = sim_glide(at, sim_at(t, at + body * h * f32(i / 2) + half, sim_fall(2.0)).xy);
+        if (i % 2 == 0) {
+            half = 0.5 * h * (body - w);
+        } else {
+            at -= h * w;
+            half = vec2<f32>(0.0);
+        }
     }
     return at;
 }
@@ -320,7 +396,12 @@ fn sim_backscatter(pos: vec4<f32>) -> vec2<f32> {
 //
 // What is poured at `p`: what the app's source pours (`gas_source`) and what leaves the body's rim.
 fn sim_source(p: vec2<f32>) -> vec4<f32> {
-    return gas_source(p) + vec4<f32>(sim_rim(p), 0.0);
+    var s = gas_source(p);
+    // (In a frame stepped in parts the app's solid is where the frame ends; the body isn't there yet.)
+    if (any(u_sim.k12.zw != vec2<f32>(0.0))) {
+        s.w = gas_source(p + u_sim.k12.zw).w;
+    }
+    return s + vec4<f32>(sim_rim(p), 0.0);
 }
 // How the last step's pressure pushed the flow at open cell `c`, design units a second (`sim_project`,
 // for an evenly packed gas): its slope between the cell's neighbours, a wall's or one past the edge
@@ -1347,11 +1428,11 @@ fn sim_dye(pos: vec4<f32>) -> vec4<f32> {
     // (A gas made anew each step, a liquid's, keeps nothing to carry.)
     var g = 0.0;
     if (u_sim.k.y * dt <= SIM_MADE_ANEW) {
-        let came = sim_back(t_b, pos.xy, v.xy, dt);
+        let came = sim_outside(t_b, sim_back(t_b, pos.xy, v.xy, dt));
         g = sim_sharp(t_a, t_b, came, 0.0).x * exp(-u_sim.k.y * dt);
     }
     g += dt * max(sim_source(at.p).x, 0.0);
-    return vec4<f32>(max(g, 0.0) * (1.0 - v.z), 0.0, 0.0, 1.0);
+    return vec4<f32>(max(g, 0.0) * sim_holds(v.z), 0.0, 0.0, 1.0);
 }
 // How fast the flow at cell `c` spins (radians a second, either way round). b: velocity.
 fn sim_spin(c: vec2<i32>) -> f32 {
@@ -2000,7 +2081,7 @@ fn cs_sim_dye_tint(@builtin(global_invocation_id) id: vec3<u32>) {
     let dt = u_sim.grid.z;
     let at = sim_place(pos);
     let v = sim_ld(t_b, c);
-    let came = sim_back(t_b, pos, v.xy, dt);
+    let came = sim_outside(t_b, sim_back(t_b, pos, v.xy, dt));
     let keeps = exp(-u_sim.k.y * dt);
     let poured = dt * max(sim_source(at.p).x, 0.0);
     let col = gas_colour(at.p);
@@ -2009,8 +2090,8 @@ fn cs_sim_dye_tint(@builtin(global_invocation_id) id: vec3<u32>) {
     let gas = read.gas * keeps + poured;
     let tint = read.tint * keeps
         + poured * share * vec4<f32>(clamp(col.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
-    textureStore(o_2, c, vec4<f32>(max(gas, 0.0) * (1.0 - v.z), 0.0, 0.0, 1.0));
-    textureStore(o_0, c, max(tint, vec4<f32>(0.0)) * (1.0 - v.z));
+    textureStore(o_2, c, vec4<f32>(max(gas, 0.0) * sim_holds(v.z), 0.0, 0.0, 1.0));
+    textureStore(o_0, c, max(tint, vec4<f32>(0.0)) * sim_holds(v.z));
 }
 // The gas and its colour at `p`, each as `sim_sharp` reads it. a: gas, b: velocity (walls), d:
 // colour.
@@ -2030,7 +2111,7 @@ fn sim_sharp2(p: vec2<f32>) -> SimGas {
         t[k] = sim_far(t_d, i + e[k], 0.0);
     }
     var out: SimGas;
-    let open = sim_open(t_b, i, f);
+    let open = sim_open_then(t_b, i, f);
     if (min(min(open.x, open.y), min(open.z, open.w)) < 1.0) {
         let w = sim_near(open, f);
         out.gas = dot(g, w);

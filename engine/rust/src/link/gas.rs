@@ -92,6 +92,7 @@ impl Served {
         if let Some(rgb) = asked.tint {
             gases.tint(&asked.key, rgb);
         }
+        gases.pause(&asked.key, asked.paused);
         if !asked.sound.is_empty() {
             gases.hear(&asked.key, asked.rate, &asked.sound);
         }
@@ -146,6 +147,7 @@ struct Asked<'a> {
     t: f64,
     settings: Vec<(&'a str, f32)>,
     tint: Option<[f32; 3]>,
+    paused: bool,
     /// The music since the last step, and its samples a second.
     sound: Vec<f32>,
     rate: f32,
@@ -173,6 +175,7 @@ impl<'a> Asked<'a> {
             t: 0.0,
             settings: Vec::new(),
             tint: None,
+            paused: false,
             sound: Vec::new(),
             rate: 0.0,
             freed: Vec::new(),
@@ -190,6 +193,7 @@ impl<'a> Asked<'a> {
             "colour" => a.at.colour = v.bool().unwrap_or(false),
             "t" => a.t = f64::from_bits(v.i64().unwrap_or(0) as u64),
             "tint" => a.tint = array(v.f32s()),
+            "paused" => a.paused = v.bool().unwrap_or(false),
             "settings" => settings = v.bytes(),
             "sound" => a.sound = v.f32s().collect(),
             "rate" => a.rate = v.f32().unwrap_or(0.0),
@@ -419,6 +423,8 @@ pub struct Gas {
     settings: HashMap<String, Vec<(String, f32)>>,
     pictures: HashMap<String, Picture>,
     tints: HashMap<String, [f32; 3]>,
+    /// Whether each gas's solid is paused.
+    paused: HashMap<String, bool>,
     /// The music each gas is to hear with its next step.
     sounds: HashMap<String, Sound>,
 }
@@ -431,6 +437,7 @@ impl Gas {
             settings: HashMap::new(),
             pictures: HashMap::new(),
             tints: HashMap::new(),
+            paused: HashMap::new(),
             sounds: HashMap::new(),
         }
     }
@@ -461,6 +468,11 @@ impl Gas {
     /// As [`Gases::tint`].
     pub fn tint(&mut self, key: &str, rgb: [f32; 3]) {
         self.tints.insert(key.to_owned(), rgb);
+    }
+
+    /// As [`Gases::pause`]; an engine file older than freezing passes it over.
+    pub fn pause(&mut self, key: &str, paused: bool) {
+        self.paused.insert(key.to_owned(), paused);
     }
 
     /// As [`Gases::picture`].
@@ -542,10 +554,12 @@ impl Gas {
         self.follow(device, queue);
         let set = self.settings.get(key).map_or(&[][..], Vec::as_slice);
         let tint = self.tints.get(key).copied();
+        let paused = self.paused.get(key).copied().unwrap_or(false);
         let sound = self.sounds.remove(key);
         if let Runs::There(f) = &mut self.runs {
             let mut asked = put_step(key, wgsl, at, t, set);
             put_sound(&mut asked, sound.as_ref());
+            asked.b("", "paused", paused);
             if let Some(rgb) = tint {
                 asked.fs("", "tint", &rgb);
             }
@@ -564,6 +578,7 @@ impl Gas {
                 if let Some(rgb) = tint {
                     g.tint(key, rgb);
                 }
+                g.pause(key, paused);
                 if let Some(s) = &sound {
                     g.hear(key, s.rate, &s.samples);
                 }

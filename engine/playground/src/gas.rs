@@ -220,6 +220,7 @@ impl GasScene {
             gases.set(KEY, SETTINGS[s as usize].name, self.now(s));
         }
         gases.tint(KEY, self.tint());
+        gases.pause(KEY, !self.playing);
         let [cx, cy, d] = self.record();
         let (w, h) = self.size;
         let spend = self.budget();

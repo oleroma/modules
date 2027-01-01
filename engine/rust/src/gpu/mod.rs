@@ -447,7 +447,7 @@ const LONGEST_STEP: f64 = 1.0 / 20.0;
 /// The app's uniforms go first in the buffer, up to this many bytes; the grid's own follow.
 pub const APP_UNIFORMS_MAX: usize = 512;
 /// The grid's own uniforms: fifteen `vec4<f32>`.
-const SIM_BYTES: usize = 240;
+const SIM_BYTES: usize = 256;
 /// The buffer holds them once for every pass, and once again for each stage of the gas's blur
 /// ([`spread_stages`]), this far apart (what a binding's offset is a multiple of).
 const BLOCK_BYTES: usize = 256;
@@ -460,6 +460,10 @@ const SPREAD_STAGES_MOST: usize = 48;
 /// The share of a step's push that a gas takes after it is carried ([`Effects::halved`]), and of the
 /// last step's pressure that it takes before.
 const HALF: f32 = 0.5;
+/// Pressure cycles a step where the flow follows a moving body ([`Effects::follows`]): the body may be
+/// many cells from where the last step's pressure, which the solve starts from, had it. (In one cycle the
+/// gas behind a fast body came out of the body, in ragged patches.)
+const CYCLES_FOLLOWED: usize = 3;
 /// Where the share of the last step's pressure goes (`k12.y`), for [`Pass::Force`].
 const LAST_PUSH: usize = 57;
 /// Where the step's length over the last step's goes (`k5.z`), for [`Pass::RedFirst`].
@@ -608,6 +612,12 @@ pub struct Effects {
     /// thick and knotted at 30 steps a second, thinner at 60 and thinner yet at 240). Off, all of
     /// it goes in before: a liquid's, stepped in parts when it runs fast.
     pub halved: bool,
+    /// The fluid is so thick that it moves only as the body makes it: its flow goes along with the body
+    /// through the step, so it parts before it, goes round it and closes behind it at any speed.
+    pub follows: bool,
+    /// How far, design units, the body still goes in the frame after this step ([`Fluid::frame_with`]
+    /// sets it): the app's solid is where the frame ends.
+    pub ahead: [f32; 2],
 }
 
 impl Default for Effects {
@@ -637,6 +647,8 @@ impl Default for Effects {
             walls_give_back: false,
             lift_tilts: false,
             halved: false,
+            follows: false,
+            ahead: [0.0; 2],
         }
     }
 }
@@ -864,7 +876,7 @@ impl Step {
         size: [u32; 2],
         dt: f32,
         friction: bool,
-    ) -> [f32; 60] {
+    ) -> [f32; 64] {
         let r = self.rect;
         let (corner, ring_k) = match self.ring() {
             Some([a, b]) => (
@@ -935,6 +947,10 @@ impl Step {
             1.0,
             if e.unread_swirl { 1.0 } else { 0.0 },
             if e.halved { HALF } else { 0.0 },
+            0.0,
+            e.ahead[0],
+            e.ahead[1],
+            f32::from(e.follows),
             0.0,
             0.0,
             0.0,
@@ -1055,6 +1071,15 @@ struct Motion {
 }
 
 impl Motion {
+    /// How many cycles the pressure is solved in this step ([`Does::cycles`]).
+    fn cycles(&self, e: &Effects) -> usize {
+        if e.follows && self.moving != [0.0; 2] {
+            CYCLES_FOLLOWED
+        } else {
+            1
+        }
+    }
+
     /// From where the body was (`was`, at a time) to where it is (`now`, at `t`), over `ran`
     /// seconds of steps: the time the gas runs for, not the clock's, so the gas feels the body
     /// move exactly as far as it did (frames and steps don't line up: at 120 Hz a frame runs 0 or
@@ -1567,7 +1592,12 @@ impl Fluid {
                 }
                 (_, body) => body,
             };
+            let ahead = match (body, s.body) {
+                (Some(at), Some(end)) if e.follows => [end[0] - at[0], end[1] - at[1]],
+                _ => [0.0; 2],
+            };
             let part = Step { body, ..s.clone() };
+            let e = &Effects { ahead, ..*e };
             let at = t - dt * (parts - k) as f64 / parts as f64;
             self.step_with(device, queue, key, wgsl, &part, e, at)?;
         }
@@ -1709,6 +1739,7 @@ impl Fluid {
                 && !colour,
             sink: e.cling > 0.0 && s.body.is_some(),
             friction,
+            cycles: motion.cycles(e),
             taken: s.keeps_taken(e),
             stages,
         };
@@ -2161,7 +2192,9 @@ impl Sim {
             self.carry(run);
         }
         run.pass_with(self, Pass::Div, [V[v], D[self.d], MASS[self.m]], AUX);
-        self.settle(run);
+        for _ in 0..does.cycles {
+            self.settle(run);
+        }
         // What the pressure asks across the sides, then all it moves in one pass: the flow, the
         // mass and, of a gas with nothing to carry, what shaders read.
         // (Sealed, nothing holds back what it asks: it is worked out as it is moved.)
@@ -2225,6 +2258,8 @@ struct Does {
     /// The gas settles toward the body ([`Effects::cling`]).
     sink: bool,
     friction: Option<Friction>,
+    /// How many multigrid cycles the pressure is solved in ([`Sim::settle`]).
+    cycles: usize,
     /// What the small eddies take is kept in its own grid ([`Step::keeps_taken`]).
     taken: bool,
     /// How many stages its blur takes ([`spread_stages`]).

@@ -157,6 +157,14 @@ impl WebLab {
         self.lab.tap(x, y);
     }
 
+    pub fn playing(&self) -> bool {
+        self.lab.playing()
+    }
+
+    pub fn play(&mut self, on: bool) -> bool {
+        self.lab.play(on)
+    }
+
     /// The next samples of the music, one channel, `rate` a second (`Lab::hear`).
     pub fn hear(&mut self, rate: f32, samples: &[f32]) {
         self.lab.hear(rate, samples);

@@ -7,6 +7,7 @@
 //! is the app's WGSL.
 
 use super::backlight::{self, Backlight};
+use super::freeze::{self, Freeze};
 use super::jets::{self, Control, Jets, Music};
 use super::music::Ear;
 use super::settings::{self, S, SETTINGS};
@@ -49,11 +50,12 @@ pub const USES: [S; 20] = [
 ];
 
 /// Every setting a gas runs on, in the order an app shows them: the flow's ([`USES`]), the jets'
-/// ([`settings::JETS`]) and the light's behind it ([`settings::BACKLIGHT`]).
+/// ([`settings::JETS`]), the light's behind it ([`settings::BACKLIGHT`]) and the freeze's ([`settings::FREEZE`]).
 pub fn all() -> impl Iterator<Item = S> {
     USES.into_iter()
         .chain(settings::JETS)
         .chain(settings::BACKLIGHT)
+        .chain(settings::FREEZE)
 }
 
 /// Whether a gas runs on setting `name` ([`all`]).
@@ -67,6 +69,7 @@ pub fn acts(s: S, vals: &[f32]) -> bool {
         S::WAVE => vals[S::COMPRESSIBLE as usize] > 0.5,
         s if settings::JETS.contains(&s) => jets::acts(s, vals),
         s if settings::BACKLIGHT.contains(&s) => backlight::acts(s, vals),
+        s if settings::FREEZE.contains(&s) => freeze::acts(s, vals),
         _ => true,
     }
 }
@@ -149,6 +152,8 @@ pub struct Gases {
     /// The lamp behind each gas's body, and each gas's own colour in its light (linear).
     lamps: HashMap<String, Backlight>,
     tints: HashMap<String, [f32; 3]>,
+    /// How frozen each gas is.
+    freezes: HashMap<String, Freeze>,
     /// Each gas's own time.
     clocks: HashMap<String, Clock>,
     /// What hears each gas's music, once it is handed any.
@@ -181,6 +186,7 @@ impl Gases {
             jets: HashMap::new(),
             lamps: HashMap::new(),
             tints: HashMap::new(),
+            freezes: HashMap::new(),
             clocks: HashMap::new(),
             ears: HashMap::new(),
         }
@@ -231,6 +237,11 @@ impl Gases {
         self.tints.insert(key.to_owned(), rgb);
     }
 
+    /// Tells gas `key` whether the solid in it is paused: with Freeze on pause it freezes while it is.
+    pub fn pause(&mut self, key: &str, paused: bool) {
+        self.freezes.entry(key.to_owned()).or_default().paused = paused;
+    }
+
     /// Hands gas `key` the next of the music's samples (one channel, -1..1, `rate` a second), all that
     /// have come since the last call: each note and hit in them blows a jet (the group Music jets).
     /// Costs nothing while the music blows none.
@@ -260,7 +271,7 @@ impl Gases {
         t: f64,
     ) -> Result<(), String> {
         let g = |s: S| self.get(key, SETTINGS[s as usize].name).unwrap_or(0.0);
-        let step = Step {
+        let mut step = Step {
             uniforms: at.uniforms.clone(),
             rect: at.rect,
             ring: at.ring,
@@ -286,6 +297,14 @@ impl Gases {
         if let (Some(ear), Some(music)) = (self.ears.get_mut(key), music) {
             ear.keep(t, &music.taste);
         }
+        let freeze = self.freezes.entry(key.to_owned()).or_default();
+        let frozen = freeze.advance(self.vals.get(key).unwrap_or(&defaults), at.mm, t);
+        // Frozen and left alone, no step would change it: none is taken, and its time stands still.
+        let rests = freeze.rests(frozen, &step);
+        if let Some(f) = &frozen {
+            f.hold(&mut step, &mut e);
+        }
+        let speed = if rests { 0.0 } else { speed };
         let t = self.clocks.entry(key.to_owned()).or_default().at(t, speed);
         let _timing = Timing::of(Count::StepNs);
         let blowing = self.vals.get(key).and_then(|v| Control::of(v));
@@ -293,13 +312,23 @@ impl Gases {
             c.travel /= speed;
             let jets = self.jets.entry(key.to_owned()).or_default();
             jets.advance(&c, t);
-            jets.rim(&c, self.ears.get(key).map_or(&[], Ear::voices))
+            let mut rim = jets.rim(&c, self.ears.get(key).map_or(&[], Ear::voices));
+            // (Paused, no jet blows, from the first moment on; they come back as the gas thaws.)
+            let blows = match frozen {
+                _ if freeze.paused => 0.0,
+                Some(f) => 1.0 - f.share,
+                None => 1.0,
+            };
+            rim.iter_mut().flatten().for_each(|x| *x *= blows);
+            rim
         });
-        self.fluid.rim(device, queue, key, rim.as_deref());
         let before = self.fluid.taken();
         self.fluid.begin_step(device, queue);
-        self.fluid
-            .frame_with(device, queue, key, wgsl, &step, &e, t)?;
+        if !rests {
+            self.fluid.rim(device, queue, key, rim.as_deref());
+            self.fluid
+                .frame_with(device, queue, key, wgsl, &step, &e, t)?;
+        }
         // (A ring's grid is bent round its middle: no light is worked out for it.)
         let lamp = lamp.filter(|_| at.ring.is_none());
         self.fluid.light(device, queue, key, lamp.as_ref());
