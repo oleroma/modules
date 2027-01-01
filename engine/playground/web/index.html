@@ -51,11 +51,16 @@ summary span { color: var(--muted); font-weight: 400; font-size: 13px; }
 .row label { font-size: 14px; }
 .row.changed label::after { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--pink); margin-left: 7px; vertical-align: 1px; }
 .row.idle label, .row.idle .val { color: var(--muted); }
-.row.idle input[type=range], .row.idle .seg { opacity: .4; }
+.row.idle .slide, .row.idle .seg { opacity: .4; }
 .val { width: 112px; text-align: right; padding: 3px 8px; font-size: 14px; background: none; border-color: transparent; font-variant-numeric: tabular-nums; }
 .val:hover, .val:focus { background: var(--raised); border-color: var(--line); }
-.row input[type=range], .row .seg, .row p { grid-column: 1 / -1; }
-.row input[type=range] { width: 100%; margin: 0; height: 24px; accent-color: var(--pink); }
+.row .slide, .row .seg, .row p { grid-column: 1 / -1; }
+.slide { position: relative; height: 28px; }
+/* Only the handle takes the pointer: a finger that lands on the line scrolls the panel. */
+.slide input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; accent-color: var(--pink); pointer-events: none; }
+.grip { position: absolute; top: 50%; left: calc(8px + (100% - 16px) * var(--at, 0)); width: 44px; height: 36px; margin: -18px 0 0 -22px; display: grid; place-items: center; cursor: grab; touch-action: pan-y; }
+.grip:active { cursor: grabbing; }
+.grip::after { content: ""; width: 20px; height: 20px; border-radius: 50%; background: var(--pink); }
 .row p { margin: 0; font-size: 13px; color: var(--muted); }
 .row p button { min-height: 32px; margin-top: 6px; font-size: 13px; display: block; }
 .name { background: none; border: 0; padding: 0; min-height: 28px; text-align: left; font-weight: 400; }
@@ -217,6 +222,38 @@ function refresh() {
   }
 }
 
+// A slider's handle. The slider moves only when the handle is dragged sideways, from where it is: a
+// touch, or a finger that scrolls past, sets nothing. (The arrow keys work on the slider itself.)
+const DRAG_PX = 6;
+function gripOf(slide) {
+  const grip = el("div", { className: "grip" });
+  let held = null;
+  grip.onpointerdown = (e) => {
+    if (e.button) return;
+    held = { id: e.pointerId, x: e.clientX, from: +slide.value, moving: false };
+    grip.setPointerCapture(e.pointerId);
+  };
+  grip.onpointermove = (e) => {
+    if (e.pointerId !== held?.id) return;
+    if (!held.moving) {
+      if (Math.abs(e.clientX - held.x) < DRAG_PX) return;
+      // (From here, so that it doesn't jump by the way it took to be sure.)
+      held.x = e.clientX;
+      held.moving = true;
+    }
+    const place = Math.min(1000, Math.max(0, held.from + 1000 * (e.clientX - held.x) / (slide.clientWidth - 16)));
+    slide.value = place;
+    slide.oninput();
+    // (Under the finger, also between two steps of a coarse setting; let go, it stands on its step.)
+    grip.style.setProperty("--at", place / 1000);
+  };
+  grip.onpointerup = grip.onpointercancel = () => {
+    if (held?.moving) grip.style.setProperty("--at", slide.value / 1000);
+    held = null;
+  };
+  return grip;
+}
+
 function rowOf(s) {
   const row = el("div", { className: "row" });
   const about = el("p", { hidden: true }, s.about);
@@ -246,9 +283,15 @@ function rowOf(s) {
     const slide = el("input", { type: "range", min: 0, max: 1000, step: "any", id: `s-${s.name}` });
     slide.setAttribute("aria-label", s.label);
     slide.oninput = () => set(s, at(s, +slide.value));
-    controls.push((v) => { val.value = written(s, v); if (document.activeElement !== slide) slide.value = place(s, v); slide.setAttribute("aria-valuetext", written(s, v)); });
+    const grip = gripOf(slide);
+    controls.push((v) => {
+      val.value = written(s, v);
+      if (document.activeElement !== slide) slide.value = place(s, v);
+      grip.style.setProperty("--at", slide.value / 1000);
+      slide.setAttribute("aria-valuetext", written(s, v));
+    });
     back.textContent = `Back to ${written(s, s.default)}`;
-    row.append(val, slide);
+    row.append(val, el("div", { className: "slide" }, slide, grip));
   }
   row.append(about);
   const show = () => { controls.forEach((c) => c(valueOf(s))); row.classList.toggle("changed", s.name in changed()); };

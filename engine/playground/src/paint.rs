@@ -210,7 +210,7 @@ pub struct Paint {
     gas_block: wgpu::Buffer,
     copied: [Copied; 2],
     sampler: wgpu::Sampler,
-    /// Stands in for the gas's colour while it carries none.
+    /// Stands in for the gas's colour and light while it has none.
     none: wgpu::Texture,
 }
 
@@ -221,7 +221,7 @@ impl Paint {
         let goo = [Uniform, Uniform, Map, Map, Map, Map, Sampler, Map, Map];
         Paint {
             goo: Pass::new(device, format, "liquid", look.into(), &goo),
-            gas: Pass::new(device, format, "gas", GAS.into(), &[Uniform, Map, Map]),
+            gas: Pass::new(device, format, "gas", GAS.into(), &[Uniform, Map, Map, Map]),
             names: engine::look::wgsl_uniforms(),
             uniforms: Vec::new(),
             goo_blocks: None,
@@ -268,17 +268,18 @@ impl Paint {
         self.goo.draw(device, queue, target, bound);
     }
 
-    /// The gas from its grid and its colour, with `show` (`gas::GasScene::show`).
+    /// The gas from its grid, its colour and the light behind it, with `show` (`gas::GasScene::show`).
     pub fn gas(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        (gas, colour): (&wgpu::Texture, Option<&wgpu::Texture>),
+        grids: crate::gas::Grids,
         show: &[f32],
         target: &wgpu::TextureView,
     ) {
         queue.write_buffer(&self.gas_block, 0, &bytes(show));
-        let views = [gas, colour.unwrap_or(&self.none)].map(|t| t.create_view(&Default::default()));
+        let maps = [Some(grids.gas), grids.colour, grids.light];
+        let views = maps.map(|t| t.unwrap_or(&self.none).create_view(&Default::default()));
         let mut bound = vec![self.gas_block.as_entire_binding()];
         bound.extend(views.iter().map(wgpu::BindingResource::TextureView));
         self.gas.draw(device, queue, target, bound);

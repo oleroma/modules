@@ -7,7 +7,7 @@ of engine work are shown here. It opens in Chrome or Edge, on a computer or an A
 **It tests the real engine** (Olex 2026-12-28: "goolab is where we test real engine, not webpage", "Goolab
 is all what engine can do"). An effect is built in the engine first, with its settings in the engine's
 list; the page only shows it, and has none of its own. What the page adds is what an app would: a record
-to drag, a pointer, music, a light on the gas.
+to drag, a pointer, music, a light of the gas's own.
 
 **The page: [Goo lab](https://claude.ai/artifact/EmaKgwwYc9T9fLXjTwsEh5)** (private to Olex). It is
 always updated at that link, never published as a new one.

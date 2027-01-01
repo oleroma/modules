@@ -175,7 +175,7 @@ impl GasScene {
     fn now(&self, s: S) -> f32 {
         let beat = |g| 1.0 + self.get(g) / 100.0 * self.beat();
         let of = match s {
-            S::SPIN | S::JET_HAZE => self.live,
+            S::SPIN | S::JET_HAZE | S::BACK_LIGHT => self.live,
             S::MUSIC_POWER => self.live,
             S::JET_POWER => self.live * beat(G::BEAT_POWER),
             S::JET_GAS => self.live * beat(G::BEAT_FILL),
@@ -184,11 +184,16 @@ impl GasScene {
         self.vals[s as usize] * of
     }
 
+    /// The gas's own colour, linear.
+    fn tint(&self) -> [f32; 3] {
+        let linear = |c: f32| c.powf(2.2);
+        engine::host::hsv(self.get(G::HUE) / 360.0, self.get(G::VIVID)).map(linear)
+    }
+
     /// The picture's block (web/gas.wgsl's `Show`), `dpr` device px a CSS px.
     pub fn show(&self, dpr: f32) -> [f32; 12] {
         let [cx, cy, d] = self.record();
-        let linear = |c: f32| c.powf(2.2);
-        let [r, g, b] = engine::host::hsv(self.get(G::HUE) / 360.0, self.get(G::VIVID)).map(linear);
+        let [r, g, b] = self.tint();
         let (w, h) = self.size;
         let light = self.get(G::LIGHT) / 100.0;
         [cx, cy, d, light, w, h, dpr, self.angle, r, g, b, self.live]
@@ -214,6 +219,7 @@ impl GasScene {
         for s in gas::all() {
             gases.set(KEY, SETTINGS[s as usize].name, self.now(s));
         }
+        gases.tint(KEY, self.tint());
         let [cx, cy, d] = self.record();
         let (w, h) = self.size;
         let spend = self.budget();
@@ -235,7 +241,18 @@ impl GasScene {
     }
 }
 
-/// The gas's grid (density, flow, spin) and, when it carries any, its colour.
-pub fn grids(gases: &Gases) -> Option<(&wgpu::Texture, Option<&wgpu::Texture>)> {
-    gases.read(KEY).map(|gas| (gas, gases.colour(KEY)))
+/// What the picture is drawn from: the gas's grid (density, flow, spin), its colour when it carries
+/// any, and the light it scatters while the lamp behind the record is on.
+pub struct Grids<'a> {
+    pub gas: &'a wgpu::Texture,
+    pub colour: Option<&'a wgpu::Texture>,
+    pub light: Option<&'a wgpu::Texture>,
+}
+
+pub fn grids(gases: &Gases) -> Option<Grids<'_>> {
+    gases.read(KEY).map(|gas| Grids {
+        gas,
+        colour: gases.colour(KEY),
+        light: gases.light(KEY),
+    })
 }
