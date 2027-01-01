@@ -317,7 +317,7 @@ function rowOf(s) {
 
 function group(name, count, body) {
   const d = el("details", {}, el("summary", {}, name, count), ...body);
-  d.wanted = d.open = (saved.open ??= ["Tests", "Jets", "Jet randomness", "Liquid"]).includes(name);
+  d.wanted = d.open = (saved.open ??= ["Tests", "Pause", "Jets", "Jet randomness", "Liquid"]).includes(name);
   d.querySelector("summary").onclick = () => {
     if ($("search").value || $("only").getAttribute("aria-pressed") === "true") return;
     d.wanted = !d.open;
@@ -338,7 +338,8 @@ function panel() {
   }
   const groups = new Map();
   for (const s of settings) groups.set(s.group, [...(groups.get(s.group) || []), s]);
-  for (const [name, of] of groups) {
+  // (What pausing does is found first: the Pause button is what one tries here.)
+  for (const [name, of] of [...groups].sort(([a], [b]) => (b === "Pause") - (a === "Pause"))) {
     const made = of.map((s) => ({ s, row: rowOf(s) }));
     const count = el("span");
     const d = group(name, count, made.map((m) => m.row));

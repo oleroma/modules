@@ -562,11 +562,16 @@ it. So object does not create empty space").
 | Freezing time (`freeze_time`) | s | 0.05–5 | 1.5 | From a gas to frozen through. |
 | Thawing time (`freeze_thaw`) | s | 0.05–5 | 0.8 | And back. |
 | Frozen viscosity (`freeze_nu`) | mm²/s, log | 10–1,000,000 | 100,000 | ν, how thick it gets. |
-| Push reach (`freeze_reach`) | mm | 0.5–60 | 3 | L, how thick a layer the solid drags along. |
+| Stir reach (`freeze_reach`) | mm, log | 0.5–60 | 3 | L, how far round it a moving solid stirs the gas: small, very cold honey, big, hot. |
 
 - Viscosity alone would carry a push further the thicker the gas. So the frozen gas is also held where it is by a
   drag ν / L² (Brinkman's law, a thick fluid in a fine mesh): what the solid drags along falls to 1/e over L, whatever ν is, and the
   flow stops within L² / ν seconds.
+- What makes room for the solid has to go round it, and by itself spreads about as far as the solid is wide. So
+  the gas is also stiffer the further it is from the solid, e times each 10 L (`Effects::stiffens`: how far the
+  flow gives way to the pressure), as honey is loosest where it is stirred. Small L: a thin stream close round the
+  solid, and all else stands still; big L: the whole gas goes along (Olex 2027-01-01: "if it's very cold honey, only
+  close surroundings would really move, and if its hot honey almost whole bucket would swoosh a little").
 - The viscosity rises by the same factor each moment, from where its hold is just felt (0.3 a second), so the
   swirls slow down all the while. What blurs or thins the gas stops first, and its swirls stay sharp. What
   changes a gas by itself (fade, spread, colour mixing, rise, cling, swirl, turbulence, backscatter)
@@ -582,7 +587,7 @@ it. So object does not create empty space").
 
 It is right when (`rust/tests/gas_freeze.rs`): a paused gas stays as it is and has no flow; where a solid moved
 away, slow or fast, there is gas again, and none is lost; taken back, the swirls are nearly as they were; it stays
-so; and it flows again after, none of it blown away.
+so; a small Stir reach moves only what is close, a big one nearly all; and it flows again after, none of it blown away.
 
 ## The light behind
 

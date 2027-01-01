@@ -782,6 +782,19 @@ fn sim_side_open(c: vec2<i32>, n: vec2<i32>) -> f32 {
     return 1.0 - 0.5 * (sim_floor(c) + sim_floor(n));
 }
 
+// How far the flow between cells `c` and `n` gives way to the pressure, 1 as any fluid .. 0 not at all:
+// a frozen gas is loosest at the body and e times stiffer each `1 / k13.y` further out
+// (`Effects::stiffens`), so what makes room for the body flows round it that close to it.
+const SIM_GIVES_LEAST = 1e-3;
+fn sim_gives(c: vec2<i32>, n: vec2<i32>) -> f32 {
+    if (u_sim.k13.y <= 0.0) {
+        return 1.0;
+    }
+    let p = sim_place(0.5 * vec2<f32>(c + n) + 0.5).p;
+    let away = max(length(p - u_sim.k5.xy) - u_sim.k7.y, 0.0);
+    return max(exp(-away * u_sim.k13.y), SIM_GIVES_LEAST);
+}
+
 // Divergence, spin, solid and gas. What the pressure solve takes is the divergence less the mass
 // a cell holds past its rest (ρ − 1, as h² / dt of flow): the pressure then pushes the flow so the
 // cell ends the step with what the material lets it hold (∇²q − (h / c dt)² q = div −
@@ -900,7 +913,7 @@ fn sim_p(t: texture_2d<f32>, solid: texture_2d<f32>, c: vec2<i32>, own: f32, sol
 // 2026-12-17: "where depth is 0, water cant pass there, so it naturally avoids that zone"; "wall
 // but its still has smooth transition"). It pushes no water off: the drawn dip is the look's.
 fn sim_face(m: texture_2d<f32>, c: vec2<i32>, n: vec2<i32>) -> f32 {
-    let open = sim_side_open(c, n);
+    let open = sim_side_open(c, n) * sim_gives(c, n);
     if (!sim_squeezable()) {
         return open;
     }
@@ -1994,7 +2007,9 @@ fn sim_mass(c: vec2<i32>, solid: f32, moved: vec4<f32>) -> f32 {
 fn sim_project(pos: vec4<f32>, here: vec4<f32>, moved: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let at = sim_place(pos.xy);
-    let w = sim_faces(t_a, c);
+    // (What the flow gives way is in what crossed, and not in how much the sides carry.)
+    let w = sim_faces(t_a, c) / vec4<f32>(sim_gives(c, c + SIM_X), sim_gives(c, c - SIM_X),
+        sim_gives(c, c + SIM_Y), sim_gives(c, c - SIM_Y));
     let carried = vec2<f32>(w.x + w.y, w.z + w.w);
     // Cells' worth across the sides along x and y, as a speed: cells a step, design units a second.
     let crossed = vec2<f32>(moved.x - moved.y, moved.z - moved.w) * at.size / u_sim.grid.z;

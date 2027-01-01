@@ -324,3 +324,41 @@ fn the_jets_stop_as_soon_as_the_solid_is_paused() {
     );
     assert!(on > 1.5 * paused, "and again: {paused} {on}");
 }
+
+/// (Olex: "if it's very cold honey, only close surroundings would really move, and if its hot honey almost
+/// whole bucket would swoosh a little".)
+#[test]
+fn cold_honey_moves_close_to_the_solid_and_hot_honey_all_over() {
+    let stirred = |reach: f32, by: f32| {
+        let mut a = Air::full_of(1.0, &[("freeze_reach", reach)]);
+        a.gases.pause(KEY, true);
+        a.run(20, 0.0, 0.0);
+        let gas = |a: &Air| mean(&a.cells(), ALL, |c| c[0]);
+        let had = gas(&a);
+        a.run((48.0 / by) as u32, by, 0.0);
+        let (cells, x) = (a.cells(), a.x);
+        // Its flow, a share of the solid's, so far (design units) from the solid's edge.
+        let at = |d: f32| {
+            let ring = |px: f32, py: f32| ((px - x).hypot(py - 200.0) - 40.0 - d).abs() < 4.0;
+            mean(&cells, ring, speed) / (60.0 * by)
+        };
+        (at(8.0), at(80.0), gas(&a) / had)
+    };
+    for by in [4.0, 16.0] {
+        let (close, far, kept) = stirred(0.5, by);
+        assert!(
+            close > 0.3 && far < 0.06,
+            "cold, {by} a frame: {close} close, {far} far"
+        );
+        assert!(
+            (0.6..1.3).contains(&kept),
+            "cold, {by} a frame: {kept} of the gas"
+        );
+        let (_, far, kept) = stirred(60.0, by);
+        assert!(far > 0.5, "hot, {by} a frame: {far} far");
+        assert!(
+            (0.6..1.3).contains(&kept),
+            "hot, {by} a frame: {kept} of the gas"
+        );
+    }
+}

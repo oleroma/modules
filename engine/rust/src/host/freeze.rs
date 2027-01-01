@@ -5,7 +5,8 @@
 //! Two things hold a frozen flow: its viscosity ν drags neighbours along, and the drag ν / reach²
 //! holds it to where it is (Brinkman's law, a thick fluid in a fine mesh). What the solid drags along
 //! dies away over their reach whatever ν is. (Viscosity alone would carry it further the thicker the
-//! gas is.) What makes room for the solid flows round it, further off the wider the solid is.
+//! gas is.) What makes room for the solid flows round it, and stays near it too: the further from the
+//! solid, the stiffer the gas is ([`Effects::stiffens`]), as honey is loosest where it is stirred.
 
 use super::settings::{S, SETTINGS};
 use crate::gpu::{Effects, Step};
@@ -15,6 +16,10 @@ const AT_REST: f32 = 8.0;
 /// How long a frozen gas is stepped on at least once it is left alone, s: for its last flow to die in
 /// what shaders read.
 const SETTLES: f32 = 0.1;
+/// The gas that makes room for the solid stays within this many reaches of it: it is e times stiffer
+/// each so far out. (It has to go round the whole solid, so it takes more room than what is dragged
+/// along. 10: a reach of half a millimetre stirs about 5 mm round a record.)
+const OPENS: f32 = 10.0;
 /// How fast a gas is held where its thickening just begins to show, a second.
 const SHOWS: f32 = 0.3;
 
@@ -141,6 +146,7 @@ impl Frozen {
             e.wave += (self.fastest - e.wave).max(0.0) * self.share;
         }
         e.follows = true;
+        e.stiffens = self.share / (OPENS * self.reach).max(1e-6);
     }
 }
 
