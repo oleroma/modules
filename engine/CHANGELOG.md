@@ -1,5 +1,14 @@
 # engine changelog
 
+## 0.71.1
+
+- After a pause of about two seconds, with Freeze on pause on, a gas's jets never blew again and the gas was gone
+  (Olex 2027-01-01, in Wall: "Gas just disappeared"). Once the frozen gas was at rest, the jets' travel round the
+  rim was divided by the gas's speed, 0, and was not a number ever after. At rest the jets now stand still, and
+  blow again as the gas thaws.
+- What looks different with the settings as they were: nothing else.
+- What an app must change: nothing.
+
 ## 0.71.0
 
 Needs an app change: Wall
