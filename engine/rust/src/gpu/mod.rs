@@ -1557,7 +1557,8 @@ impl Fluid {
 
     /// A frame of a gas up to time `t`, in as many steps as its flow asks ([`fastest::parts`], as a
     /// liquid's frame is): one, but where the flow would cross more cells in it than carrying the
-    /// air across cells holds. Sealed, no air is carried and a step may cross more of them.
+    /// air across cells holds. Sealed, no air is carried and a step may cross more of them, and a frame
+    /// that asks for more than [`fastest::MOST_SEALED_PARTS`] steps runs the gas slower instead.
     ///
     /// (Stepped once whatever its speed, on fine cells and slow frames strong jets tore the gas
     /// into bright shreds at any Wave speed below the slider's end, and harder ones into black holes and
@@ -1595,8 +1596,16 @@ impl Fluid {
                 } else {
                     fastest::MOST_CELLS_A_GAS_STEP
                 };
-                parts = fastest::parts(flow, kick.max(burst), dt as f32, most);
+                let kick = kick.max(burst);
+                let (dt, top) = if sealed {
+                    let top = fastest::MOST_SEALED_PARTS;
+                    (fastest::held(flow, kick, dt, most, top), top)
+                } else {
+                    (dt, usize::MAX)
+                };
+                parts = fastest::parts(flow, kick, dt as f32, most).min(top);
                 if parts > 1 {
+                    // (What is cut off the frame is never caught up.)
                     sim.last = Some(t - dt);
                     from = Some((dt, sim.was.map(|(_, body)| body)));
                 }

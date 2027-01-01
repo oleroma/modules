@@ -1,5 +1,15 @@
 # engine changelog
 
+## 0.73.2
+
+- Loud, dense music no longer drags the frame rate down further and further (Olex 2027-01-01: "and it lags"). An
+  incompressible gas (Wave speed at its last stop) takes at most 3 steps a frame, where it took up to 8: a slow
+  frame asked for more steps, which made the next one slower still. A frame that asks for more runs the gas slower
+  for that moment, and no step crosses more than 20 cells, so hard jets don't tear.
+- What it costs in the look, in the hardest jets the sliders give on a grid of 500 x 500 cells: nothing at 60 frames
+  a second, and at 30 the gas runs 6 % slower over the song, with 18 % fewer steps. Not measured on a phone.
+- What an app must change: nothing from 0.73.0 on.
+
 ## 0.73.1
 
 - A kick over a bass that holds opens a jet of its own in a full song too (Olex 2027-01-01: "lows are not firing").
