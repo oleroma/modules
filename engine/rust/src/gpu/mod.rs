@@ -615,9 +615,6 @@ pub struct Effects {
     /// The fluid is so thick that it moves only as the body makes it: its flow goes along with the body
     /// through the step, so it parts before it, goes round it and closes behind it at any speed.
     pub follows: bool,
-    /// How fast the fluid stiffens away from the body, e times each `1 / stiffens` design units: the flow
-    /// that makes room for the body stays that close to it. 0: no stiffer, it spreads as wide as it likes.
-    pub stiffens: f32,
     /// How far, design units, the body still goes in the frame after this step ([`Fluid::frame_with`]
     /// sets it): the app's solid is where the frame ends.
     pub ahead: [f32; 2],
@@ -651,7 +648,6 @@ impl Default for Effects {
             lift_tilts: false,
             halved: false,
             follows: false,
-            stiffens: 0.0,
             ahead: [0.0; 2],
         }
     }
@@ -955,11 +951,7 @@ impl Step {
             e.ahead[0],
             e.ahead[1],
             f32::from(e.follows),
-            if self.body.is_some() {
-                e.stiffens.max(0.0)
-            } else {
-                0.0
-            },
+            0.0,
             0.0,
             0.0,
         ]

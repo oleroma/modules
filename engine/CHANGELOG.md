@@ -10,7 +10,7 @@ Needs an app change: Wall
   it, flows round it and closes behind it. Going on thaws it
   (`engine/spec/blocks/FLUID.md`, "The freeze"). Frozen and left alone it takes no steps, so it costs nothing.
 - New settings, the group Pause: Freeze on pause (`freeze`, 0 by default), Freezing time, Thawing time, Frozen
-  viscosity, Stir reach (from very cold honey, where only what is close moves, to hot, where nearly all does). Vinyl's looks (`gas::looks`) have it on.
+  viscosity (from hot honey, where much of the gas swings along, to very cold, where little does). Vinyl's looks (`gas::looks`) have it on.
 - What looks different with the settings as they were: nothing.
 - What an app must change: Wall, to have it, tells the gas `pause(key, paused)`, goes on stepping it while paused,
   and lists the new settings (`gas::all`). Oryx and Swipely nothing.

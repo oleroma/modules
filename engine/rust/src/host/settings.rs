@@ -514,10 +514,8 @@ settings! {
         "How long the gas takes to freeze through after the pause, seconds.";
     FREEZE_THAW = "Pause" "freeze_thaw" "Thawing time" 0.8, 0.05, 5.0, 0.05,
         "How long it takes to be a gas again once the solid goes on, seconds.";
-    FREEZE_NU = "Pause" "freeze_nu" "Frozen viscosity" 100000.0, 10.0, 1000000.0, 0.0,
-        "How thick the frozen gas is, mm² a second: at 1,000,000 it stops dead, at a hundred it creeps on like syrup.";
-    FREEZE_REACH = "Pause" "freeze_reach" "Stir reach" 3.0, 0.5, 60.0, 0.0,
-        "How far round it a solid that moves stirs the frozen gas, mm: small, very cold honey, only what is right at its edge moves; big, hot honey, nearly all of the gas goes along a little. What goes round the solid takes about ten times this";
+    FREEZE_NU = "Pause" "freeze_nu" "Frozen viscosity" 100000.0, 10.0, 1e8, 0.0,
+        "How thick the frozen gas is, mm² a second: low, hot honey, a solid that moves swings much of the gas along and it creeps on after; high, very cold honey, hardly more moves than what makes way for the solid, and it stops dead.";
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
@@ -658,13 +656,7 @@ pub const BACKLIGHT: [S; 25] = [
 ];
 
 /// The settings of a gas that freezes while its solid is paused ([`super::freeze`]), as an app shows them.
-pub const FREEZE: [S; 5] = [
-    S::FREEZE,
-    S::FREEZE_TIME,
-    S::FREEZE_THAW,
-    S::FREEZE_NU,
-    S::FREEZE_REACH,
-];
+pub const FREEZE: [S; 4] = [S::FREEZE, S::FREEZE_TIME, S::FREEZE_THAW, S::FREEZE_NU];
 
 /// Waves this fast or faster are an incompressible fluid's (Liquid › Wave speed at its slider's last
 /// stop, [`last_stop`]; a value saved when the slider ran to 5000 too): it never piles up.
@@ -756,14 +748,7 @@ impl FeatureSize {
 }
 
 /// Settings whose slider runs evenly over the value's logarithm (they span decades).
-const LOG: [&str; 6] = [
-    "nu",
-    "wave",
-    "back_falloff",
-    "back_reach",
-    "freeze_nu",
-    "freeze_reach",
-];
+const LOG: [&str; 5] = ["nu", "wave", "back_falloff", "back_reach", "freeze_nu"];
 
 /// Whether setting `name`'s slider runs over its logarithm.
 pub fn log_scale(name: &str) -> bool {

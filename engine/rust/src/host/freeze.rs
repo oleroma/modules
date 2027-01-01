@@ -4,9 +4,9 @@
 //!
 //! Two things hold a frozen flow: its viscosity ν drags neighbours along, and the drag ν / reach²
 //! holds it to where it is (Brinkman's law, a thick fluid in a fine mesh). What the solid drags along
-//! dies away over their reach whatever ν is. (Viscosity alone would carry it further the thicker the
-//! gas is.) What makes room for the solid flows round it, and stays near it too: the further from the
-//! solid, the stiffer the gas is ([`Effects::stiffens`]), as honey is loosest where it is stirred.
+//! dies away over the reach. (Viscosity alone would carry it further the thicker the gas is.) The thicker
+//! gas is held harder still, so its reach gets shorter ([`reach`]). What makes room for the solid flows
+//! round it, further off the wider the solid is, however thick the gas.
 
 use super::settings::{S, SETTINGS};
 use crate::gpu::{Effects, Step};
@@ -16,10 +16,11 @@ const AT_REST: f32 = 8.0;
 /// How long a frozen gas is stepped on at least once it is left alone, s: for its last flow to die in
 /// what shaders read.
 const SETTLES: f32 = 0.1;
-/// The gas that makes room for the solid stays within this many reaches of it: it is e times stiffer
-/// each so far out. (It has to go round the whole solid, so it takes more room than what is dragged
-/// along. 10: a reach of half a millimetre stirs about 5 mm round a record.)
-const OPENS: f32 = 10.0;
+/// How thick a layer of the frozen gas the solid drags along, mm, up to viscosity `REACH_NU`, mm² a second.
+/// Above it each thousand times thicker makes the layer ten times thinner. (With the same layer for all, the
+/// slider did nothing more from 10,000 up: the gas was already held as hard as shows.)
+const REACH: f32 = 3.0;
+const REACH_NU: f32 = 1e5;
 /// How fast a gas is held where its thickening just begins to show, a second.
 const SHOWS: f32 = 0.3;
 
@@ -60,6 +61,11 @@ pub struct Frozen {
     fastest: f32,
 }
 
+/// How thick a layer a gas frozen to viscosity `nu` (mm² a second) lets the solid drag along, mm.
+fn reach(nu: f32) -> f32 {
+    REACH * (REACH_NU / nu.max(REACH_NU)).cbrt()
+}
+
 impl Freeze {
     /// Moves on to time `t` (s) with settings `v`, on a screen of `mm` millimetres a design unit:
     /// how frozen the gas is, `None` not at all.
@@ -78,7 +84,7 @@ impl Freeze {
         }
         // So many times thicker each moment, from where the thickness just begins to show: the swirls
         // slow down all the while, and don't run on until they stop dead.
-        let reach = g(S::FREEZE_REACH);
+        let reach = reach(g(S::FREEZE_NU));
         let thin = SHOWS * reach * reach;
         let thick = g(S::FREEZE_NU).max(thin);
         let nu = g(S::NU).max(0.0) + thin * ((thick / thin).powf(self.frozen) - 1.0);
@@ -146,7 +152,6 @@ impl Frozen {
             e.wave += (self.fastest - e.wave).max(0.0) * self.share;
         }
         e.follows = true;
-        e.stiffens = self.share / (OPENS * self.reach).max(1e-6);
     }
 }
 

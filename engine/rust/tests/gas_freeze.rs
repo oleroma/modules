@@ -326,39 +326,34 @@ fn the_jets_stop_as_soon_as_the_solid_is_paused() {
 }
 
 /// (Olex: "if it's very cold honey, only close surroundings would really move, and if its hot honey almost
-/// whole bucket would swoosh a little".)
+/// whole bucket would swoosh a little"; "paused viscosity is actually what controls that effect". Above 10,000
+/// it changed nothing.)
 #[test]
-fn cold_honey_moves_close_to_the_solid_and_hot_honey_all_over() {
-    let stirred = |reach: f32, by: f32| {
-        let mut a = Air::full_of(1.0, &[("freeze_reach", reach)]);
+fn the_thicker_the_frozen_gas_the_less_of_it_a_solid_stirs() {
+    let stirred = |nu: f32, by: f32| {
+        let mut a = Air::full_of(1.0, &[("freeze_nu", nu)]);
         a.gases.pause(KEY, true);
         a.run(20, 0.0, 0.0);
         let gas = |a: &Air| mean(&a.cells(), ALL, |c| c[0]);
         let had = gas(&a);
         a.run((48.0 / by) as u32, by, 0.0);
-        let (cells, x) = (a.cells(), a.x);
-        // Its flow, a share of the solid's, so far (design units) from the solid's edge.
-        let at = |d: f32| {
-            let ring = |px: f32, py: f32| ((px - x).hypot(py - 200.0) - 40.0 - d).abs() < 4.0;
-            mean(&cells, ring, speed) / (60.0 * by)
+        // The flow 80 design units off the solid's edge, a share of the solid's.
+        let far = |a: &Air| {
+            let ring = |x: f32, y: f32| ((x - a.x).hypot(y - 200.0) - 120.0).abs() < 4.0;
+            mean(&a.cells(), ring, speed) / (60.0 * by)
         };
-        (at(8.0), at(80.0), gas(&a) / had)
+        let (going, kept) = (far(&a), gas(&a) / had);
+        assert!(
+            (0.6..1.3).contains(&kept),
+            "{nu}, {by} a frame: {kept} of the gas"
+        );
+        a.run(6, 0.0, 0.0);
+        (going, far(&a))
     };
     for by in [4.0, 16.0] {
-        let (close, far, kept) = stirred(0.5, by);
-        assert!(
-            close > 0.3 && far < 0.06,
-            "cold, {by} a frame: {close} close, {far} far"
-        );
-        assert!(
-            (0.6..1.3).contains(&kept),
-            "cold, {by} a frame: {kept} of the gas"
-        );
-        let (_, far, kept) = stirred(60.0, by);
-        assert!(far > 0.5, "hot, {by} a frame: {far} far");
-        assert!(
-            (0.6..1.3).contains(&kept),
-            "hot, {by} a frame: {kept} of the gas"
-        );
+        let [hot, cold, coldest] = [10.0, 1e5, 1e8].map(|nu| stirred(nu, by));
+        let all = format!("{by} a frame: {hot:?} {cold:?} {coldest:?}");
+        assert!(cold.0 > 1.3 * coldest.0, "{all}");
+        assert!(hot.1 > 0.01 && cold.1 < 0.01 && coldest.1 < 0.01, "{all}");
     }
 }

@@ -185,7 +185,6 @@
     "freeze": 0,
     "freeze_time": 1.5,
     "freeze_thaw": 0.8,
-    "freeze_nu": 100000,
-    "freeze_reach": 3
+    "freeze_nu": 100000
   }
 }
