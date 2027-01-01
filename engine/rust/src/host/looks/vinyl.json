@@ -3,16 +3,19 @@
     "nu": 0.005, "flow": 1, "compressible": 1, "wave": 500, "turbulence": 0, "backscatter": 0,
     "drag": 0, "swirl": 4, "swirl_size": 2, "flow_speed": 100, "rise_y": -1, "grip": 2, "spin": 6,
     "ink_spread": 0.3, "ink_fade": 3, "colour_mix": 3.1,
-    "jet_count": 24, "jet_power": 50, "jet_gas": 50, "jet_width": 7, "jet_strands": 1, "jet_haze": 5,
-    "jet_life": 2, "jet_rise": 30, "jet_fall": 50, "jet_waves": 0, "jet_travel": 0,
-    "jet_lean": 0, "jet_sway": 15, "jet_sway_time": 2, "jet_sway_offset": 0,
-    "jet_random_place": 0, "jet_random_start": 0, "jet_random_life": 0, "jet_random_power": 0,
-    "jet_random_gas": 0, "jet_random_width": 0, "jet_random_lean": 0, "jet_random_sway": 0,
+    "swirl_follows": 3, "swirl_by": 0.6,
+    "jet_count": 24, "jet_random_count": 0,
+    "jet_power": 50, "jet_random_power": 0, "jet_power_follows": 2, "jet_power_by": 0.6,
+    "jet_gas": 50, "jet_random_gas": 0, "jet_gas_follows": 2, "jet_gas_by": 0.6,
+    "jet_width": 7, "jet_random_width": 0, "jet_thin_faster": 0, "jet_strands": 1, "jet_haze": 5,
     "jet_dice": 1,
-    "music_power": 0, "music_gas": 50, "music_thin_faster": 50, "music_fall": 0.12,
-    "music_lows": 100, "music_lows_width": 24, "music_mids": 100, "music_mids_width": 9,
-    "music_highs": 100, "music_highs_width": 3,
-    "music_lows_to": 200, "music_highs_from": 3000, "music_quietest": -24,
+    "jet_life": 2, "jet_random_life": 0, "jet_rise": 30, "jet_fall": 50,
+    "jet_waves": 0, "jet_random_start": 0,
+    "jet_travel": 0, "jet_random_place": 0, "jet_lean": 0, "jet_random_lean": 0,
+    "jet_sway": 15, "jet_sway_time": 2, "jet_sway_offset": 0, "jet_random_sway": 0,
+    "note_lows": 0, "note_lows_width": 270, "note_mids": 0, "note_mids_width": 100,
+    "note_highs": 0, "note_highs_width": 35, "note_fall": 0.12,
+    "lows_to": 200, "highs_from": 3000, "quietest": -24,
     "back_light": 0, "back_hue": 40, "back_vivid": 25, "back_between": 8, "back_falloff": 300,
     "back_uneven_reach": 0, "back_bump_size": 8, "back_bump_detail": 25, "back_bump_speed": 20,
     "back_uneven": 0, "back_zones": 3, "back_zone_change": 2,
@@ -56,7 +59,9 @@
       "note": "Every note and hit in the music blows a jet of its own: lows thick and slow, for as long as they last, highs thin and fast.",
       "set": {
         "jet_count": 0, "jet_haze": 2, "jet_sway": 8, "jet_random_lean": 15,
-        "music_power": 300, "music_gas": 150, "music_lows": 170
+        "jet_power": 400, "jet_power_follows": 0, "jet_gas": 122, "jet_gas_follows": 0,
+        "jet_width": 9, "jet_thin_faster": 50,
+        "note_lows": 340, "note_mids": 200, "note_highs": 200
       }
     }
   ]

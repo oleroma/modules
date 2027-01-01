@@ -18,9 +18,9 @@ always updated at that link, never published as a new one.
   record in its gas. Under them, where a look has any, named starting values, the engine's own
   (`gas::looks`; Vinyl: Random bursts, which it opens with, Big even curls, Long strands, Running wave, Music).
 - **The settings are the engine's own list**, read from the engine as the page starts: a new setting
-  shows up by itself, once `settings::liquid_uses` or `gas::uses` names it. The gas also has
-  the page's record, light and music beat. Greyed settings do nothing at the moment.
-- **Music for Vinyl's jets**: Play a tune (made by the page), Your song (a file, which stays in the browser) or
+  shows up by itself, once `settings::liquid_uses` or `gas::uses` names it. What belongs to a setting stands under it: its
+  randomness and its Music. The gas also has the page's record and light. Greyed settings do nothing at the moment.
+- **Music for Vinyl**, which its settings follow and whose notes may blow jets: Play a tune (made by the page), Your song (a file, which stays in the browser) or
   the Microphone (where the browser gives it). Their samples go to the engine as an app's would.
 - **Hold for the app's values** shows the app's look while it is held. **Copy what I changed** gives the
   values to paste to Claude. The page remembers what was changed, in that browser.

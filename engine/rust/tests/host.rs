@@ -86,7 +86,9 @@ fn every_liquid_has_the_same_settings_and_the_old_ones_are_gone() {
     assert!(!engine::host::settings::json().contains("\"on\""));
     let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
     for (i, s) in SETTINGS.iter().enumerate() {
-        if matches!(s.group, "Performance" | "Liquid") {
+        // (A liquid hears no music.)
+        let follows = s.name.ends_with("_follows") || s.name.ends_with("_by");
+        if matches!(s.group, "Performance" | "Liquid") && !follows {
             assert!(engine::host::settings::shown(i, &vals), "{}", s.name);
         }
     }
@@ -97,12 +99,15 @@ fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
     // Olex 2026-12-18: "nothing that controls simulation should be app specific", every effect
     // in the engine, each app uses it or not. A liquid takes Rise, Grip, Spin and Wave speed as a
     // gas does; only what needs a solid inside it (Cling), a colour apart from the fluid
-    // (Colour mixing) or a time of its own (Flow speed) and jets, the music's too, the light behind that solid and the freeze while it is paused are a gas's alone, and a liquid's page leaves those out.
+    // (Colour mixing) or a time of its own (Flow speed), jets, what follows the music, the light behind that solid and the freeze while it is paused are a gas's alone, and a liquid's page leaves those out.
     let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
     for (i, s) in SETTINGS.iter().enumerate() {
         let gas_only = ["cling", "colour_mix", "flow_speed"].contains(&s.name)
             || s.name.starts_with("jet_")
-            || s.name.starts_with("music_")
+            || s.name.starts_with("note_")
+            || ["lows_to", "highs_from", "quietest"].contains(&s.name)
+            || s.name.ends_with("_follows")
+            || s.name.ends_with("_by")
             || s.name.starts_with("back_")
             || s.name.starts_with("freeze");
         assert_eq!(

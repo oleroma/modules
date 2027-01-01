@@ -5361,16 +5361,38 @@ mod jets {
     }
 
     #[test]
+    fn a_setting_that_follows_the_lows_moves_with_them_and_only_with_music() {
+        let all = |g: &[Vec<f32>]| g.iter().flatten().sum::<f32>();
+        let jets = [("jet_count", 6.0), ("jet_haze", 0.0), ("jet_gas", 20.0)];
+        let with = |by: f32| {
+            let follows = [("jet_gas_follows", 2.0), ("jet_gas_by", by)];
+            all(&gas_of_music(100, &[&jets[..], &follows].concat()))
+        };
+        let alone = all(&gas_of_music(100, &jets));
+        assert!(with(2.0) > 1.3 * alone && with(-2.0) < 0.8 * alone);
+        let silent = |by: f32| {
+            all(&gas(&[
+                ("jet_count", 6.0),
+                ("jet_gas_follows", 2.0),
+                ("jet_gas_by", by),
+            ]))
+        };
+        assert_eq!(silent(2.0), silent(0.0));
+    }
+
+    #[test]
     fn music_blows_jets_only_when_asked_and_its_thinnest_and_fastest_hold() {
         let all = |g: &[Vec<f32>]| g.iter().flatten().sum::<f32>();
         assert_eq!(all(&gas_of_music(100, &[("jet_haze", 0.0)])), 0.0);
-        let calm = gas_of_music(100, &[("music_power", 60.0)]);
+        let calm = gas_of_music(100, &[("note_lows", 100.0), ("note_highs", 100.0)]);
         assert!(all(&calm) > 0.0);
         // All the way up: thrown far, and nowhere torn, piled up or no number.
         for cells in [50, 200] {
             let set = [
-                ("music_power", 400.0),
-                ("music_thin_faster", 100.0),
+                ("jet_power", 400.0),
+                ("jet_thin_faster", 100.0),
+                ("note_lows", 1000.0),
+                ("note_highs", 1000.0),
                 ("swirl", 4.0),
             ];
             let gas = gas_of_music(cells, &set);

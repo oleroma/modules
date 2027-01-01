@@ -221,7 +221,7 @@ fn music_blows_the_records_jets() {
     let music = [
         ("jet_count", 0.0),
         ("jet_haze", 0.0),
-        ("music_power", 60.0),
+        ("note_lows", 200.0),
         ("record_size", 160.0),
     ];
     for (name, v) in music.into_iter().chain(given) {

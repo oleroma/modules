@@ -8,6 +8,7 @@
 use super::{current, failed, in_file, no_call, Freed, Remote, Serve};
 use crate::gpu::same_device::{self, Handles};
 use crate::gpu::READ_FORMAT;
+use crate::host::follow::Beats;
 use crate::host::gas::{GasPlace, Gases};
 use crate::pack::{self, Pack, Val};
 use std::collections::HashMap;
@@ -98,6 +99,7 @@ impl Served {
         }
         gases.step(device, queue, &asked.key, &asked.wgsl, &asked.at, asked.t)?;
         out.text("", "status", &gases.status());
+        out.fs("", "beats", &gases.beats(&asked.key));
         let grids = [
             ("read", gases.read(&asked.key)),
             ("colour", gases.colour(&asked.key)),
@@ -295,12 +297,14 @@ struct Grid {
     texture: wgpu::Texture,
 }
 
-/// Gas `key`'s grids: what [`Gases::read`], [`Gases::colour`] and [`Gases::light`] give.
+/// What gas `key` shows: what [`Gases::read`], [`Gases::colour`], [`Gases::light`] and [`Gases::beats`]
+/// give.
 #[derive(Default)]
 struct Grids {
     read: Option<Grid>,
     colour: Option<Grid>,
     light: Option<Grid>,
+    beats: Beats,
 }
 
 /// The gases in an engine file.
@@ -346,11 +350,13 @@ impl Far {
             }
         }
         let (mut status, mut read, mut colour, mut light) = (String::new(), None, None, None);
+        let mut beats = Beats::default();
         pack::read(self.call("step", &asked)?, |n, v| match n {
             "status" => status = v.text(),
             "read" => read = Some(read_grid(&v)),
             "colour" => colour = Some(read_grid(&v)),
             "light" => light = Some(read_grid(&v)),
+            "beats" => beats = array(v.f32s()).unwrap_or_default(),
             _ => {}
         })?;
         self.status = status;
@@ -359,6 +365,7 @@ impl Far {
             read: self.take(read, had.read)?,
             colour: self.take(colour, had.colour)?,
             light: self.take(light, had.light)?,
+            beats,
         };
         self.grids.insert(key.to_owned(), grids);
         Ok(())
@@ -613,6 +620,14 @@ impl Gas {
         }
     }
 
+    /// As [`Gases::beats`], at its last step; an engine file from before 0.72.0 gives silence.
+    pub fn beats(&self, key: &str) -> Beats {
+        match &self.runs {
+            Runs::Here(g) => g.beats(key),
+            Runs::There(f) => f.grids.get(key).map_or_else(Beats::default, |g| g.beats),
+        }
+    }
+
     /// Each gas's grid and steps so far.
     pub fn status(&self) -> String {
         match &self.runs {
@@ -637,7 +652,7 @@ mod tests {
             mm: 0.16,
             colour: false,
         };
-        let set = [("music_power".to_owned(), 60.0)];
+        let set = [("note_lows".to_owned(), 60.0)];
         let mut asked = put_step("k", "", &at, 1.0, &set);
         let sound = Sound {
             rate: 44_100.0,
@@ -646,6 +661,6 @@ mod tests {
         put_sound(&mut asked, Some(&sound));
         let read = Asked::read(asked.bytes()).expect("a step");
         assert_eq!((read.rate, read.sound), (sound.rate, sound.samples));
-        assert_eq!(read.settings, [("music_power", 60.0)]);
+        assert_eq!(read.settings, [("note_lows", 60.0)]);
     }
 }

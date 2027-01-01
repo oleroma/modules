@@ -62,6 +62,12 @@ summary span { color: var(--muted); font-weight: 400; font-size: 13px; }
 .grip { position: absolute; top: 50%; left: calc(8px + (100% - 16px) * var(--at, 0)); width: 44px; height: 36px; margin: -18px 0 0 -22px; display: grid; place-items: center; cursor: grab; touch-action: pan-y; }
 .grip:active { cursor: grabbing; }
 .grip::after { content: ""; width: 20px; height: 20px; border-radius: 50%; background: var(--pink); }
+/* What belongs to a setting stands under it: its randomness, and what in the music it follows. */
+.row.part { margin-left: 14px; padding: 0 0 8px; }
+.row.part label { font-size: 13px; color: var(--muted); }
+.row.follows { grid-template-columns: 44px minmax(0, 1fr); }
+.row.follows .seg { grid-column: 2; grid-template-columns: none; grid-auto-flow: column; gap: 2px; padding: 3px; }
+.row.follows .seg button { font-size: 12px; min-height: 30px; padding: 0; }
 .row p { margin: 0; font-size: 13px; color: var(--muted); }
 .row p button { min-height: 32px; margin-top: 6px; font-size: 13px; display: block; }
 .name { background: none; border: 0; padding: 0; min-height: 28px; text-align: left; font-weight: 400; }
@@ -221,12 +227,16 @@ function refresh() {
   const only = $("only").getAttribute("aria-pressed") === "true";
   const tests = $("list").querySelector("details:not([data-group])");
   if (tests) tests.hidden = !!words || only;
+  // (What belongs to a setting is found with it, and it with them.)
+  const home = (s) => s.of ?? s.name;
+  const found = new Set(settings.filter((s) => `${s.label} ${s.group} ${s.name}`.toLowerCase().includes(words)).map(home));
+  const differing = new Set(settings.filter((s) => s.name in changed()).map(home));
   for (const group of $("list").querySelectorAll("details[data-group]")) {
     let shown = 0, differ = 0, acting = 0;
     for (const { s, row } of group.rows) {
       const off = s.name in changed();
-      const hit = !words || `${s.label} ${s.group} ${s.name}`.toLowerCase().includes(words);
-      row.hidden = !hit || (only && !off);
+      // (By how much shows once it follows something.)
+      row.hidden = !found.has(home(s)) || (only && !differing.has(home(s))) || (s.part === "by" && idle.has(s.name) && !off);
       row.classList.toggle("idle", idle.has(s.name));
       shown += !row.hidden; differ += off; acting += !idle.has(s.name);
     }
@@ -270,7 +280,8 @@ function gripOf(slide) {
 }
 
 function rowOf(s) {
-  const row = el("div", { className: "row" });
+  const row = el("div", { className: s.part ? `row part ${s.part}` : "row" });
+  const whose = s.of ? `${settings.find((o) => o.name === s.of)?.label}: ` : "";
   const about = el("p", { hidden: true }, s.about);
   const back = el("button", { type: "button", onclick: () => set(s, s.default) });
   about.append(back);
@@ -281,7 +292,7 @@ function rowOf(s) {
   if (s.options) {
     const seg = el("div", { className: "seg wrap" });
     seg.setAttribute("role", "radiogroup");
-    seg.setAttribute("aria-label", s.label);
+    seg.setAttribute("aria-label", whose + s.label);
     s.options.forEach((o, k) => {
       const b = el("button", { type: "button", onclick: () => set(s, k) }, o);
       b.setAttribute("role", "radio");
@@ -289,14 +300,14 @@ function rowOf(s) {
       seg.append(b);
     });
     back.textContent = `Back to ${s.options[Math.round(s.default)]}`;
-    row.append(el("span"), seg);
+    row.append(...(s.part ? [] : [el("span")]), seg);
   } else {
     const val = el("input", { type: "text", className: "val", inputMode: "decimal", id: `v-${s.name}` });
-    val.setAttribute("aria-label", `${s.label}, number`);
+    val.setAttribute("aria-label", `${whose}${s.label}, number`);
     val.onchange = () => { const v = parseFloat(val.value); if (Number.isFinite(v)) set(s, v); else val.value = written(s, valueOf(s)); };
     val.onfocus = () => val.select();
     const slide = el("input", { type: "range", min: 0, max: 1000, step: "any", id: `s-${s.name}` });
-    slide.setAttribute("aria-label", s.label);
+    slide.setAttribute("aria-label", whose + s.label);
     slide.oninput = () => set(s, at(s, +slide.value));
     const grip = gripOf(slide);
     controls.push((v) => {
@@ -317,7 +328,7 @@ function rowOf(s) {
 
 function group(name, count, body) {
   const d = el("details", {}, el("summary", {}, name, count), ...body);
-  d.wanted = d.open = (saved.open ??= ["Tests", "Pause", "Jets", "Jet randomness", "Liquid"]).includes(name);
+  d.wanted = d.open = (saved.open ??= ["Tests", "Pause", "Jets", "Jets from notes", "Liquid"]).includes(name);
   d.querySelector("summary").onclick = () => {
     if ($("search").value || $("only").getAttribute("aria-pressed") === "true") return;
     d.wanted = !d.open;
@@ -384,7 +395,9 @@ function startLook(k) {
   const used = new Set(all.used);
   settings = [...all.own, ...all.engine.filter((s) => used.has(s.name))];
   begins = all.starts;
-  // (A setting an older lab saved that the engine has no more.)
+  // (What an older lab kept by other names, and then a setting the engine has no more.)
+  const kept = Object.entries(changed());
+  Object.assign(changed(), JSON.parse(lab.carried(kept.map(([n]) => n), Float32Array.from(kept, ([, v]) => v))));
   for (const n of Object.keys(changed())) if (!settings.some((s) => s.name === n)) delete changed()[n];
   hand(false);
   [...$("looks").children].forEach((b, i) => b.setAttribute("aria-checked", String(i === k)));
@@ -607,11 +620,11 @@ function quiet() {
   playing = null;
   showSound();
 }
-// The music's jets blow only with their Strength up: the look that has them, if they are off.
+// With nothing that hears the music, the look whose jets its notes blow.
 function wantJets() {
-  const power = settings.find((s) => s.name === "music_power");
-  const music = begins.find((b) => b.set.music_power > 0);
-  if (power && music && !(valueOf(power) > 0)) startTest({ ...music, look: LOOKS[look].name });
+  const music = begins.find((b) => b.set.note_lows > 0);
+  const hears = settings.some((s) => (s.part === "follows" || /^note_(lows|mids|highs)$/.test(s.name)) && valueOf(s) > 0);
+  if (music && !hears) startTest({ ...music, look: LOOKS[look].name });
 }
 const TAP = 1024;
 // Plays `node` (`aloud`: on the speakers too) with every sample handed to the engine. A script
@@ -631,6 +644,7 @@ function listen(id, node, aloud, stop) {
   setMoves(true);
   wantJets();
   showSound();
+  say("Each slider with a Music control follows the music as set there. The look Music blows a jet for each note.");
 }
 function loop(id, buffer) {
   const from = new AudioBufferSourceNode(audio, { buffer, loop: true });

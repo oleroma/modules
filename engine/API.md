@@ -252,7 +252,10 @@ ranges. Its grid's cells are a Performance level's Cell size (`gas::cell_of`).
 |---|---|
 | `gases.set(key, name, v)`, `gases.get(key, name)` | A gas's setting by name, each frame as the app's scene says. |
 | `gases.picture(device, queue, key, picture)` | The picture its source reads. |
-| `gases.hear(key, rate, samples)` | The music since the last call, one channel, -1 to 1: its notes and hits blow the group Music jets. |
+| `gases.hear(key, rate, samples)` | The music since the last call, one channel, -1 to 1: its notes and hits may blow jets (group Jets from notes), and settings may follow it. Call it while `gas::hears(vals)` says something does, or while the app wants the beats. |
+| `gases.beats(key)` | How hard that music beats now, 0 to 1: all of it, its lows, mids and highs, for what the app moves itself. |
+| `settings::parts()` | Every setting that belongs to another: that one's randomness, what in the music it follows, by how much. An app shows it right under the other; in the settings' JSON it is `of` and `part`. |
+| `gas::carried(saved)` | What the music's jets saved before 0.72.0 are in today's settings. |
 | `gases.step(device, queue, key, wgsl, &GasPlace { uniforms, rect, ring, cells, body, mm, colour }, t)` | Steps it up to `t`, poured by the app's WGSL source, where it lies (`mm`: millimetres a design unit; `colour`: its source pours colour). |
 | `gas::looks()` | Vinyl's named values to start from, every setting of each, the first its default (`host/looks/vinyl.json`). |
 | `gas::all()`, `gas::acts(setting, vals)` | The settings a gas runs on, in the order to show them, and whether one does anything with the others as they are (an app greys or hides it). |

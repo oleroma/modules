@@ -131,6 +131,25 @@ impl Lab {
         )
     }
 
+    /// What values kept under `names` by an older lab are today (`gas::carried`), as a JSON object by name;
+    /// empty when none is old.
+    pub fn carried(&self, names: &[String], vals: &[f32]) -> String {
+        if self.look != Look::Vinyl {
+            return "{}".to_owned();
+        }
+        let now = self.look.values();
+        let set = engine::host::gas::carried(|name| {
+            let kept = names.iter().position(|n| n == name);
+            let kept = kept.and_then(|k| vals.get(k).copied());
+            kept.or_else(|| Some(now[SETTINGS.iter().position(|s| s.name == name)?]))
+        });
+        let set = set.iter();
+        let set: Vec<String> = set
+            .map(|(s, v)| format!("\"{}\":{v}", SETTINGS[*s as usize].name))
+            .collect();
+        format!("{{{}}}", set.join(","))
+    }
+
     /// The engine's settings that do nothing as the others are now, by name, as a JSON list.
     pub fn idle(&self) -> String {
         let (vals, level) = match self.look {

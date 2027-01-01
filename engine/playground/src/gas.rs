@@ -20,13 +20,10 @@ const MM: f32 = engine::material::MM_PER_DIP;
 const RECORD_MOST: f32 = 0.8;
 /// How long the record takes to come up to speed or run down, s.
 const WIND: f32 = 0.6;
-/// The beat Music beat plays: how often, a second, and how fast each dies away.
-const BEATS: f64 = 2.0;
-const BEAT_FADE: f64 = 5.0;
 
 macro_rules! own {
     ($( $id:ident = $group:literal $name:literal $label:literal $def:expr, $lo:expr, $hi:expr, $step:expr, $about:literal; )*) => {
-        /// The scene's own settings: the music, the record and its light.
+        /// The scene's own settings: the record and its light.
         #[allow(non_camel_case_types)]
         #[derive(Clone, Copy)]
         pub enum G { $($id),* }
@@ -38,11 +35,6 @@ macro_rules! own {
 }
 
 own! {
-    BEAT_POWER = "Music beat" "beat_power" "Beat on strength" 0.0, 0.0, 200.0, 1.0,
-        "How much harder the jets blow on a beat, twice a second, %: a stand-in for the music.";
-    BEAT_FILL = "Music beat" "beat_gas" "Beat on gas" 0.0, 0.0, 200.0, 1.0,
-        "How much more gas the jets carry on a beat, %.";
-
     SIZE = "Record" "record_size" "Record size" 374.0, 60.0, 1200.0, 1.0,
         "The record's diameter, px (374: Vinyl's on the phone's second page), up to four fifths of the page. The mouse wheel changes it too.";
     COVER = "Light" "cover_colour" "Cover colour" 0.0, 0.0, 100.0, 1.0,
@@ -100,11 +92,6 @@ impl Default for GasScene {
 impl GasScene {
     fn get(&self, g: G) -> f32 {
         self.own[g as usize]
-    }
-
-    /// How hard the beat is on now, 0..1.
-    fn beat(&self) -> f32 {
-        (-(self.t * BEATS).fract() * BEAT_FADE).exp() as f32
     }
 
     /// Sets setting `name`, the scene's own or the engine's, held in its range; false when there
@@ -170,15 +157,10 @@ impl GasScene {
         block.iter().flat_map(|v| v.to_le_bytes()).collect()
     }
 
-    /// Engine setting `s` as the record and the music leave it now: at rest it neither turns nor
-    /// blows, and a beat makes the jets harder and thicker.
+    /// Engine setting `s` as the record leaves it now: at rest it neither turns nor blows.
     fn now(&self, s: S) -> f32 {
-        let beat = |g| 1.0 + self.get(g) / 100.0 * self.beat();
         let of = match s {
-            S::SPIN | S::JET_HAZE | S::BACK_LIGHT => self.live,
-            S::MUSIC_POWER => self.live,
-            S::JET_POWER => self.live * beat(G::BEAT_POWER),
-            S::JET_GAS => self.live * beat(G::BEAT_FILL),
+            S::SPIN | S::JET_POWER | S::JET_GAS | S::JET_HAZE | S::BACK_LIGHT => self.live,
             _ => 1.0,
         };
         self.vals[s as usize] * of

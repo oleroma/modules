@@ -10,6 +10,7 @@
 pub mod backlight;
 #[cfg(feature = "gpu")]
 mod chip;
+pub mod follow;
 #[cfg(feature = "gpu")]
 pub mod freeze;
 #[cfg(feature = "gpu")]
