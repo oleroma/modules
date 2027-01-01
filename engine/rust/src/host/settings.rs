@@ -482,10 +482,12 @@ settings! {
         "About how many brighter zones Uneven brightness makes round the edge; no two are alike.";
     BACK_ZONE_CHANGE = "Light behind" "back_zone_change" "Zone drift" 2.0, 0.0, 30.0, 0.5,
         "How fast those zones drift and turn into others, about how many times a minute; 0 they stand still.";
-    BACK_REACH = "Light behind" "back_reach" "Reach through gas" 10.0, 1.0, 300.0, 1.0,
+    BACK_REACH = "Light behind" "back_reach" "Reach through gas" 3.0, 0.5, 300.0, 0.5,
         "How far the light gets through thick gas before a third of it is left, mm. Short: clouds glow on the side the light comes from and throw dark shadows. Long: it shines through them all.";
-    BACK_INSIDE = "Light behind" "back_inside" "Glow inside" 85.0, 0.0, 98.0, 1.0,
+    BACK_INSIDE = "Light behind" "back_inside" "Glow inside" 70.0, 0.0, 98.0, 1.0,
         "How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds glow from within, and shadows fill with soft light. 0: only what the beams hit shows.";
+    BACK_RELIEF = "Light behind" "back_relief" "Gas depth" 6.0, 0.0, 20.0, 0.1,
+        "How far the thickest gas stands off the screen, mm, for the light to shade it round: bright on the side toward the record, dark on the far one. 0 flat. (A cheat: the gas itself is flat.)";
     BACK_DUST = "Light behind" "back_dust" "Dust in the air" 2.0, 0.0, 30.0, 0.5,
         "Fine dust all through the air, % of thick gas: the beams show in it even where there is no gas, with the shadows the clouds throw. 0: light shows only on the gas.";
     BACK_BEAMS = "Light behind" "back_beams" "Beams at once" 9.0, 0.0, 60.0, 1.0,
@@ -627,7 +629,7 @@ pub const JETS: [S; 37] = [
 ];
 
 /// The settings of the light behind a gas's solid ([`super::backlight`]), as an app shows them.
-pub const BACKLIGHT: [S; 24] = [
+pub const BACKLIGHT: [S; 25] = [
     S::BACK_LIGHT,
     S::BACK_HUE,
     S::BACK_VIVID,
@@ -642,6 +644,7 @@ pub const BACKLIGHT: [S; 24] = [
     S::BACK_ZONE_CHANGE,
     S::BACK_REACH,
     S::BACK_INSIDE,
+    S::BACK_RELIEF,
     S::BACK_DUST,
     S::BACK_BEAMS,
     S::BACK_WIDTH,
@@ -753,7 +756,14 @@ impl FeatureSize {
 }
 
 /// Settings whose slider runs evenly over the value's logarithm (they span decades).
-const LOG: [&str; 5] = ["nu", "wave", "back_falloff", "freeze_nu", "freeze_reach"];
+const LOG: [&str; 6] = [
+    "nu",
+    "wave",
+    "back_falloff",
+    "back_reach",
+    "freeze_nu",
+    "freeze_reach",
+];
 
 /// Whether setting `name`'s slider runs over its logarithm.
 pub fn log_scale(name: &str) -> bool {

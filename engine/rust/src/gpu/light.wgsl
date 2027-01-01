@@ -19,7 +19,8 @@ struct Lamp {
     // how thick the dust in the air is, everywhere; one over how far from the rim the light is half; how
     // much finer bumps ride on the big ones; which bumps they are
     air: vec4<f32>,
-    // the rim light's edge: how far it bulges and dents, a share of Falloff, one over a bulge's size, how often they changed
+    // the rim light's edge: how far it bulges and dents, a share of Falloff, one over a bulge's size, how often they changed;
+    // how deep the gas looks (design units)
     edge: vec4<f32>,
 };
 // A level of the cascades: which quarter turn, its number (rays 2^n cells long), the grid's cells along
@@ -372,6 +373,29 @@ fn glow_at(uv: vec2<f32>) -> vec3<f32> {
         + high.y * (low.x * textureSampleLevel(t_glow, s, vec2<f32>(a.x, b.y), 0.0).rgb + high.x * textureSampleLevel(t_glow, s, b, 0.0).rgb);
 }
 
+// How much of the straight light at cell `c` the gas there catches: clouds are round, so the side that
+// faces the lamp is lit and the one that faces away is dark. A cloud stands off the screen the more the
+// thicker it is, up to `u.edge.w`.
+fn facing(c: vec2<i32>, p: vec2<f32>) -> f32 {
+    if (u.edge.w <= 0.0) {
+        return 1.0;
+    }
+    let last = vec2<i32>(textureDimensions(t_gas)) - 1;
+    let cell = u.rect.zw / vec2<f32>(last + 1);
+    // (Sobel's: smooth across the slope as well.)
+    var slope = vec2<f32>(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let g = max(textureLoad(t_gas, clamp(c + vec2<i32>(x, y), vec2<i32>(0), last), 0).x, 0.0);
+            let side = vec2<f32>(f32(x * (2 - abs(y))), f32(y * (2 - abs(x))));
+            slope += side * (1.0 - exp(-g));
+        }
+    }
+    slope *= u.edge.w / (8.0 * cell);
+    let away = normalize(p - u.body.xy + 1e-4);
+    return 1.0 + dot(slope, away) / sqrt(1.0 + dot(slope, slope));
+}
+
 // The light the gas sends to the eye, a texel a cell of the gas's grid: the thicker, the more of the
 // light it meets. Very bright light levels off, half keeping its colour and half going white, as it does
 // to the eye.
@@ -384,7 +408,7 @@ fn cs_shown(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(n);
     let p = u.rect.xy + uv * u.rect.zw;
     let gas = max(textureLoad(t_gas, vec2<i32>(id.xy), 0).x, 0.0) + u.air.x;
-    let met = beam_at(p) * u.light.rgb + glow_at(uv);
+    let met = beam_at(p) * facing(vec2<i32>(id.xy), p) * u.light.rgb + glow_at(uv);
     let sent = met * colour_at(uv) * (1.0 - exp(-gas));
     let most = max(sent.r, max(sent.g, sent.b));
     let level = select(1.0, (1.0 - exp(-most)) / most, most > 1e-4);

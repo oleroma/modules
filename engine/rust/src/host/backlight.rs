@@ -62,6 +62,7 @@ pub fn acts(s: S, v: &[f32]) -> bool {
         | S::BACK_FALLOFF
         | S::BACK_REACH
         | S::BACK_INSIDE
+        | S::BACK_RELIEF
         | S::BACK_DUST
         | S::BACK_BEAMS
         | S::BACK_BETWEEN => true,
@@ -202,6 +203,7 @@ impl Backlight {
             seed: g(S::BACK_DICE) as u32,
             reach: g(S::BACK_REACH) / mm.max(1e-6),
             inside: g(S::BACK_INSIDE) / 100.0,
+            relief: g(S::BACK_RELIEF) / mm.max(1e-6),
             dust: g(S::BACK_DUST) / 100.0,
             rect,
             body: body.unwrap_or(bare),

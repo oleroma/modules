@@ -609,8 +609,9 @@ random patterns ... and it will naturally light up our gas"). Off by default, an
 | Uneven brightness (`back_uneven`) | % | 0–100 | 0 | How unlike the rim light is in brightness round the edge, %: 0 the same all round, 100 zones from dark to three times as bright that melt into each other. |
 | Bright zones (`back_zones`) | – | 1–8 | 3 | About how many brighter zones Uneven brightness makes round the edge; no two are alike. |
 | Zone drift (`back_zone_change`) | times/min | 0–30 | 2 | How fast those zones drift and turn into others, about how many times a minute; 0 they stand still. |
-| Reach through gas (`back_reach`) | mm | 1–300 | 10 | How far the light gets through thick gas before a third of it is left, mm. Short: clouds glow on the side the light comes from and throw dark shadows. Long: it shines through them all. |
-| Glow inside (`back_inside`) | % | 0–98 | 85 | How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds glow from within, and shadows fill with soft light. 0: only what the beams hit shows. |
+| Reach through gas (`back_reach`) | mm | 0.5–300 | 3 | How far the light gets through thick gas before a third of it is left, mm. Short: clouds glow on the side the light comes from and throw dark shadows. Long: it shines through them all. |
+| Glow inside (`back_inside`) | % | 0–98 | 70 | How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds glow from within, and shadows fill with soft light. 0: only what the beams hit shows. |
+| Gas depth (`back_relief`) | mm | 0–20 | 6 | How far the thickest gas stands off the screen, mm, for the light to shade it round: bright on the side toward the record, dark on the far one. 0 flat. (A cheat: the gas itself is flat.) |
 | Dust in the air (`back_dust`) | % | 0–30 | 2 | Fine dust all through the air, % of thick gas: the beams show in it even where there is no gas, with the shadows the clouds throw. 0: light shows only on the gas. |
 | Beams at once (`back_beams`) | – | 0–60 | 9 | How many beams the lamp throws at the same time. |
 | Beam width (`back_width`) | ° | 2–120 | 22 | How wide each beam is, degrees (all the way round is 360). |
@@ -642,6 +643,11 @@ random patterns ... and it will naturally light up our gas"). Off by default, an
   2025, arXiv 2505.02041), as the Living matter lab's light was, with the gas as the medium. One more
   scattering goes in each frame, starting from the light the last frame left, so a flash takes a few frames
   to fill a thick cloud.
+- **Gas depth** (a cheat: the gas is flat) shades the straight light as if a cloud were round and stood off the
+  screen, by Gas depth × (1 - e^(-gas)): times 1 + n · a, n how much that surface leans and a the way the light
+  goes. So a cloud is bright on the side toward the record and dark on the far one, and its swirls stand out
+  (Olex 2027-01-01: "I don't see even rim light interacts with our gas too much": an even light that shines
+  through lit all of a cloud alike). The scattered light comes from all round and isn't shaded.
 - **Dust in the air** is a thin even gas that only light sees: it stops and scatters as the rest does.
 - **What is seen** at a place is the light it meets, straight and scattered, times its colour times
   1 - e^(-gas), as the gas's own glow. Bright light levels off, half keeping its colour, half going white.
@@ -649,7 +655,7 @@ random patterns ... and it will naturally light up our gas"). Off by default, an
   (30,000 gave the same picture, to 7 steps of 8-bit colour), and only one pass runs on the gas's own grid.
 - The gas on a ring's bent grid (`GasPlace::ring`) gets no light.
 
-Tests: `tests/gas_light.rs` (shadows; falloff; the bumps of the rim light's edge; zones; what Glow inside fills; as bright on any grid), `host::backlight`.
+Tests: `tests/gas_light.rs` (shadows; falloff; the bumps of the rim light's edge; zones; the lit and the dark side; what Glow inside fills; as bright on any grid), `host::backlight`.
 
 ## Swirl's push
 

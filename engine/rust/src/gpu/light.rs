@@ -54,6 +54,8 @@ pub struct Lamp {
     pub reach: f32,
     /// How much of the light the gas stops goes on inside it, 0..1; the rest leaves it.
     pub inside: f32,
+    /// How far off the screen the thickest gas stands, for the light to shade it round; 0 flat.
+    pub relief: f32,
     /// How thick the dust in the air is, everywhere: beams show in it where there is no gas.
     pub dust: f32,
     /// The gas's grid (left, top, width, height), and the solid (centre and radius) the lamp is
@@ -85,7 +87,7 @@ impl Lamp {
             gr, gg, gb, 1.0 / self.reach.max(1e-3),
             across, down, w / across, h / down,
             self.dust, 1.0 / self.falloff.max(1e-3), self.detail, self.seed as f32,
-            self.bulge, 1.0 / self.bump.max(1e-3), self.bumps, 0.0,
+            self.bulge, 1.0 / self.bump.max(1e-3), self.bumps, self.relief,
         ];
         block
     }
@@ -500,6 +502,7 @@ mod tests {
                 seed: 1,
                 reach: 100.0,
                 inside: 0.5,
+                relief: 0.0,
                 dust: 0.0,
                 rect: [0.0, 0.0, w, h],
                 body: [w / 2.0, h / 2.0, 100.0],

@@ -173,12 +173,12 @@ fn sim_open_then(solid: texture_2d<f32>, i: vec2<i32>, f: vec2<f32>) -> vec4<f32
     if (!sim_follows()) {
         return sim_open(solid, i, f);
     }
-    return vec4<f32>(
-        sim_was_open(solid, i),
-        sim_was_open(solid, i + vec2<i32>(1, 0)),
-        sim_was_open(solid, i + vec2<i32>(0, 1)),
-        sim_was_open(solid, i + vec2<i32>(1, 1)),
-    );
+    // (One call in a loop: the app's source is long, and is compiled once for each.)
+    var open = vec4<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        open[k] = sim_was_open(solid, i + vec2<i32>(k & 1, k >> 1));
+    }
+    return open;
 }
 fn sim_was_open(solid: texture_2d<f32>, c: vec2<i32>) -> f32 {
     let went = u_sim.k3.zw * u_sim.grid.z;
@@ -256,15 +256,18 @@ fn sim_back_by(t: texture_2d<f32>, p: vec2<f32>, v: vec2<f32>, dt: f32) -> vec2<
     let body = sim_glide(p, u_sim.k3.zw);
     let hops = clamp(ceil(max(length(body), length(sim_glide(p, v))) * dt), 1.0, f32(SIM_HOPS_MOST));
     let h = dt / hops;
+    // (Two looks a hop, at its start and by the flow half-way through it, with one call in the loop: two
+    // took a software graphics card 19 s to compile, in each of three passes.)
     var at = p;
-    for (var i = 0; i < SIM_HOPS_MOST; i++) {
-        if (f32(i) >= hops) {
-            break;
+    var half = vec2<f32>(0.0);
+    for (var i = 0; i < 2 * i32(hops); i++) {
+        let w = sim_glide(at, sim_at(t, at + body * h * f32(i / 2) + half, sim_fall(2.0)).xy);
+        if (i % 2 == 0) {
+            half = 0.5 * h * (body - w);
+        } else {
+            at -= h * w;
+            half = vec2<f32>(0.0);
         }
-        // (By the flow at the middle of the hop.)
-        let ago = body * h * f32(i);
-        let half = 0.5 * h * (body - sim_glide(at, sim_at(t, at + ago, sim_fall(2.0)).xy));
-        at -= h * sim_glide(at, sim_at(t, at + ago + half, sim_fall(2.0)).xy);
     }
     return at;
 }
