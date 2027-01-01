@@ -94,7 +94,9 @@ equations with different materials; the plan is the doc "Physically based fluid 
   `a_strong_stream_never_rips_the_layer`). No setting.
   A gas's frame is stepped in parts by the same rule (`gpu::fastest`, `Fluid::frame_with`), its
   sources' kick counted too: a step crosses at most 2.5 cells, the kick it gives in the step
-  included. Sealed, a gas carries no mass and takes one step. (Until 0.58.1 a gas took one step a
+  included. Sealed, a gas carries no mass and may cross 20 cells a step, its jets counted as hard as they push now: a
+  reading comes a frame late, when a burst has torn it. (Until 0.73.0 it took one step a frame, and hard jets tore it
+  into black holes and specks; test `hard_jets_never_tear_a_sealed_gas_on_a_slow_screen`. Until 0.58.1 a gas took one step a
   frame whatever its speed; test `strong_jets_never_tear_the_gas_on_a_slow_screen`.)
 - **A gas's push is shared round the carry** (`Effects::halved`, 0.64.0). A gas's steps are long (30
   a second, one a frame), and its sources push hard. Half of what they push goes in before the flow is

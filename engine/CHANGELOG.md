@@ -13,7 +13,12 @@ Needs an app change: Wall
     jets').
   - Room in sight (`note_room`, 0 to 50 mm, default 0): notes' jets start only where at least this much of the gas in
     front of them is inside the gas's rectangle. 0: anywhere on the edge, as before.
-- With the new settings untouched nothing changes: one jet a sound, where it always was.
+- Hard jets no longer tear an incompressible gas (Wave speed at its last stop) into black holes and specks (Olex
+  2027-01-01: "a lot of tiny swirls that look like it's tearing"). It took one step a frame however fast it flowed;
+  now a frame in which it would cross more than 20 cells is stepped in parts, up to 8, as any other gas's is. Cost,
+  on a grid of 500 x 500 cells with Wall's Vinyl look and loud music: 13 % more steps at 60 frames a second, 60 %
+  more at 30. The jets of the lab's test Jets from notes cost 30 % at 60. None for jets as hard as Vinyl's look has them. Not measured on a phone.
+- With the new settings untouched the jets are as they were: one a sound, where it always was.
 - What an app must change: nothing to keep its look. To use them, Wall shows the four sliders and sets them in its
   Vinyl (it asked for 3, 2, 4 and 6 mm).
 

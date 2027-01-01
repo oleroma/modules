@@ -1108,7 +1108,12 @@ type Made = Result<Sim, String>;
 struct Rim {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+    /// The hardest it pushes anywhere, of [`RIM_PUSH`].
+    push: f32,
 }
+
+/// The push of a place of the rim that leaves 1, radii a second² (head.wgsl's SIM_RIM_PUSH).
+const RIM_PUSH: f32 = 40.0;
 
 /// The solver's shared parts, and each fluid by key.
 pub struct Fluid {
@@ -1373,13 +1378,22 @@ impl Fluid {
             if let Some(places) = rim {
                 let texture = grid(device, [places.len() as u32, 1], GRID_FORMAT);
                 let view = texture.create_view(&Default::default());
-                self.rims.insert(key.to_owned(), Rim { texture, view });
+                let push = 0.0;
+                self.rims.insert(
+                    key.to_owned(),
+                    Rim {
+                        texture,
+                        view,
+                        push,
+                    },
+                );
             }
             if let Some(Ok(sim)) = self.sims.get_mut(key) {
                 sim.binds.clear();
             }
         }
-        if let (Some(Rim { texture, .. }), Some(places)) = (self.rims.get(key), rim) {
+        if let (Some(Rim { texture, push, .. }), Some(places)) = (self.rims.get_mut(key), rim) {
+            *push = places.iter().map(|v| v[1].hypot(v[2])).fold(0.0, f32::max);
             let bytes: Vec<u8> = places.iter().flat_map(|v| f32_bytes(v)).collect();
             queue.write_texture(
                 texture.as_image_copy(),
@@ -1543,10 +1557,11 @@ impl Fluid {
 
     /// A frame of a gas up to time `t`, in as many steps as its flow asks ([`fastest::parts`], as a
     /// liquid's frame is): one, but where the flow would cross more cells in it than carrying the
-    /// air across cells holds. Sealed, no air is carried: one step always.
+    /// air across cells holds. Sealed, no air is carried and a step may cross more of them.
     ///
     /// (Stepped once whatever its speed, on fine cells and slow frames strong jets tore the gas
-    /// into bright shreds at any Wave speed below the slider's end, and not at it.)
+    /// into bright shreds at any Wave speed below the slider's end, and harder ones into black holes and
+    /// specks at it.)
     #[allow(clippy::too_many_arguments)]
     pub fn frame_with(
         &mut self,
@@ -1559,9 +1574,13 @@ impl Fluid {
         t: f64,
     ) -> Result<(), String> {
         let cell = s.cell(s.size());
-        if softness(e, cell, 1.0) <= 0.0 {
-            return self.step_with(device, queue, key, wgsl, s, e, t);
-        }
+        let sealed = softness(e, cell, 1.0) <= 0.0;
+        // A sealed gas's jets count as hard as they push now: a reading comes a frame late, when one that
+        // bursts out has torn it already.
+        let burst = match (self.rims.get(key), s.body) {
+            (Some(rim), Some(body)) if sealed => rim.push * RIM_PUSH * body[2] / cell,
+            _ => 0.0,
+        };
         let taken = self.taken;
         let mut parts = 1;
         let mut from = None;
@@ -1571,8 +1590,12 @@ impl Fluid {
             let ran = sim.dt.map_or(STEP_REF, |dt| dt.max(1e-6)) as f32;
             let (flow, kick) = (was.flow / cell, was.taken / cell / ran);
             if let Some(dt) = plan(sim.last, t).filter(|_| sim.last.is_some()) {
-                let most = fastest::MOST_CELLS_A_GAS_STEP;
-                parts = fastest::parts(flow, kick, dt as f32, most);
+                let most = if sealed {
+                    fastest::MOST_CELLS_A_SEALED_STEP
+                } else {
+                    fastest::MOST_CELLS_A_GAS_STEP
+                };
+                parts = fastest::parts(flow, kick.max(burst), dt as f32, most);
                 if parts > 1 {
                     sim.last = Some(t - dt);
                     from = Some((dt, sim.was.map(|(_, body)| body)));
