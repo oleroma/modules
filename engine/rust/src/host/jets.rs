@@ -44,9 +44,11 @@ const WANDER: f32 = 4.0;
 /// The dice of the notes' jets, and of how many jets there are, beside those of the others' slots.
 const NOTE_SLOT: usize = 1 << 12;
 const COUNT_SLOT: usize = NOTE_SLOT + 1;
-/// How many places a sound's jet tries for one in sight ([`Sight`]): a rim that shows an eighth of itself
-/// is missed once in 25 jets.
-const TRIES: usize = 24;
+/// How many places a sound's jet tries, for one in sight ([`Sight`]) and clear of the other jets: on a rim
+/// that shows a quarter of itself about 16 are seen.
+const TRIES: usize = 64;
+/// How long the place of a sound's jet still counts as taken once it has closed, s: its gas is still there.
+const LINGERS: f64 = 0.6;
 
 /// Where the solid and its gas are on the screen, so the music's jets may blow where they are seen.
 #[derive(Clone, Copy, Debug)]
@@ -117,6 +119,8 @@ pub struct Notes {
     /// sound blows at most.
     pub parts: [(f32, f32, usize); 3],
     pub taste: Taste,
+    /// How far from the others each opens: 0 anywhere, 1 where it is furthest from them.
+    pub apart: f32,
     /// Where they are seen; none: they may open anywhere.
     pub sight: Option<Sight>,
 }
@@ -138,6 +142,7 @@ impl Notes {
         parts.iter().any(|(s, ..)| *s > 0.0).then(|| Notes {
             parts,
             taste: Taste::of(v),
+            apart: share(S::NOTE_APART),
             sight: None,
         })
     }
@@ -284,7 +289,7 @@ pub fn acts(s: S, v: &[f32]) -> bool {
         S::LOWS_TO | S::HIGHS_FROM | S::QUIETEST => notes || follow::any(v),
         S::NOTE_LOWS_WIDTH | S::NOTE_MIDS_WIDTH | S::NOTE_HIGHS_WIDTH => notes,
         S::NOTE_LOWS_JETS | S::NOTE_MIDS_JETS | S::NOTE_HIGHS_JETS => notes,
-        S::NOTE_ROOM | S::NOTE_FALL => notes,
+        S::NOTE_APART | S::NOTE_ROOM | S::NOTE_FALL => notes,
         S::JET_RANDOM_COUNT | S::JET_RANDOM_PLACE => own,
         S::JET_LIFE => own,
         S::JET_RISE | S::JET_FALL | S::JET_WAVES | S::JET_RANDOM_START | S::JET_RANDOM_LIFE => {
@@ -322,7 +327,17 @@ pub struct Jets {
     last: Option<f64>,
     /// Where on the rim (turns) the jets of each sound that is heard opened, by its number. They stay
     /// there as long as it lasts, however the solid turns or moves.
-    opened: HashMap<u32, Vec<f32>>,
+    opened: HashMap<u32, Opened>,
+}
+
+/// The jets a sound opened.
+#[derive(Clone, Debug)]
+struct Opened {
+    places: Vec<f32>,
+    /// Half the width of each, turns.
+    halves: Vec<f32>,
+    /// When it was last heard, s.
+    heard: f64,
 }
 
 /// What each throw of the dice decides.
@@ -377,17 +392,43 @@ fn note_slot(one: usize) -> usize {
 }
 
 /// Where on the rim (turns) jet `one` of the music's sound `v` opens, the solid having `turned` so far:
-/// anywhere, or anywhere in sight; if no throw finds such a place, where the first one fell.
-fn place_of(seed: u32, n: &Notes, v: &Voice, one: usize, turned: f32) -> f32 {
-    // (A first throw that is in sight is the same as without one.)
+/// by chance in sight, if any of it is, and as far from the jets that blow (`taken`: where each is, and half
+/// its width, turns) as [`Notes::apart`] asks.
+fn place_of(
+    seed: u32,
+    n: &Notes,
+    v: &Voice,
+    (one, turned): (usize, f32),
+    taken: &[(f32, f32)],
+) -> f32 {
     let throw = |again: usize| {
         let slot = note_slot(one) + if again == 0 { 0 } else { TRIES + again };
         0.5 * dice(seed, slot, i64::from(v.number), Die::Place)
     };
-    let first = throw(0);
-    let Some(sight) = n.sight else { return first };
-    let mut places = (0..TRIES).map(throw);
-    places.find(|at| sight.sees(at + turned)).unwrap_or(first)
+    let mut places: Vec<f32> = (0..TRIES).map(throw).collect();
+    if let Some(sight) = n.sight {
+        let first = places[0];
+        places.retain(|at| sight.sees(at + turned));
+        if places.is_empty() {
+            places.push(first);
+        }
+    }
+    // How far the nearest jet's side is from each.
+    let clear = |at: f32| {
+        let side = |(other, half): &(f32, f32)| {
+            let gap = (at - other).rem_euclid(1.0);
+            gap.min(1.0 - gap) - half
+        };
+        taken.iter().map(side).fold(1.0, f32::min)
+    };
+    let room: Vec<f32> = places.iter().map(|at| clear(*at)).collect();
+    let (least, most) = room
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(a, b), r| (a.min(*r), b.max(*r)));
+    // The first throw clear enough, not the clearest: a lone jet's next would always open right opposite.
+    let enough = least + n.apart * (most - least);
+    let k = room.iter().position(|r| *r >= enough).unwrap_or(0);
+    places[k]
 }
 
 impl Jets {
@@ -468,17 +509,41 @@ impl Jets {
     }
 
     /// Opens the jets of each of `voices` not heard before, as many as chance makes them
-    /// ([`Notes::many`]), and forgets those that have ended.
-    fn open(&mut self, c: &Control, n: &Notes, voices: &[Voice]) {
-        self.opened
-            .retain(|number, _| voices.iter().any(|v| v.number == *number));
+    /// ([`Notes::many`]), away from `others` and from each other, and forgets those long ended.
+    fn open(&mut self, c: &Control, n: &Notes, voices: &[Voice], others: &[Jet]) {
+        let now = self.last.unwrap_or(0.0);
+        for v in voices {
+            if let Some(o) = self.opened.get_mut(&v.number) {
+                o.heard = now;
+            }
+        }
+        self.opened.retain(|_, o| now - o.heard <= LINGERS);
         let turned = self.turns as f32;
         for v in voices {
-            let places = || {
-                let all = 0..n.many(c.seed, v);
-                all.map(|one| place_of(c.seed, n, v, one, turned)).collect()
-            };
-            self.opened.entry(v.number).or_insert_with(places);
+            if self.opened.contains_key(&v.number) {
+                continue;
+            }
+            let half = |jet: &Jet| jet.width / 720.0;
+            let mut taken: Vec<(f32, f32)> =
+                others.iter().map(|j| (j.at - turned, half(j))).collect();
+            for o in self.opened.values() {
+                taken.extend(o.places.iter().copied().zip(o.halves.iter().copied()));
+            }
+            let before = taken.len();
+            for one in 0..n.many(c.seed, v) {
+                let place = place_of(c.seed, n, v, (one, turned), &taken);
+                taken.push((place, half(&self.of_note(c, n, v, (one, place)))));
+            }
+            let (places, halves) = taken.split_off(before).into_iter().unzip();
+            let heard = now;
+            self.opened.insert(
+                v.number,
+                Opened {
+                    places,
+                    halves,
+                    heard,
+                },
+            );
         }
     }
 
@@ -531,9 +596,9 @@ impl Jets {
         let mut rim = vec![[c.haze, 0.0, 0.0, 0.0]; SAMPLES];
         let mut jets = self.jets(c);
         if let Some(n) = &c.notes {
-            self.open(c, n, voices);
+            self.open(c, n, voices, &jets);
             for v in voices {
-                let places = self.opened[&v.number].iter().copied().enumerate();
+                let places = self.opened[&v.number].places.iter().copied().enumerate();
                 jets.extend(places.map(|one| self.of_note(c, n, v, one)));
             }
         }
@@ -842,7 +907,7 @@ mod tests {
     fn note(c: &Control, number: u32, hz: f32, loud: f32) -> Jet {
         let n = c.notes.expect("notes");
         let v = Voice::sounding(number, hz, loud);
-        let place = place_of(c.seed, &n, &v, 0, 0.0);
+        let place = place_of(c.seed, &n, &v, (0, 0.0), &[]);
         Jets::default().of_note(c, &n, &v, (0, place))
     }
 
@@ -921,14 +986,15 @@ mod tests {
     /// Where the jets of high sound `number` opened, from `jets`.
     fn opened(jets: &mut Jets, c: &Control, number: u32) -> Vec<f32> {
         jets.rim(c, &[Voice::sounding(number, 8000.0, 1.0)]);
-        jets.opened[&number].clone()
+        jets.opened[&number].places.clone()
     }
 
     /// Olex 2027-01-01: "I don't really like that it shoots jets symmetrically in all directions, it should
     /// be randomized direction and number of jets".
     #[test]
     fn a_sound_blows_a_chance_number_of_jets_at_chance_places() {
-        let c = several(4.0, None);
+        let mut c = several(4.0, None);
+        c.notes.as_mut().expect("notes").apart = 0.0;
         let mut numbers = [0; 5];
         let mut gaps = vec![];
         for k in 0..400 {
@@ -960,7 +1026,58 @@ mod tests {
         assert!(spread((0..4).map(lean)) > 5.0);
     }
 
-    /// A setting no one has touched changes nothing: one jet, where it always was.
+    /// Olex 2027-01-01: "fire next jet in space where further from any active jets so that they don't pile up".
+    #[test]
+    fn a_new_jet_opens_away_from_those_that_blow() {
+        let nearest = |apart: f32, together: u32| {
+            let mut c = several(1.0, None);
+            c.notes.as_mut().expect("notes").apart = apart;
+            let mut least = vec![];
+            for k in 0..100 {
+                let mut jets = Jets::default();
+                let first = 1000 * k;
+                let voices: Vec<Voice> = (first..first + together)
+                    .map(|n| Voice::sounding(n, 8000.0, 1.0))
+                    .collect();
+                // (One after another, each while the ones before it sound.)
+                for n in 1..=voices.len() {
+                    jets.rim(&c, &voices[..n]);
+                }
+                let at = |v: &Voice| jets.opened[&v.number].places[0];
+                let last = at(&voices[voices.len() - 1]);
+                let gap = |v| (at(v) - last).rem_euclid(1.0);
+                let gaps = voices[..voices.len() - 1].iter().map(gap);
+                least.push(gaps.map(|g: f32| g.min(1.0 - g)).fold(1.0, f32::min));
+            }
+            least.sort_by(f32::total_cmp);
+            (least[5], least[50])
+        };
+        let (few, usual) = nearest(0.6, 5);
+        let (few_by_chance, usual_by_chance) = nearest(0.0, 5);
+        assert!(few > 0.05 && few > 4.0 * few_by_chance, "{few}");
+        assert!(usual > 1.3 * usual_by_chance, "{usual} {usual_by_chance}");
+        // Beside a single one it opens anywhere on the far side, not always right opposite.
+        let (near, half) = nearest(0.6, 2);
+        assert!(near > 0.25 && half < 0.45, "{near} {half}");
+    }
+
+    /// Short hits are over before the next one comes, but their gas is still there.
+    #[test]
+    fn a_place_stays_taken_a_moment_after_its_jet_has_closed() {
+        let c = several(1.0, None);
+        let mut jets = Jets::default();
+        for k in 0..40u32 {
+            jets.advance(&c, f64::from(k) * 0.2);
+            let at = opened(&mut jets, &c, k)[0];
+            if let Some(before) = k.checked_sub(1).and_then(|b| jets.opened.get(&b)) {
+                let gap = (at - before.places[0]).rem_euclid(1.0);
+                assert!(gap.min(1.0 - gap) > 0.05, "{k}");
+            }
+            assert!(jets.opened.len() <= 5);
+        }
+    }
+
+    /// Alone on the rim, one jet opens where it always did.
     #[test]
     fn at_most_one_jet_is_the_one_there_was() {
         let c = several(1.0, None);

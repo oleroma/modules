@@ -96,7 +96,10 @@ equations with different materials; the plan is the doc "Physically based fluid 
   sources' kick counted too: a step crosses at most 2.5 cells, the kick it gives in the step
   included. Sealed, a gas carries no mass and may cross 20 cells a step, its jets counted as hard as they push now: a
   reading comes a frame late, when a burst has torn it. (Until 0.73.0 it took one step a frame, and hard jets tore it
-  into black holes and specks; test `hard_jets_never_tear_a_sealed_gas_on_a_slow_screen`. Until 0.58.1 a gas took one step a
+  into black holes and specks; test `hard_jets_never_tear_a_sealed_gas_on_a_slow_screen`.) It takes 3 steps a
+  frame at most (0.73.2): one that asks for more is cut short and the gas runs slower for it, as a slow frame would
+  ask for ever more steps (test `a_slow_screen_never_asks_a_sealed_gas_for_ever_more_steps`). Frozen, only its jets
+  count: it goes along with its body, however fast that moves, in one step (0.74.0). (Until 0.58.1 a gas took one step a
   frame whatever its speed; test `strong_jets_never_tear_the_gas_on_a_slow_screen`.)
 - **A gas's push is shared round the carry** (`Effects::halved`, 0.64.0). A gas's steps are long (30
   a second, one a frame), and its sources push hard. Half of what they push goes in before the flow is
@@ -536,6 +539,7 @@ of when and where a jet starts and how long it lives, which the note says.
 | Jets from notes | Highs (`note_highs`) | % | 0–1000 | 0 |  | The same for the highs (cymbals, hats): how hard their jets blow, % of Strength; 0 none. |
 | Jets from notes | Highs width (`note_highs_width`) | % | 10–1000 | 35 |  | How wide the highs' jets are, % of Width. |
 | Jets from notes | Highs jets (`note_highs_jets`) | – | 1–12 | 1 |  | The most jets one high sound blows, a number by chance from 1 to this. |
+| Jets from notes | Keep apart (`note_apart`) | % | 0–100 | 60 |  | How far from the jets that blow (or did a moment ago) a note's jet opens, %: 0 anywhere by chance, 100 always where it is furthest from them all, between them by chance among the places that are clear enough. |
 | Jets from notes | Room in sight (`note_room`) | mm | 0–50 | 0 |  | Notes' jets start only where at least this much of the gas in front of them is on the screen, mm, so none is lost past its edge when the record is half off it. 0: anywhere on the edge, seen or not. |
 | Jets from notes | Die away after a note (`note_fall`) | s | 0.02–2 | 0.12 |  | How long a note's jet takes to die away after its sound has ended, seconds. |
 | Listening | Lows up to (`lows_to`) | Hz | 60–500 | 200 |  | Sounds below this pitch are lows, Hz, for everything that follows the music. |

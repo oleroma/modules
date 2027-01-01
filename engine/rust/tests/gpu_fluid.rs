@@ -5403,6 +5403,46 @@ mod jets {
         assert!(slow < 1.5 * fast, "torn: {slow}, at 240 fps {fast}");
     }
 
+    /// Olex 2027-01-01: "And it lags". A frame that took long asked for more steps, and took longer still.
+    #[test]
+    fn a_slow_screen_never_asks_a_sealed_gas_for_ever_more_steps() {
+        let (device, queue, _turn) = device();
+        let mut gases = Gases::new(&device);
+        for (name, v) in [
+            ("wave", SETTINGS[S::WAVE as usize].max),
+            ("jet_count", 6.0),
+            ("jet_power", 400.0),
+            ("jet_width", 9.0),
+        ] {
+            assert!(gases.set("k", name, v), "{name}");
+        }
+        let at = GasPlace {
+            uniforms: vec![0; 16],
+            rect: [0.0, 0.0, SIDE, SIDE],
+            ring: None,
+            cells: 900,
+            body: Some([SIDE / 2.0, SIDE / 2.0, RADIUS]),
+            mm: 0.1,
+            colour: false,
+        };
+        // "Gas k: 900×900 cells, 12 steps of ..."
+        let taken = |g: &Gases| -> usize {
+            let status = g.status();
+            let before = status.split(" steps of").next().unwrap();
+            before.rsplit(' ').next().unwrap().parse().unwrap()
+        };
+        let (mut most, mut before) = (0, 0);
+        for k in 1..=20 {
+            gases
+                .step(&device, &queue, "k", ONLY_A_DISC, &at, k as f64 / 20.0)
+                .unwrap();
+            let now = taken(&gases);
+            most = most.max(now - before);
+            before = now;
+        }
+        assert_eq!(most, 3);
+    }
+
     #[test]
     fn a_setting_that_follows_the_lows_moves_with_them_and_only_with_music() {
         let all = |g: &[Vec<f32>]| g.iter().flatten().sum::<f32>();

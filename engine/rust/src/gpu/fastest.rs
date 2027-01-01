@@ -21,6 +21,10 @@ pub(super) const MOST_CELLS_A_GAS_STEP: f32 = 2.5;
 pub(super) const MOST_CELLS_A_SEALED_STEP: f32 = 20.0;
 /// The most parts a frame is stepped in (the cost: each is a whole step).
 const MOST_PARTS: usize = 8;
+/// The same for a sealed gas. One that asks for more runs slower for that frame ([`held`]): a card that
+/// fell behind had longer frames, which asked for more steps, and fell further behind. (Olex 2027-01-01:
+/// "and it lags".)
+pub(super) const MOST_SEALED_PARTS: usize = 3;
 
 /// How many equal steps a frame of `dt` seconds is taken in for a flow of `flow` cells a second at
 /// its fastest, kicked `kick` cells a second faster each second (before the pressure evens it
@@ -32,6 +36,14 @@ pub(super) fn parts(flow: f32, kick: f32, dt: f32, most: f32) -> usize {
             (flow + kick * step) * step <= most
         })
         .unwrap_or(MOST_PARTS)
+}
+
+/// How much of a frame of `dt` seconds a flow as in [`parts`] runs when it may take `steps` steps: all
+/// of it, or as long as so many steps go without one crossing more than `most` cells.
+pub(super) fn held(flow: f32, kick: f32, dt: f64, most: f32, steps: usize) -> f64 {
+    // The step in which (flow + kick * step) * step is `most`.
+    let step = 2.0 * most / (flow + (flow * flow + 4.0 * kick * most).sqrt());
+    dt.min(steps as f64 * f64::from(step))
 }
 
 /// The fastest a fluid flows (and, a liquid's, the most of a cell it empties or heaps one way),
@@ -240,5 +252,25 @@ mod tests {
         assert_eq!(parts(1e6, 0.0, frame, 4.0), MOST_PARTS);
         // A kick of 4 cells in a whole frame is one in each half.
         assert_eq!(parts(0.0, 4.0 / (frame * frame), frame, 2.5), 2);
+    }
+
+    #[test]
+    fn a_frame_that_asks_for_too_many_steps_is_cut_short_and_no_step_grows() {
+        let frame = 1.0 / 60.0;
+        assert_eq!(held(0.0, 0.0, frame, 20.0, 3), frame, "still");
+        assert_eq!(
+            held(3000.0, 0.0, frame, 20.0, 3),
+            frame,
+            "50 cells, 3 steps"
+        );
+        for (flow, kick) in [(6000.0, 0.0), (0.0, 1e6), (6000.0, 1e6), (1e5, 1e7)] {
+            let long = held(flow, kick, 2.0 * frame, 20.0, 3);
+            assert!(long < 2.0 * frame, "{flow} {kick}: {long}");
+            let step = long as f32 / 3.0;
+            let crossed = (flow + kick * step) * step;
+            assert!((crossed - 20.0).abs() < 0.01, "{flow} {kick}: {crossed}");
+            // However slow the frames, they are no longer and cost no more.
+            assert_eq!(long, held(flow, kick, 4.0 * frame, 20.0, 3));
+        }
     }
 }

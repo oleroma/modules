@@ -90,6 +90,7 @@
     "note_highs": 0,
     "note_highs_width": 35,
     "note_highs_jets": 1,
+    "note_apart": 60,
     "note_room": 0,
     "note_fall": 0.12,
     "lows_to": 200,
