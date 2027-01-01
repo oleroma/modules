@@ -94,7 +94,7 @@ A library repo: shared code for Olex's apps, with no app of its own. These rules
 - After each merge, run `bash tools/module-status.sh` and post its lines: each module's release and the apps with an older one built in.
 
 ## Traps
-- This repo is public. Only `prune.yml` runs by itself (after each push to `main`, and daily). Releases run on the PC; only when Olex says "CI", run `module-tags.yml` instead: it tags and starts `sync-engine.yml`.
+- This repo is public. Only `prune.yml` runs by itself (after each push to `main`, and daily). Releases run on the PC when it is online, else in CI, without asking: `module-tags.yml` tags and starts `sync-engine.yml`.
 - `engine/` has its own rules (`.claude/rules/engine.md`): read them before touching it.
 
 ## Docs
