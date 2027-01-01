@@ -188,6 +188,20 @@ impl Lab {
         }
     }
 
+    /// Whether the record plays (a liquid has none to stop).
+    pub fn playing(&self) -> bool {
+        self.look != Look::Vinyl || self.gas.playing
+    }
+
+    /// Plays or stops the record; false for a liquid, which has none.
+    pub fn play(&mut self, on: bool) -> bool {
+        let has = self.look == Look::Vinyl;
+        if has {
+            self.gas.playing = on;
+        }
+        has
+    }
+
     /// The next samples of the music the page plays (one channel, -1..1, `rate` a second): the gas's
     /// jets blow to it. A liquid has none.
     pub fn hear(&mut self, rate: f32, samples: &[f32]) {

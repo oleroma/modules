@@ -18,8 +18,8 @@ const SETTLES: f32 = 0.1;
 const SPREADS: f32 = 30.0;
 /// Held this hard, a second, and harder, a gas moves only as it is shoved.
 const SHOVED: f32 = 60.0;
-/// What a gas thinner than this starts to thicken from, mm² a second.
-const THINNEST: f32 = 0.005;
+/// How fast a gas is held where its thickening just begins to show, a second.
+const SHOWS: f32 = 0.3;
 
 /// How frozen a gas is, and how long it has been left alone so.
 #[derive(Clone, Debug, Default)]
@@ -74,15 +74,17 @@ impl Freeze {
         if self.frozen <= 0.0 {
             return None;
         }
-        // As evenly as thickness is felt: so many times thicker each moment.
-        let thin = g(S::NU).max(THINNEST);
+        // So many times thicker each moment, from where the thickness just begins to show: the swirls
+        // slow down all the while, and don't run on until they stop dead.
+        let reach = g(S::FREEZE_REACH);
+        let thin = SHOWS * reach * reach;
         let thick = g(S::FREEZE_NU).max(thin);
-        let nu = thin * (thick / thin).powf(self.frozen);
+        let nu = g(S::NU).max(0.0) + thin * ((thick / thin).powf(self.frozen) - 1.0);
         let mm = mm.max(1e-6);
         Some(Frozen {
             share: self.frozen,
             viscosity: nu / (mm * mm),
-            reach: g(S::FREEZE_REACH) / mm,
+            reach: reach / mm,
             fastest: SETTINGS[S::WAVE as usize].max / mm,
         })
     }
@@ -118,12 +120,13 @@ impl Frozen {
     pub fn hold(&self, s: &mut Step, e: &mut Effects) {
         let free = 1.0 - self.share;
         s.drag += self.held();
-        s.fade *= free;
+        // What blurs or thins the swirls goes first, so they are still sharp once they stand.
+        let blurs = free.powi(3);
+        s.fade *= blurs;
         s.swirl *= free;
         e.viscosity = self.viscosity;
         e.flow_index = 1.0 + (e.flow_index - 1.0) * free;
         for x in [
-            &mut e.spread,
             &mut e.lift,
             &mut e.cling,
             &mut e.turbulence,
@@ -131,7 +134,8 @@ impl Frozen {
         ] {
             *x *= free;
         }
-        e.colour = e.colour.map(|mix| mix * free);
+        e.spread *= blurs;
+        e.colour = e.colour.map(|mix| mix * blurs);
         // One that can't be squeezed can once it is frozen: a push would reach all of it at once. What
         // a push has packed creeps apart, so far as the push reached in SPREADS seconds, whatever its
         // Wave speed was: its waves squared over how fast it is held.
@@ -140,6 +144,7 @@ impl Frozen {
         e.wave = (waves * waves * free + creep * self.share).sqrt();
         e.stiff = Some(Stiff {
             held: self.held(),
+            slides: self.share,
             shoved: self.share >= 1.0 || self.held() > SHOVED,
         });
     }
@@ -173,7 +178,7 @@ mod tests {
         assert!((half.share - 0.5).abs() < 1e-5);
         let full = f.advance(&on(), 0.2, 11.0).expect("frozen");
         assert_eq!(full.share, 1.0);
-        assert!(full.viscosity > 100.0 * half.viscosity);
+        assert!(full.viscosity > 30.0 * half.viscosity);
         f.paused = false;
         assert!((f.advance(&on(), 0.2, 11.5).expect("thawing").share - 0.5).abs() < 1e-5);
         assert_eq!(f.advance(&on(), 0.2, 12.5), None);

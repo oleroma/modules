@@ -624,6 +624,9 @@ pub struct Stiff {
     pub held: f32,
     /// Whether only the body moves it now, by shoving it along ([`Pass::Shove`]).
     pub shoved: bool,
+    /// How freely the body slides through it, 0..1: at 1 it only pushes what is in its way, and neither
+    /// drags gas along its sides nor pulls it after itself.
+    pub slides: f32,
 }
 
 impl Default for Effects {
@@ -965,7 +968,7 @@ impl Step {
             if e.unread_swirl { 1.0 } else { 0.0 },
             if e.halved { HALF } else { 0.0 },
             0.0,
-            0.0,
+            e.stiff.map_or(0.0, |s| s.slides),
             0.0,
         ]
     }
@@ -1563,7 +1566,8 @@ impl Fluid {
         t: f64,
     ) -> Result<(), String> {
         let cell = s.cell(s.size());
-        if softness(e, cell, 1.0) <= 0.0 {
+        // (Shoved, the gas comes along any way in one step, and the app's solid is at the frame's end.)
+        if softness(e, cell, 1.0) <= 0.0 || e.stiff.is_some_and(|x| x.shoved) {
             return self.step_with(device, queue, key, wgsl, s, e, t);
         }
         let taken = self.taken;

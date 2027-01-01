@@ -553,28 +553,32 @@ holds, on coarse and fine cells).
 While the solid in a gas is paused (`Gases::pause`), with Freeze on pause on, the gas freezes: its swirls hang
 where they are, and the solid, when it moves, shoves only the gas near it (`host::freeze`, 0.71.0; Olex
 2026-12-31: "the viscosity of the gas should suddenly rise ... frozen pattern of the swirls ... it will still move
-the liquid, but the movement of that liquid would not propagate far").
+the liquid, but the movement of that liquid would not propagate far"; 2027-01-01: "not instantly ... like a honey,
+it doesn't move, swirls stay ... slides through honey pushing only what's in its way").
 
 | Setting | Unit | Range | Default | What it is |
 |---|---|---|---|---|
 | Freeze on pause (`freeze`) | | 0, 1 | 0 | Whether it freezes. |
-| Freezing time (`freeze_time`) | s | 0.05–5 | 0.5 | From a gas to frozen through. |
+| Freezing time (`freeze_time`) | s | 0.05–5 | 1.5 | From a gas to frozen through. |
 | Thawing time (`freeze_thaw`) | s | 0.05–5 | 0.8 | And back. |
 | Frozen viscosity (`freeze_nu`) | mm²/s, log | 10–1,000,000 | 100,000 | ν, how thick it gets. |
-| Push reach (`freeze_reach`) | mm | 0.5–60 | 5 | L, how far into it a push goes. |
+| Push reach (`freeze_reach`) | mm | 0.5–60 | 10 | L, how far into it a push goes. |
 
 - Viscosity alone would carry a push further the thicker the gas. So the frozen gas is also held where it is by a
   drag ν / L² (Brinkman's law, a thick fluid in a fine mesh): a push falls to 1/e over L, whatever ν is, and the
   flow stops within L² / ν seconds.
-- The viscosity rises from the gas's own by the same factor each moment. What changes a gas by itself (fade,
+- The viscosity rises by the same factor each moment, from where its hold is just felt (0.3 a second), so the
+  swirls slow down all the while. What blurs or thins the gas stops first, and its swirls stay sharp. What changes a gas by itself (fade,
   spread, colour mixing, rise, cling, swirl, turbulence, backscatter, the jets) slows to nothing as it freezes.
+- The solid slides: its edge pushes the gas straight away from itself, as fast as it comes at it. It drags
+  nothing along its sides and pulls nothing after it, so it leaves an empty groove.
 - Frozen, its mass comes along the flow with what it carries, packed by how much the flow gathers it
-  (`sim_shove`), and creeps apart only by L in half a minute: gas gathers in front of the solid and stays there. Thawed, it
+  (`sim_shove`), in one step however fast the solid goes, and creeps apart only by L in half a minute: gas gathers in front of the solid and stays there. Thawed, it
   pushes itself apart again.
 - Frozen and left alone, no step is taken.
 
 It is right when (`rust/tests/gas_freeze.rs`): a paused gas stays as it is and has no flow; a solid moved
-through it gathers gas in front and leaves what is far from it alone; it stays so; and it flows again after.
+through it, slow or fast, gathers the gas in its way in front, drags none along its sides and leaves what is far from it alone; it stays so; and it flows again after.
 
 ## The light behind
 

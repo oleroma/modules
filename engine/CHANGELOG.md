@@ -5,8 +5,9 @@
 Needs an app change: Wall
 
 - A gas that freezes while its solid is paused (Olex 2026-12-31: "instead of just pausing, the viscosity of the gas
-  should suddenly rise, and it should freeze"). Its swirls hang where they are. Moving the solid, as a swipe between
-  pages does, shoves only the gas near it, which stays the way it was pushed. Going on thaws it
+  should suddenly rise, and it should freeze"). It thickens over a second and a half until its swirls hang where
+  they are. Moving the solid, as a swipe between pages does, slides it through as through honey: it pushes aside
+  only the gas in its way, which stays where it was pushed. Going on thaws it
   (`engine/spec/blocks/FLUID.md`, "The freeze"). Frozen and left alone it takes no steps, so it costs nothing.
 - New settings, the group Freeze: Freeze on pause (`freeze`, 0 by default), Freezing time, Thawing time, Frozen
   viscosity, Push reach. Vinyl's looks (`gas::looks`) have it on.

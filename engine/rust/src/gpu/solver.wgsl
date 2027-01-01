@@ -89,7 +89,14 @@ fn sim_glide(g: vec2<f32>, v: vec2<f32>) -> vec2<f32> {
 fn sim_solid_v(g: vec2<f32>) -> vec2<f32> {
     let at = sim_place(g);
     let d = at.p - u_sim.k5.xy;
-    return u_sim.k3.zw + u_sim.k2.y * d + u_sim.k4.x * vec2<f32>(-d.y, d.x);
+    let v = u_sim.k3.zw + u_sim.k2.y * d + u_sim.k4.x * vec2<f32>(-d.y, d.x);
+    if (u_sim.k12.z <= 0.0) {
+        return v;
+    }
+    // Sliding (a frozen gas): it pushes what is in its way straight off its edge, drags nothing along
+    // its sides and pulls nothing after it.
+    let out = d / max(length(d), 1e-6);
+    return mix(v, out * max(dot(v, out), 0.0), u_sim.k12.z);
 }
 // A flow `v` (design units a second) at cell `c`, along the grid's x and y there, each times the
 // cell's size: what crosses the cell's sides. A ring's cells grow outward, so the same speed
@@ -134,7 +141,7 @@ fn sim_sharp(t: texture_2d<f32>, solid: texture_2d<f32>, p: vec2<f32>, keep: f32
     let b = sim_far(t, i + vec2<i32>(1, 0), keep);
     let c = sim_far(t, i + vec2<i32>(0, 1), keep);
     let d = sim_far(t, i + vec2<i32>(1, 1), keep);
-    let open = sim_open(solid, i, f);
+    let open = sim_open_then(solid, i, f);
     if (min(min(open.x, open.y), min(open.z, open.w)) < 1.0) {
         let w = sim_near(open, f);
         return a * w.x + b * w.y + c * w.z + d * w.w;
@@ -161,6 +168,42 @@ fn sim_open(solid: texture_2d<f32>, i: vec2<i32>, f: vec2<f32>) -> vec4<f32> {
         sim_far(solid, i + vec2<i32>(1, 1), 0.0).z,
     );
 }
+// How open those cells were for what the flow carries now. A sliding body (`k12.z`) leaves a gas that
+// never flows back by itself: what the cells it has just covered hold must be read, and pushed on, and
+// the cells it has just left hold nothing. So they count as they were where the body stood before the
+// step: whole cells, in or out. (Read as the body stands now, each step lost the layer of gas next to
+// it, and a fast body pushed nothing: what was in its way vanished.)
+fn sim_open_then(solid: texture_2d<f32>, i: vec2<i32>, f: vec2<f32>) -> vec4<f32> {
+    if (u_sim.k12.z <= 0.0) {
+        return sim_open(solid, i, f);
+    }
+    return vec4<f32>(
+        sim_was_open(solid, i),
+        sim_was_open(solid, i + vec2<i32>(1, 0)),
+        sim_was_open(solid, i + vec2<i32>(0, 1)),
+        sim_was_open(solid, i + vec2<i32>(1, 1)),
+    );
+}
+fn sim_was_open(solid: texture_2d<f32>, c: vec2<i32>) -> f32 {
+    let went = u_sim.k3.zw * u_sim.grid.z;
+    if (all(went == vec2<f32>(0.0))) {
+        return 1.0 - step(0.5, sim_far(solid, c, 0.0).z);
+    }
+    return 1.0 - step(0.5, gas_source(sim_place(vec2<f32>(c) + 0.5).p + went).w);
+}
+// How much of the point the gas came from was free of the sliding body: the groove it leaves has the
+// body's own smooth edge, not its cells' stairs.
+fn sim_was_free(came: vec2<f32>) -> f32 {
+    let went = u_sim.k3.zw * u_sim.grid.z * u_sim.k12.z;
+    if (all(went == vec2<f32>(0.0))) {
+        return 1.0;
+    }
+    return 1.0 - clamp(gas_source(sim_place(came).p + went).w, 0.0, 1.0);
+}
+// How much of what a cell carries stays in it, `z` of it solid.
+fn sim_holds(z: f32) -> f32 {
+    return mix(1.0 - z, 1.0 - step(0.5, z), u_sim.k12.z);
+}
 // The four cells' shares of a straight-line read at fraction `f` (the cell, the next along x,
 // the next along y, the one across).
 fn sim_shares(f: vec2<f32>) -> vec4<f32> {
@@ -183,10 +226,12 @@ fn sim_near(open: vec4<f32>, f: vec2<f32>) -> vec4<f32> {
 // flow at `p` (design units a second).
 fn sim_back(t: texture_2d<f32>, p: vec2<f32>, v: vec2<f32>, dt: f32) -> vec2<f32> {
     var w = sim_glide(p, v);
-    let hops = clamp(ceil(length(w) * dt), 1.0, 8.0);
+    // (A sliding body shoves the gas on in one step however fast it goes: more hops.)
+    let most = select(8, 32, u_sim.k12.z > 0.0);
+    let hops = clamp(ceil(length(w) * dt), 1.0, f32(most));
     let h = dt / hops;
     var at = p;
-    for (var i = 0; i < 8; i++) {
+    for (var i = 0; i < most; i++) {
         if (f32(i) >= hops) {
             break;
         }
@@ -1348,10 +1393,10 @@ fn sim_dye(pos: vec4<f32>) -> vec4<f32> {
     var g = 0.0;
     if (u_sim.k.y * dt <= SIM_MADE_ANEW) {
         let came = sim_back(t_b, pos.xy, v.xy, dt);
-        g = sim_sharp(t_a, t_b, came, 0.0).x * exp(-u_sim.k.y * dt);
+        g = sim_sharp(t_a, t_b, came, 0.0).x * exp(-u_sim.k.y * dt) * sim_was_free(came);
     }
     g += dt * max(sim_source(at.p).x, 0.0);
-    return vec4<f32>(max(g, 0.0) * (1.0 - v.z), 0.0, 0.0, 1.0);
+    return vec4<f32>(max(g, 0.0) * sim_holds(v.z), 0.0, 0.0, 1.0);
 }
 // How fast the flow at cell `c` spins (radians a second, either way round). b: velocity.
 fn sim_spin(c: vec2<i32>) -> f32 {
@@ -1735,6 +1780,10 @@ const SIM_SHOVED_MOST: f32 = 4.0;
 // it ended the step empty, as no fluid comes from a wall, and what they carry with them: a gas pushes
 // itself back into them, but a frozen one never does, and what the body pushed vanished.)
 // a: mass (ρ − 1), b: velocity (walls).
+fn sim_came(p: vec2<f32>, o: vec2<i32>, dt: f32) -> vec2<f32> {
+    let n = p + vec2<f32>(o);
+    return sim_back(t_b, n, sim_far(t_b, vec2<i32>(floor(n)), 1.0).xy, dt);
+}
 fn sim_shove(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let v = sim_ld(t_b, c);
@@ -1753,13 +1802,11 @@ fn sim_shove(pos: vec4<f32>) -> vec4<f32> {
         return vec4<f32>(select(sim_ld(t_a, c).x, sum / max(n, 1.0), n > 0.0), 0.0, 0.0, 1.0);
     }
     let dt = u_sim.grid.z;
-    let size = sim_place(pos.xy).size;
-    var parts = 0.0;
-    for (var k = 0; k < 4; k++) {
-        parts += sim_side_flow(t_b, c, sides[k]);
-    }
-    let packed = clamp(exp(-dt * parts / (size * size)), 1.0 / SIM_SHOVED_MOST, SIM_SHOVED_MOST);
     let came = sim_back(t_b, pos.xy, v.xy, dt);
+    let wide = sim_came(pos.xy, SIM_X, dt) - sim_came(pos.xy, -SIM_X, dt);
+    let tall = sim_came(pos.xy, SIM_Y, dt) - sim_came(pos.xy, -SIM_Y, dt);
+    // The area that came into this cell, in cells.
+    let packed = clamp(0.25 * abs(wide.x * tall.y - wide.y * tall.x), 0.0, SIM_SHOVED_MOST);
     let was = max(1.0 + sim_sharp(t_a, t_b, came, 0.0).x, 0.0);
     return vec4<f32>(was * packed - 1.0, 0.0, 0.0, 1.0);
 }
@@ -2042,11 +2089,12 @@ fn cs_sim_dye_tint(@builtin(global_invocation_id) id: vec3<u32>) {
     let col = gas_colour(at.p);
     let share = clamp(col.a, 0.0, 1.0);
     let read = sim_sharp2(came);
-    let gas = read.gas * keeps + poured;
-    let tint = read.tint * keeps
+    let free = keeps * sim_was_free(came);
+    let gas = read.gas * free + poured;
+    let tint = read.tint * free
         + poured * share * vec4<f32>(clamp(col.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
-    textureStore(o_2, c, vec4<f32>(max(gas, 0.0) * (1.0 - v.z), 0.0, 0.0, 1.0));
-    textureStore(o_0, c, max(tint, vec4<f32>(0.0)) * (1.0 - v.z));
+    textureStore(o_2, c, vec4<f32>(max(gas, 0.0) * sim_holds(v.z), 0.0, 0.0, 1.0));
+    textureStore(o_0, c, max(tint, vec4<f32>(0.0)) * sim_holds(v.z));
 }
 // The gas and its colour at `p`, each as `sim_sharp` reads it. a: gas, b: velocity (walls), d:
 // colour.
@@ -2066,7 +2114,7 @@ fn sim_sharp2(p: vec2<f32>) -> SimGas {
         t[k] = sim_far(t_d, i + e[k], 0.0);
     }
     var out: SimGas;
-    let open = sim_open(t_b, i, f);
+    let open = sim_open_then(t_b, i, f);
     if (min(min(open.x, open.y), min(open.z, open.w)) < 1.0) {
         let w = sim_near(open, f);
         out.gas = dot(g, w);

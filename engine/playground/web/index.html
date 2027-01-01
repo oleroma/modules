@@ -392,7 +392,8 @@ function startLook(k) {
 const TICK_S = 1 / 60, PULL = 3, PULLS = 14, STILL = 9;
 const PATH = [[150, 220], ...Array.from({ length: PULLS }, (_, i) => [210 + 70 * Math.cos((i + 1) * 0.9), 250 + 60 * Math.sin((i + 1) * 0.9)])];
 let play = null;
-const setMoves = (on) => { moves = on; $("play").textContent = on ? "Pause" : "Go on"; };
+const showPlay = () => { $("play").textContent = moves && (lab?.playing() ?? true) ? "Pause" : "Go on"; };
+const setMoves = (on) => { moves = on; showPlay(); };
 const stopPlay = () => { if (play?.held) lab.release(); play = null; };
 // `dt` seconds on: whether the liquid is to take its next tick, its pull made.
 function ticked(dt) {
@@ -503,7 +504,7 @@ function stirTo(e) {
 function letGo(e, tapped) {
   drag.id = null;
   lab.release();
-  if (tapped && e.timeStamp - drag.t0 < TAP_MS && drag.far < TAP_PX) lab.tap(drag.x, drag.y);
+  if (tapped && e.timeStamp - drag.t0 < TAP_MS && drag.far < TAP_PX) { lab.tap(drag.x, drag.y); showPlay(); }
 }
 const stirEnd = () => { stir.id = null; lab.stir_end(); };
 const LEFT = "left", RIGHT = "right";
@@ -545,9 +546,13 @@ canvas.addEventListener("wheel", (e) => {
 
 // ---- The buttons ------------------------------------------------------------------------------
 
-$("play").onclick = () => setMoves(!moves);
+// A record is paused as an app pauses it: it stops, and its gas goes on or freezes. Anything else stands still.
+$("play").onclick = () => {
+  if (moves && lab?.play(!lab.playing())) showPlay();
+  else setMoves(!moves);
+};
 $("speed").onclick = () => { const n = LOOKS[look].name; saved.speed[n] = speed() < 1 ? 1 : SLOW; showSpeed(); save(); };
-$("reset").onclick = () => { play = null; setMoves(true); lab.reset(); textKey = ""; fit(); };
+$("reset").onclick = () => { play = null; lab.reset(); setMoves(true); textKey = ""; fit(); };
 $("shake").onclick = () => lab.shake();
 const compare = $("compare");
 const comparing = (on) => { if (lab) { hand(on); compare.textContent = on ? "The app's values" : "Hold for the app's values"; } };

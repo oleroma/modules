@@ -4,14 +4,17 @@
 use engine::host::gas::{GasPlace, Gases};
 use std::sync::OnceLock;
 
-/// The solid where the app says (x), and while it pours, stripes of gas all over that drift down.
+/// The solid where the app says (x), and while it pours, stripes of gas all over that drift down, or one
+/// still blob beside the solid (z).
 const STRIPES: &str = r"
 struct App { solid: vec4<f32> };
 @group(0) @binding(0) var<uniform> u_app: App;
 fn gas_source(p: vec2<f32>) -> vec4<f32> {
     let solid = 1.0 - smoothstep(38.0, 40.0, distance(p, vec2<f32>(u_app.solid.x, 200.0)));
-    let stripe = 0.5 + 0.5 * sin(p.x * 0.2);
-    return vec4<f32>(4.0 * stripe * u_app.solid.y, 0.0, 400.0 * u_app.solid.y, solid);
+    let blob = 1.0 - smoothstep(10.0, 14.0, distance(p, vec2<f32>(255.0, 200.0)));
+    let gas = mix(0.5 + 0.5 * sin(p.x * 0.2), blob, u_app.solid.z);
+    let down = 400.0 * (1.0 - u_app.solid.z);
+    return vec4<f32>(4.0 * gas * u_app.solid.y, 0.0, down * u_app.solid.y, solid);
 }
 ";
 const SIDE: f32 = 400.0;
@@ -63,15 +66,22 @@ struct Air {
     gases: Gases,
     x: f32,
     frame: u32,
+    blob: f32,
 }
 
 impl Air {
     /// Stirred and full of stripes, with `set` besides Freeze on pause.
     fn new(set: &[(&str, f32)]) -> Air {
+        Air::full_of(0.0, set)
+    }
+
+    /// The same, but with one blob (1) for the stripes (0).
+    fn full_of(blob: f32, set: &[(&str, f32)]) -> Air {
         let mut air = Air {
             gases: Gases::new(&device().0),
             x: 200.0,
             frame: 0,
+            blob,
         };
         let own = [("freeze", 1.0), ("freeze_time", 0.2), ("freeze_thaw", 0.2)];
         for (name, v) in own.iter().chain(set) {
@@ -87,7 +97,7 @@ impl Air {
         for _ in 0..frames {
             self.x += by;
             self.frame += 1;
-            let uniforms = [self.x, pour, 0.0, 0.0];
+            let uniforms = [self.x, pour, self.blob, 0.0];
             let place = GasPlace {
                 uniforms: uniforms.iter().flat_map(|v| v.to_le_bytes()).collect(),
                 rect: [0.0, 0.0, SIDE, SIDE],
@@ -190,7 +200,7 @@ fn a_paused_gas_freezes_as_it_is_and_drifts_on_with_the_switch_off() {
     let (moved, speed, gas) = later(1.0);
     assert!(gas > 0.1, "there is gas: {gas}");
     assert!(
-        moved < 0.002 * gas && speed < 0.5,
+        moved < 0.002 * gas && speed < 1.0,
         "{moved} of {gas}, {speed}"
     );
     let (moved, speed, _) = later(0.0);
@@ -208,14 +218,14 @@ fn the_solid_shoves_frozen_gas_near_it_along_and_leaves_the_rest() {
     let before = a.cells();
     a.run(10, 8.0, 0.0);
     let shoved = a.cells();
-    // (The solid has gone from 200 to 280; its reach is 31 units.)
+    // (The solid has gone from 200 to 280; its reach is 62 units.)
     let far = |x: f32, y: f32| x < 60.0 || !(60.0..340.0).contains(&y);
     let close = |x: f32, y: f32| (x - 280.0).hypot(y - 200.0) < 60.0 && x > 280.0;
     let (still, moved) = (
         change(&before, &shoved, far),
         change(&before, &shoved, close),
     );
-    assert!(still < 0.05 * moved, "far off {still}, beside it {moved}");
+    assert!(still < 0.1 * moved, "far off {still}, beside it {moved}");
     let front = |x: f32, y: f32| (y - 200.0).abs() < 8.0 && (322.0..340.0).contains(&x);
     let [had, has] = [&before, &shoved].map(|c| mean(c, front, |c| c[0]));
     assert!(has > 1.2 * had, "it gathers in front of it: {had} {has}");
@@ -240,4 +250,41 @@ fn frozen_gas_left_alone_takes_no_steps_and_thaws_into_a_gas() {
     let now = a.cells();
     assert!(mean(&now, ALL, speed) > 5.0, "it flows again");
     assert!(now.iter().flatten().all(|v| v.is_finite()));
+}
+
+/// (The gas next to a moving solid was lost step by step, and a fast one swallowed all in its way.)
+#[test]
+fn what_is_in_the_solids_way_is_pushed_on_however_fast_it_goes() {
+    for by in [2.0, 8.0, 16.0] {
+        let mut a = Air::full_of(1.0, &[]);
+        a.gases.pause(KEY, true);
+        a.run(20, 0.0, 0.0);
+        let gas = |a: &Air| mean(&a.cells(), ALL, |c| c[0]);
+        let had = gas(&a);
+        a.run((80.0 / by) as u32, by, 0.0);
+        let has = gas(&a);
+        assert!(
+            (0.6..1.3).contains(&(has / had)),
+            "{by} a frame: {had} {has}"
+        );
+    }
+}
+
+#[test]
+fn the_solid_slides_through_and_drags_nothing_along_its_sides() {
+    let mut a = Air::new(&[]);
+    a.gases.pause(KEY, true);
+    a.run(20, 0.0, 0.0);
+    a.run(5, 8.0, 0.0);
+    let x = a.x;
+    let now = a.cells();
+    let side = |px: f32, py: f32| (px - x).abs() < 4.0 && (244.0..250.0).contains(&py);
+    let front = |px: f32, py: f32| (py - 200.0).abs() < 4.0 && (x + 44.0..x + 50.0).contains(&px);
+    let behind = |px: f32, py: f32| (py - 200.0).abs() < 4.0 && (x - 50.0..x - 44.0).contains(&px);
+    let [side, front, behind] = [&side as &dyn Fn(f32, f32) -> bool, &front, &behind]
+        .map(|near| mean(&now, near, |c| c[1].abs()));
+    assert!(
+        side < 0.3 * front && behind < 0.3 * front,
+        "front {front}, side {side}, behind {behind}"
+    );
 }

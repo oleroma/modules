@@ -57,7 +57,8 @@ struct FluidSim {
     // fast the gas swirls (1: `sim_out` leaves it at 0)
     k11: vec4<f32>,
     // the share of what the sources push that goes in after the flow is carried (0: all of it goes
-    // in before), and how much of the last step's pressure pushes the flow before it is carried
+    // in before), how much of the last step's pressure pushes the flow before it is carried, and how
+    // freely the body slides through (`Stiff::slides`)
     k12: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;

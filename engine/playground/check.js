@@ -144,6 +144,12 @@ function wav(seconds, f) {
       for (let i = 0; i < rgba.length; i += 4) n += Math.max(rgba[i], rgba[i + 1], rgba[i + 2]) > 60;
       return n / (rgba.length / 4);
     });
+    const held = await p.evaluate(() => {
+      const button = document.getElementById("play"), at = () => `${button.textContent}, ${window.gooLab.playing()}`, paused = at();
+      button.click();
+      return [paused, at()].join("; ");
+    });
+    if (held !== `Go on, ${look !== "Vinyl"}; Pause, true`) problems.push(`${look}: Pause doesn't pause the record (${held})`);
     if (lit < 0.01) problems.push(`${look}: a dark picture (${(100 * lit).toFixed(2)} % lit)`);
     await p.screenshot({ path: path.join(out, `${look.replace(" ", "-")}.png`) });
     console.log(`${look}: ${said.stats} (${Date.now() - t0} ms)`);

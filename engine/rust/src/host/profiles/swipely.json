@@ -182,9 +182,9 @@
     "back_random_width": 70,
     "back_dice": 1,
     "freeze": 0,
-    "freeze_time": 0.5,
+    "freeze_time": 1.5,
     "freeze_thaw": 0.8,
     "freeze_nu": 100000,
-    "freeze_reach": 5
+    "freeze_reach": 10
   }
 }

@@ -294,7 +294,7 @@ fn a_paused_records_gas_freezes_and_a_push_stays_near_it() {
     let middle = SIDE as f32 / 2.0;
     let playing = run(&mut lab, 2.5, 0.0);
     lab.tap(middle, middle);
-    let frozen = run(&mut lab, 1.5, 0.0);
+    let frozen = run(&mut lab, 2.0, 0.0);
     let later = run(&mut lab, 2.0, 0.0);
     lab.grab(middle, middle);
     let pushed = run(&mut lab, 0.2, 8.0);
