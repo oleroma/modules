@@ -263,6 +263,27 @@ fn frozen_gas_left_alone_takes_no_steps_and_thaws_into_a_gas() {
     assert!(now.iter().flatten().all(|v| v.is_finite()));
 }
 
+/// Olex 2027-01-01: "It still lags even when paused". A swipe that moved the solid took two steps and more a
+/// frame since a sealed gas is stepped in parts.
+#[test]
+fn a_frozen_gas_takes_one_step_a_frame_however_fast_its_solid_goes() {
+    let mut a = Air::new(&[("wave", 1e9)]);
+    a.gases.pause(KEY, true);
+    a.run(20, 0.0, 0.0);
+    // "Gas stripes: 200×200 cells, 12 steps of ..."
+    let steps = |a: &Air| -> usize {
+        let status = a.gases.status();
+        let before = status.split(" steps of").next().expect("steps");
+        let last = before.rsplit(' ').next().expect("a number");
+        last.parse().expect("a number")
+    };
+    let before = steps(&a);
+    for k in 0..8 {
+        a.run(1, if k % 2 == 0 { 60.0 } else { -60.0 }, 0.0);
+    }
+    assert_eq!(steps(&a) - before, 8);
+}
+
 /// (The gas next to a moving solid was lost step by step, and a fast one swallowed all in its way.)
 #[test]
 fn what_is_in_the_solids_way_goes_round_it_however_fast_it_goes() {

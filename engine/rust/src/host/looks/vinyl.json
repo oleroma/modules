@@ -14,7 +14,7 @@
     "jet_travel": 0, "jet_random_place": 0, "jet_lean": 0, "jet_random_lean": 0,
     "jet_sway": 15, "jet_sway_time": 2, "jet_sway_offset": 0, "jet_random_sway": 0,
     "note_lows": 0, "note_lows_width": 270, "note_lows_jets": 1, "note_mids": 0, "note_mids_width": 100, "note_mids_jets": 1,
-    "note_highs": 0, "note_highs_width": 35, "note_highs_jets": 1, "note_room": 0, "note_fall": 0.12,
+    "note_highs": 0, "note_highs_width": 35, "note_highs_jets": 1, "note_apart": 60, "note_room": 0, "note_fall": 0.12,
     "lows_to": 200, "highs_from": 3000, "quietest": -24,
     "back_light": 0, "back_hue": 40, "back_vivid": 25, "back_between": 8, "back_falloff": 300,
     "back_uneven_reach": 0, "back_bump_size": 8, "back_bump_detail": 25, "back_bump_speed": 20,

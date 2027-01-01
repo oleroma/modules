@@ -1590,6 +1590,10 @@ impl Fluid {
             // How long the step read took: its kick is as big as that made it.
             let ran = sim.dt.map_or(STEP_REF, |dt| dt.max(1e-6)) as f32;
             let (flow, kick) = (was.flow / cell, was.taken / cell / ran);
+            // (A gas that goes along with its body is carried whole by it however fast that moves, and
+            // solved harder for it: only its jets may tear it. A frozen one took two such steps and more
+            // in each frame of a swipe.)
+            let (flow, kick) = if e.follows { (0.0, 0.0) } else { (flow, kick) };
             if let Some(dt) = plan(sim.last, t).filter(|_| sim.last.is_some()) {
                 let most = if sealed {
                     fastest::MOST_CELLS_A_SEALED_STEP
