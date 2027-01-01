@@ -527,10 +527,14 @@ of when and where a jet starts and how long it lives, which the note says.
 |---|---|---|---|---|---|---|
 | Jets from notes | Lows (`note_lows`) | % | 0–1000 | 0 |  | Each low note and hit in the music (kick drum, bass) opens a jet of its own somewhere on the edge, which blows as hard as that sound is loud at that moment and closes when it ends: how hard at its loudest, % of Strength, and with as much more gas; 0 none. In all else it is a jet as the others are. |
 | Jets from notes | Lows width (`note_lows_width`) | % | 10–1000 | 270 |  | How wide the lows' jets are, % of Width. Pitches between lows, mids and highs are as wide as they are high. |
+| Jets from notes | Lows jets (`note_lows_jets`) | – | 1–12 | 1 |  | The most jets one low sound blows: each sound throws the dice for a number from 1 to this. Each jet is as hard as one alone, starts somewhere of its own, and has its own throw of every Random slider (lean, strength, gas, width, swing). |
 | Jets from notes | Mids (`note_mids`) | % | 0–1000 | 0 |  | The same for the mids (voices, chords, snare): how hard their jets blow, % of Strength; 0 none. |
 | Jets from notes | Mids width (`note_mids_width`) | % | 10–1000 | 100 |  | How wide the mids' jets are, % of Width. |
+| Jets from notes | Mids jets (`note_mids_jets`) | – | 1–12 | 1 |  | The most jets one sound among the mids blows, a number by chance from 1 to this. |
 | Jets from notes | Highs (`note_highs`) | % | 0–1000 | 0 |  | The same for the highs (cymbals, hats): how hard their jets blow, % of Strength; 0 none. |
 | Jets from notes | Highs width (`note_highs_width`) | % | 10–1000 | 35 |  | How wide the highs' jets are, % of Width. |
+| Jets from notes | Highs jets (`note_highs_jets`) | – | 1–12 | 1 |  | The most jets one high sound blows, a number by chance from 1 to this. |
+| Jets from notes | Room in sight (`note_room`) | mm | 0–50 | 0 |  | Notes' jets start only where at least this much of the gas in front of them is on the screen, mm, so none is lost past its edge when the record is half off it. 0: anywhere on the edge, seen or not. |
 | Jets from notes | Die away after a note (`note_fall`) | s | 0.02–2 | 0.12 |  | How long a note's jet takes to die away after its sound has ended, seconds. |
 | Listening | Lows up to (`lows_to`) | Hz | 60–500 | 200 |  | Sounds below this pitch are lows, Hz, for everything that follows the music. |
 | Listening | Highs from (`highs_from`) | Hz | 1000–8000 | 3000 |  | Sounds above this pitch are highs, Hz, for everything that follows the music. |
@@ -553,10 +557,13 @@ of when and where a jet starts and how long it lives, which the note says.
 - **Its jet** opens anywhere on the rim by the dice and stays there. Its strength and gas are its loudness
   times its part's share (Lows, Mids or Highs) of Strength and Gas. Its width goes with its pitch, from Lows width
   over Mids width to Highs width, shares of Width.
+- **It may be several** (0.73.0). The number is thrown once, as the sound starts, and each jet has dice of its own. With
+  Room in sight, a place counts only if the point that far out from the rim is inside the gas's rectangle; after 24
+  throws without one the first counts. A jet keeps its place on the solid as long as it lasts.
 
 Tests: `host::music` (a held bass, a swelling one, kicks, a chord, a string's harmonics, hats, a whole band,
 volume and hiss, ringing kicks, notes held through drums, a kick over a bass, a trembling note, a note over a
-ringing kick, two notes a tone apart), `host::jets` (widths, speeds, places), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
+ringing kick, two notes a tone apart), `host::jets` (widths, speeds, places, several for one sound, places in sight), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
 holds, on coarse and fine cells).
 
 ## Settings that follow the music

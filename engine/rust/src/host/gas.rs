@@ -9,7 +9,7 @@
 use super::backlight::{self, Backlight};
 use super::follow::{self, Beats};
 use super::freeze::{self, Freeze};
-use super::jets::{self, Control, Jets, Notes};
+use super::jets::{self, Control, Jets, Notes, Sight};
 use super::music::{Ear, Taste};
 use super::settings::{self, S, SETTINGS};
 use crate::bank::json::Json;
@@ -249,6 +249,17 @@ pub struct GasPlace {
     pub colour: bool,
 }
 
+/// What gas `at` lets be seen of jets that need `room` mm in front of them; none: with no room asked for,
+/// or no solid to blow from, they may open anywhere.
+fn sight_of(at: &GasPlace, room: f32) -> Option<Sight> {
+    let body = at.body.filter(|_| room > 0.0)?;
+    Some(Sight {
+        body,
+        rect: at.rect,
+        room: room / at.mm.max(1e-6),
+    })
+}
+
 /// The design units a grid cell is at a Performance level's Cell size `detail` (CSS px a cell, as the
 /// liquid's) on a screen of `mm` millimetres a design unit.
 pub fn cell_of(detail: f32, mm: f32) -> f32 {
@@ -423,6 +434,9 @@ impl Gases {
         // (At rest nothing blows and the jets stand still too, where they are on the rim.)
         let rim = blowing.filter(|_| !rests).map(|mut c| {
             c.travel /= speed;
+            if let Some(n) = &mut c.notes {
+                n.sight = sight_of(at, set[S::NOTE_ROOM as usize]);
+            }
             let jets = self.jets.entry(key.to_owned()).or_default();
             jets.advance(&c, t);
             let mut rim = jets.rim(&c, self.ears.get(key).map_or(&[], Ear::voices));

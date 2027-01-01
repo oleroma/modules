@@ -5393,6 +5393,8 @@ mod jets {
                 ("jet_thin_faster", 100.0),
                 ("note_lows", 1000.0),
                 ("note_highs", 1000.0),
+                ("note_lows_jets", 12.0),
+                ("note_highs_jets", 12.0),
                 ("swirl", 4.0),
             ];
             let gas = gas_of_music(cells, &set);
