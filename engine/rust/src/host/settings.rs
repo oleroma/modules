@@ -514,7 +514,7 @@ settings! {
         "How long it takes to be a gas again once the solid goes on, seconds.";
     FREEZE_NU = "Freeze" "freeze_nu" "Frozen viscosity" 100000.0, 10.0, 1000000.0, 0.0,
         "How thick the frozen gas is, mm² a second: at 1,000,000 it stops dead, at a hundred it creeps on like syrup.";
-    FREEZE_REACH = "Freeze" "freeze_reach" "Push reach" 10.0, 0.5, 60.0, 0.5,
+    FREEZE_REACH = "Freeze" "freeze_reach" "Push reach" 3.0, 0.5, 60.0, 0.5,
         "How far into the frozen gas a push goes, mm: small, the solid cuts a clean path; big, it moves the swirls it comes near too.";
 }
 

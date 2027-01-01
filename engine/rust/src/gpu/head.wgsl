@@ -58,7 +58,7 @@ struct FluidSim {
     k11: vec4<f32>,
     // the share of what the sources push that goes in after the flow is carried (0: all of it goes
     // in before), how much of the last step's pressure pushes the flow before it is carried, and how
-    // freely the body slides through (`Stiff::slides`)
+    // freely the body slides through (`Stiff::slides`) and whether it only shoves it (`Stiff::shoved`)
     k12: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;

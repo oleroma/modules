@@ -75,6 +75,10 @@ fn sim_place(g: vec2<f32>) -> SimPlace {
     }
     return out;
 }
+// Whether only the body moves the gas now, by shoving it along (a frozen gas, `Stiff::shoved`).
+fn sim_shoved() -> bool {
+    return u_sim.k12.w > 0.5;
+}
 // A velocity in design units a second at place `at`, in cells a second along the grid.
 fn sim_cells(at: SimPlace, w: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dot(w, at.ex), dot(w, at.ey)) / at.size;
@@ -168,13 +172,13 @@ fn sim_open(solid: texture_2d<f32>, i: vec2<i32>, f: vec2<f32>) -> vec4<f32> {
         sim_far(solid, i + vec2<i32>(1, 1), 0.0).z,
     );
 }
-// How open those cells were for what the flow carries now. A sliding body (`k12.z`) leaves a gas that
+// How open those cells were for what the flow carries now. A gas only shoved along (`sim_shoved`)
 // never flows back by itself: what the cells it has just covered hold must be read, and pushed on, and
 // the cells it has just left hold nothing. So they count as they were where the body stood before the
 // step: whole cells, in or out. (Read as the body stands now, each step lost the layer of gas next to
 // it, and a fast body pushed nothing: what was in its way vanished.)
 fn sim_open_then(solid: texture_2d<f32>, i: vec2<i32>, f: vec2<f32>) -> vec4<f32> {
-    if (u_sim.k12.z <= 0.0) {
+    if (!sim_shoved()) {
         return sim_open(solid, i, f);
     }
     return vec4<f32>(
@@ -194,15 +198,31 @@ fn sim_was_open(solid: texture_2d<f32>, c: vec2<i32>) -> f32 {
 // How much of the point the gas came from was free of the sliding body: the groove it leaves has the
 // body's own smooth edge, not its cells' stairs.
 fn sim_was_free(came: vec2<f32>) -> f32 {
-    let went = u_sim.k3.zw * u_sim.grid.z * u_sim.k12.z;
-    if (all(went == vec2<f32>(0.0))) {
+    let went = u_sim.k3.zw * u_sim.grid.z;
+    if (!sim_shoved() || all(went == vec2<f32>(0.0))) {
         return 1.0;
     }
     return 1.0 - clamp(gas_source(sim_place(came).p + went).w, 0.0, 1.0);
 }
+// The most a step packs a cell of a frozen gas, times over.
+const SIM_SHOVED_MOST: f32 = 4.0;
+// How packed a gas shoved along (`sim_shoved`) comes to `p`: the area it comes from, in cells. It gathers
+// in front of the body and stays there. b: velocity.
+fn sim_packed(p: vec2<f32>, dt: f32) -> f32 {
+    if (!sim_shoved()) {
+        return 1.0;
+    }
+    let wide = sim_came(p, SIM_X, dt) - sim_came(p, -SIM_X, dt);
+    let tall = sim_came(p, SIM_Y, dt) - sim_came(p, -SIM_Y, dt);
+    return min(0.25 * abs(wide.x * tall.y - wide.y * tall.x), SIM_SHOVED_MOST);
+}
+fn sim_came(p: vec2<f32>, o: vec2<i32>, dt: f32) -> vec2<f32> {
+    let n = p + vec2<f32>(o);
+    return sim_back(t_b, n, sim_far(t_b, vec2<i32>(floor(n)), 1.0).xy, dt);
+}
 // How much of what a cell carries stays in it, `z` of it solid.
 fn sim_holds(z: f32) -> f32 {
-    return mix(1.0 - z, 1.0 - step(0.5, z), u_sim.k12.z);
+    return select(1.0 - z, 1.0 - step(0.5, z), sim_shoved());
 }
 // The four cells' shares of a straight-line read at fraction `f` (the cell, the next along x,
 // the next along y, the one across).
@@ -227,7 +247,7 @@ fn sim_near(open: vec4<f32>, f: vec2<f32>) -> vec4<f32> {
 fn sim_back(t: texture_2d<f32>, p: vec2<f32>, v: vec2<f32>, dt: f32) -> vec2<f32> {
     var w = sim_glide(p, v);
     // (A sliding body shoves the gas on in one step however fast it goes: more hops.)
-    let most = select(8, 32, u_sim.k12.z > 0.0);
+    let most = select(8, 32, sim_shoved());
     let hops = clamp(ceil(length(w) * dt), 1.0, f32(most));
     let h = dt / hops;
     var at = p;
@@ -1393,7 +1413,7 @@ fn sim_dye(pos: vec4<f32>) -> vec4<f32> {
     var g = 0.0;
     if (u_sim.k.y * dt <= SIM_MADE_ANEW) {
         let came = sim_back(t_b, pos.xy, v.xy, dt);
-        g = sim_sharp(t_a, t_b, came, 0.0).x * exp(-u_sim.k.y * dt) * sim_was_free(came);
+        g = sim_sharp(t_a, t_b, came, 0.0).x * exp(-u_sim.k.y * dt) * sim_was_free(came) * sim_packed(pos.xy, dt);
     }
     g += dt * max(sim_source(at.p).x, 0.0);
     return vec4<f32>(max(g, 0.0) * sim_holds(v.z), 0.0, 0.0, 1.0);
@@ -1772,18 +1792,10 @@ fn sim_carry_x(pos: vec4<f32>) -> vec4<f32> {
 fn sim_carry_y(pos: vec4<f32>) -> vec4<f32> {
     return sim_carry_first(pos, SIM_Y);
 }
-// The most a step packs or thins a cell of a frozen gas, times over.
-const SIM_SHOVED_MOST: f32 = 4.0;
-// The mass of a frozen gas (`Effects::stiff`), in place of the two sweeps: it comes along the flow from
-// where it was, as what it carries does (`sim_dye`), packed by how much the flow gathers it. All that
-// moves it is the body shoving it on, many cells a step. (Swept, the cells the body leaves in front of
-// it ended the step empty, as no fluid comes from a wall, and what they carry with them: a gas pushes
-// itself back into them, but a frozen one never does, and what the body pushed vanished.)
+// The air of a frozen gas (`sim_shoved`), in place of the two sweeps: it comes along the flow from where
+// it was, as packed as it was. The body packs the gas in the air (`sim_packed`), not the air: packed air
+// stayed so, and burst as the gas thawed, which blew everything away.
 // a: mass (ρ − 1), b: velocity (walls).
-fn sim_came(p: vec2<f32>, o: vec2<i32>, dt: f32) -> vec2<f32> {
-    let n = p + vec2<f32>(o);
-    return sim_back(t_b, n, sim_far(t_b, vec2<i32>(floor(n)), 1.0).xy, dt);
-}
 fn sim_shove(pos: vec4<f32>) -> vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
     let v = sim_ld(t_b, c);
@@ -1801,14 +1813,8 @@ fn sim_shove(pos: vec4<f32>) -> vec4<f32> {
         }
         return vec4<f32>(select(sim_ld(t_a, c).x, sum / max(n, 1.0), n > 0.0), 0.0, 0.0, 1.0);
     }
-    let dt = u_sim.grid.z;
-    let came = sim_back(t_b, pos.xy, v.xy, dt);
-    let wide = sim_came(pos.xy, SIM_X, dt) - sim_came(pos.xy, -SIM_X, dt);
-    let tall = sim_came(pos.xy, SIM_Y, dt) - sim_came(pos.xy, -SIM_Y, dt);
-    // The area that came into this cell, in cells.
-    let packed = clamp(0.25 * abs(wide.x * tall.y - wide.y * tall.x), 0.0, SIM_SHOVED_MOST);
-    let was = max(1.0 + sim_sharp(t_a, t_b, came, 0.0).x, 0.0);
-    return vec4<f32>(was * packed - 1.0, 0.0, 0.0, 1.0);
+    let came = sim_back(t_b, pos.xy, v.xy, u_sim.grid.z);
+    return vec4<f32>(max(sim_sharp(t_a, t_b, came, 0.0).x, -1.0), 0.0, 0.0, 1.0);
 }
 // Whether the walls give back the mass they hold (`Effects::walls_give_back`: a liquid's vessel).
 fn sim_walls_give_back() -> bool {
@@ -2089,7 +2095,7 @@ fn cs_sim_dye_tint(@builtin(global_invocation_id) id: vec3<u32>) {
     let col = gas_colour(at.p);
     let share = clamp(col.a, 0.0, 1.0);
     let read = sim_sharp2(came);
-    let free = keeps * sim_was_free(came);
+    let free = keeps * sim_was_free(came) * sim_packed(pos, dt);
     let gas = read.gas * free + poured;
     let tint = read.tint * free
         + poured * share * vec4<f32>(clamp(col.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);

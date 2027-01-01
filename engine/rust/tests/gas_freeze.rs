@@ -218,7 +218,7 @@ fn the_solid_shoves_frozen_gas_near_it_along_and_leaves_the_rest() {
     let before = a.cells();
     a.run(10, 8.0, 0.0);
     let shoved = a.cells();
-    // (The solid has gone from 200 to 280; its reach is 62 units.)
+    // (The solid has gone from 200 to 280; its reach is 19 units.)
     let far = |x: f32, y: f32| x < 60.0 || !(60.0..340.0).contains(&y);
     let close = |x: f32, y: f32| (x - 280.0).hypot(y - 200.0) < 60.0 && x > 280.0;
     let (still, moved) = (
@@ -287,4 +287,24 @@ fn the_solid_slides_through_and_drags_nothing_along_its_sides() {
         side < 0.3 * front && behind < 0.3 * front,
         "front {front}, side {side}, behind {behind}"
     );
+}
+
+/// (Shoving packed the air too: it burst as the gas thawed and blew everything off the screen.)
+#[test]
+fn what_was_shoved_to_and_fro_thaws_without_a_burst() {
+    let vinyl = [("compressible", 1.0), ("wave", 500.0), ("freeze_thaw", 0.8)];
+    let mut a = Air::new(&vinyl);
+    a.gases.pause(KEY, true);
+    a.run(20, 0.0, 0.0);
+    for k in 0..6 {
+        a.run(10, if k % 2 == 0 { 8.0 } else { -8.0 }, 0.0);
+    }
+    let gas = |a: &Air| mean(&a.cells(), ALL, |c| c[0]);
+    let had = gas(&a);
+    a.gases.pause(KEY, false);
+    for k in 0..6 {
+        a.run(10, if k % 2 == 0 { 8.0 } else { -8.0 }, 0.0);
+    }
+    let has = gas(&a);
+    assert!(has > 0.7 * had, "{had} {has}");
 }

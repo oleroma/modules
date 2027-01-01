@@ -969,7 +969,7 @@ impl Step {
             if e.halved { HALF } else { 0.0 },
             0.0,
             e.stiff.map_or(0.0, |s| s.slides),
-            0.0,
+            e.stiff.map_or(0.0, |s| f32::from(s.shoved)),
         ]
     }
 }

@@ -150,6 +150,15 @@ function wav(seconds, f) {
       return [paused, at()].join("; ");
     });
     if (held !== `Go on, ${look !== "Vinyl"}; Pause, true`) problems.push(`${look}: Pause doesn't pause the record (${held})`);
+    // The settings fold down to a bar at the bottom, and the fluid goes on as it is.
+    const folds = await p.evaluate(() => {
+      const aside = document.querySelector("aside"), stage = document.getElementById("stage"), at = () => [aside.offsetHeight, stage.offsetHeight], open = at();
+      document.getElementById("fold").click();
+      const folded = at();
+      document.getElementById("fold").click();
+      return { open, folded, bottom: aside.getBoundingClientRect().bottom - innerHeight };
+    });
+    if (folds.folded[0] > 64 || folds.open[0] < 150 || folds.folded[1] !== folds.open[1] || folds.bottom) problems.push(`${look}: the settings don't fold (${JSON.stringify(folds)})`);
     if (lit < 0.01) problems.push(`${look}: a dark picture (${(100 * lit).toFixed(2)} % lit)`);
     await p.screenshot({ path: path.join(out, `${look.replace(" ", "-")}.png`) });
     console.log(`${look}: ${said.stats} (${Date.now() - t0} ms)`);

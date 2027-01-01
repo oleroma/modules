@@ -562,7 +562,7 @@ it doesn't move, swirls stay ... slides through honey pushing only what's in its
 | Freezing time (`freeze_time`) | s | 0.05–5 | 1.5 | From a gas to frozen through. |
 | Thawing time (`freeze_thaw`) | s | 0.05–5 | 0.8 | And back. |
 | Frozen viscosity (`freeze_nu`) | mm²/s, log | 10–1,000,000 | 100,000 | ν, how thick it gets. |
-| Push reach (`freeze_reach`) | mm | 0.5–60 | 10 | L, how far into it a push goes. |
+| Push reach (`freeze_reach`) | mm | 0.5–60 | 3 | L, how far into it a push goes. |
 
 - Viscosity alone would carry a push further the thicker the gas. So the frozen gas is also held where it is by a
   drag ν / L² (Brinkman's law, a thick fluid in a fine mesh): a push falls to 1/e over L, whatever ν is, and the
@@ -572,13 +572,13 @@ it doesn't move, swirls stay ... slides through honey pushing only what's in its
   spread, colour mixing, rise, cling, swirl, turbulence, backscatter, the jets) slows to nothing as it freezes.
 - The solid slides: its edge pushes the gas straight away from itself, as fast as it comes at it. It drags
   nothing along its sides and pulls nothing after it, so it leaves an empty groove.
-- Frozen, its mass comes along the flow with what it carries, packed by how much the flow gathers it
-  (`sim_shove`), in one step however fast the solid goes, and creeps apart only by L in half a minute: gas gathers in front of the solid and stays there. Thawed, it
-  pushes itself apart again.
+- Frozen, the gas comes along the flow packed by how much the flow gathers it (`sim_packed`), in one step however
+  fast the solid goes: it gathers in front of the solid and stays there. The air it is in comes along as packed as
+  it was (`sim_shove`), so nothing bursts as it thaws.
 - Frozen and left alone, no step is taken.
 
 It is right when (`rust/tests/gas_freeze.rs`): a paused gas stays as it is and has no flow; a solid moved
-through it, slow or fast, gathers the gas in its way in front, drags none along its sides and leaves what is far from it alone; it stays so; and it flows again after.
+through it, slow or fast, gathers the gas in its way in front, drags none along its sides and leaves what is far from it alone; it stays so; and it flows again after, none of it blown away.
 
 ## The light behind
 

@@ -20,7 +20,7 @@
     "back_beams": 9, "back_width": 22, "back_life": 3, "back_travel": 0,
     "back_random_place": 100, "back_random_start": 100, "back_random_light": 100,
     "back_random_width": 70, "back_dice": 1,
-    "freeze": 1, "freeze_time": 1.5, "freeze_thaw": 0.8, "freeze_nu": 100000, "freeze_reach": 10
+    "freeze": 1, "freeze_time": 1.5, "freeze_thaw": 0.8, "freeze_nu": 100000, "freeze_reach": 3
   },
   "looks": [
     {

@@ -14,7 +14,7 @@ const AT_REST: f32 = 8.0;
 /// How long a frozen gas is stepped on at least once it is left alone, s: for its last flow to die in
 /// what shaders read.
 const SETTLES: f32 = 0.1;
-/// How long packed frozen gas takes to creep apart by Push reach, seconds: slow enough to look still.
+/// How long packed air takes to creep apart by Push reach in a frozen gas, seconds: slow enough to look still.
 const SPREADS: f32 = 30.0;
 /// Held this hard, a second, and harder, a gas moves only as it is shoved.
 const SHOVED: f32 = 60.0;
@@ -137,7 +137,7 @@ impl Frozen {
         e.spread *= blurs;
         e.colour = e.colour.map(|mix| mix * blurs);
         // One that can't be squeezed can once it is frozen: a push would reach all of it at once. What
-        // a push has packed creeps apart, so far as the push reached in SPREADS seconds, whatever its
+        // was packed as it froze creeps apart, so far as the push reached in SPREADS seconds, whatever its
         // Wave speed was: its waves squared over how fast it is held.
         let waves = if e.wave > 0.0 { e.wave } else { self.fastest };
         let creep = self.held() * self.reach * self.reach / SPREADS;
