@@ -42,6 +42,11 @@ const HIDES_BELOW: f32 = 18.0;
 const HIDES_MOST: f32 = 40.0;
 /// How many times stronger than it just was a sound that is struck anew becomes (6 dB).
 const STRUCK: f32 = 2.0;
+/// The same of a sound below the notes (3.5 dB), when it grew so much within [`QUICK`] ticks: in a full
+/// song a kick drum hits on top of a bass that holds, and adds less to it than it would to silence. (A
+/// wobbling bass, or two that beat, grow as much, but slower.)
+const STRUCK_LOW: f32 = 1.5;
+const QUICK: usize = 4;
 /// How long a strike counts as just now, s; how long a note's must have lasted first, so that its
 /// harmonics, which are quicker to show, aren't taken for notes; and how close two are to be one sound's.
 const JUST_NOW: f32 = 0.05;
@@ -242,6 +247,8 @@ struct Band {
     apart: [std::ops::Range<usize>; 3],
     /// The strength it just had round it, by which a strike is told.
     was: f32,
+    /// The strength round it in each of the last ticks, the oldest first.
+    before: [f32; QUICK],
     /// When it was last struck, and when a voice last started there, s.
     struck: f32,
     started: f32,
@@ -337,6 +344,7 @@ impl Ear {
                     fall: follows((3.0 / hz).max(0.025)),
                     apart: [NOTE_APART, reach, HIT_APART].map(|by| within(hz, by)),
                     was: 0.0,
+                    before: [0.0; QUICK],
                     struck: f32::MIN,
                     started: f32::MIN,
                     alone: 0.0,
@@ -502,9 +510,13 @@ impl Ear {
                 .iter()
                 .copied()
                 .fold(0.0, f32::max);
-            if near > b.was * STRUCK && loud[k] > 0.05 && self.now - b.struck > again(b.hz) {
+            let quick = b.hz < NOTES.start && near > STRUCK_LOW * b.was.max(b.before[0]);
+            let is_struck = quick || near > STRUCK * b.was;
+            if is_struck && loud[k] > 0.05 && self.now - b.struck > again(b.hz) {
                 b.struck = self.now;
             }
+            b.before.rotate_left(1);
+            b.before[QUICK - 1] = near;
             b.was = just_had(b.was, near, b.hz);
         }
     }
@@ -580,12 +592,22 @@ impl Ear {
         }
     }
 
+    /// How many times stronger than it just was a voice in band `at` must be to be struck anew.
+    fn struck_by(&self, at: usize) -> f32 {
+        let b = &self.bands[at];
+        if b.hz < NOTES.start && self.now - b.struck < JUST_NOW {
+            STRUCK_LOW
+        } else {
+            STRUCK
+        }
+    }
+
     /// Whether held note `v` goes on behind a hit in its band, now `to`, as it was. A drum hit again while
     /// it still rings is another voice's instead, and this one is over.
     fn is_behind(&self, v: &mut Voice, to: usize, strength: &[f32], younger: &[Voice]) -> bool {
         let band = &self.bands[to];
         let is_hit = self.now - band.struck < SWELLS && v.age > again(band.hz);
-        if is_hit && !v.covered && strength[to] > v.was * STRUCK {
+        if is_hit && !v.covered && strength[to] > v.was * self.struck_by(to) {
             if !v.is_held() {
                 v.sounds = None;
                 return false;
@@ -657,7 +679,7 @@ impl Ear {
             let since = self.now - self.bands[k].struck;
             let settled = if NOTES.contains(&hz) { SETTLES } else { 0.0 };
             let due = match had {
-                Some(i) => strength[k] > self.voices[i].was * STRUCK,
+                Some(i) => strength[k] > self.voices[i].was * self.struck_by(k),
                 None => (settled..JUST_NOW).contains(&since) || self.bands[k].alone > SWELLED,
             };
             let lately = self.now - self.bands[k].started < again(hz);
@@ -823,6 +845,39 @@ mod tests {
         assert_eq!(started(Part::Lows, 4.0, hits), 8);
         assert_eq!(started(Part::Mids, 4.0, hits), 0);
         assert_eq!(started(Part::Highs, 4.0, hits), 0);
+    }
+
+    /// Olex 2027-01-01: "lows are not firing" in full songs: a kick adds too little to a bass that holds to
+    /// be twice as strong as it.
+    #[test]
+    fn each_kick_over_a_held_bass_opens_a_low_voice() {
+        // (The bass makes room for the kick, as songs are mixed.)
+        let song = |_: usize, t: f32| {
+            let bass: f32 = (1..6).map(|h| tone(55.0 * h as f32, t) / h as f32).sum();
+            let room = 1.0 - 0.6 * (-(t % 0.5) / 0.1).exp();
+            (1.4 * (kick(t % 0.5) + 0.45 * room * bass)).tanh()
+        };
+        let began = |v: &[Voice]| {
+            let new = v.iter().filter(|v| v.age < 0.05 && v.hz < 200.0);
+            new.count() > 0
+        };
+        let heard = listen(6.0, song, began);
+        // (From the second on: the first finds the ear empty.)
+        let caught = (2..12).filter(|k| heard[k * 30..k * 30 + 6].contains(&true));
+        assert!(caught.count() >= 9);
+    }
+
+    /// A bass that wobbles grows as much as a kick adds to one that holds, but slowly: it is struck once.
+    #[test]
+    fn a_wobbling_bass_is_no_row_of_kicks() {
+        let song = |_: usize, t: f32| {
+            let open = 60.0 + 400.0 * (0.5 + 0.5 * tone(3.0, t));
+            let harmonic = |h: f32| tone(55.0 * h, t) / h / (1.0 + (55.0 * h / open).powi(2));
+            0.5 * (1..12).map(|h| harmonic(h as f32)).sum::<f32>()
+        };
+        let began = |v: &[Voice]| v.iter().filter(|v| v.age < 0.02 && v.hz < 200.0).count();
+        let later = &listen(6.0, song, began)[60..];
+        assert_eq!(later.iter().sum::<usize>(), 0);
     }
 
     /// The numbers of the voices sounding within half a tone of `hz` (`wide` octaves) in each frame, heard
