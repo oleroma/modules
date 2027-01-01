@@ -35,7 +35,7 @@ Everything else in PLAN.md is still to come.
 ## How apps get the engine
 
 Apps never fetch this repo. Each engine release (`engine/release.sh release` on the PC, or
-`sync-engine.yml` when Olex says "CI") starts from a commit of `main`, marks it with its tag
+`sync-engine.yml` when the PC is offline) starts from a commit of `main`, marks it with its tag
 `engine-v<version>` and publishes the signed downloads for each app's "Update engine"
 ([PHONE-UPDATES.md](PHONE-UPDATES.md)). It changes no app.
 
