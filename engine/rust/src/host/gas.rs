@@ -313,8 +313,12 @@ impl Gases {
             let jets = self.jets.entry(key.to_owned()).or_default();
             jets.advance(&c, t);
             let mut rim = jets.rim(&c, self.ears.get(key).map_or(&[], Ear::voices));
-            // (No jet blows out of a frozen gas.)
-            let blows = 1.0 - frozen.map_or(0.0, |f| f.share);
+            // (Paused, no jet blows, from the first moment on; they come back as the gas thaws.)
+            let blows = match frozen {
+                _ if freeze.paused => 0.0,
+                Some(f) => 1.0 - f.share,
+                None => 1.0,
+            };
             rim.iter_mut().flatten().for_each(|x| *x *= blows);
             rim
         });

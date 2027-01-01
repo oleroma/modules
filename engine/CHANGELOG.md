@@ -5,7 +5,7 @@
 Needs an app change: Wall
 
 - A gas that freezes while its solid is paused (Olex 2026-12-31: "instead of just pausing, the viscosity of the gas
-  should suddenly rise, and it should freeze"). It thickens over a second and a half until its swirls hang where
+  should suddenly rise, and it should freeze"). The jets stop at once, and the gas thickens over a second and a half until its swirls hang where
   they are. Moving the solid, as a swipe between pages does, stirs it as thick cold honey: the gas parts before
   it, flows round it and closes behind it. Going on thaws it
   (`engine/spec/blocks/FLUID.md`, "The freeze"). Frozen and left alone it takes no steps, so it costs nothing.

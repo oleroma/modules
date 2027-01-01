@@ -569,7 +569,10 @@ it. So object does not create empty space").
   flow stops within L² / ν seconds.
 - The viscosity rises by the same factor each moment, from where its hold is just felt (0.3 a second), so the
   swirls slow down all the while. What blurs or thins the gas stops first, and its swirls stay sharp. What
-  changes a gas by itself (fade, spread, colour mixing, rise, cling, swirl, turbulence, backscatter, the jets) slows to nothing as it freezes.
+  changes a gas by itself (fade, spread, colour mixing, rise, cling, swirl, turbulence, backscatter)
+  slows to nothing as it freezes.
+- The jets stop the moment the solid is paused (Olex 2027-01-01: "jets should stop shooting right away when we
+  pause"), and come back as the gas thaws.
 - Frozen, it keeps its volume (no Wave speed: one that can be squeezed evens out first): what makes room for the
   solid flows round it and closes behind it. Such a flow has no swing of its own, so a solid taken back the way
   it came leaves the swirls nearly as they were.

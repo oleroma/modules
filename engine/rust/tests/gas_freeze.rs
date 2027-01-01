@@ -300,3 +300,27 @@ fn what_was_stirred_to_and_fro_thaws_without_a_burst() {
     let has = gas(&a);
     assert!(has > 0.7 * had, "{had} {has}");
 }
+
+/// (They died down as the gas thickened: a paused record went on blowing for a second.)
+#[test]
+fn the_jets_stop_as_soon_as_the_solid_is_paused() {
+    let jets = [("jet_count", 24.0), ("jet_power", 80.0), ("jet_gas", 200.0)];
+    let mut a = Air::full_of(1.0, &jets);
+    a.gases.set(KEY, "freeze_time", 1.5);
+    let gas = |a: &Air| mean(&a.cells(), ALL, |c| c[0]);
+    let first = gas(&a);
+    a.run(20, 0.0, 0.0);
+    let blown = gas(&a);
+    a.gases.pause(KEY, true);
+    a.run(20, 0.0, 0.0);
+    let paused = gas(&a);
+    a.gases.pause(KEY, false);
+    a.run(60, 0.0, 0.0);
+    let on = gas(&a);
+    assert!(blown > 2.0 * first, "they blow: {first} {blown}");
+    assert!(
+        paused < 1.02 * blown,
+        "paused, they don't: {blown} {paused}"
+    );
+    assert!(on > 1.5 * paused, "and again: {paused} {on}");
+}
