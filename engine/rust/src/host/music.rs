@@ -47,6 +47,10 @@ const STRUCK: f32 = 2.0;
 const JUST_NOW: f32 = 0.05;
 const SETTLES: f32 = 0.02;
 const TOGETHER: f32 = 0.06;
+/// The last harmonic told by its pitch alone. Higher ones lie so close that many a note is near one: it is
+/// one where one of the two below it sounds too, with at least this share of its power.
+const HARMONICS: f32 = 3.0;
+const BESIDE: f32 = 0.5;
 /// A sound that swelled up without a strike is a voice once it has stood out this long, s.
 const SWELLED: f32 = 0.15;
 /// How far from a sound no other counts, octaves: beside a note, and beside a hit, which sounds all
@@ -59,6 +63,17 @@ const NOTE_WITHIN: f32 = 0.2;
 /// The least loudness (0..1) a voice starts at, and that a dying one is still heard at.
 const STARTS: f32 = 0.08;
 const HEARD: f32 = 0.02;
+/// How long a hit takes to be as loud as it gets, s: a kick's boom is slower than its beater.
+const SWELLS: f32 = 0.1;
+/// How long a voice goes on through a hole in its sound, s, and through a louder sound that hides or covers
+/// it: an ear hears a note go on behind a drum's hit.
+const GAP: f32 = 0.06;
+const BEHIND: f32 = 0.4;
+/// A sound that still has this share of the most it had, as remembered so long, s, is held, not dying down
+/// as a hit does; one that covers it has ended once it has less than so many times its strength.
+const HELD: f32 = 0.5;
+const MOST: f32 = 1.0;
+const OVER: f32 = 1.4;
 /// How fast a voice's pitch follows its sound's, s.
 const GLIDE: f32 = 0.03;
 /// A beat ([`Beat`]): how long it takes to die down, s, how long what it was lately is remembered, s, and
@@ -127,22 +142,54 @@ pub struct Voice {
     pub age: f32,
     /// The strength it just had, by which it is told that it is struck again.
     was: f32,
+    /// The most strength it has had lately.
+    most: f32,
+    /// How long it has not been heard, s, and whether a hit covers it now.
+    unheard: f32,
+    covered: bool,
     /// Its filter while it sounds; none: it is dying away.
     sounds: Option<usize>,
+}
+
+impl Voice {
+    fn new(number: u32, hz: f32, loud: f32, strength: f32, band: usize) -> Voice {
+        Voice {
+            number,
+            hz,
+            loud,
+            age: 0.0,
+            was: strength,
+            most: strength,
+            unheard: 0.0,
+            covered: false,
+            sounds: Some(band),
+        }
+    }
+
+    /// Whether it sounds in one of `bands`.
+    fn is_in(&self, bands: &std::ops::Range<usize>) -> bool {
+        self.sounds.is_some_and(|at| bands.contains(&at))
+    }
+
+    /// Whether it goes on as it was, not dying down as a hit does.
+    fn is_held(&self) -> bool {
+        self.was >= HELD * self.most
+    }
+
+    /// Goes on a tick unheard, as it was; or ends, when that has been for longer than `most`, s.
+    fn waits(&mut self, most: f32) {
+        self.unheard += TICK;
+        if self.unheard > most {
+            self.sounds = None;
+        }
+    }
 }
 
 #[cfg(test)]
 impl Voice {
     /// A sound for the jets' tests.
     pub fn sounding(number: u32, hz: f32, loud: f32) -> Voice {
-        Voice {
-            number,
-            hz,
-            loud,
-            age: 0.0,
-            was: 0.0,
-            sounds: Some(0),
-        }
+        Voice::new(number, hz, loud, 0.0, 0)
     }
 }
 
@@ -379,8 +426,12 @@ impl Ear {
         }
     }
 
-    /// How strong each band sounds: nothing where a louder one hides it. Music has less in its treble
-    /// (about 3 dB an octave), which is made up for.
+    /// How strong each band sounds, music's treble made up for (it has about 3 dB less an octave).
+    fn strong(&self, k: usize) -> f32 {
+        self.bands[k].power.sqrt() * (self.bands[k].hz / 1000.0).sqrt()
+    }
+
+    /// How strong each band is heard: nothing where a louder one hides it.
     fn strengths(&self) -> Vec<f32> {
         let raw: Vec<f32> = self.bands.iter().map(|b| b.power.sqrt()).collect();
         let row = |k: usize| &self.hides[k * raw.len()..(k + 1) * raw.len()];
@@ -390,7 +441,7 @@ impl Ear {
                 if hidden {
                     0.0
                 } else {
-                    raw[k] * (self.bands[k].hz / 1000.0).sqrt()
+                    self.strong(k)
                 }
             })
             .collect()
@@ -463,33 +514,108 @@ impl Ear {
         let kept = (-TICK / taste.fall.max(TICK)).exp();
         let glide = 1.0 - (-TICK / GLIDE).exp();
         let mut taken = vec![false; self.bands.len()];
-        for v in &mut self.voices {
+        let mut voices = std::mem::take(&mut self.voices);
+        for i in 0..voices.len() {
+            let (older, rest) = voices.split_at_mut(i);
+            let (v, younger) = rest.split_first_mut().expect("voice i");
             v.age += TICK;
-            v.loud *= kept;
-            let Some(at) = v.sounds else { continue };
-            let near = self.bands[at].apart[1].clone();
-            let to = near.max_by(|a, b| strength[*a].total_cmp(&strength[*b]));
-            let to = to.unwrap_or(at);
-            // Its sound has ended, or has run into an older voice's.
-            if loud[to] <= 0.0 || std::mem::replace(&mut taken[to], true) {
-                v.sounds = None;
+            let Some(at) = v.sounds else {
+                v.loud *= kept;
+                continue;
+            };
+            let near = self.near(at);
+            let strongest = near
+                .clone()
+                .max_by(|a, b| strength[*a].total_cmp(&strength[*b]));
+            let to = strongest.unwrap_or(at);
+            if loud[to] <= 0.0 {
+                // Hidden by another sound, its own may well go on; else there is a hole in it.
+                let hidden = strength[at] <= 0.0 && self.strong(at) > HELD * v.was;
+                v.loud *= if hidden { 1.0 } else { kept };
+                v.waits(if hidden { BEHIND } else { GAP });
                 continue;
             }
-            // One louder and lower, struck with it, has shown since: it was that one's harmonic.
-            if v.age < SWELLED && is_overtone(&self.bands, to, strength) {
-                v.sounds = None;
+            if self.is_behind(v, to, strength, younger) {
                 continue;
             }
-            v.sounds = Some(to);
+            // It has come down to a note it covered, or has run into an older voice's.
+            let down = |o: &Voice| o.covered && o.is_in(&near) && strength[to] < o.was * OVER;
+            let ends = v.sounds.is_none()
+                || older.iter().any(down)
+                || std::mem::replace(&mut taken[to], true);
+            let mut others = older.iter().chain(younger.iter());
+            let to = if ends {
+                None
+            } else if let Some(low) = self.harmonic_of(v, to, strength) {
+                // It goes on as the lower one, whose strike is past, unless that one has a voice.
+                let round = &self.bands[low].apart[2];
+                let has = others.any(|o| !o.covered && o.is_in(round));
+                taken[low] |= !has;
+                (!has).then_some(low)
+            } else {
+                Some(to)
+            };
+            v.sounds = to;
+            let Some(to) = to else { continue };
             // (While it is still being struck, what it has is what it had.)
             v.was = if v.age < again(self.bands[to].hz) {
                 strength[to]
             } else {
                 just_had(v.was, strength[to], self.bands[to].hz)
             };
+            v.most = (v.most * (-TICK / MOST).exp()).max(v.was);
             v.hz *= (self.bands[to].hz / v.hz).powf(glide);
-            v.loud = v.loud.max(loud[to]);
+            v.loud = (v.loud * kept).max(loud[to]);
         }
+        self.voices = voices;
+    }
+
+    /// The bands a sound in band `at` may have glided to in a tick: among the notes the next one at most,
+    /// as another note may be two away.
+    fn near(&self, at: usize) -> std::ops::Range<usize> {
+        if NOTES.contains(&self.bands[at].hz) {
+            at.saturating_sub(1)..(at + 2).min(self.bands.len())
+        } else {
+            self.bands[at].apart[1].clone()
+        }
+    }
+
+    /// Whether held note `v` goes on behind a hit in its band, now `to`, as it was. A drum hit again while
+    /// it still rings is another voice's instead, and this one is over.
+    fn is_behind(&self, v: &mut Voice, to: usize, strength: &[f32], younger: &[Voice]) -> bool {
+        let band = &self.bands[to];
+        let is_hit = self.now - band.struck < SWELLS && v.age > again(band.hz);
+        if is_hit && !v.covered && strength[to] > v.was * STRUCK {
+            if !v.is_held() {
+                v.sounds = None;
+                return false;
+            }
+            v.covered = true;
+            v.unheard = 0.0;
+        }
+        if v.covered && strength[to] > v.was * OVER {
+            if v.unheard < BEHIND {
+                v.unheard += TICK;
+                return true;
+            }
+            // By now it is the hit's own sound.
+            let near = self.near(to);
+            if younger.iter().any(|o| o.is_in(&near)) {
+                v.sounds = None;
+            }
+        }
+        v.covered = false;
+        v.unheard = 0.0;
+        false
+    }
+
+    /// The louder and lower sound, struck as young voice `v` began, whose harmonic `v` in band `to` turns
+    /// out to be, now that it shows.
+    fn harmonic_of(&self, v: &Voice, to: usize, strength: &[f32]) -> Option<usize> {
+        let with_it = |low: &usize| (self.now - v.age - self.bands[*low].struck).abs() < TOGETHER;
+        let young = v.age < SWELLED;
+        let low = young.then(|| overtone_of(&self.bands, to, strength));
+        low.flatten().filter(with_it)
     }
 
     /// Starts the voices of what stands out and has none.
@@ -505,13 +631,24 @@ impl Ear {
             let is_note = NOTES.contains(&self.bands[k].hz)
                 && falls(within.start..k)
                 && falls(k + 1..within.end);
-            let round = if is_note { note } else { hit };
+            let covers = |v: &Voice| v.covered && v.is_in(&within);
+            let own = self.bands[k].struck;
+            let with_it = |b: &&Band| self.now - own < SWELLED && (b.struck - own).abs() < TOGETHER;
+            let struck = self.bands[hit.clone()].iter().filter(with_it).count();
+            // (What covers a note is a hit, and so is what sounds all over.)
+            let is_hit = struck > hit.len() / 2 || self.voices.iter().any(covers);
+            let round = if is_note && !is_hit { note } else { hit };
             if !stands_out(&round) {
                 self.bands[k].alone = 0.0;
                 continue;
             }
-            let has = |v: &Voice| v.sounds.is_some_and(|at| round.contains(&at));
-            let had = self.voices.iter().position(has);
+            let has = |v: &Voice| !v.covered && v.is_in(&round);
+            // (Of several the strongest: an older one may still ring beside it.)
+            let stronger =
+                |a: &usize, b: &usize| self.voices[*a].was.total_cmp(&self.voices[*b].was);
+            let had = (0..self.voices.len())
+                .filter(|i| has(&self.voices[*i]))
+                .max_by(stronger);
             let hz = self.bands[k].hz;
             self.bands[k].alone += TICK;
             if had.is_some() {
@@ -524,41 +661,53 @@ impl Ear {
                 None => (settled..JUST_NOW).contains(&since) || self.bands[k].alone > SWELLED,
             };
             let lately = self.now - self.bands[k].started < again(hz);
-            if !due || lately || is_overtone(&self.bands, k, strength) {
+            if !due || lately || overtone_of(&self.bands, k, strength).is_some() {
                 continue;
             }
-            // Struck again: that voice ends, and a new one starts.
-            if let Some(i) = had {
-                self.voices[i].sounds = None;
+            // Struck again: that voice ends, and a new one starts. A held note goes on behind it.
+            if let Some(v) = had.map(|i| &mut self.voices[i]) {
+                if !v.is_held() {
+                    v.sounds = None;
+                } else if !(settled..JUST_NOW).contains(&since) {
+                    continue;
+                }
             }
             for b in &mut self.bands[round] {
                 b.started = self.now;
             }
-            self.voices.push(Voice {
-                number: self.next,
-                hz,
-                loud: loud[k],
-                was: strength[k],
-                age: 0.0,
-                sounds: Some(k),
-            });
+            self.voices
+                .push(Voice::new(self.next, hz, loud[k], strength[k], k));
             self.next = self.next.wrapping_add(1);
         }
     }
 }
 
-/// Whether band `k` sounds a harmonic of a clearly louder, lower sound struck with it: one note, not two.
-fn is_overtone(bands: &[Band], k: usize, strength: &[f32]) -> bool {
+/// The loudest of the clearly louder, lower sounds struck with band `k`'s that have it as a harmonic, if
+/// any: one note, not two.
+fn overtone_of(bands: &[Band], k: usize, strength: &[f32]) -> Option<usize> {
     let own = &bands[k];
-    NOTES.contains(&own.hz)
-        && bands[..k].iter().zip(strength).any(|(b, s)| {
-            let times = own.hz / b.hz;
-            *s > 0.0
-                && b.power > 2.0 * own.power
-                && (b.struck - own.struck).abs() < TOGETHER
-                && times.round() >= 2.0
-                && (times / times.round()).log2().abs() < 1.0 / FINE
-        })
+    let has_it = |j: &usize| {
+        let (b, times) = (&bands[*j], own.hz / bands[*j].hz);
+        let beside = &strength[b.apart[1].clone()];
+        strength[*j] > 0.0
+            && beside.iter().all(|s| *s <= strength[*j])
+            && b.power > 2.0 * own.power
+            && (b.struck - own.struck).abs() < TOGETHER
+            && times.round() >= 2.0
+            && (times.round() <= HARMONICS || {
+                let below = |n: f32| own.hz * (1.0 - n / times.round());
+                let is = |b: &Band, hz: f32| (b.hz / hz).log2().abs() < 1.0 / FINE;
+                let beside = |b: &Band| is(b, below(1.0)) || is(b, below(2.0));
+                // (Not so near that it hears this one.)
+                bands[..own.apart[1].start]
+                    .iter()
+                    .any(|b| beside(b) && b.power > BESIDE * own.power)
+            })
+            && (times / times.round()).log2().abs() < 1.0 / FINE
+    };
+    let lower = (0..k).filter(has_it);
+    let loudest = lower.max_by(|a, b| strength[*a].total_cmp(&strength[*b]));
+    loudest.filter(|_| NOTES.contains(&own.hz))
 }
 
 #[cfg(test)]
@@ -674,6 +823,111 @@ mod tests {
         assert_eq!(started(Part::Lows, 4.0, hits), 8);
         assert_eq!(started(Part::Mids, 4.0, hits), 0);
         assert_eq!(started(Part::Highs, 4.0, hits), 0);
+    }
+
+    /// The numbers of the voices sounding within half a tone of `hz` (`wide` octaves) in each frame, heard
+    /// down to `quietest` dB.
+    fn held(
+        (hz, wide): (f32, f32),
+        quietest: f32,
+        seconds: f32,
+        sound: impl Fn(usize, f32) -> f32,
+    ) -> Vec<Vec<u32>> {
+        let taste = Taste { quietest, ..TASTE };
+        let all: Vec<f32> = (0..(seconds * RATE) as usize)
+            .map(|i| sound(i, i as f32 / RATE))
+            .collect();
+        let mut ear = Ear::new(RATE);
+        let is = |v: &&Voice| v.sounds.is_some() && (v.hz / hz).log2().abs() < wide;
+        let pieces = all.chunks(800);
+        pieces
+            .map(|c| {
+                ear.hear(c, &taste);
+                ear.voices().iter().filter(is).map(|v| v.number).collect()
+            })
+            .collect()
+    }
+
+    /// Olex 2027-01-01: "if it's punchy bass it produces one thick punch of gas".
+    #[test]
+    fn a_kick_that_still_rings_as_the_next_one_hits_is_one_voice_each() {
+        // (So quiet a tail is heard that each does.)
+        let hits = |_: usize, t: f32| kick(t % 0.5);
+        let heard = held((60.0, 2.0), -28.0, 4.0, hits);
+        let mut last = None;
+        for (k, hit) in heard.chunks(30).enumerate() {
+            // (The one before is over by the sixth frame.)
+            let own = &hit[5];
+            assert!(own.len() == 1 && last != Some(own[0]), "kick {k}: {hit:?}");
+            assert!(hit[5..29].iter().all(|v| v == own), "kick {k}: {hit:?}");
+            last = Some(own[0]);
+        }
+    }
+
+    /// Olex 2027-01-01: "if it some long mid, it's lives while that mid is playing".
+    #[test]
+    fn notes_held_through_drums_are_one_voice_each_as_long_as_they_sound() {
+        let chord = [262.0, 330.0, 392.0];
+        let band = |i: usize, t: f32| {
+            let snare = 0.3 * noise(i) * (-((t + 0.5) % 1.0) / 0.06).exp();
+            let notes: f32 = chord.iter().map(|hz| 0.08 * tone(*hz, t)).sum();
+            kick(t % 0.5) + 0.3 * tone(55.0, t) + notes + snare
+        };
+        for hz in chord {
+            let heard = held((hz, 0.1), -24.0, 4.0, band);
+            let own = heard[30].first().copied();
+            let all = own.is_some_and(|own| heard[30..].iter().all(|v| v.contains(&own)));
+            assert!(all, "{hz}: {heard:?}");
+        }
+    }
+
+    #[test]
+    fn a_kick_over_a_held_bass_is_a_voice_of_its_own_and_the_bass_goes_on() {
+        let over = |_: usize, t: f32| {
+            let bass = 0.25 * tone(55.0, t) * (t / 0.02).min(1.0);
+            bass + if t > 1.0 { kick(t % 0.5) } else { 0.0 }
+        };
+        let heard = held((60.0, 2.0), -24.0, 4.0, over);
+        let bass = heard[50][0];
+        assert!(heard[50..].iter().all(|v| v.contains(&bass)), "{heard:?}");
+        let kicks: std::collections::BTreeSet<u32> =
+            heard[60..].iter().flatten().copied().collect();
+        assert_eq!(kicks.len(), 1 + 6, "{heard:?}");
+    }
+
+    #[test]
+    fn a_note_that_trembles_about_the_quietest_heard_is_one_voice() {
+        // A loud note, then one that is heard and not heard ten times a second.
+        let sound = |_: usize, t: f32| {
+            let quiet = 0.05 * (1.0 + 0.4 * (TAU * 10.0 * t).sin());
+            let loud = if t < 0.5 { 0.5 } else { 0.0 };
+            tone(440.0, t) * if t < 1.0 { loud } else { quiet }
+        };
+        let heard = held((440.0, 0.1), -22.0, 3.0, sound);
+        let own = heard[90].first().copied();
+        let all = own.is_some_and(|own| heard[90..].iter().all(|v| *v == [own]));
+        assert!(all, "{heard:?}");
+    }
+
+    #[test]
+    fn a_note_over_ringing_kicks_is_not_taken_for_their_harmonic() {
+        for hz in [392.0, 440.0, 523.0, 587.0] {
+            let sound = |_: usize, t: f32| {
+                let lead = if t > 0.1 { 0.1 * tone(hz, t) } else { 0.0 };
+                0.8 * tone(50.0, t % 0.5) * (-(t % 0.5) / 0.35).exp() + lead
+            };
+            let heard = held((hz, 0.1), -24.0, 2.0, sound);
+            let own = heard[30].first().copied();
+            let all = own.is_some_and(|own| heard[30..].iter().all(|v| v.contains(&own)));
+            assert!(all, "{hz}: {heard:?}");
+        }
+    }
+
+    #[test]
+    fn notes_a_whole_tone_apart_stay_two() {
+        let two = |_: usize, t: f32| 0.1 * tone(440.0, t) + 0.15 * tone(494.0, t);
+        let heard = sounding(1.5, two);
+        assert_eq!(heard.len(), 2, "{heard:?}");
     }
 
     #[test]
