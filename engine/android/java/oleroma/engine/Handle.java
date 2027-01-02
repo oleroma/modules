@@ -27,6 +27,12 @@ final class Handle implements Runnable {
         with = other;
     }
 
+    /** Whether another handle is freed with this one, and isn't yet. */
+    boolean holds() {
+        Handle w = with;
+        return w != null && w.h != 0;
+    }
+
     /** The handle, for a call: the object is started afresh first when the engine was since the last. */
     long now() {
         if (start != Restart.starts()) follow();

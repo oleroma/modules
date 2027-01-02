@@ -5,6 +5,7 @@
 //! dot's liquid ([`draw::Water`]) in the goo.
 
 pub mod draw;
+pub mod goo;
 pub mod list;
 pub mod outlines;
 pub mod tiles;

@@ -13,6 +13,8 @@ import java.nio.IntBuffer;
  * below ({@link #put}, {@link #putInt}), calls {@link #step}, then reads what it gives ({@link #out},
  * {@link #outInt}) and copies the maps it drew ({@link #map}). One thread at a time: the step is the
  * liquid thread's.
+ *
+ * <p>An app whose dot is a {@link GelDot} gives it this liquid and never steps it itself.
  */
 public final class GelFluid implements AutoCloseable {
     // Input slots, each four bytes: a float, or an int where the name says so.
@@ -208,6 +210,12 @@ public final class GelFluid implements AutoCloseable {
     public int sparkleCount() {
         return FAST ? C.nSparkles(handle.now()) : J.nSparkles(handle.now());
     }
+
+    /** The dot that steps it from now on ({@link GelDot}), gone before it is. */
+    void ride(Handle dot) { handle.freeWith(dot); }
+
+    /** Whether a dot steps it. */
+    boolean ridden() { return handle.holds(); }
 
     /** The liquid behind, for its menu ({@link GelMenu}). */
     long handle() { return handle.now(); }

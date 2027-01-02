@@ -64,7 +64,7 @@ public final class GelSound implements AutoCloseable {
         if (!J.nBind(h, bytes)) throw new IllegalStateException("engine state buffer refused");
     }
 
-    /** New global settings as JSON; false when it isn't JSON. Every item's own is dropped: hand them again. */
+    /** New global settings as JSON; false when it isn't JSON. Every item's own ({@link #look}) stays, over the new ones. */
     public boolean setup(String json) { return J.nSetup(handle.now(), json); }
 
     /** Item settings numbered {@code id} (0..), as JSON over the global ones; null drops them. */
@@ -107,15 +107,23 @@ public final class GelSound implements AutoCloseable {
     /** The frame's signal {@code i} ({@code GelFeedback}'s order), before {@link #follow}. */
     public void signal(int i, float v) { s.put(SIGNALS + i, v); }
 
-    /** The frame's signals as written, the frame {@code ageS} seconds old. */
+    /** The frame's signals as written, the frame {@code ageS} seconds old (any other number than 0 to 0.1: not known). */
     public void follow(float ageS) {
         if (FAST) C.nFollow(handle.now(), ageS); else J.nFollow(handle.now(), ageS);
     }
 
-    /** One of the engine's events ({@code GelFeedback}'s kinds), due in {@code delayMs}. */
+    /** One of the engine's events ({@code GelFeedback}'s kinds), due in {@code delayMs}; negative when that is past: one long past isn't heard, which the engine sees to. */
     public void event(int kind, float delayMs, float size, float way) {
         if (FAST) C.nEvent(handle.now(), kind, delayMs, size, way); else J.nEvent(handle.now(), kind, delayMs, size, way);
     }
+
+    /** The goo is gone, or not heard any more: its sounds let go. */
+    public void calm() {
+        if (FAST) C.nCalm(handle.now()); else J.nCalm(handle.now());
+    }
+
+    /** The player behind, for {@link GelDot}'s sounds. */
+    long handle() { return handle.now(); }
 
     /** The finger left its item or lifted: every held note lets go. */
     public void releaseHeld() {
@@ -142,6 +150,39 @@ public final class GelSound implements AutoCloseable {
 
     /** What {@code kind}'s click with item settings {@code look} sounds like, for the vibration: count, gap ms, fade, attack ms, decay ms, level. */
     public float[] pulses(int kind, int look) { return J.nPulses(handle.now(), kind, look); }
+
+    /** The length of each step of {@link #vibration}, ms. */
+    public static final int VIBRATION_STEP_MS = 5;
+
+    /**
+     * {@code kind}'s click with item settings {@code look}, felt: how strong the motor runs, 0 to 255,
+     * in each {@link #VIBRATION_STEP_MS}; null when nothing of it is. {@code strength} 0 to 1;
+     * {@code lengthMs}: the longest a pulse is; {@code repeats}: every one of them, else the first
+     * alone. {@code taps}: how many of the bounce after it ({@link GelTaps#take} gives them and its
+     * two arrays, which may be null for 0), {@code bounce} (0 to 1) as strong as the click.
+     */
+    public int[] vibration(int kind, int look, float strength, int lengthMs, boolean repeats, int taps, float[] tapMs, float[] tapLevel, float bounce) {
+        return J.nVibration(handle.now(), kind, look, strength, lengthMs, repeats, taps, tapMs, tapLevel, bounce);
+    }
+
+    /**
+     * The note item {@code index} of {@code count} gets from the scale or tune set, cents from the plain
+     * pitch, the items listed down the screen ({@code down}) or up it; NaN when it has none of its own
+     * (a tune that plays on from click to click).
+     */
+    public float note(int index, int count, boolean down) { return J.nNote(handle.now(), index, count, down); }
+
+    /** {@code cents} from middle C as a note's name, and what it is off it: "E4", "C4 +40¢". */
+    public static String noteName(float cents) { return J.nNoteName(cents); }
+
+    /** The scales a click can follow: each one's id ("off" first), then its label. */
+    public static String[] scales() { return J.nScales(false); }
+
+    /** The tunes a click can play: each one's id, then its label; "off" isn't among them. */
+    public static String[] tunes() { return J.nScales(true); }
+
+    /** How far a goo sound's Pitch effect bends at full amount by a signal that shifts it, cents. */
+    public static float shiftCents() { return J.nShiftCents(); }
 
     /** {@code kind}'s click with item settings {@code look}, alone, 16-bit mono at its level: the settings' graph. */
     public short[] wave(int kind, int look) { return J.nWave(handle.now(), kind, look); }
@@ -171,6 +212,7 @@ public final class GelSound implements AutoCloseable {
         @CriticalNative static native void nEvent(long h, int kind, float delayMs, float size, float way);
         @CriticalNative static native void nReleaseHeld(long h);
         @CriticalNative static native void nWake(long h);
+        @CriticalNative static native void nCalm(long h);
         @CriticalNative static native void nOutput(long h, int output);
         @CriticalNative static native void nStatus(long h);
     }
@@ -187,12 +229,18 @@ public final class GelSound implements AutoCloseable {
         static native short[] nWave(long h, int kind, int look);
         static native float nPitch(long h, int kind, int look);
         static native void nPreview(long h, int kind, int look);
+        static native int[] nVibration(long h, int kind, int look, float strength, int lengthMs, boolean repeats, int taps, float[] tapMs, float[] tapLevel, float bounce);
+        static native float nNote(long h, int index, int count, boolean down);
+        static native String nNoteName(float cents);
+        static native String[] nScales(boolean tunes);
+        static native float nShiftCents();
         static native boolean nAudition(long h, String json, int source, float size, float kick, boolean held);
         static native void nClick(long h, int kind, int look);
         static native void nFollow(long h, float ageS);
         static native void nEvent(long h, int kind, float delayMs, float size, float way);
         static native void nReleaseHeld(long h);
         static native void nWake(long h);
+        static native void nCalm(long h);
         static native void nOutput(long h, int output);
         static native void nStatus(long h);
     }

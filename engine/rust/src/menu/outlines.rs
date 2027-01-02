@@ -2,6 +2,8 @@
 //! and the dome over it, as the shaders read them (shapes.wgsl): the icon mask's (the app's own
 //! outline), the rounded square's and the squircle's, a tile each, side by side.
 
+use super::goo::ROUNDED;
+use crate::fluid::FluidCore;
 use crate::look::dome;
 
 /// Texels a side of a tile.
@@ -10,8 +12,6 @@ pub const N: usize = 128;
 pub const EXTENT: f32 = 1.5;
 /// The tiles, side by side.
 pub const TILES: usize = 3;
-/// A rounded square's corners, of its half width.
-const CORNER: f32 = 0.6;
 /// The straight pieces a squircle is measured by.
 const PIECES: usize = 256;
 
@@ -59,6 +59,16 @@ fn pieces(points: &[[f32; 2]]) -> impl Iterator<Item = ([f32; 2], [f32; 2])> + '
     (0..points.len()).map(|i| (points[i], points[(i + 1) % points.len()]))
 }
 
+/// The closed outline `points` (radii round its middle) as the liquid's walls take it: which of
+/// [`FluidCore::MASK_N`] spots each way over [`FluidCore::MASK_E`] radii lie in it.
+pub fn region(points: &[[f32; 2]]) -> Vec<bool> {
+    let n = FluidCore::MASK_N;
+    let at = |i: usize| ((i as f32 + 0.5) / n as f32 * 2.0 - 1.0) * FluidCore::MASK_E;
+    (0..n * n)
+        .map(|k| inside(points, [at(k % n), at(k / n)]))
+        .collect()
+}
+
 /// The distances from the closed outline `points` (radii round its middle).
 fn distances(points: &[[f32; 2]]) -> Vec<f32> {
     places()
@@ -74,8 +84,8 @@ fn distances(points: &[[f32; 2]]) -> Vec<f32> {
 fn rounded() -> Vec<f32> {
     places()
         .map(|p| {
-            let q = p.map(|v| v.abs() - (1.0 - CORNER));
-            q[0].max(0.0).hypot(q[1].max(0.0)) + q[0].max(q[1]).min(0.0) - CORNER
+            let q = p.map(|v| v.abs() - (1.0 - ROUNDED));
+            q[0].max(0.0).hypot(q[1].max(0.0)) + q[0].max(q[1]).min(0.0) - ROUNDED
         })
         .collect()
 }
@@ -122,5 +132,25 @@ impl Outlines {
                 .copied()
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_outline_walls_the_liquid_in_where_it_goes_round() {
+        let square = [[-1.0, -1.0], [1.0, -1.0], [1.0, 0.5], [-1.0, 0.5]];
+        let r = region(&square);
+        let n = FluidCore::MASK_N;
+        let at = |x: f32, y: f32| {
+            let i = |v: f32| ((v / FluidCore::MASK_E + 1.0) * n as f32 / 2.0) as usize;
+            r[i(y) * n + i(x)]
+        };
+        assert!(at(0.0, 0.0) && at(0.95, -0.95) && at(-0.95, 0.45));
+        assert!(!at(0.0, 0.55) && !at(1.05, 0.0) && !at(1.9, 1.9));
+        let share = r.iter().filter(|v| **v).count() as f32 / (n * n) as f32;
+        assert!((share - 3.0 / 16.0).abs() < 0.005, "{share}");
     }
 }

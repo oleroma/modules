@@ -918,7 +918,24 @@ pub extern "system" fn chip_prepare(_env: JNIEnv, _c: JClass, h: jlong) {
 /// app `app`'s own (its profile): what the app's settings page shows.
 pub extern "system" fn chip_settings(mut env: JNIEnv, _c: JClass, app: JString) -> jstring {
     let app = env.get_string(&app).map(String::from).unwrap_or_default();
-    string(&env, &settings::json_with(&app_values(&app)))
+    let idle = engine::host::profile::idle(&app);
+    string(&env, &settings::json_for(&app_values(&app), idle))
+}
+
+/// The settings app `app` saved with any engine, `vals` by their `names`, as this one has them
+/// (`engine::host::saved::restore`), as JSON: `vals` (one a setting), `became` (what older ones are
+/// now, by name) and `gone` (those older ones' names). Null without such an app.
+pub extern "system" fn chip_restore(
+    mut env: JNIEnv,
+    _c: JClass,
+    app: JString,
+    names: JObjectArray,
+    vals: JFloatArray,
+) -> jstring {
+    let app = env.get_string(&app).map(String::from).unwrap_or_default();
+    let restored =
+        keyed(&mut env, &names, &vals).and_then(|saved| engine::host::saved::restore(&app, &saved));
+    restored.map_or(std::ptr::null_mut(), |r| string(&env, &r.json()))
 }
 
 /// App `app`'s own value of every setting: its profile, else the engine's defaults.
@@ -942,28 +959,30 @@ pub extern "system" fn chip_app_values(
     vals: JFloatArray,
 ) -> jfloatArray {
     let app = env.get_string(&app).map(String::from).unwrap_or_default();
-    let n = env.get_array_length(&keys).unwrap_or(0) as usize;
-    let mut v = vec![0.0; n];
-    if env.get_array_length(&vals).ok() != Some(n as i32)
-        || env.get_float_array_region(&vals, 0, &mut v).is_err()
-    {
+    let Some(keyed) = keyed(&mut env, &keys, &vals) else {
         return std::ptr::null_mut();
-    }
-    let mut keyed = Vec::with_capacity(n);
-    for (k, x) in v.iter().enumerate() {
-        let Ok(o) = env.get_object_array_element(&keys, k as i32) else {
-            return std::ptr::null_mut();
-        };
-        let key = env
-            .get_string(&JString::from(o))
-            .map(String::from)
-            .unwrap_or_default();
-        keyed.push((key, *x));
-    }
+    };
     let out = with_app(&app, &keyed);
     env.new_float_array(out.len() as i32)
         .and_then(|a| env.set_float_array_region(&a, 0, &out).map(|()| a))
         .map_or(std::ptr::null_mut(), |a| a.into_raw())
+}
+
+/// Each of `keys` with its number in `vals`; `None` when the counts differ.
+fn keyed(env: &mut JNIEnv, keys: &JObjectArray, vals: &JFloatArray) -> Option<Vec<(String, f32)>> {
+    let n = env.get_array_length(keys).ok()?;
+    let mut v = vec![0.0; n as usize];
+    if env.get_array_length(vals).ok()? != n {
+        return None;
+    }
+    env.get_float_array_region(vals, 0, &mut v).ok()?;
+    let mut keyed = Vec::with_capacity(v.len());
+    for (k, x) in v.into_iter().enumerate() {
+        let key = JString::from(env.get_object_array_element(keys, k as i32).ok()?);
+        let name = env.get_string(&key).map(String::from).unwrap_or_default();
+        keyed.push((name, x));
+    }
+    Some(keyed)
 }
 
 /// [`app_values`] with each of the app's own settings `keyed` (name, value in its units) read in.

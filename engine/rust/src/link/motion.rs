@@ -5,6 +5,7 @@
 use super::tools::{level_name, put_mode, read_mode, read_vals, Values};
 use super::{no_call, Part, Serve};
 use crate::body::GelBody;
+use crate::frame::quality::rim_lobes_of;
 use crate::governor::{Base, Governor, Mode, Step};
 use crate::host::settings::S;
 use crate::host::{gel, perf};
@@ -12,7 +13,7 @@ use crate::pack::{self, fields, Fields, Pack};
 use crate::physics::{GooPhysics, Settings};
 use crate::trail::GooTrail;
 
-/// The most lobes a body's rim rings in (swipely's animation quality, Custom as Olex has it).
+/// The most lobes a body's rim rings in; a level may say fewer ([`Plan::lobes`]).
 pub const RIM_LOBES: i32 = 4;
 
 /// Where the trail is, in items, and how it's squashed.
@@ -47,7 +48,8 @@ fields!(Pose {
 impl Pose {
     /// How many times as far from its middle the edge lies in direction `angle` (radians from the
     /// row's own, clockwise down the screen), as its rim wobbles and it breathes: multiply each
-    /// point of the outline by it. 1 at rest.
+    /// point of the outline by it. 1 at rest. For a round body; one of any shape is bent by
+    /// [`Pose::bend`].
     pub fn rim_at(&self, angle: f32) -> f32 {
         let (s3, c3) = (3.0 * angle).sin_cos();
         let (s4, c4) = (4.0 * angle).sin_cos();
@@ -55,6 +57,40 @@ impl Pose {
         // (Before its first step there is no size yet.)
         let size = if self.size > 0.0 { self.size } else { 1.0 };
         size * (1.0 + lobes)
+    }
+
+    /// Bends `outline` (points from the body's middle, closed, either way round) as its rim wobbles
+    /// and it breathes. The lobes go by the way along the edge, not by the angle from the middle: on
+    /// a wide body the angle sweeps past nearly all at once over the middle of a long side, which
+    /// creased it there. On a circle it comes to [`Pose::rim_at`].
+    pub fn bend(&self, outline: &mut [(f32, f32)]) {
+        let n = outline.len();
+        let next = |k: usize| outline[(k + 1) % n];
+        let (mut way, mut area, mut start) = (0.0f32, 0.0f32, None);
+        let mut ways = Vec::with_capacity(n);
+        for (k, &(ax, ay)) in outline.iter().enumerate() {
+            let (bx, by) = next(k);
+            let len = (bx - ax).hypot(by - ay);
+            ways.push(way);
+            area += ax * by - bx * ay;
+            // Where the edge crosses the row ahead of the middle, as far ahead as it does.
+            if (ay < 0.0) != (by < 0.0) {
+                let t = ay / (ay - by);
+                let x = ax + (bx - ax) * t;
+                if start.is_none_or(|(most, _)| x > most) {
+                    start = Some((x, way + len * t));
+                }
+            }
+            way += len;
+        }
+        let (Some((_, from)), true) = (start, way > 0.0) else {
+            return;
+        };
+        let turn = std::f32::consts::TAU.copysign(area) / way;
+        for (p, w) in outline.iter_mut().zip(ways) {
+            let by = self.rim_at((w - from) * turn);
+            *p = (p.0 * by, p.1 * by);
+        }
     }
 }
 
@@ -88,7 +124,8 @@ pub struct Plan {
     pub fps: i32,
     pub budget_ms: f32,
     /// The grid's cells across a dot (5.2 ripples), the liquid's steps a second, the share of
-    /// sparkles and the lobes a body's rim rings in.
+    /// sparkles and the lobes a body's rim rings in (by the level: 2 at Battery, 3 at Balanced,
+    /// 4 at Smooth).
     pub cells: i32,
     pub steps: i32,
     pub sparkles: f32,
@@ -96,7 +133,8 @@ pub struct Plan {
     /// Which rung of its ladder that is, from the top, and how the last frames' work averages, ms.
     pub rung: i32,
     pub work_ms: f32,
-    /// The level's own frame rate and Cell size, px.
+    /// The level's own frame rate, and the Cell size, px: a liquid's own as it is now, with
+    /// Bigger cells when slow counted in.
     pub level_fps: i32,
     pub detail: f32,
     /// The rate to draw at right now: `fps`, or slower while the liquid only drifts
@@ -246,7 +284,7 @@ impl ServedGovernor {
             liquid_cells: budget.dot_cells(perf::DOT_R),
             liquid_hz: budget.steps,
             sparkles: budget.sparkles,
-            rim_lobes: RIM_LOBES,
+            rim_lobes: rim_lobes_of(level.quality_mode()),
         };
         let (mode, set) = (Mode::Custom(budget.fps), (budget, self.hz, base));
         let gov = self

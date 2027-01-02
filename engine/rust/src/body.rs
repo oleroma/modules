@@ -621,6 +621,27 @@ impl GelBody {
         }
     }
 
+    /// What it does now, seen along a path `by` radians round from the one it was on: the core keeps
+    /// what of its swing goes that way, the rim's lobes stay where they are on the screen.
+    pub fn turn(&mut self, by: f32) {
+        let k = by.cos();
+        for v in [
+            &mut self.x,
+            &mut self.v,
+            &mut self.swing,
+            &mut self.swing_vel,
+        ] {
+            *v *= k;
+        }
+        for (at, n) in [(Self::RIM3, 3.0), (Self::RIM4, 4.0)] {
+            let (s, c) = (n * by).sin_cos();
+            for pair in [&mut self.rx, &mut self.rv, &mut self.rim, &mut self.rim_vel] {
+                let (a, b) = (pair[at], pair[at + 1]);
+                (pair[at], pair[at + 1]) = (a * c + b * s, b * c - a * s);
+            }
+        }
+    }
+
     /// Adds `g` swings' worth of speed to rim spring `k`, its swing kept under `most`.
     fn rim_kick(&mut self, k: usize, g: f32, most: f32) {
         let n = Self::shape_of(k);

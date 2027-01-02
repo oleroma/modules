@@ -59,9 +59,17 @@ public final class GelChip implements AutoCloseable {
     /**
      * Every setting as Goo lab lists them, JSON: a list of {group, name, label, default (app
      * {@code app}'s own), min, max, step, about, log (its slider runs over its logarithm), lab
-     * (Goo lab's own control, no app shows it)}.
+     * (Goo lab's own control, or one that does nothing in {@code app}: its page leaves it out)}.
      */
     public static String settings(String app) { return J.nSettings(app); }
+
+    /**
+     * The settings {@code app} saved, {@code vals} by their {@code names}, brought up to this engine
+     * from any older one's, as JSON: {"vals": every setting's value in {@link #settings}' order,
+     * "became": {name: value} for the app to save, "gone": the old names to forget once it did}. A
+     * name this engine doesn't know isn't among those. Null if the counts differ.
+     */
+    public static String restore(String app, String[] names, float[] vals) { return J.nRestore(app, names, vals); }
 
     /** Whether each setting does anything with the settings {@code vals} (the page hides the rest); null if the count is wrong. */
     public static boolean[] shown(float[] vals) { return J.nShown(vals); }
@@ -169,6 +177,7 @@ public final class GelChip implements AutoCloseable {
         static native boolean nSet(long h, String name, float value);
         static native String nStatus(long h);
         static native String nSettings(String app);
+        static native String nRestore(String app, String[] names, float[] vals);
         static native boolean[] nShown(float[] vals);
         static native boolean nValues(long h, float[] vals);
         static native void nPrepare(long h);

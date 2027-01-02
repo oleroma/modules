@@ -2,6 +2,7 @@
 //! an `i32` or an ARGB colour), back to front. Each entry starts with its [`op`]; engine/API.md ("The
 //! menu") lays them out. Read into [`Frame`], whose vectors are kept from frame to frame.
 
+use super::goo::{self, Band, Dot, Level, Skin, Strip, Swell};
 use super::tiles::{self, Tile};
 
 /// An entry's first word, and what follows it.
@@ -27,6 +28,32 @@ pub mod op {
     pub const PASS: i32 = 9;
     /// which part of the last PASS draws here ([`super::Part`]), 1 for light only added
     pub const GOO: i32 = 10;
+    /// A pass of shapes said by name: merge, blend, panels' edge softness, the rest's, 1 for the glow
+    /// left out, 1 for a finger, the finger (x, y). The shapes after it, up to the next pass, are its.
+    pub const MELT: i32 = 11;
+    /// opacity, tint: of the pass's shapes after it
+    pub const LEVEL: i32 = 12;
+    /// colour, left, top, right, bottom, corner
+    pub const RECTANGLE: i32 = 13;
+    /// colour, x, y, radius, half its thickness, from and to (radians), 1 for round ends, its swell
+    /// ([`SWELL`]), how far out it moves as it grows
+    pub const BAND: i32 = 14;
+    /// colour, its ends' middles (x, y, x, y), half its thickness, its swell ([`SWELL`]), how far it
+    /// moves as it grows (x, y)
+    pub const STRIP: i32 = 15;
+    /// colour, type, x, y, radius, 1 when it sits on its panel
+    pub const BACKGROUND: i32 = 16;
+    /// type, x, y, radius, squash, its angle, the rim's lobes round its path (4), its tail (x, y,
+    /// radius), 1 for a finger that pulls at it, the finger (x, y), how much of the way it pulls, the
+    /// furthest in radii (0: any)
+    pub const DOT: i32 = 17;
+    /// type, x, y, radius, colour: a glow that bends as the frame's goo dot on it does
+    pub const GLOW_ON_DOT: i32 = 18;
+    /// picture id, left, top, right, bottom: that picture lies on the goo, the liquid shallow under it
+    pub const ON_GOO: i32 = 19;
+    /// The words of a swell: 1 for a finger, the finger (x, y), how many times as big right there, how
+    /// far off that fades out, px it widens each way per unit of growth.
+    pub const SWELL: usize = 6;
 }
 
 /// The most shapes a pass takes (goo.wgsl's `Pass`), and the numbers of one.
@@ -46,10 +73,11 @@ pub enum Type {
     Cone,
     MagnifiedBand,
     Mask,
+    MagnifiedStrip,
 }
 
 impl Type {
-    const ALL: [Type; 10] = [
+    const ALL: [Type; 11] = [
         Type::Circle,
         Type::Box,
         Type::Squircle,
@@ -60,6 +88,7 @@ impl Type {
         Type::Cone,
         Type::MagnifiedBand,
         Type::Mask,
+        Type::MagnifiedStrip,
     ];
     pub fn of(v: f32) -> Option<Type> {
         Type::ALL.get(v as usize).copied()
@@ -233,6 +262,13 @@ pub struct Frame {
     pub pass_n: usize,
     pub groups: Vec<Apart>,
     pub group_n: usize,
+    /// The goo dots said by name, and what lies on them: each picture's id and its edges.
+    pub dots: Vec<Dot>,
+    pub lying: Vec<(i32, [f32; 4])>,
+    /// The glows that bend with a dot: the quad, its middle and radius.
+    glows: Vec<(usize, [f32; 3])>,
+    level: Level,
+    skin: Skin,
     /// The group being read, if any: its opacity and tint.
     open: Option<([f32; 4], f32, i32)>,
     size: [f32; 2],
@@ -278,6 +314,50 @@ fn colour(argb: i32) -> [f32; 4] {
     [16, 8, 0, 24].map(|s| ((argb as u32 >> s) & 0xFF) as f32 / 255.0)
 }
 
+fn swell(w: &mut Words) -> Swell {
+    let (down, at) = (w.on(), w.n());
+    let [most, reach, widen] = w.n();
+    Swell {
+        at: down.then_some(at),
+        most,
+        reach,
+        widen,
+    }
+}
+
+fn band(w: &mut Words) -> Band {
+    let at = w.n();
+    let [radius, half, from, to] = w.n();
+    Band {
+        at,
+        radius,
+        half,
+        from,
+        to,
+        round: w.on(),
+        swell: swell(w),
+        out: w.f(),
+    }
+}
+
+fn dot(w: &mut Words) -> Option<Dot> {
+    let kind = Type::of(w.f());
+    let (head, [squash, angle], rim, tail) = (w.n(), w.n(), w.n(), w.n());
+    let (down, finger) = (w.on(), w.n());
+    let [share, limit] = w.n();
+    Some(Dot {
+        kind: kind?,
+        head,
+        squash,
+        angle,
+        rim,
+        tail,
+        pull: down.then_some(finger),
+        share,
+        limit,
+    })
+}
+
 /// A quad `reach` px round (x, y).
 fn round(x: f32, y: f32, reach: f32) -> [f32; 4] {
     [x - reach, y - reach, x + reach, y + reach]
@@ -293,11 +373,32 @@ const BLOOM_REACH: f32 = 0.6;
 /// How far a shadow shows, in its sigmas.
 const SHADOW_REACH: f32 = 3.0;
 
+/// A glow of a shape `v` at (x, y, r), bent by `squash` (and its angle) and `rim`.
+fn glow(v: f32, at: [f32; 3], colour: [f32; 4], squash: [f32; 2], rim: [f32; 4]) -> Quad {
+    let [x, y, r] = at;
+    let lobes = (rim[0].hypot(rim[1]) + rim[2].hypot(rim[3])).min(BLOOM_REACH);
+    Quad {
+        rect: round(
+            x,
+            y,
+            r * GLOW_REACH * (1.0 + squash[0].abs()) * (1.0 + lobes),
+        ),
+        a: [x, y, r, 0.0],
+        b: rim,
+        c: [squash[0], squash[1], 0.0, 0.0],
+        colour,
+        what: [0.0, v, 0.0, 0.0],
+        ..Default::default()
+    }
+}
+
 /// How far a shape (its type, a, b, c…) reaches from its middle.
 fn extent(kind: Type, a: f32, b: f32) -> [f32; 2] {
     match kind {
         Type::Box => [a, b],
-        Type::Arc | Type::Sector | Type::Ring | Type::MagnifiedBand => [a + b; 2],
+        Type::Arc | Type::Sector | Type::Ring | Type::MagnifiedBand | Type::MagnifiedStrip => {
+            [a + b; 2]
+        }
         Type::Mask => [a * CORNER; 2],
         Type::Circle | Type::Squircle | Type::Pie | Type::Cone => [a; 2],
     }
@@ -305,12 +406,16 @@ fn extent(kind: Type, a: f32, b: f32) -> [f32; 2] {
 
 impl Frame {
     /// The words of a frame on a surface `size` px, `bloom`: the settings let a skin's glow out past its
-    /// edge. A list cut short draws what came whole.
-    pub fn read(&mut self, words: &[u32], size: [f32; 2], bloom: bool) {
+    /// edge, `skin`: what they make of the goo dot. A list cut short draws what came whole.
+    pub fn read(&mut self, words: &[u32], size: [f32; 2], bloom: bool, skin: &Skin) {
         self.quads.clear();
         self.tiles.clear();
         self.steps.clear();
+        self.dots.clear();
+        self.lying.clear();
+        self.glows.clear();
         (self.pass_n, self.group_n, self.open, self.size) = (0, 0, None, size);
+        (self.level, self.skin) = (Level::default(), *skin);
         let mut w = Words { w: words, at: 0 };
         while w.at < words.len() {
             match w.i() {
@@ -324,10 +429,18 @@ impl Frame {
                 op::END => self.end(),
                 op::PASS => self.pass(&mut w, bloom),
                 op::GOO => self.goo(&mut w),
+                op::MELT => self.melt(&mut w, bloom),
+                op::GLOW_ON_DOT => self.glow_on_dot(&mut w),
+                op::ON_GOO => {
+                    let id = w.i();
+                    self.lying.push((id, w.n()));
+                }
+                named if (op::LEVEL..=op::DOT).contains(&named) => self.named(named, &mut w),
                 _ => break,
             }
         }
         self.end();
+        self.bend_glows();
     }
 
     fn steps(&mut self) -> &mut Vec<Step> {
@@ -425,21 +538,32 @@ impl Frame {
 
     fn glow(&mut self, w: &mut Words) {
         let v = w.f();
-        let [x, y, r] = w.n();
+        let at = w.n();
         let colour = w.colour();
-        let [squash, angle] = w.n();
-        let rim: [f32; 4] = w.n();
-        let lobes = (rim[0].hypot(rim[1]) + rim[2].hypot(rim[3])).min(BLOOM_REACH);
-        let q = Quad {
-            rect: round(x, y, r * GLOW_REACH * (1.0 + squash.abs()) * (1.0 + lobes)),
-            a: [x, y, r, 0.0],
-            b: rim,
-            c: [squash, angle, 0.0, 0.0],
-            colour,
-            what: [0.0, v.trunc(), 0.0, 0.0],
-            ..Default::default()
-        };
+        let squash = w.n();
+        let q = glow(v.trunc(), at, colour, squash, w.n());
         self.push(q, Kind::Glow, Picture::None, false);
+    }
+
+    /// A glow bent as the goo dot on it, which may come after it: [`Frame::bend_glows`] does.
+    fn glow_on_dot(&mut self, w: &mut Words) {
+        let v = w.f();
+        let at = w.n();
+        let q = glow(v.trunc(), at, w.colour(), [0.0; 2], [0.0; 4]);
+        let before = self.quads.len();
+        self.push(q, Kind::Glow, Picture::None, false);
+        if self.quads.len() > before {
+            self.glows.push((before, at));
+        }
+    }
+
+    fn bend_glows(&mut self) {
+        for (k, at) in &self.glows {
+            let q = &mut self.quads[*k];
+            let (squash, rim) = goo::bend(&self.dots, *at);
+            let bent = glow(q.what[1], *at, q.colour, squash, rim);
+            (q.rect, q.b, q.c) = (bent.rect, bent.b, bent.c);
+        }
     }
 
     fn inner(&mut self, w: &mut Words) {
@@ -521,12 +645,17 @@ impl Frame {
         self.push(q, Kind::Picture, Picture::Group(k), false);
     }
 
-    fn pass(&mut self, w: &mut Words, bloom: bool) {
+    /// The next pass, as it was left last frame.
+    fn next_pass(&mut self) -> &mut Pass {
         if self.pass_n == self.passes.len() {
             self.passes.push(Pass::default());
         }
-        let p = &mut self.passes[self.pass_n];
         self.pass_n += 1;
+        &mut self.passes[self.pass_n - 1]
+    }
+
+    fn pass(&mut self, w: &mut Words, bloom: bool) {
+        let p = self.next_pass();
         [p.merge, p.blend, p.edge_soft, p.dot_soft] = w.n();
         p.glow_over = w.on();
         p.liquid = w.n();
@@ -541,6 +670,71 @@ impl Frame {
         p.shapes.clear();
         p.shapes.extend((0..p.count * FLOATS).map(|_| w.f()));
         w.at = w.at.saturating_add((n - p.count).saturating_mul(FLOATS));
+    }
+
+    fn melt(&mut self, w: &mut Words, bloom: bool) {
+        self.level = Level::default();
+        let p = self.next_pass();
+        let mut shapes = std::mem::take(&mut p.shapes);
+        shapes.clear();
+        let [merge, blend, edge_soft, dot_soft] = w.n();
+        let (glow_over, down, finger) = (w.on(), w.on(), w.n());
+        *p = Pass {
+            merge,
+            blend,
+            edge_soft,
+            dot_soft,
+            glow_over,
+            bloom,
+            finger: down.then_some(finger),
+            shapes,
+            ..Default::default()
+        };
+    }
+
+    /// A goo shape said by name, into the last pass.
+    fn named(&mut self, what: i32, w: &mut Words) {
+        let mut spare = Pass::default();
+        let p = match self.pass_n {
+            0 => &mut spare,
+            n => &mut self.passes[n - 1],
+        };
+        let level = &mut self.level;
+        match what {
+            op::LEVEL => {
+                level.opacity = w.f().clamp(0.0, 1.0);
+                level.tint = w.colour();
+            }
+            op::RECTANGLE => p.rectangle(level, w.colour(), w.n(), w.f()),
+            op::BAND => {
+                let c = w.colour();
+                p.band(level, c, &band(w));
+            }
+            op::STRIP => {
+                let c = w.colour();
+                let b = Strip {
+                    from: w.n(),
+                    to: w.n(),
+                    half: w.f(),
+                    swell: swell(w),
+                    out: w.n(),
+                };
+                p.strip(level, c, &b);
+            }
+            op::BACKGROUND => {
+                let (c, kind) = (w.colour(), Type::of(w.f()));
+                let (at, seated) = (w.n(), w.on());
+                if let Some(kind) = kind {
+                    p.background(level, c, kind, at, seated);
+                }
+            }
+            _ => {
+                if let Some(d) = dot(w) {
+                    p.dot(level, &self.skin, &d);
+                    self.dots.push(d);
+                }
+            }
+        }
     }
 
     fn goo(&mut self, w: &mut Words) {

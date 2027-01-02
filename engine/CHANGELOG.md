@@ -1,5 +1,41 @@
 # engine changelog
 
+## 0.82.0
+
+Needs an app change: swipely, oryx-win
+
+What Swipely worked out round the engine is the engine's now, for every app (Olex 2027-01-02: "Apps should have only app
+specific code"). Numbers in brackets are Swipely's own list. Everything is added beside what was there; the bridge's API
+number is 28, as an app built before it has none of the new calls.
+
+- **The goo dot whole** (`GelDot`, `engine::dot`) [1 to 6]: a frame is `begin`, `show` the trail's dot, `end`, and `next`
+  says when another is due. It steps its `GelFluid` on a thread of its own, slower while it is calm, and not at all once
+  nothing moves; carries the body's motion to the liquid, the liquid's push back to the body, and both to `GelSound`;
+  keeps the performance level's frame rate. Its surface's energy, flow, slip and spin can be read, so no app needs a
+  `GelSlosh` of its own. At rest it is drawn at the level's idle rate (`next`, `idleFps`).
+- `GelFluid.values` is enough: with the settings given, what an app writes into the look, the motion, the body's colour and
+  the drift changes nothing. A test says so.
+- **Goo shapes by name** (`GelMenu`) [7 to 12]: `melt`, `level`, `swell`, `still`, `rectangle`, `band`, `strip`, `background`,
+  `dot`, `glowOnDot`. The dot is coloured by the settings, pulls its own drop toward the finger, and bends the glow
+  behind an icon as it passes. A panel's strip swells as one shape, so passes needn't be split.
+- **Icons on the goo** [13]: `GelMenu.onGoo(id, ...)`, by the picture's id. **The icon mask once** [14]: `GelMenu.outline` walls the
+  liquid too. **Several menus** [15], each on a surface of its own, with the same pictures.
+- **The dot's motion** (`GelTrail`) [16, 17]: `place` says where it is on the screen, out of a point outside the row too;
+  `stepOver` and `placeOver` go over a grid, the body thrown the way it goes; `rest`.
+- **A snap as a curve** [18]: `GelDot.snapCurve`.
+- **Vibration, notes, late sounds** (`GelSound`) [19, 20, 21]: `vibration`, `note`, `noteName`, `scales`, `tunes`, `shiftCents`,
+  `calm`. `setup` keeps the items' sounds; an event more than 40 ms late isn't heard.
+- **Settings** [22, 23]: `GelChip.restore` brings saved ones up to date; `GelChip.settings("swipely")` marks those that do nothing
+  there (`lab`).
+- **An engine without the menu is refused by its number** [24]: `GelMenu`'s calls count in the API now.
+- **What Oryx found taking 0.81.0 in**: `Pose::bend(outline)` bends a tab of any shape as its rim wobbles, with no crease in the
+  middle of a long side (`rim_at` stays for round ones). `Shot::plan`'s `cells` and `detail` say so when Bigger cells when
+  slow is at work. `Shot::error` says why a liquid doesn't run when its graphics failed in the built-in engine. The
+  governor alone (`tools`' `Pace`) gives the rim's lobes by the level, as the liquid's plan does: 2 at Battery, 3 at Balanced,
+  4 at Smooth; it always said 4.
+- What an app must change: nothing to stay as it is, but Swipely must be built with this engine's classes (API 28). Swipely
+  takes the calls above and drops its own code for them. Oryx bends its tab with `bend` in place of `rim_at`.
+
 ## 0.81.0
 
 Needs an app change: oryx-win

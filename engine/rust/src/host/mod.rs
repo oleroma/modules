@@ -19,7 +19,7 @@ pub mod gel;
 mod icons;
 pub mod jets;
 pub mod music;
-mod pace;
+pub mod pace;
 pub mod perf;
 pub mod profile;
 pub mod saved;
@@ -334,10 +334,7 @@ pub struct Host {
     #[cfg(feature = "gpu")]
     reads_back: bool,
     /// The frame-rate governor ([`Host::set_power`], [`Host::frame_time`]).
-    pace: crate::governor::Governor,
-    /// The system's power mode and the screen's rate, as the app last handed them in
-    /// ([`Host::set_power`]), and the budget the governor was last set to.
-    power: (crate::governor::Mode, i32, Option<perf::Budget>),
+    pace: pace::Pace,
     /// The icons lying on the liquid and the dip they make ([`Host::set_icons`]).
     icons: icons::Icons,
     /// How far the shallows have come in since the liquid started, 0..1 (Shallows › Rise time:
@@ -389,8 +386,7 @@ impl Default for Host {
             chip: None,
             #[cfg(feature = "gpu")]
             reads_back: false,
-            pace: pace::new_governor(),
-            power: (crate::governor::Mode::Normal, 60, None),
+            pace: pace::Pace::default(),
             icons: icons::Icons::default(),
             risen: 0.0,
         };
@@ -421,7 +417,7 @@ impl Host {
     pub fn reset(&mut self) {
         let vals = std::mem::take(&mut self.vals);
         let (dpr, back, text, gpu) = (self.dpr, self.back, self.text, self.gpu);
-        let (pace, power) = (self.pace.clone(), self.power);
+        let pace = self.pace.clone();
         #[cfg(feature = "gpu")]
         let reads_back = self.reads_back;
         let mask = std::mem::take(&mut self.maps[4]);
@@ -449,7 +445,6 @@ impl Host {
         };
         self.maps[4] = mask;
         self.pace = pace;
-        self.power = power;
         #[cfg(feature = "gpu")]
         self.read_back(reads_back);
     }
@@ -461,8 +456,7 @@ impl Host {
         let icons = std::mem::take(&mut self.icons);
         self.reset();
         self.icons = icons;
-        self.pace = pace::new_governor();
-        self.set_power(self.power.0, self.power.1);
+        self.pace.restart(&self.vals);
     }
 
     /// A character typed (`added`) or taken away at `at` (the caret, from the shape's middle): it
@@ -814,7 +808,7 @@ impl Host {
     }
 
     /// The engine's cells across its dot (5.2 radii) for so many cells a radius.
-    pub(super) fn dot_cells_of(cells_a_ripple: f32) -> i32 {
+    pub(crate) fn dot_cells_of(cells_a_ripple: f32) -> i32 {
         (cells_a_ripple * 2.0 * FluidCore::MIN_R)
             .round()
             .clamp(FluidCore::MIN_N as f32, FluidCore::MAX_N_SHAPE as f32) as i32
@@ -860,7 +854,7 @@ impl Host {
     /// governor's brake, when even 24 frames a second can't be held. (The cost limit may coarsen it: the cell in use is
     /// [`Host::cell_in_use`] on the processor, `engine::gpu::liquid::Liquid::cell` on the chip.)
     pub fn cell(&self, _b: &Shape) -> f32 {
-        self.budget().detail * self.brake_ratio()
+        self.budget().detail * self.pace.brake_ratio()
     }
 
     /// One grid cell in shape `b`, CSS px, with the cost limit counted, as the grid is fitted

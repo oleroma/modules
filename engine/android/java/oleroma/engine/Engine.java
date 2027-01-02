@@ -19,7 +19,7 @@ public final class Engine {
      * (engine/android/API). An engine file, pushed or downloaded, is taken only when it says the
      * same number.
      */
-    public static final int API = 27;
+    public static final int API = 28;
 
     private static volatile Boolean loaded;
     private static volatile Throwable failure;

@@ -42,7 +42,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The engine release this crate is: `engine/VERSION` (a test keeps them the same).
-pub const VERSION: &str = "0.81.0";
+pub const VERSION: &str = "0.82.0";
 
 /// The table an engine file gives. `call` returns 0 when it worked; its output stays valid until
 /// the next call on the same object.
@@ -330,6 +330,8 @@ pub(crate) struct Part {
     kept: Vec<(&'static str, Pack)>,
     /// Told since the last call, in order: what it keeps and what happened.
     told: Pack,
+    /// Why it doesn't run: the error its last call, or its making, ended with.
+    fault: Option<String>,
 }
 
 impl Part {
@@ -340,6 +342,7 @@ impl Part {
             obj: None,
             kept: Vec::new(),
             told: Pack::new(),
+            fault: None,
         }
     }
 
@@ -367,7 +370,7 @@ impl Part {
             return false;
         }
         self.generation = Some(generation);
-        self.obj = None;
+        (self.obj, self.fault) = (None, None);
         let mut all = Pack::new();
         for (_, p) in &self.kept {
             all.append(p);
@@ -378,7 +381,10 @@ impl Part {
         });
         match made {
             Ok(o) => self.obj = Some(o),
-            Err(e) => failed(generation, &e),
+            Err(e) => {
+                failed(generation, &e);
+                self.fault = Some(e);
+            }
         }
         true
     }
@@ -399,8 +405,16 @@ impl Part {
     fn ask(&mut self, verb: &str, mut read: impl FnMut(&str, Val)) -> bool {
         let told = std::mem::take(&mut self.told);
         let mut new = self.follow();
-        while let Err(e) = self.try_call(verb, told.bytes(), &mut read) {
-            failed(self.generation.unwrap_or(0), &e);
+        loop {
+            let Err(e) = self.try_call(verb, told.bytes(), &mut read) else {
+                self.fault = None;
+                break;
+            };
+            // (One that couldn't be made says why it couldn't.)
+            if self.obj.is_some() || self.fault.is_none() {
+                failed(self.generation.unwrap_or(0), &e);
+                self.fault = Some(e);
+            }
             if !self.follow() {
                 break;
             }

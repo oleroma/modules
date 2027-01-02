@@ -25,6 +25,23 @@ pub struct Restored {
     pub gone: Vec<String>,
 }
 
+impl Restored {
+    /// As JSON: `{"vals":[…],"became":{"wave":…},"gone":["gravity"]}`.
+    pub fn json(&self) -> String {
+        let vals: Vec<_> = self.vals.iter().map(f32::to_string).collect();
+        let became = |(s, v): &(S, f32)| format!("\"{}\":{v}", SETTINGS[*s as usize].name);
+        let became: Vec<_> = self.became.iter().map(became).collect();
+        // (Each a name this module knows: nothing in it to escape.)
+        let gone: Vec<_> = self.gone.iter().map(|n| format!("\"{n}\"")).collect();
+        format!(
+            "{{\"vals\":[{}],\"became\":{{{}}},\"gone\":[{}]}}",
+            vals.join(","),
+            became.join(","),
+            gone.join(",")
+        )
+    }
+}
+
 /// Whether `name` is one an older engine's gas had (an engine without the graphics chip has no gas).
 fn of_a_gas(_name: &str) -> bool {
     #[cfg(feature = "gpu")]
@@ -78,6 +95,7 @@ pub fn restore(app: &str, saved: &[(String, f32)]) -> Option<Restored> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bank::json::Json;
 
     fn restored(app: &str, saved: &[(&str, f32)]) -> Restored {
         let saved: Vec<_> = saved.iter().map(|&(n, v)| (n.to_string(), v)).collect();
@@ -103,6 +121,9 @@ mod tests {
         let r = restored("oryx-win", &[("gravity", 0.2), ("depth", 2.0)]);
         assert_eq!(became(&r), [("wave", Layer::wave_of(0.2, 2.0))]);
         assert_eq!(r.gone, ["gravity"]);
+        let json = Json::parse(&r.json()).expect("JSON");
+        let wave = json.get("became").and_then(|b| b.get("wave")?.num());
+        assert_eq!(wave.map(|v| v as f32), Some(Layer::wave_of(0.2, 2.0)));
         // Wave speed set since stays.
         let r = restored("oryx-win", &[("gravity", 0.2), ("wave", 90.0)]);
         assert_eq!(r.vals[S::WAVE as usize], 90.0);

@@ -313,18 +313,18 @@ impl Served {
     fn plan(&self) -> Plan {
         let (h, b) = (&self.host, self.host.budget());
         let (gov, p) = h.pace();
-        let quick = h.out().top * h.ripple(&self.shape);
+        let (quick, cell) = (h.out().top * h.ripple(&self.shape), h.cell(&self.shape));
         Plan {
             fps: p.fps,
             budget_ms: p.budget_ms(),
-            cells: b.dot_cells(perf::DOT_R),
+            cells: Host::dot_cells_of(perf::DOT_R / cell),
             steps: p.liquid_hz,
             sparkles: p.sparkles,
             lobes: p.rim_lobes,
             rung: gov.rung() as i32,
             work_ms: gov.averages().0,
             level_fps: b.fps,
-            detail: b.detail,
+            detail: cell,
             draw_fps: perf::draw_fps(p.fps, quick),
         }
     }
@@ -504,7 +504,9 @@ pub struct Shot {
     pub maps: Option<Arc<Maps>>,
     /// Its grid, for the debug box.
     pub grid: String,
-    /// Why it isn't on the graphics chip, when it was told to be.
+    /// Why it isn't on the graphics chip, when it was told to be; or why it doesn't run at all
+    /// (the graphics failed in the built-in engine too), its maps then the last it had. None as
+    /// soon as it runs; [`super::restart`] tries it afresh.
     pub error: Option<String>,
     /// What a frame may spend and the rate to draw at now ([`Plan::draw_fps`]), by the frames'
     /// times the liquid was given ([`Liquid::frame`]), and the Performance level's name.
@@ -716,6 +718,10 @@ impl Liquid {
         if let Some(e) = bad {
             super::failed(shot.generation, &e);
         }
+        // (A call that failed hands over nothing, its reason included.)
+        if shot.error.is_none() {
+            shot.error = self.part.fault.clone();
+        }
         steps
     }
 
@@ -740,4 +746,26 @@ fn read_zone(v: &Val) -> Option<Zone> {
     });
     let whole = z.cover.len() == z.w as usize * z.h as usize;
     (whole && !z.cover.is_empty()).then_some(z)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_liquid_the_built_in_engine_cant_run_says_why() {
+        let mut l = Liquid::default();
+        l.advance(None);
+        assert_eq!(l.shot().error, None);
+        // (A part no engine has stands in for graphics that fail: its every call does.)
+        l.part = Part::new("nothing");
+        for _ in 0..2 {
+            l.advance(Some(0.016));
+            let why = l.shot().error.as_deref().unwrap_or_default();
+            assert!(why.contains("nothing"), "{why}");
+        }
+        l.part = Part::new("liquid");
+        l.advance(None);
+        assert_eq!(l.shot().error, None, "it runs again");
+    }
 }

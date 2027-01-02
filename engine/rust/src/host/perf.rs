@@ -183,12 +183,12 @@ impl Budget {
 impl Host {
     /// The level the engine runs at now: Power's, or the system's power mode's.
     pub fn level(&self) -> Level {
-        Level::of(&self.vals, self.power.0)
+        self.pace.level(&self.vals)
     }
 
     /// What the level the engine runs at may spend.
     pub fn budget(&self) -> Budget {
-        budget(&self.vals, self.level())
+        self.pace.budget(&self.vals)
     }
 }
 

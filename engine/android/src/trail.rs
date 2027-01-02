@@ -5,7 +5,7 @@ use crate::body::Body;
 use crate::io::{free, new, obj, Io};
 use engine::physics::{GooPhysics, Settings};
 use engine::taps::BounceTaps;
-use engine::trail::GooTrail;
+use engine::trail::{GooTrail, Placed, Plane, Row, Toward};
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray, ReleaseMode};
 use jni::sys::{jboolean, jint, jlong};
 use jni::JNIEnv;
@@ -63,8 +63,11 @@ pub fn opt(v: jint) -> Option<i32> {
 
 // ---- GelTrail ----
 
-/// Java writes the physics (13), then a liquid push (6), before the calls that use them.
-const IN: usize = PHYSICS + 6;
+/// Java writes the physics (13), then a liquid push (6) before the calls that use them, or the row's
+/// items ([`ROW`]: the xs, then the ys and the radii).
+const ROW_MOST: usize = 256;
+const ROW: usize = PHYSICS + 6;
+const IN: usize = ROW + 3 * ROW_MOST;
 const HEAD: usize = 0;
 const TAIL: usize = 1;
 const SIZE: usize = 2;
@@ -80,10 +83,35 @@ const DIRECTION: usize = 11;
 const HEAD_BEFORE: usize = 12;
 const STEP_MS: usize = 13;
 const FINGER_SPEED: usize = 14;
-const OUT: usize = 15;
+/// Where it is on the screen ([`Placed`]): head, tail (x, y, r each), angle, how far the next item is
+/// (its radii), whether it is still on its way from outside the row.
+const PLACED: usize = 15;
+/// Then how it is bent there: its squash, its rim's lobes (4).
+const OUT: usize = PLACED + 14;
+
+/// Where a trail's items are, as the app last said.
+#[derive(Default)]
+enum Items {
+    #[default]
+    Nowhere,
+    /// Along a row: their middles and radii, how big the dot is drawn of those, and the point outside
+    /// the row it comes from.
+    Row {
+        at: [Vec<f32>; 3],
+        scale: f32,
+        from: Option<[f32; 3]>,
+    },
+    /// In two directions ([`Plane`]): the dot's radius on them.
+    Plane(f32, f32),
+    /// Its dot rests at one place (x, y, r), its body still.
+    Rest([f32; 3]),
+}
 
 pub struct Trail {
     trail: GooTrail,
+    plane: Plane,
+    items: Items,
+    placed: Placed,
     physics: Option<GooPhysics>,
     io: Io<IN, OUT>,
     /// The Java `GelBody` viewing `trail.body`; freed with the trail, before it.
@@ -97,7 +125,7 @@ impl Drop for Trail {
 }
 
 impl Trail {
-    fn publish(&mut self) {
+    pub fn publish(&mut self) {
         let t = &self.trail;
         if let Some(s) = self.io.out() {
             s[HEAD] = t.head();
@@ -115,11 +143,54 @@ impl Trail {
             s[HEAD_BEFORE] = t.head_before();
             s[STEP_MS] = t.step_ms();
             s[FINGER_SPEED] = t.finger_speed();
+            let p = &self.placed;
+            s[PLACED..PLACED + 3].copy_from_slice(&p.head);
+            s[PLACED + 3..PLACED + 6].copy_from_slice(&p.tail);
+            s[PLACED + 6] = p.angle;
+            s[PLACED + 7] = p.per_item;
+            s[PLACED + 8] = if p.arriving { 1.0 } else { 0.0 };
+            s[PLACED + 9] = p.squash;
+            s[PLACED + 10..PLACED + 14].copy_from_slice(&p.rim);
         }
         // SAFETY: `view` is null or this trail's own view, alive until the trail drops.
         if let Some(v) = unsafe { self.view.as_mut() } {
             v.publish();
         }
+    }
+}
+
+impl Trail {
+    /// Works out where the dot is on its items now.
+    fn place(&mut self) {
+        self.placed = match &self.items {
+            Items::Nowhere => Placed::default(),
+            Items::Row {
+                at: [xs, ys, rs],
+                scale,
+                from,
+            } => self.trail.place(&Row {
+                xs,
+                ys,
+                rs,
+                scale: *scale,
+                from: *from,
+            }),
+            Items::Plane(r, scale) => self.plane.place(&self.trail, *r, *scale),
+            Items::Rest(head) => Placed {
+                head: *head,
+                ..Default::default()
+            },
+        };
+    }
+
+    /// The trail, where its dot is and the physics it last stepped with.
+    pub fn now(&mut self) -> (&mut GooTrail, &Placed, Option<&GooPhysics>) {
+        (&mut self.trail, &self.placed, self.physics.as_ref())
+    }
+
+    /// Whether its dot rests, its body not thrown.
+    pub fn rests(&self) -> bool {
+        matches!(self.items, Items::Rest(_))
     }
 }
 
@@ -138,7 +209,7 @@ fn with_trail<R>(h: jlong, none: R, f: impl FnOnce(&mut Trail) -> R) -> R {
 pub fn trail_physics(h: jlong, has: jboolean) {
     if let Some(t) = obj::<Trail>(h) {
         t.physics = if has != 0 {
-            t.io.input().map(|i| physics_of(&i[..PHYSICS]))
+            t.io.words(0, PHYSICS).map(physics_of)
         } else {
             None
         };
@@ -164,8 +235,10 @@ pub fn trail_liquid_push(
 ) {
     with_trail(h, (), |t| {
         let Some(p) = t.physics.as_ref() else { return };
-        let Some(i) = t.io.input() else { return };
-        let push: [f32; 6] = std::array::from_fn(|k| i[PHYSICS + k]);
+        let Some(i) = t.io.words(PHYSICS, 6) else {
+            return;
+        };
+        let push: [f32; 6] = std::array::from_fn(|k| i[k]);
         t.trail.liquid_push(
             p,
             flow_along,
@@ -185,8 +258,81 @@ pub fn trail_cue(h: jlong, to: jint, now: jlong, taps: jlong) {
     t.trail.cue(to, t.physics.as_ref(), now, &mut taps.taps);
 }
 
+/// Its dot is on the row Java wrote, `n` items of it: where, from now on.
+#[allow(clippy::too_many_arguments)]
+pub fn trail_place(h: jlong, n: jint, scale: f32, from_x: f32, from_y: f32, from_r: f32) {
+    with_trail(h, (), |t| {
+        let Some(i) = t.io.words(ROW, 3 * ROW_MOST) else {
+            return;
+        };
+        let n = (n.max(0) as usize).min(ROW_MOST);
+        let from = [from_x, from_y, from_r];
+        let from = from.iter().all(|v| v.is_finite()).then_some(from);
+        let mut at = match std::mem::take(&mut t.items) {
+            Items::Row { at, .. } => at,
+            _ => Default::default(),
+        };
+        for (k, v) in at.iter_mut().enumerate() {
+            v.clear();
+            v.extend_from_slice(&i[k * ROW_MOST..][..n]);
+        }
+        t.items = Items::Row { at, scale, from };
+        t.place();
+    })
+}
+
+pub fn trail_rest(h: jlong, x: f32, y: f32, r: f32) {
+    with_trail(h, (), |t| {
+        t.items = Items::Rest([x, y, r]);
+        t.place();
+    })
+}
+
+/// [`trail_step`] over items in two directions.
+#[allow(clippy::too_many_arguments)]
+pub fn trail_step_over(
+    h: jlong,
+    to: jint,
+    x: f32,
+    y: f32,
+    pitch: f32,
+    now: jlong,
+    finger_vx: f32,
+    finger_vy: f32,
+    rim_lobes: jint,
+) -> jboolean {
+    with_trail(h, 0, |t| {
+        let toward = Toward {
+            to,
+            at: [x, y],
+            pitch,
+            finger: [finger_vx, finger_vy],
+        };
+        t.plane
+            .step(&mut t.trail, &toward, now, t.physics.as_ref(), rim_lobes) as jboolean
+    })
+}
+
+pub fn trail_place_over(h: jlong, r: f32, scale: f32) {
+    with_trail(h, (), |t| {
+        t.items = Items::Plane(r, scale);
+        t.place();
+    })
+}
+
+pub fn trail_cue_over(h: jlong, to: jint, now: jlong, taps: jlong) {
+    let (Some(t), Some(taps)) = (obj::<Trail>(h), obj::<Taps>(taps)) else {
+        return;
+    };
+    let physics = t.physics.as_ref();
+    t.plane.cue(&t.trail, to, physics, now, &mut taps.taps);
+}
+
 pub fn trail_reset(h: jlong) {
-    with_trail(h, (), |t| t.trail.reset())
+    with_trail(h, (), |t| {
+        t.trail.reset();
+        (t.items, t.placed) = (Items::Nowhere, Placed::default());
+    })
 }
 
 pub fn trail_tail_r(h: jlong, r: f32) -> f32 {
@@ -196,6 +342,9 @@ pub fn trail_tail_r(h: jlong, r: f32) -> f32 {
 pub extern "system" fn trail_new(_env: JNIEnv, _c: JClass) -> jlong {
     new(Trail {
         trail: GooTrail::new(),
+        plane: Plane::default(),
+        items: Items::Nowhere,
+        placed: Placed::default(),
         physics: None,
         io: Io::default(),
         view: std::ptr::null_mut(),

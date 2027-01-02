@@ -6,6 +6,7 @@
 //! for a settings graph ([`Player::wave`]). The settings come in as JSON ([`json`],
 //! `spec/sound/SETUP.md`), the global ones and each item's own.
 
+pub mod felt;
 pub mod json;
 
 use crate::click::{fill, kind, Click, ClickAt, ClickMoment, ClickSetup, Goo, GooAt};
@@ -91,12 +92,39 @@ impl Cmd {
     /// a second, across and down), and its mean |curl| and strain rate (`shear`), as Oryx's tab
     /// sounds ([`crate::host::Host::sound_liquid`] gives them from the host).
     pub fn liquid(energy: f32, flow: (f32, f32), curl: f32, shear: f32) -> [Cmd; 2] {
-        let f = (flow.0.hypot(flow.1) / 6.0).min(1.0);
-        let side = (flow.0 / 6.0).clamp(-1.0, 1.0);
+        let (f, side) = flowing(flow);
         [
             Cmd::Liquid(energy, f, side),
             Cmd::Churn(churn(curl), churn(shear)),
         ]
+    }
+}
+
+/// How the liquid flows for the sound: how fast, 0..1, and how much of it to the right, -1..1, from
+/// its surface's flow (radii a second, across and down).
+pub fn flowing(flow: (f32, f32)) -> (f32, f32) {
+    const REF: f32 = 6.0;
+    let side = (flow.0 / REF).clamp(-1.0, 1.0);
+    ((flow.0.hypot(flow.1) / REF).min(1.0), side)
+}
+
+/// A foretold event waits for its time; one this long past it, ms, is no longer heard.
+const LATE_MS: f32 = 40.0;
+/// A frame older than this, s, says nothing of its age: it stalled.
+const STALLED_S: f32 = 0.1;
+
+/// How long event `kind` (`feedback::event`), due in `delay_ms` (negative: that long ago), still
+/// waits; `None`: too late to hear. A snap always counts: it lets go of what the last one foretold.
+pub fn due(kind: i32, delay_ms: f32) -> Option<f32> {
+    (delay_ms > -LATE_MS || kind == crate::feedback::event::SNAP).then_some(delay_ms.max(0.0))
+}
+
+/// A frame's age as the sound counts it, s.
+pub fn age(age_s: f32) -> f32 {
+    if (0.0..=STALLED_S).contains(&age_s) {
+        age_s
+    } else {
+        0.0
     }
 }
 
@@ -144,11 +172,19 @@ pub struct Pulses {
     pub level: f32,
 }
 
-/// An item's own sound settings, over the global ones, and its own note.
+/// An item's own sound settings, over the global ones, and its own note; and as the app gave them.
 #[derive(Clone, Debug)]
 struct Look {
+    text: String,
     setup: ClickSetup,
     note: Option<i32>,
+}
+
+impl Look {
+    fn read(text: String, global: &ClickSetup) -> Option<Look> {
+        let (setup, note) = json::look(&text, global)?;
+        Some(Look { text, setup, note })
+    }
 }
 
 /// The app's sound player: settings, each item's own, and what it remembers between clicks.
@@ -162,6 +198,8 @@ pub struct Player {
     /// The goo sounds' dice (xorshift).
     dice: u64,
     notes: Vec<Patch>,
+    /// The item last clicked has a sound of its own on.
+    own: bool,
 }
 
 /// A look number for a click with no item settings of its own.
@@ -206,11 +244,13 @@ impl Player {
         &self.setup
     }
 
-    /// New global settings. Every item's own is dropped: the app hands them again.
+    /// New global settings; every item's own stays, over the new ones.
     pub fn set(&mut self, s: Setup) {
         self.menu_last = vec![i64::MIN / 2; s.bank.sounds.len()];
         self.setup = s;
-        self.looks.clear();
+        for l in &mut self.looks {
+            *l = l.take().and_then(|l| Look::read(l.text, &self.setup.click));
+        }
     }
 
     /// Item settings numbered `id` (0..), as `json` over the global ones; `None` drops them.
@@ -219,9 +259,18 @@ impl Player {
         if self.looks.len() <= i {
             self.looks.resize(i + 1, None);
         }
-        self.looks[i] = text
-            .and_then(|t| json::look(t, &self.setup.click))
-            .map(|(setup, note)| Look { setup, note });
+        self.looks[i] = text.and_then(|t| Look::read(t.into(), &self.setup.click));
+    }
+
+    /// Whether the goo's frames are heard now: the sound is on, or the item the finger is on has one
+    /// of its own on.
+    pub fn hears(&self) -> bool {
+        self.setup.click.on || self.own
+    }
+
+    /// The finger is on no item any more.
+    pub fn leave(&mut self) {
+        self.own = false;
     }
 
     fn setup_at(&self, look: i32) -> (&ClickSetup, Option<i32>) {
@@ -242,6 +291,11 @@ impl Player {
         out: &mut Vec<Do>,
     ) {
         out.clear();
+        // (An action runs after the lift: nothing of the goo is left to hear.)
+        if k != kind::CLICK {
+            let own = usize::try_from(look).ok().and_then(|i| self.looks.get(i));
+            self.own = matches!(own, Some(Some(l)) if l.setup.on);
+        }
         self.menu_sounds(k, look, at.map_or(GooAt::Global, |a| a.goo), m, out);
         let (s, note) = match usize::try_from(look).ok().and_then(|i| self.looks.get(i)) {
             Some(Some(l)) => (&l.setup, l.note),

@@ -196,7 +196,7 @@ goo.bind(&mut pass);                               // then draw over the shape's
 | `Seen::stir`, `Seen::rim` | How stirred it is as a whole; what it does to the body round it, for `Trail::push_rim`. |
 | `liquid.pour(at, rgb)`, `pour_new(at)` | Pours in a colour; with none, in a new one each time. |
 | `liquid.frame(work_ms, gap_ms)`, `Shot::plan` | The liquid's own governor: what a frame may spend, `draw_fps` to draw at now, and bigger cells when slow. |
-| `trail.step(&Stride)`, `Pose` | The tab's trail: any item number, any clock; `head_by` and `tail_by` from the item it goes to, `rim_at(angle)` to bend the outline. |
+| `trail.step(&Stride)`, `Pose` | The tab's trail: any item number, any clock; `head_by` and `tail_by` from the item it goes to, `bend(outline)` to bend its outline as the rim wobbles (`rim_at(angle)` for a round one). |
 | `tools::restore(app, &saved)` | Saved settings as the engine in use has them: run with `vals`; save `became` and forget `gone`. |
 | `link::refuse(generation, why)` | The app's shader doesn't compile with that engine's look, or `Goo` refused it: back to the built-in engine. |
 
@@ -341,11 +341,11 @@ layout, and its icons and text, which it hands over once as pictures. The liquid
 
 | Java | What it does |
 |---|---|
-| `GelMenu.of(liquid)` | a menu for that liquid, one each; null when the engine file is too old to have one |
+| `GelMenu.of(liquid)` | a menu for that liquid; it may have several, each on its own surface, with the same pictures |
 | `attach(surface, w, h)`, `detach()` | draws there from now on (again when the size changed); off it once `detach` returns |
 | `start()` | 0: the graphics chip isn't ready, nothing shows yet. Another number than before: it is a new chip, give every picture again |
 | `picture(id, w, h, pixels)`, `forget(id)` | an icon, a letter or a label, premultiplied RGBA |
-| `outline(xy)` | the icons' mask, for shapes of type `ICON` |
+| `outline(xy)` | the icons' mask, for shapes of type `ICON` and for the liquid's walls in a dot of that shape |
 | `begin()`, the entries, `show()` | a frame, back to front. Shown as soon as the screen takes it; a newer one replaces one still waiting |
 | `status()` | what it draws and how long its frames take |
 
@@ -365,12 +365,41 @@ words in `engine::menu::Frame::read`'s list: a number for which entry it is
 | 8 `end` | |
 | 9 `pass` | merge, blend, panels' edge softness, the rest's, 1 to leave the inner glow for later; the liquid's dot (x, y, r); the finger (down, x, y); the ringing dot (x, y, r, 1) and its 4 lobes; how many shapes; 20 numbers a shape (`menu/goo.wgsl`) |
 | 10 `goo` | what of the last pass draws here (0 all, 1 panels, 2 the dot, 3 its inner glow), 1 to only add light |
+| 11 `melt` | a pass of shapes by name (those after it): merge, blend, panels' edge softness, the rest's, 1 to leave the inner glow for later; the finger (down, x, y) |
+| 12 `level` | opacity, tint, for the shapes after it |
+| 13 `rectangle` | colour, left, top, right, bottom, corner |
+| 14 `band` | colour, x, y, radius, half thickness, from angle, to angle, 1 for round ends; the swell (finger down, x, y, most, reach, widening); how far out it moves |
+| 15 `strip` | colour, x0, y0, x1, y1, half thickness; the swell; how far it moves (x, y) |
+| 16 `background` | colour, type, x, y, radius, 1 when it sits on its panel |
+| 17 `dot` | type, x, y, radius, squash, its angle, the rim's 4 lobes round its path, the tail (x, y, radius), the finger that pulls (down, x, y), its share, its limit |
+| 18 `glowOnDot` | type, x, y, radius, colour |
+| 19 `onGoo` | picture's id, left, top, right, bottom |
 
 The liquid, its look and its age come from the `GelFluid`, not from the list. A list with something
 broken in it draws what came before that.
 
 `engine/android/API` holds the bridge's call count and fingerprint; a pushed engine file is taken
 only by an app built with the same.
+
+### The goo dot: `engine::dot`, `oleroma.engine.GelDot`
+
+The dot with everything between how the app shows it and its liquid. The app moves a `GelTrail` and
+draws with `GelMenu`; the dot steps its `GelFluid` on a thread of its own. One a liquid.
+
+| Java | What it does |
+|---|---|
+| `new GelDot(liquid)`, `values(vals)` | the dot of that liquid; the settings, its own and the liquid's |
+| `power(mode, screenHz)`, `work(workMs, intervalMs)` | the power mode and screen, and a frame's work: the performance level's frame rate (`fps`) |
+| `finger(t, x, y)`, `lift()` | the touch events |
+| `begin(now)`, `row(dx, dy)` | a frame, and one item's step along its row (`items()`: the finger's speed along it) |
+| `show(trail, type, pullX, pullY, share, limit, pour, density)` | the dot where the trail has it; gives `AWAKE`, `IDLE` or `ASLEEP` |
+| `end(sound)`, `gone(sound)` | the frame is drawn, its signals and events to the sound; the menu is gone |
+| `next(moving)` | ms to the next frame, -1 none |
+| `energy()`, `flowX()`, `slipX()`, `spin()`, `ring()`... | what its surface and its body do |
+| `snapCurve(vals, n, ms)` | one snap's flow and stir, for a graph |
+
+`GelTrail.step` then `place` (a row), or `stepOver` then `placeOver` (a grid), then `getX()`... and
+`GelMenu.dot(type, trail, ...)`.
 
 ### Versions
 
@@ -385,12 +414,13 @@ honest answer to whether it has to stay that way.
 
 | # | What | Which app | Why it's like that | Needed? |
 |---|---|---|---|---|
-| 1 | The goo's motion parts as their own bridge classes: `GelBody`, `GelTrail`, `GelTaps`, `GelFeedback`, `GelDrive`, `GelSlosh`, `GelFrame` | Swipely | Swipely's Rust/Kotlin debug switch swaps each part with its Kotlin twin, the reference they match bit for bit (Olex's decision to keep it) | Yes, while the switch stays. Their settings come from `Host` (`physics`, the Gel body group) and the sound goes through `GelSound`; `GelGovernor` goes once Swipely paces through `GelChip.power`/`pace`. |
+| 1 | The goo's motion parts as their own bridge classes: `GelBody`, `GelTrail`, `GelTaps`, `GelFeedback`, `GelDrive`, `GelSlosh`, `GelFrame` | Swipely | Swipely's Rust/Kotlin debug switch swaps each part with its Kotlin twin, the reference they match bit for bit (Olex's decision to keep it) | Yes, while the switch stays. Since 0.82.0 `GelDot` has all of them but `GelBody`, `GelTrail` and `GelTaps`; they go once Swipely runs on it. |
 | 2 | Old processor liquid, `GelFluid` without `chip()` | tests | The dot before the chip liquid | No: since 0.48.0 Swipely runs only the chip liquid (its own Kotlin liquid and the processor fallback are gone); the bridge's processor path stays only for its reference tests. |
 | 3 | Wall's scene files name the gas's props their own way (`viscosity` for `nu`, `spread`, `fade`, `wave`…) | Wall | They are its wallpaper packages' format | Partly: since 0.48.0 they take the engine's units and Vinyl's sliders show the engine's names and groups; Wall maps each prop to the engine's name (`Gases::set`). |
 | 11 | Cling and Colour mixing do nothing on a liquid layer; Layer depth, Shallows, buckets and the finger nothing on a gas | Wall; Swipely, Oryx | Cling needs a solid inside the fluid; a layer's depth and floor need a layer | Yes: one fluid model since 0.48.0 (Wave speed for both, Gravity gone); each app shows what does something in it. |
 | 4 | Oryx runs its chip on the frame's thread, its host on the goo's | Oryx (`rune/src/chip.rs`) | Its host and its graphics device live on different threads | Fixed in 0.46.0: it runs `host::Chip::run` and hands the read-back to `Host::take_out`, the same output as `run_chip`'s; its own liquid loop, read-back and measures are gone. |
 | 12 | Oryx works out its shape's distances, the text's cover, the look's numbers, a pour's hue and old saved settings itself | Oryx | The engine had no calls for them | No: since 0.81.0 it has (`link::goo`, `pour_new`, `tools::restore`…); Oryx drops its own. |
+| 13 | Swipely steps the liquid, shapes the goo, and carries numbers between the engine's parts itself | Swipely | The engine had no calls for them | No: since 0.82.0 it has (`GelDot`, `GelMenu`'s shapes, `GelTrail.place`...); Swipely drops its own. |
 | 5 | Reading the system's power mode and screen rate | Swipely, Oryx | Operating-system calls (Android's power saver and the phone maker's modes; Windows' power mode) | Yes: only that. The governor, its ladder and the brake are the host's (`set_power`, `frame_time`). |
 | 6 | Zones: Swipely's icons fixed (`set_icons`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |
 | 7 | Swipely's Finger pull | Swipely | Only Swipely's goo is touched by a finger (Oryx's tab is not) | Yes, while no other app has a finger on its goo. Finger grip is the engine's since 0.48.0 (Moving › Finger grip); Oryx's Tab knobs are the Gel body group and its tab margin Shallows › Margin. |

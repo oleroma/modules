@@ -490,6 +490,57 @@ fn the_rim_wobbles_as_the_tab_lands_and_as_the_liquid_pushes_it() {
     assert!(pushed.iter().zip(&own).any(|(a, b)| a.rim3y != b.rim3y));
 }
 
+/// A wide body's long side stays one smooth curve as its rim wobbles, its middle too, and a round
+/// one bends as [`Pose::rim_at`] says, whichever way round its points go.
+#[test]
+fn a_wobbling_rim_has_no_crease_on_a_wide_tab() {
+    let pose = Pose {
+        rim3x: 0.03,
+        rim3y: 0.05,
+        rim4x: 0.04,
+        rim4y: -0.02,
+        size: 1.0,
+        ..Pose::default()
+    };
+    let round: Vec<f32> = (0..360).map(|k| (k as f32 + 0.5).to_radians()).collect();
+    for way in [1.0, -1.0] {
+        let mut ring: Vec<_> = round
+            .iter()
+            .map(|a| ((a * way).cos(), (a * way).sin()))
+            .collect();
+        pose.bend(&mut ring);
+        for (a, p) in round.iter().zip(&ring) {
+            let (is, want) = (p.0.hypot(p.1), pose.rim_at(a * way));
+            assert!((is - want).abs() < 1e-3, "{a}: {is}, {want}");
+        }
+    }
+    // The top edge of a tab 400 by 40, a point each px, and how sharply it turns at most.
+    let (hx, hy) = (200.0f32, 20.0f32);
+    let side = |n: f32| (0..(2.0 * n) as i32).map(move |k| k as f32 - n);
+    let mut tab: Vec<_> = side(hx).map(|x| (x, -hy)).collect();
+    tab.extend(side(hy).map(|y| (hx, y)));
+    tab.extend(side(hx).map(|x| (-x, hy)));
+    tab.extend(side(hy).map(|y| (-hx, -y)));
+    let sharpest = |p: &[(f32, f32)]| {
+        let turns = p[20..380].windows(3).map(|w| {
+            let way = |a: (f32, f32), b: (f32, f32)| (b.1 - a.1).atan2(b.0 - a.0);
+            (way(w[1], w[2]) - way(w[0], w[1])).abs()
+        });
+        turns.fold(0.0, f32::max)
+    };
+    let mut by_angle = tab.clone();
+    for p in &mut by_angle {
+        let by = pose.rim_at(p.1.atan2(p.0));
+        *p = (p.0 * by, p.1 * by);
+    }
+    pose.bend(&mut tab);
+    let (now, was) = (sharpest(&tab), sharpest(&by_angle));
+    assert!(now < 0.002 && now < was / 10.0, "{now} rad a px, {was}");
+    // Nothing to go round.
+    pose.bend(&mut []);
+    pose.bend(&mut [(1.0, 1.0); 3]);
+}
+
 #[test]
 fn a_liquid_has_maps_to_draw_before_its_first_step_is_due() {
     let _turn = alone();
@@ -520,6 +571,11 @@ fn a_liquid_told_its_frames_slows_them_and_then_coarsens() {
     assert!(slow.fps < first.fps && slow.rung > first.rung, "{slow:?}");
     l.advance(Some(DT));
     assert_ne!(l.shot().grid, grid, "bigger cells");
+    let slow = l.shot().plan;
+    assert!(
+        slow.detail > first.detail && slow.cells < first.cells,
+        "the plan says so too: {slow:?}"
+    );
     assert!(!l.shot().level.is_empty());
     l.moved((60.0, 0.0));
     l.moved((60.0, 0.0));
@@ -600,6 +656,15 @@ fn the_governor_steps_down_when_frames_run_late() {
     p.frame(1.0, 8.0);
     assert_eq!(p.plan().rung, first.rung, "nothing learnt after a restart");
     assert_eq!(p.plan().fps, first.fps);
+    // The lobes go by the level, as the liquid's own plan has them.
+    for (mode, lobes) in [
+        (Mode::Battery, 2),
+        (Mode::Normal, 3),
+        (Mode::Performance, 4),
+    ] {
+        p.set(&Values::of(APP), mode, 120);
+        assert_eq!(p.plan().lobes, lobes, "{mode:?}");
+    }
 }
 
 const SETUP: &str = r#"{"on":true,"volume":100,"voices":16}"#;

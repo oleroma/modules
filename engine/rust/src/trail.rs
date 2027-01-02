@@ -25,6 +25,48 @@ fn sin(x: f32) -> f32 {
     (x as f64).sin() as f32
 }
 
+/// A row of items as it is on the screen now: each one's middle and the radius of the dot on it, px.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Row<'a> {
+    pub xs: &'a [f32],
+    pub ys: &'a [f32],
+    pub rs: &'a [f32],
+    /// How big the dot is drawn, of those radii.
+    pub scale: f32,
+    /// A point outside the row the dot comes from when it lights up (x, y, and its radius there): a
+    /// fan's hub.
+    pub from: Option<[f32; 3]>,
+}
+
+/// Where a [`GooTrail`]'s dot is on the screen this frame, and how its body bends it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Placed {
+    /// Its head and the blob that follows it (x, y, radius, px; a tail of 0: none).
+    pub head: [f32; 3],
+    pub tail: [f32; 3],
+    /// Its squash along `angle`, and its rim's lobes round that path: three (cos, sin), four.
+    pub squash: f32,
+    pub angle: f32,
+    pub rim: [f32; 4],
+    /// How far its body went this step, px; how many of its radii an item is from the next.
+    pub moved: [f32; 2],
+    pub per_item: f32,
+    /// Still on its way from outside the row.
+    pub arriving: bool,
+}
+
+impl Placed {
+    /// The head at `at`, `r` px round before its body breathes and its lobes take their area.
+    fn bind(&mut self, at: [f32; 2], r: f32, t: &GooTrail, rings: bool) {
+        let size = if rings && t.rimmed() {
+            t.rim_size()
+        } else {
+            1.0
+        };
+        self.head = [at[0], at[1], r * t.bounce * size];
+    }
+}
+
 /// The goo accent's motion along a row of items (swipely's goo dot): its head runs quickly to the
 /// hovered item and its tail follows more slowly; drawn as two melting blobs, the accent stretches
 /// from one item to the next and snaps together there. `size` grows it in when something is
@@ -56,6 +98,9 @@ pub struct GooTrail {
     step_ms: f32,
     jumped: bool,
     finger_speed: f32,
+    /// Whether it is on an item, and since when, ms.
+    lit: bool,
+    lit_at: i64,
 }
 
 impl Default for GooTrail {
@@ -82,6 +127,8 @@ impl Default for GooTrail {
             step_ms: 0.0,
             jumped: false,
             finger_speed: f32::NAN,
+            lit: false,
+            lit_at: 0,
         }
     }
 }
@@ -114,6 +161,10 @@ impl GooTrail {
     /// How fast the liquid's flow tugs the core, and its motion at the wall drives the rim, a second.
     pub const TUG_RATE: f32 = 6.0;
     pub const RIM_RATE: f32 = 10.0;
+    /// How long it takes from a point outside the row to its first item, ms, and how much thinner it
+    /// is halfway.
+    pub const JUMP_MS: f32 = 110.0;
+    pub const JUMP_THIN: f32 = 0.3;
 
     pub fn new() -> Self {
         Self::default()
@@ -288,6 +339,7 @@ impl GooTrail {
         self.finger_speed = f32::NAN;
         self.time = 0;
         self.size = 0.0;
+        self.lit = false;
         self.moving = false;
         self.target = -1;
         self.snapped = false;
@@ -313,9 +365,25 @@ impl GooTrail {
         rim_lobes: i32,
     ) -> bool {
         let before = self.head();
+        let moved = self.glide(to, now, finger_items);
+        let snap = self.snap_to(to);
+        let lag = (self.pos - self.tail).abs();
+        self.ring(before, moved, snap, lag, physics, rim_lobes)
+    }
+
+    /// The first part of a step: the head, tail and size ease on toward item `to`.
+    fn glide(&mut self, to: i32, now: i64, finger_items: f32) -> bool {
+        if to >= 0 && !self.lit {
+            self.lit_at = now;
+        }
+        self.lit = to >= 0;
         self.jumped = false;
         self.finger_speed = finger_items;
-        let moved = self.step_to(to, now);
+        self.step_to(to, now)
+    }
+
+    /// The second: whether it snaps to `to` from another item.
+    fn snap_to(&mut self, to: i32) -> bool {
         let mut snap = false;
         if to >= 0 && to != self.target {
             if self.target >= 0 && self.size > 0.5 {
@@ -325,6 +393,22 @@ impl GooTrail {
             }
             self.target = to;
         }
+        snap
+    }
+
+    /// The last: its body rings on, kicked by a `snap`, and says how the dot is thrown, squashed and
+    /// bent. `before`: the head before the step; `moved`: whether it was still on its way; `lag`: how
+    /// far the tail is behind, items.
+    fn ring(
+        &mut self,
+        before: f32,
+        moved: bool,
+        snap: bool,
+        lag: f32,
+        physics: Option<&GooPhysics>,
+        rim_lobes: i32,
+    ) -> bool {
+        let now = self.time;
         self.offset = 0.0;
         self.bounce = 1.0;
         self.squash = 0.0;
@@ -342,14 +426,14 @@ impl GooTrail {
         if snap {
             self.body.kick(
                 self.way,
-                physics.throw_gain(finger_items),
+                physics.throw_gain(self.finger_speed),
                 physics.carry,
                 physics.build_top,
                 physics.lobes(rim_lobes),
                 breathes,
             );
         }
-        if to < 0 || !self.snapped {
+        if !self.lit || !self.snapped {
             self.head_before = if self.jumped { self.head() } else { before };
             return moved;
         }
@@ -384,11 +468,64 @@ impl GooTrail {
         );
         // Drawn out along its path while the tail lags, flattened as it lands.
         self.squash = physics.squash
-            * (((self.pos - self.tail).abs() * 0.8).min(0.7)
+            * ((lag * 0.8).min(0.7)
                 - Self::FLATTEN
                     * GelBody::limit(self.body.flat(), Self::FLAT_KNEE, Self::FLAT_TOP));
         self.head_before = if self.jumped { self.head() } else { before };
         moved || self.body.awake()
+    }
+
+    /// How far it is on its way from a point outside the row ([`Row::from`]) to the item it lit up
+    /// on, 0 to 1, slowing down as it gets there.
+    fn arrival(&self) -> f32 {
+        let gone = (self.time - self.lit_at) as f32 / Self::JUMP_MS;
+        1.0 - (1.0 - gone.clamp(0.0, 1.0)).powi(3)
+    }
+
+    /// Where the dot is on the screen, along `row`.
+    pub fn place(&self, row: &Row) -> Placed {
+        let n = row.xs.len().min(row.ys.len()).min(row.rs.len());
+        let at = |v: &[f32], f: f32| Self::at(v, n, f);
+        let on = |f: f32| [at(row.xs, f), at(row.ys, f)];
+        let (head, before) = (on(self.head()), on(self.head_before));
+        let mut p = Placed {
+            moved: [head[0] - before[0], head[1] - before[1]],
+            ..Default::default()
+        };
+        // Its path where it is, and how long an item is there.
+        const NEAR: f32 = 0.05;
+        let near = if self.way < 0.0 { -NEAR } else { NEAR };
+        let (ahead, behind) = (on(self.head() + near), on(self.head() - near));
+        let (px, py) = (ahead[0] - behind[0], ahead[1] - behind[1]);
+        let item = px.hypot(py) / (2.0 * NEAR);
+        let (mut r, mut head) = (at(row.rs, self.head()) * self.size, head);
+        if let Some([x, y, from]) = row.from {
+            let k = self.arrival();
+            head = [x + (head[0] - x) * k, y + (head[1] - y) * k];
+            // Drawn thin halfway.
+            r = (from + (r - from) * k) * (1.0 - Self::JUMP_THIN * sin(std::f32::consts::PI * k));
+            p.arriving = k < 1.0;
+        }
+        let tail = on(self.tail);
+        let tail_r = self.tail_r(at(row.rs, self.tail)) * self.size * row.scale;
+        p.tail = [tail[0], tail[1], tail_r];
+        if n > 1 {
+            self.shape(&mut p, py.atan2(px));
+        }
+        p.bind(head, r * row.scale, self, n > 1);
+        p.per_item = if n > 1 {
+            item / (r * row.scale).max(1.0)
+        } else {
+            0.0
+        };
+        p
+    }
+
+    /// How its body bends it, along `angle`.
+    fn shape(&self, p: &mut Placed, angle: f32) {
+        p.angle = angle;
+        p.squash = self.squash;
+        p.rim = [self.rim3x, self.rim3y, self.rim4x, self.rim4y];
     }
 
     fn step_to(&mut self, to: i32, now: i64) -> bool {
@@ -457,6 +594,263 @@ impl GooTrail {
     }
 }
 
+/// The goo dot over items in two directions (a grid's): [`GooTrail`]'s motion, its body thrown the
+/// way each snap goes. The trail it steps keeps the body, its size and its clock.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Plane {
+    head: [f32; 2],
+    tail: [f32; 2],
+    before: [f32; 2],
+    /// The item it is on or going to, where that is, and its place in the row of all it snapped to.
+    item: i32,
+    target: [f32; 2],
+    snaps: i32,
+    angle: f32,
+    /// From an item to the next, px.
+    pitch: f32,
+}
+
+/// Where a [`Plane`] goes this frame: item `to` (-1: none) at `at`, px, its items `pitch` px apart;
+/// the finger's velocity, px a second (NaN unknown).
+#[derive(Clone, Copy, Debug)]
+pub struct Toward {
+    pub to: i32,
+    pub at: [f32; 2],
+    pub pitch: f32,
+    pub finger: [f32; 2],
+}
+
+impl Plane {
+    /// How fast the finger goes along a path at `angle`, items a second.
+    fn finger(&self, t: &Toward, angle: f32) -> f32 {
+        let (s, c) = angle.sin_cos();
+        (t.finger[0] * c + t.finger[1] * s).abs() / t.pitch.max(1.0)
+    }
+
+    /// Moves `trail`'s dot for the frame at `now`, ms, as [`GooTrail::step`] does along a row.
+    pub fn step(
+        &mut self,
+        trail: &mut GooTrail,
+        t: &Toward,
+        now: i64,
+        physics: Option<&GooPhysics>,
+        rim_lobes: i32,
+    ) -> bool {
+        let fresh = trail.time == 0;
+        if fresh {
+            *self = Plane::default();
+        }
+        let was = self.drawn(trail);
+        self.pitch = t.pitch.max(1.0);
+        let on = t.to >= 0;
+        let other = on && (self.snaps == 0 || t.to != self.item);
+        if other {
+            let (dx, dy) = (t.at[0] - self.target[0], t.at[1] - self.target[1]);
+            if self.snaps > 0 && dx.hypot(dy) > 1e-3 {
+                let angle = dy.atan2(dx);
+                trail.body.turn(angle - self.angle);
+                self.angle = angle;
+            }
+            self.item = t.to;
+            self.snaps += 1;
+        }
+        if on {
+            self.target = t.at;
+        }
+        let place = if on { self.snaps } else { -1 };
+        let mut moved = trail.glide(place, now, self.finger(t, self.angle));
+        if trail.jumped && on {
+            (self.head, self.tail) = (self.target, self.target);
+        }
+        let [hx, hy] = self.head;
+        let [tx, ty] = self.tail;
+        if on {
+            let to = self.target;
+            let ease =
+                |v: [f32; 2], tau: f32| [0, 1].map(|k| approach(v[k], to[k], trail.step_ms, tau));
+            self.head = ease([hx, hy], GooTrail::HEAD_MS);
+            self.tail = ease([tx, ty], GooTrail::TAIL_MS);
+            let far = (self.tail[0] - to[0]).hypot(self.tail[1] - to[1]);
+            if far < 0.002 * self.pitch {
+                (self.head, self.tail) = (to, to);
+            } else {
+                // (The items may move under it, so it can lag with no snap.)
+                trail.moving = true;
+                moved = true;
+            }
+        }
+        let snap = trail.snap_to(place);
+        let lag = self.lag();
+        let on_its_way = trail.ring(0.0, moved, snap, lag, physics, rim_lobes);
+        self.before = if trail.jumped { self.drawn(trail) } else { was };
+        on_its_way
+    }
+
+    /// How far the tail is behind, items.
+    fn lag(&self) -> f32 {
+        (self.head[0] - self.tail[0]).hypot(self.head[1] - self.tail[1]) / self.pitch.max(1.0)
+    }
+
+    /// Where the head is drawn: on its way, plus how far its body throws it.
+    fn drawn(&self, trail: &GooTrail) -> [f32; 2] {
+        let (s, c) = self.angle.sin_cos();
+        let far = trail.offset * self.pitch;
+        [self.head[0] + c * far, self.head[1] + s * far]
+    }
+
+    /// What the haptics are told before the tick of item `t.to` plays ([`GooTrail::cue`]).
+    pub fn cue(
+        &self,
+        trail: &GooTrail,
+        to: i32,
+        physics: Option<&GooPhysics>,
+        now: i64,
+        taps: &mut BounceTaps,
+    ) {
+        let place = match to {
+            _ if to < 0 => -1,
+            _ if self.snaps > 0 && to == self.item => self.snaps,
+            _ => self.snaps + 1,
+        };
+        trail.cue(place, physics, now, taps);
+    }
+
+    /// Where the dot is on the screen, `r` px round on its item, drawn `scale` times as big.
+    pub fn place(&self, trail: &GooTrail, r: f32, scale: f32) -> Placed {
+        let head = self.drawn(trail);
+        let r = r * trail.size * scale;
+        let gone = (head[0] - self.tail[0]).hypot(head[1] - self.tail[1]) / self.pitch.max(1.0);
+        let mut p = Placed {
+            tail: [self.tail[0], self.tail[1], r * (gone * 1.5).min(1.0) * 0.9],
+            moved: [head[0] - self.before[0], head[1] - self.before[1]],
+            per_item: self.pitch / r.max(1.0),
+            ..Default::default()
+        };
+        trail.shape(&mut p, self.angle);
+        p.bind(head, r, trail, true);
+        p
+    }
+}
+
 fn approach(v: f32, to: f32, dt: f32, tau: f32) -> f32 {
     to + (v - to) * exp(-dt / tau)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn physics() -> GooPhysics {
+        GooPhysics {
+            overshoot: 1.0,
+            squash: 1.0,
+            hz: 5.0,
+            settle_ms: 200.0,
+            throw_k: 0.0,
+            carry: 1.0,
+            build_top: 2.0,
+            tension: 0.0,
+            mode_damp: 0.0,
+            rim: 1.0,
+            breath: 1.0,
+            liquid_rim: 0.0,
+            skin_tension: 0.0,
+        }
+    }
+
+    const N: f32 = f32::NAN;
+
+    #[test]
+    fn over_a_plane_it_moves_along_a_line_as_in_a_row() {
+        let p = physics();
+        let xs: Vec<f32> = (0..4).map(|k| 50.0 + 60.0 * k as f32).collect();
+        let (ys, rs) = ([20.0; 4], [15.0; 4]);
+        let row = Row {
+            xs: &xs,
+            ys: &ys,
+            rs: &rs,
+            scale: 1.0,
+            from: None,
+        };
+        let (mut along, mut trail, mut plane) =
+            (GooTrail::new(), GooTrail::new(), Plane::default());
+        for k in 0..60 {
+            let to = (k / 15) % 4;
+            let now = 1000 + 8 * k as i64;
+            along.step(to, now, Some(&p), N, 4);
+            let t = Toward {
+                to,
+                at: [xs[to as usize], 20.0],
+                pitch: 60.0,
+                finger: [N, N],
+            };
+            plane.step(&mut trail, &t, now, Some(&p), 4);
+            let (a, b) = (along.place(&row), plane.place(&trail, 15.0, 1.0));
+            for (x, y) in a.head.iter().zip(&b.head).chain(a.tail.iter().zip(&b.tail)) {
+                // (A row's dot stops at its last item; over a plane there is no last one.)
+                assert!(k >= 45 || (x - y).abs() < 0.3, "{k}: {a:?} {b:?}");
+            }
+            assert!((a.squash - b.squash).abs() < 0.02, "{k}: {a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_turn_throws_it_the_new_way_and_keeps_its_rims_lobes_where_they_are() {
+        let p = physics();
+        let (mut trail, mut plane) = (GooTrail::new(), Plane::default());
+        let mut go = |to: i32, at: [f32; 2], now: i64| {
+            let t = Toward {
+                to,
+                at,
+                pitch: 60.0,
+                finger: [N, N],
+            };
+            plane.step(&mut trail, &t, now, Some(&p), 4);
+            plane.place(&trail, 15.0, 1.0)
+        };
+        go(0, [0.0, 0.0], 1000);
+        for k in 1..8 {
+            go(1, [60.0, 0.0], 1000 + 8 * k);
+        }
+        // Down: thrown past the item below, and hardly to the side any more.
+        let mut most: f32 = 0.0;
+        for k in 8..40 {
+            let at = go(7, [60.0, 60.0], 1000 + 8 * k);
+            most = most.max(at.head[1]);
+            assert!((at.angle - 90f32.to_radians()).abs() < 1e-4);
+        }
+        assert!(most > 70.0, "{most}");
+        // None: it shrinks away where it is.
+        let mut gone = go(-1, [0.0, 0.0], 1400);
+        for k in 0..40 {
+            gone = go(-1, [0.0, 0.0], 1408 + 8 * k);
+        }
+        assert_eq!(gone.head[2], 0.0);
+    }
+
+    #[test]
+    fn it_comes_out_of_a_point_outside_the_row() {
+        let (xs, ys, rs) = ([100.0, 200.0], [50.0, 50.0], [20.0, 20.0]);
+        let row = Row {
+            xs: &xs,
+            ys: &ys,
+            rs: &rs,
+            scale: 2.0,
+            from: Some([0.0, 0.0, 10.0]),
+        };
+        let mut t = GooTrail::new();
+        t.step(-1, 1000, None, N, 4);
+        t.step(1, 1008, None, N, 4);
+        let first = t.place(&row);
+        assert_eq!(first.head, [0.0, 0.0, 20.0]);
+        assert!(first.arriving);
+        let mut thin = f32::MAX;
+        for k in 1..16 {
+            t.step(1, 1008 + 8 * k, None, N, 4);
+            thin = thin.min(t.place(&row).head[2]);
+        }
+        let there = t.place(&row);
+        assert!((there.head[0] - 200.0).abs() < 1.0 && !there.arriving);
+        assert!(thin < 28.0, "thin on the way: {thin}");
+    }
 }
