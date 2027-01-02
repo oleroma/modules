@@ -13,6 +13,34 @@ use crate::governor::{self, Base, Governor, Mode, Plan, Step};
 /// which the host turns into a coarser cell by the same ratio.
 const TOP: i32 = governor::CELLS[governor::CELLS.len() - 1];
 
+/// Which frames take a step where there are fewer steps a second than frames: the liquid's and a gas's.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Falls {
+    /// How far into the wait for the next step, s (below 0 when the last came a little early).
+    waited: f32,
+}
+
+impl Falls {
+    /// Whether the frame `dt` s after the last takes a step, at `steps` and `frames` a second. At or
+    /// above the frame rate every frame does, however early or late it comes. Below it, the frame
+    /// nearest to when the step falls due takes it, and what it was early or late counts towards the
+    /// next, so the steps keep their rate.
+    pub(super) fn due(&mut self, steps: f32, frames: f32, dt: f32) -> bool {
+        if steps >= frames {
+            self.waited = 0.0;
+            return true;
+        }
+        let every = 1.0 / steps.max(1.0);
+        self.waited += dt;
+        if self.waited + 0.5 * dt < every {
+            return false;
+        }
+        // (Frames slower than the steps leave none to catch up on.)
+        self.waited = (self.waited - every).min(0.5 * every);
+        true
+    }
+}
+
 /// The governor as the host starts it: normal power on a 60 Hz screen, until the app says.
 pub(super) fn new_governor() -> Governor {
     Governor::new(Mode::Normal, 60, base())

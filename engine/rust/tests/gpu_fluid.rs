@@ -5394,6 +5394,9 @@ mod jets {
 
     const SIDE: f32 = 100.0;
     const RADIUS: f32 = 25.0;
+    /// Millimetres a design unit that make the disc as big as Vinyl's record on the phone's second page:
+    /// jets are as strong on the screen round any body, so round a tiny one they'd be a storm.
+    const MM: f32 = 29.39 / RADIUS;
     /// A source that pours nothing round a solid disc.
     const ONLY_A_DISC: &str = "fn gas_source(p: vec2<f32>) -> vec4<f32> {
         return vec4(0.0, 0.0, 0.0, 1.0 - smoothstep(24.0, 25.0, length(p - vec2(50.0))));
@@ -5417,7 +5420,7 @@ mod jets {
             ring: None,
             cells,
             body: Some([SIDE / 2.0, SIDE / 2.0, RADIUS]),
-            mm: 0.16,
+            mm: MM,
             colour: false,
         };
         let speed = f64::from(gases.get("k", "flow_speed").unwrap()) / 100.0;
@@ -5433,7 +5436,7 @@ mod jets {
 
     /// The gas after a second of hats and a bass at 30 steps a second, with settings `set`.
     fn gas_of_music(cells: u32, set: &[(&str, f32)]) -> Vec<Vec<f32>> {
-        gas_of_music_on(0.16, (30, 30), cells, set)
+        gas_of_music_on(MM, (30, 30), cells, set)
     }
 
     /// The same after `steps` steps, `fps` a second, on a screen of `mm` millimetres a design unit.
@@ -5505,7 +5508,7 @@ mod jets {
             ("note_lows_width", 300.0),
             ("note_lows_jets", 3.0),
         ];
-        let after = |fps: usize| gas_of_music_on(0.8, (fps, fps * 2 / 5), 300, &set);
+        let after = |fps: usize| gas_of_music_on(MM, (fps, fps * 2 / 5), 300, &set);
         let (slow, fast) = (rough(&after(30)), rough(&after(240)));
         eprintln!("rough: {slow} at 30 fps, {fast} at 240");
         assert!(slow < 1.5 * fast, "torn: {slow}, at 240 fps {fast}");
@@ -5655,10 +5658,13 @@ mod jets {
         for s in engine::host::gas::all() {
             assert!(gases.set("k", SETTINGS[s as usize].name, look[s as usize]));
         }
+        let (side, radius, mm) = (428.0, 120.0, 0.16);
+        // (The jets are for a record as big as Vinyl's: as strong for this smaller one's size.)
+        let power = look[S::JET_POWER as usize] * radius * mm / (RADIUS * MM);
+        assert!(gases.set("k", "jet_power", power));
         for (name, v) in set {
             assert!(gases.set("k", name, *v), "{name}");
         }
-        let (side, radius) = (428.0, 120.0);
         let source = ONLY_A_DISC
             .replace("24.0, 25.0", "116.0, 119.0")
             .replace("vec2(50.0)", "vec2(214.0)");
@@ -5668,7 +5674,7 @@ mod jets {
             ring: None,
             cells: (side / cell) as u32,
             body: Some([side / 2.0, side / 2.0, radius]),
-            mm: 0.16,
+            mm,
             colour: false,
         };
         let (mut torn, mut all) = (0.0, 0.0);
@@ -5712,9 +5718,15 @@ mod jets {
     fn swirl_never_tears_the_gas_into_teeth_on_coarse_cells() {
         // Olex 2026-12-31: "there's still some tearing occasionally on edges of swirls", in Wall. Swirl's
         // push turned about from one cell to the next.
-        let [with, without] = [8.0, 0.0].map(|swirl| teeth(4.0, &[("swirl", swirl)]));
+        // (Summed over three lives of the jets: one alone goes anywhere from 1.3 to 1.7 times as torn as
+        // without Swirl. With its push turning about, twice to 2.7 times.)
+        let life = engine::host::gas::looks()[0].vals[S::JET_LIFE as usize];
+        let [with, without] = [8.0, 0.0].map(|swirl| {
+            let torn = |by: f32| teeth(4.0, &[("swirl", swirl), ("jet_life", by * life)]);
+            torn(0.8) + torn(1.0) + torn(1.25)
+        });
         eprintln!("teeth: {with:.5} with Swirl, {without:.5} without");
-        assert!(with < 1.4 * without, "{with} torn, {without} without Swirl");
+        assert!(with < 1.9 * without, "{with} torn, {without} without Swirl");
     }
 
     #[test]

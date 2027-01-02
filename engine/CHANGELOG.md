@@ -1,5 +1,26 @@
 # engine changelog
 
+## 0.80.0
+
+Needs an app change: Wall
+
+What Wall still did itself for Vinyl's gas is the engine's (Olex 2027-01-02: "App only talks to engine for its effects ...
+It only manages utility app specific stuff").
+
+- Jets are as strong and as deep on the screen however big the solid is: their push and the band they come out in are
+  mm, no longer radii. Round Vinyl's record on the phone's second page nothing changes.
+- New call `gases.needs(key, source, place)` says, without stepping, whether the gas has to be stepped and drawn
+  and whether it wants the music, with Freeze off too once the gas has faded. An app at rest stops drawing.
+- The light follows the pause by itself: the rim light and the glow fall to Light while paused (`pause_glow`,
+  new, 73 %) over the Freezing time and come back over the Thawing time, with Freeze off too, and nothing drifts in them
+  meanwhile. This takes the place of 0.78.0's "times `glow_liquid`, `rim_light` and `gas_bloom` by what the app has now".
+- New call `gases.rate(key, steps, frames)`: a gas keeps its level's steps a second as the liquid does.
+- New settings Cover colour (`cover_colour`, 0) and Colour from deeper in (`cover_deeper`, 3 %): jets take the colours of
+  the picture on the solid, which turns as `gases.turn(key, radians)` says. With an empty source the body is solid by itself.
+- What an app must change: Wall gives no source (`""`), drops its own dimming on pause, its cuts to strength and gas on
+  page one and its rule for which frames step, calls `turn`, `rate` and `needs`, and carries coverColour and
+  colourPick over to the new settings.
+
 ## 0.79.0
 
 Needs an app change: Wall

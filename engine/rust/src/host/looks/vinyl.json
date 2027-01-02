@@ -2,7 +2,7 @@
   "every": {
     "nu": 0.005, "flow": 1, "compressible": 1, "wave": 500, "turbulence": 0, "backscatter": 0,
     "drag": 0, "swirl": 4, "swirl_size": 2, "flow_speed": 100, "rise_y": -1, "grip": 2, "spin": 6,
-    "ink_spread": 0.3, "ink_fade": 3, "colour_mix": 3.1,
+    "ink_spread": 0.3, "ink_fade": 3, "colour_mix": 3.1, "cover_colour": 0, "cover_deeper": 3,
     "swirl_follows": 3, "swirl_by": 0.6,
     "jet_count": 24, "jet_random_count": 0,
     "jet_power": 50, "jet_random_power": 0, "jet_power_follows": 2, "jet_power_by": 0.6,
@@ -23,7 +23,7 @@
     "rim_uneven": 0, "rim_patch": 30, "rim_drift": 6,
     "glow_liquid": 0.7, "glow_liquid_follows": 4, "glow_liquid_by": 0.6, "glow_depth": 1, "glow_speed": 0.5,
     "gas_variety": 50, "gas_variety_size": 30, "gas_variety_drift": 15, "gas_bloom": 20, "gas_bloom_size": 3,
-    "freeze": 1, "freeze_time": 1.5, "freeze_thaw": 0.8, "freeze_nu": 100000
+    "freeze": 1, "freeze_time": 1.5, "freeze_thaw": 0.8, "freeze_nu": 100000, "pause_glow": 73
   },
   "looks": [
     {

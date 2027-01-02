@@ -15,6 +15,7 @@
 use super::follow;
 use super::music::{Taste, Voice, HIGHEST, LOWEST};
 use super::settings::{S, SETTINGS};
+
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 

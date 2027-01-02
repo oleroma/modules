@@ -344,6 +344,10 @@ settings! {
     INK_FADE_BY = "Pouring" "ink_fade_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
     COLOUR_MIX = "Pouring" "colour_mix" "Colour mixing" 0.0, 0.0, 10.0, 0.01,
         "How fast the colours a gas carries mix besides its Spread, mm² a second.";
+    COVER_COLOUR = "Pouring" "cover_colour" "Cover colour" 0.0, 0.0, 100.0, 1.0,
+        "How much of what the jets blow takes the colour of the picture on the solid (a record's cover) under each jet, %: 0 off, the gas is all of its own colour.";
+    COVER_DEEPER = "Pouring" "cover_deeper" "Colour from deeper in" 3.0, 0.0, 50.0, 1.0,
+        "How far in from the solid's edge that colour is taken, % of the way to its middle: 0 the picture's very edge, more where the edge is all one colour.";
     GLOW_DEPTH = "Glow" "glow_depth" "From depth" 1.0, 0.0, 1.0, 0.01,
         "How much the glow follows the liquid's depth: 1 brighter where it heaps up and dimmer where it thins, as a real fluorescent layer; 0 even, whatever the depth.";
     GLOW_STIR = "Glow" "glow_stir" "From stirring" 3.0, 0.0, 6.0, 0.01,
@@ -571,11 +575,13 @@ settings! {
     FREEZE = "Pause" "freeze" "Freeze on pause" 0.0, 0.0, 1.0, 1.0,
         "On: while the solid in the gas is paused (a record that stops), the gas turns so thick that its swirls freeze where they are. It can still be stirred, as thick cold honey: it parts before a solid that moves, flows round it and closes behind it, and stops when it stops. Off: the gas drifts on and fades away.";
     FREEZE_TIME = "Pause" "freeze_time" "Freezing time" 1.5, 0.05, 5.0, 0.05,
-        "How long the gas takes to freeze through after the pause, seconds.";
+        "How long the gas takes to freeze through after the pause, and its light to go down, seconds.";
     FREEZE_THAW = "Pause" "freeze_thaw" "Thawing time" 0.8, 0.05, 5.0, 0.05,
-        "How long it takes to be a gas again once the solid goes on, seconds.";
+        "How long it takes to be a gas again, and its light to come back, once the solid goes on, seconds.";
     FREEZE_NU = "Pause" "freeze_nu" "Frozen viscosity" 100000.0, 10.0, 1e8, 0.0,
         "How thick the frozen gas is, mm² a second: low, hot honey, a solid that moves swings much of the gas along and it creeps on after; high, very cold honey, hardly more moves than what makes way for the solid, and it stops dead.";
+    PAUSE_GLOW = "Pause" "pause_glow" "Light while paused" 73.0, 0.0, 100.0, 1.0,
+        "How bright the gas's light, its rim light and its glow, still is on the screen while the solid is paused, %.";
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
@@ -649,7 +655,13 @@ pub fn last_stop(name: &str) -> Option<&'static str> {
 /// are there jets, which blow from that solid ([`JETS`]). A
 /// gas uses them ([`super::gas`]). Every other setting works the same in both (Olex 2026-12-18:
 /// "nothing that controls simulation should be app specific").
-pub const NOT_LIQUID: [S; 3] = [S::CLING, S::COLOUR_MIX, S::FLOW_SPEED];
+pub const NOT_LIQUID: [S; 5] = [
+    S::CLING,
+    S::COLOUR_MIX,
+    S::COVER_COLOUR,
+    S::COVER_DEEPER,
+    S::FLOW_SPEED,
+];
 
 /// The jets' settings ([`super::jets`]), as an app shows them: each with its randomness after it.
 pub const JETS: [S; 48] = [
@@ -923,7 +935,13 @@ pub fn parts() -> Vec<(S, (S, Part))> {
 }
 
 /// The settings of a gas that freezes while its solid is paused ([`super::freeze`]), as an app shows them.
-pub const FREEZE: [S; 4] = [S::FREEZE, S::FREEZE_TIME, S::FREEZE_THAW, S::FREEZE_NU];
+pub const FREEZE: [S; 5] = [
+    S::FREEZE,
+    S::FREEZE_TIME,
+    S::FREEZE_THAW,
+    S::FREEZE_NU,
+    S::PAUSE_GLOW,
+];
 
 /// Waves this fast or faster are an incompressible fluid's (Liquid › Wave speed at its slider's last
 /// stop, [`last_stop`]; a value saved when the slider ran to 5000 too): it never piles up.

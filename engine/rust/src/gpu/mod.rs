@@ -499,6 +499,8 @@ const HALF: f32 = 0.5;
 const CYCLES_FOLLOWED: usize = 3;
 /// Where the share of the last step's pressure goes (`k12.y`), for [`Pass::Force`].
 const LAST_PUSH: usize = 57;
+/// Where the rim's band goes (`k13.yz`, [`Band`]).
+const BAND: usize = 61;
 /// Where the step's length over the last step's goes (`k5.z`), for [`Pass::Begin`].
 const RESCALE: usize = APP_UNIFORMS_MAX + 30 * 4;
 /// What the uniform buffer holds for a step: the app's own (`app`), the grid's (`block`), and the
@@ -1159,12 +1161,19 @@ type Made = Result<Sim, String>;
 struct Rim {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    /// The hardest it pushes anywhere, of [`RIM_PUSH`].
+    /// Where it comes out, and the hardest it pushes anywhere, of [`Band::push`].
+    band: Band,
     push: f32,
 }
 
-/// The push of a place of the rim that leaves 1, radii a second² (head.wgsl's SIM_RIM_PUSH).
-const RIM_PUSH: f32 = 40.0;
+/// The band outside a body's rim that what leaves it comes out in ([`Fluid::rim`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Band {
+    /// How deep it is, design units: a third is left that far out.
+    pub deep: f32,
+    /// The push on what a place that leaves 1 gives, design units a second².
+    pub push: f32,
+}
 
 /// The solver's shared parts, and each fluid by key.
 pub struct Fluid {
@@ -1415,18 +1424,18 @@ impl Fluid {
 
     /// Hands fluid `key` what leaves its body's rim ([`Step::body`]) from now on, in places evenly
     /// round it, clockwise from the left: gas, and the push on it straight out and clockwise. The
-    /// solver pours it in just outside the rim, besides what the app's source pours. None: nothing.
+    /// solver pours it into the [`Band`] just outside the rim, besides what the app's source pours. None: nothing.
     pub fn rim(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         key: &str,
-        rim: Option<&[[f32; 4]]>,
+        rim: Option<(&[[f32; 4]], Band)>,
     ) {
         let had = self.rims.get(key).map(|r| r.texture.width() as usize);
-        if had != rim.map(<[_]>::len) {
+        if had != rim.map(|(places, _)| places.len()) {
             self.rims.remove(key);
-            if let Some(places) = rim {
+            if let Some((places, band)) = rim {
                 let texture = grid(device, [places.len() as u32, 1], GRID_FORMAT);
                 let view = texture.create_view(&Default::default());
                 let push = 0.0;
@@ -1435,6 +1444,7 @@ impl Fluid {
                     Rim {
                         texture,
                         view,
+                        band,
                         push,
                     },
                 );
@@ -1443,7 +1453,14 @@ impl Fluid {
                 sim.binds.clear();
             }
         }
-        if let (Some(Rim { texture, push, .. }), Some(places)) = (self.rims.get_mut(key), rim) {
+        if let (Some(was), Some((places, now))) = (self.rims.get_mut(key), rim) {
+            let Rim {
+                texture,
+                band,
+                push,
+                ..
+            } = was;
+            *band = now;
             *push = places.iter().map(|v| v[1].hypot(v[2])).fold(0.0, f32::max);
             let bytes: Vec<u8> = places.iter().flat_map(|v| f32_bytes(v)).collect();
             queue.write_texture(
@@ -1548,6 +1565,13 @@ impl Fluid {
         sim.last.map(|_| &sim.grids[READ])
     }
 
+    /// The most gas in any open cell of fluid `key`, as last read back from the card (a frame or two
+    /// late); none before it has stepped.
+    pub(crate) fn most_gas(&mut self, key: &str) -> Option<f32> {
+        let sim = self.sims.get_mut(key)?.as_mut().ok()?;
+        sim.last.map(|_| sim.fastest.read().most)
+    }
+
     /// Works out fluid `key`'s light as it is now; none puts it out.
     pub(crate) fn light(
         &mut self,
@@ -1635,7 +1659,7 @@ impl Fluid {
         // A sealed gas's jets count as hard as they push now: a reading comes a frame late, when one that
         // bursts out has torn it already.
         let burst = match (self.rims.get(key), s.body) {
-            (Some(rim), Some(body)) if sealed => rim.push * RIM_PUSH * body[2] / cell,
+            (Some(rim), Some(_)) if sealed => rim.push * rim.band.push / cell,
             _ => 0.0,
         };
         let taken = self.taken;
@@ -1704,9 +1728,9 @@ impl Fluid {
                     .speed
                     .get_or_insert_with(|| fastest::OfAGas::new(device));
                 let times = self.clock.pass();
-                // Its flow now, and before the pressure's push ([`Sim::step_once`]).
-                let flow = [V[sim.v], V[1 - sim.v]].map(|i| &sim.grids[i]);
-                speed.ask(device, queue, &sim.fastest, flow, times);
+                // Its flow now, and before the pressure's push ([`Sim::step_once`]), and the gas.
+                let of = [V[sim.v], V[1 - sim.v], D[sim.d]].map(|i| &sim.grids[i]);
+                speed.ask(device, queue, &sim.fastest, of, times);
             }
         }
         Ok(())
@@ -1809,6 +1833,9 @@ impl Fluid {
         block[47] = dt as f32 / SCATTER_TIME;
         if starts && s.keeps_taken(e) {
             block[43] = 0.0;
+        }
+        if let Some(Rim { band, .. }) = self.rims.get(key) {
+            (block[BAND], block[BAND + 1]) = (band.deep, band.push);
         }
         block[(RESCALE - APP_UNIFORMS_MAX) / 4] = rescale;
         // (None from a pressure that starts afresh.)

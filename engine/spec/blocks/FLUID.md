@@ -524,7 +524,10 @@ Those with "yes" under Music may follow it ("Settings that follow the music").
 - **What leaves the rim** is worked out on the processor once a frame at 1,024 places round it, clockwise
   from the left: gas, and the push on it straight out and clockwise (`Jets::rim`). The solver
   reads it as a texture (`Fluid::rim`, `sim_rim`) and gives it to the air just outside the rim, thinning as
-  e^(-depth / 0.035 radii), none past 1.12 radii: gas at 7 a second, push at 40 radii a second².
+  e^(-depth / 1.03 mm), none past 3.43 times that: gas at 7 a second, push at 1,176 mm a second². They are
+  lengths on the screen, so a jet is as strong and as deep however big its solid is (0.80.0; they were 0.035 and 40
+  radii, and a record twice as big blew twice as hard). Round Vinyl's record on the phone's second page, 29.39 mm
+  from middle to rim, they are what they were.
 - **The dice** are a hash of Dice, the jet's number and which life it is on, so the same settings give the
   same jets in every app, on every device.
 
@@ -596,6 +599,15 @@ volume and hiss, ringing kicks, notes held through drums, a kick over a bass, a 
 ringing kick, two notes a tone apart, kicks over a held bass in a full song, a wobbling bass), `host::jets` (widths, speeds, places, several for one sound, places in sight), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
 holds, on coarse and fine cells).
 
+## A solid without a source, and its picture's colours
+
+An app that gives no source has its `Step::body` solid (`host/cover.wgsl`, 0.80.0): open from 0.995 of its radius out.
+With Cover colour (`cover_colour`, %, 0) above 0 and a picture on the body, that share of what the jets blow takes the
+picture's colour under each jet: the mean of three places from 0.985 of the radius in by Colour from deeper in
+(`cover_deeper`, % of the radius, 0 to 50, 3). The picture turns with the body (`Gases::turn`). At 0 the gas carries
+no colour, and costs nothing for it. Tests: `gas_freeze.rs`'s `jets_take_the_colours_of_the_picture_on_the_solid_as_it_turns`,
+`a_solid_without_a_source_holds_no_gas`.
+
 ## Settings that follow the music
 
 A gas's setting may follow the music (`host::follow`, 0.72.0; Olex 2027-01-01: "each parameter that can be driven by
@@ -633,6 +645,11 @@ it. So object does not create empty space").
 | Freezing time (`freeze_time`) | s | 0.05–5 | 1.5 | From a gas to frozen through. |
 | Thawing time (`freeze_thaw`) | s | 0.05–5 | 0.8 | And back. |
 | Frozen viscosity (`freeze_nu`) | mm²/s, log | 10–100,000,000 | 100,000 | ν, how thick it gets: low, hot honey, high, very cold. |
+| Light while paused (`pause_glow`) | % | 0–100 | 73 | How bright the gas's light still is on the screen (0.80.0). |
+
+- The light follows the pause, with Freeze off too (0.80.0): over the Freezing time the rim light, the glow and with
+  them their bloom fall to Light while paused, and what drifts in them comes to a stand; over the Thawing time all of it
+  comes back. (Of light, that is the square: a screen's numbers aren't light.)
 
 - Viscosity alone would carry a push further the thicker the gas. So the frozen gas is also held where it is by a
   drag ν / L² (Brinkman's law, a thick fluid in a fine mesh): what the solid drags along falls to 1/e over L, whatever ν is, and the
@@ -654,6 +671,9 @@ it. So object does not create empty space").
 - The flow is solved once a frame, in three pressure cycles while the solid moves, and goes along with the solid
   through the step (`sim_back_by`), so a fast swipe costs no more steps than a slow one.
 - Frozen and left alone, no step is taken.
+- Frozen or not, a gas says when it needs its app (`Gases::needs`, `host::rest`, 0.80.0): not once nothing blows,
+  no light goes up or down, and what gas there is stands frozen or is too thin to show (under 0.001 everywhere,
+  as read back from the card), for half a second. Anything told anew wakes it: its place, its body, a setting, its picture.
 
 It is right when (`rust/tests/gas_freeze.rs`): a paused gas stays as it is and has no flow; where a solid moved
 away, slow or fast, there is gas again, and none is lost; taken back, the swirls are nearly as they were; it stays

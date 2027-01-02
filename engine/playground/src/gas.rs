@@ -37,8 +37,6 @@ macro_rules! own {
 own! {
     SIZE = "Record" "record_size" "Record size" 374.0, 60.0, 1200.0, 1.0,
         "The record's diameter, px (374: Vinyl's on the phone's second page), up to four fifths of the page. The mouse wheel changes it too.";
-    COVER = "Gas colour" "cover_colour" "Cover colour" 0.0, 0.0, 100.0, 1.0,
-        "How much of the gas takes the label's colour over the jet it comes from, % (0 off).";
     HUE = "Gas colour" "gas_hue" "Hue" 25.0, 0.0, 360.0, 1.0,
         "The gas's colour, degrees round the colour wheel (Vinyl's comes from the song's cover).";
     VIVID = "Gas colour" "gas_vividness" "Vividness" 0.68, 0.0, 1.0, 0.01,
@@ -150,7 +148,7 @@ impl GasScene {
         let block = [
             cx, cy, d, 0.0,
             hand.x, hand.y, hand.vx, hand.vy,
-            self.get(G::COVER) / 100.0, self.angle, 0.0, 0.0,
+            self.vals[S::COVER_COLOUR as usize] / 100.0, self.angle, 0.0, 0.0,
         ];
         block.iter().flat_map(|v| v.to_le_bytes()).collect()
     }
@@ -158,8 +156,7 @@ impl GasScene {
     /// Engine setting `s` as the record leaves it now: at rest it neither turns nor blows.
     fn now(&self, s: S) -> f32 {
         let of = match s {
-            S::SPIN | S::JET_POWER | S::JET_GAS | S::JET_HAZE | S::RIM_LIGHT => self.live,
-            S::GLOW_LIQUID => 0.5 + 0.5 * self.live,
+            S::SPIN | S::JET_POWER | S::JET_GAS | S::JET_HAZE => self.live,
             _ => 1.0,
         };
         self.vals[s as usize] * of
@@ -225,7 +222,7 @@ impl GasScene {
             ),
             body: Some([cx, cy, d / 2.0]),
             mm: MM,
-            colour: self.get(G::COVER) > 0.0,
+            colour: self.vals[S::COVER_COLOUR as usize] > 0.0,
         };
         gases.step(device, queue, KEY, SOURCE, &place, self.t)
     }
