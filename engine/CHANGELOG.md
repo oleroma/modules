@@ -1,5 +1,56 @@
 # engine changelog
 
+## 0.79.0
+
+Needs an app change: Wall
+
+A gas's step does about half the reading for the same picture (Vinyl's gas took 11.7 ms of a frame's 16.7 on the
+phone, and over 20 in its worst seconds).
+
+- Passes that read the same cells are one: a step of Vinyl's gas is 33 passes, were 47. At the phone's 424 × 924 cells
+  two steps read 145 million cells, were 272 million (47 % fewer), and move about 455 MB, were 771 MB (an estimate).
+  On software graphics that is a third less time. Not measured on a phone yet.
+- The gas's colour is kept in half floats. Over a second of Vinyl's gas in eleven scenes (sealed, squeezable, swiped,
+  a ring, eddies, cling, thick, paused) a colour is at most 3 steps of 255 off 0.77.0's, and 8 in one cell of a lifted
+  gas. The amount of gas and the steps a frame takes are the same.
+- No workgroup memory is added: it made the phone slower before (PR 47).
+- What an app must change: nothing for this. It holds 0.78.0, which Wall must change for.
+
+## 0.78.0
+
+Needs an app change: Wall
+
+One light for a gas, drawn whole by the engine (Olex 2027-01-02, in Wall's project: "App only talks to engine for its
+effects").
+
+- **Rim light** (`rim_*`, 12 settings) is the one light source: a lamp behind the solid, even all round or in patches
+  (Unevenness, Patch size, Patch drift). It takes the place of the light behind, its rim light and its beams (`back_*`,
+  31 settings, gone). Edge width is the bright line round the record.
+- **The gas's own glow** is the engine's too, with the Glow settings it shares with the liquid: Glow (`glow_liquid`), From
+  depth and From speed, by Vinyl's own formula. At 0 it is off and costs nothing; so is the lamp, each by itself.
+- **Gas colour**: the gas takes up to four colours and Colour variety (`gas_variety`), with its size and drift.
+- **Bloom** (`gas_bloom`, `gas_bloom_size`): the real light spread, over the record too.
+- Rim light, Edge width, Glow, Colour variety and Bloom can follow the music.
+- Fixed: dark and bright lines round the solid's edge, dust that took the colour of a trace of gas, and frames that only
+  lit the gas counted as steps in the work readout.
+- Vinyl's looks start as Vinyl looks today, with the edge as the lamp's: Rim light 50, Edge width 0.6, Glow 0.7.
+- What an app must change (Wall):
+  - Give `gases.tint` all the cover's colours, as a list of one to four, linear: `gases.tint(key, &colours)`. They
+    need no lifting to full brightness first.
+  - Draw nothing of the gas itself. Put `gas::WGSL` in front of the shader and show, in linear light,
+    `gas_light(light, …)` on black, the record over it, then add `gas_light(bloom, …)` over both, and turn the sum into
+    screen colours once with `gas_screen`. `light` is all of the gas's light: added to the app's own corona it shows twice.
+    A target that holds screen colours takes `gas_screen`'s as they are.
+    Where the record is a layer of its own, the gas's layer shows light and bloom together, and over the record goes
+    `gas_screen(gas_light(bloom, …), …)` blended as a screen, c + b (1 - c), so that it stays as faint as it is.
+    The corona, its colour pass, its edge and the glare over the record go.
+  - Its sliders become the engine's: lightStrength / 100 is `glow_liquid`, and `rim_light` is
+    100 × (lightStrength / 100)², both with its music; speedGlow / 100 is `glow_speed`; ringWidth is `rim_edge`; vary is `gas_variety`; bloom is half
+    as much in `gas_bloom`, at Bloom size 3. packGlow and quality have no successor.
+  - Carry saved values with `gas::carried` once, then forget the `back_*` ones. Values that were never saved start from
+    `gas::looks()`.
+  - Until the engine does the pause itself: times `glow_liquid`, `rim_light` and `gas_bloom` by what the app has now.
+
 ## 0.77.0
 
 Every beat blows a jet, from Wall's patch (Olex 2027-01-02: "I want to see jet firing on each beat", "We don't skip any

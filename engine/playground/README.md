@@ -7,7 +7,7 @@ of engine work are shown here. It opens in Chrome or Edge, on a computer or an A
 **It tests the real engine** (Olex 2026-12-28: "goolab is where we test real engine, not webpage", "Goolab
 is all what engine can do"). An effect is built in the engine first, with its settings in the engine's
 list; the page only shows it, and has none of its own. What the page adds is what an app would: a record
-to drag, a pointer, music, a light of the gas's own.
+to drag, a pointer, music, four colours for the gas.
 
 **The page: [Goo lab](https://claude.ai/artifact/EmaKgwwYc9T9fLXjTwsEh5)** (private to Olex). It is
 always updated at that link, never published as a new one.
@@ -19,7 +19,7 @@ always updated at that link, never published as a new one.
   (`gas::looks`; Vinyl: Random bursts, which it opens with, Big even curls, Long strands, Running wave, Music).
 - **The settings are the engine's own list**, read from the engine as the page starts: a new setting
   shows up by itself, once `settings::liquid_uses` or `gas::uses` names it. What belongs to a setting stands under it: its
-  randomness and its Music. The gas also has the page's record and light. Greyed settings do nothing at the moment.
+  randomness and its Music. The gas also has the page's record and its colours. Greyed settings do nothing at the moment.
 - **Music for Vinyl**, which its settings follow and whose notes may blow jets: Play a tune (made by the page), Your song (a file, which stays in the browser) or
   the Microphone (where the browser gives it). Their samples go to the engine as an app's would.
 - **Hold for the app's values** shows the app's look while it is held. **Copy what I changed** gives the

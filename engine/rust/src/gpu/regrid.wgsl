@@ -119,11 +119,10 @@ fn cs_flow(@builtin(global_invocation_id) id: vec3<u32>) {
     let v = select(vec4<f32>(0.0, 0.0, 1.0, 0.0), m.v * vec4<f32>(k, k, 1.0, k * k), m.any);
     textureStore(o_grid, vec2<i32>(id.xy), v);
 }
-// The step's aux (its spin and walls: what the next step's forces read of the last).
+// The spin and the gas (what the next step's forces read of the last).
 @compute @workgroup_size(8, 8)
-fn cs_aux(@builtin(global_invocation_id) id: vec3<u32>) {
-    let m = mean(vec2<i32>(id.xy));
-    textureStore(o_grid, vec2<i32>(id.xy), select(vec4<f32>(0.0, 0.0, 1.0, 0.0), m.v, m.any));
+fn cs_spun(@builtin(global_invocation_id) id: vec3<u32>) {
+    textureStore(o_pair, vec2<i32>(id.xy), mean(vec2<i32>(id.xy)).v);
 }
 // The pressure: a push over a step, speed times length.
 @compute @workgroup_size(8, 8)
