@@ -4975,27 +4975,36 @@ mod liquid {
         assert!(drifting > 1.2, "Drift moves nothing: {drifting:.2}");
     }
 
+    /// A thin liquid pulled by `rise` at Wave speed `wave` comes to rest.
+    ///
+    /// Olex 2026-12-18: "get rid of breaking parameters or uncontrollable behaviors". Rise
+    /// (the glass tilting) never let a liquid settle. The pull went into the flow cell by
+    /// cell and the pressure's slope across the cells' sides never quite cancelled it along
+    /// the curved wall: a thin liquid (Viscosity 0.012) kept streaming round the wall, faster
+    /// and faster (18 after 24 s, the still floor about 0.9). And a pull the layer can't hold
+    /// (Rise 250 at Wave speed 6.64) drained the top of the shape, whose empty cells then fell
+    /// at full speed forever. Now the pull tilts the level, in the pressure's own push, and a
+    /// cell run dry holds no flow.
+    fn comes_to_rest(rise: f32, wave: f32) {
+        let (device, queue, _turn) = device();
+        let mut run = Run::new(&device, &[("rise", rise), ("wave", wave), ("nu", 0.012)]);
+        run.go(&device, &queue, 24.0, |_| None);
+        let left = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
+        eprintln!("Rise {rise}, Wave speed {wave}: {left:.2} after 24 s");
+        assert!(
+            left < 1.5,
+            "Rise {rise}, Wave speed {wave}: still streaming, {left:.2}"
+        );
+    }
+
     #[test]
     fn a_liquid_pulled_along_the_screen_comes_to_rest() {
-        // Olex 2026-12-18: "get rid of breaking parameters or uncontrollable behaviors". Rise
-        // (the glass tilting) never let a liquid settle. The pull went into the flow cell by
-        // cell and the pressure's slope across the cells' sides never quite cancelled it along
-        // the curved wall: a thin liquid (Viscosity 0.012) kept streaming round the wall, faster
-        // and faster (18 after 24 s, the still floor about 0.9). And a pull the layer can't hold
-        // (Rise 250 at Wave speed 6.64) drained the top of the shape, whose empty cells then fell
-        // at full speed forever. Now the pull tilts the level, in the pressure's own push, and a
-        // cell run dry holds no flow.
-        let (device, queue, _turn) = device();
-        for (rise, wave) in [(40.0, 99.0), (250.0, 6.64)] {
-            let mut run = Run::new(&device, &[("rise", rise), ("wave", wave), ("nu", 0.012)]);
-            run.go(&device, &queue, 24.0, |_| None);
-            let left = speed(&run.map(&device, &queue, 0), &run.open(&device, &queue));
-            eprintln!("Rise {rise}, Wave speed {wave}: {left:.2} after 24 s");
-            assert!(
-                left < 1.5,
-                "Rise {rise}, Wave speed {wave}: still streaming, {left:.2}"
-            );
-        }
+        comes_to_rest(40.0, 99.0);
+    }
+
+    #[test]
+    fn a_liquid_pulled_harder_than_its_layer_holds_comes_to_rest() {
+        comes_to_rest(250.0, 6.64);
     }
 
     /// The settings that keep the liquid moving on purpose: Drift and Kept stirred are cheats, and
@@ -5100,8 +5109,13 @@ mod liquid {
     }
 
     #[test]
-    fn no_rise_or_solid_setting_at_either_end_breaks_the_liquid() {
-        holds_at(&[|s| s.min, |s| s.max], &["Rise", "Solid"]);
+    fn no_rise_or_solid_setting_at_its_least_breaks_the_liquid() {
+        holds_at(&[|s| s.min], &["Rise", "Solid"]);
+    }
+
+    #[test]
+    fn no_rise_or_solid_setting_at_its_most_breaks_the_liquid() {
+        holds_at(&[|s| s.max], &["Rise", "Solid"]);
     }
 
     #[test]

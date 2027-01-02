@@ -1,0 +1,13 @@
+# The engine compiled with some optimisation for its tests: they run several times faster than
+# without, and give the same numbers. Its dependencies aren't: that would take longer to compile than
+# it saves. (The engine apps get is built with --release, which this leaves alone.)
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 0
+
+# In the crates round the engine it is a dependency too.
+[profile.dev.package.engine]
+opt-level = 1

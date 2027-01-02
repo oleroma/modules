@@ -12,8 +12,13 @@ runs:
         components: rustfmt, clippy
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
-        shared-key: ci # the same cache for fallback.yml and cache.yml, which name their jobs differently
-        workspaces: ". -> build/target"
+        # Each kind of part compiles the engine its own way; the graphics chip's parts all alike.
+        shared-key: ci-${{ startsWith(inputs.part, 'gpu:') && 'gpu' || inputs.part || 'all' }}
+        # Where each crate is, and its target folder from there (full-check's).
+        workspaces: |
+          engine/rust -> ../../build/target
+          engine/dll -> ../../build/target
+          engine/android
         cache-on-failure: true
     # The liquid's tests need a graphics chip, which the runner has none of: Mesa's software one.
     - name: Software graphics chip

@@ -55,12 +55,12 @@ jobs:
 
   checks:
     if: ${{ inputs.checks }}
-    # The liquid's tests take most of the time, on a software graphics chip: four machines share them
+    # The liquid's tests take most of the time, on a software graphics chip: eight machines share them
     # evenly, by how long each took (engine/rust/tests/gpu_fluid.times).
     strategy:
       fail-fast: false
       matrix:
-        part: [rest, "gpu:1/4", "gpu:2/4", "gpu:3/4", "gpu:4/4"]
+        part: [rust, apps, "gpu:1/8", "gpu:2/8", "gpu:3/8", "gpu:4/8", "gpu:5/8", "gpu:6/8", "gpu:7/8", "gpu:8/8"]
     uses: ./.github/workflows/build.yml
     with:
       checks: true
