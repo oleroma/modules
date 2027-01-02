@@ -69,6 +69,19 @@ impl Sight {
         let (px, py) = (cx - far * cos, cy - far * sin);
         (x..=x + w).contains(&px) && (y..=y + h).contains(&py)
     }
+
+    /// How much of the rim is in sight, 0..1.
+    fn share(&self) -> f32 {
+        const LOOKS: usize = 128;
+        let seen = (0..LOOKS).filter(|k| self.sees(*k as f32 / LOOKS as f32));
+        seen.count() as f32 / LOOKS as f32
+    }
+
+    /// Whether one more jet opens in sight, `seen` of the `blowing` ones like it being there: as many do as a
+    /// rim all in sight would have on the part that is, and always one. (All of them there ran together.)
+    fn wants(&self, seen: usize, blowing: usize) -> bool {
+        seen == 0 || (seen + 1) as f32 <= self.share() * (blowing + 1) as f32 + 0.5
+    }
 }
 
 /// What the jets are to be. Shares and randomness are 0..1.
@@ -350,6 +363,8 @@ pub struct Jets {
 /// The jets a sound opened.
 #[derive(Clone, Debug)]
 struct Opened {
+    /// Its part, as [`Notes::parts`] has them.
+    part: usize,
     places: Vec<f32>,
     /// Half the width of each, turns.
     halves: Vec<f32>,
@@ -409,13 +424,14 @@ fn note_slot(one: usize) -> usize {
 }
 
 /// Where on the rim (turns) jet `one` of the music's sound `v` opens, the solid having `turned` so far:
-/// by chance in sight, if any of it is, and as far from the jets that blow (`taken`: where each is, and half
-/// its width, turns) as [`Notes::apart`] asks.
+/// by chance, in sight or out of it as `seen` says ([`Sight::wants`]), if any of the rim is, and as far from
+/// the jets that blow (`taken`: where each is, and half its width, turns) as [`Notes::apart`] asks.
 fn place_of(
     seed: u32,
     n: &Notes,
     v: &Voice,
     (one, turned): (usize, f32),
+    seen: bool,
     taken: &[(f32, f32)],
 ) -> f32 {
     let throw = |again: usize| {
@@ -425,7 +441,7 @@ fn place_of(
     let mut places: Vec<f32> = (0..TRIES).map(throw).collect();
     if let Some(sight) = n.sight {
         let first = places[0];
-        places.retain(|at| sight.sees(at + turned));
+        places.retain(|at| sight.sees(at + turned) == seen);
         if places.is_empty() {
             places.push(first);
         }
@@ -546,12 +562,22 @@ impl Jets {
             for o in self.opened.values() {
                 taken.extend(o.places.iter().copied().zip(o.halves.iter().copied()));
             }
+            // Those of its part (lows, mids or highs) whose sounds still last.
+            let part = n.taste.part(v.hz) as usize;
+            let blowing = self.opened.values();
+            let blowing = blowing.filter(|o| o.part == part && o.heard == now);
+            let mut alike: Vec<f32> = blowing.flat_map(|o| &o.places).copied().collect();
             let before = taken.len();
             // (It opens before its sound is as loud as it gets: room for the widest it may become.)
             let mut full = *v;
             full.loudest = 1.0;
             for one in 0..n.many(c.seed, v) {
-                let place = place_of(c.seed, n, v, (one, turned), &taken);
+                let seen = n.sight.is_none_or(|sight| {
+                    let seen = alike.iter().filter(|at| sight.sees(**at + turned));
+                    sight.wants(seen.count(), alike.len())
+                });
+                let place = place_of(c.seed, n, v, (one, turned), seen, &taken);
+                alike.push(place);
                 taken.push((place, half(&self.of_note(c, n, &full, (one, place)))));
             }
             let (places, halves) = taken.split_off(before).into_iter().unzip();
@@ -559,6 +585,7 @@ impl Jets {
             self.opened.insert(
                 v.number,
                 Opened {
+                    part,
                     places,
                     halves,
                     heard,
@@ -930,7 +957,7 @@ mod tests {
     fn note(c: &Control, number: u32, hz: f32, loud: f32) -> Jet {
         let n = c.notes.expect("notes");
         let v = Voice::sounding(number, hz, loud);
-        let place = place_of(c.seed, &n, &v, (0, 0.0), &[]);
+        let place = place_of(c.seed, &n, &v, (0, 0.0), true, &[]);
         Jets::default().of_note(c, &n, &v, (0, place))
     }
 
@@ -1160,21 +1187,19 @@ mod tests {
         }
     }
 
-    /// A record half off the screen's left edge, as Wall's: its jets open on the half that shows.
+    /// A record half off the screen's left edge, as Wall's: a lone sound's jet opens on the half that shows.
     #[test]
-    fn jets_open_where_they_are_in_sight_and_stay_there() {
+    fn a_jet_opens_in_sight_and_stays_there() {
         let sight = Sight {
             body: [0.0, 50.0, 30.0],
             rect: [0.0, 0.0, 100.0, 100.0],
             room: 6.0,
         };
         let c = several(4.0, Some(sight));
-        let (mut all, mut seen) = (0, 0);
         for k in 0..200 {
             let mut jets = Jets::default();
             let at = opened(&mut jets, &c, k);
-            all += at.len();
-            seen += at.iter().filter(|at| sight.sees(**at)).count();
+            assert!(sight.sees(at[0]), "{k}");
             // The solid turns half round and moves off: they stay where they opened on it.
             jets.turns = 0.5;
             let far = Sight {
@@ -1183,13 +1208,66 @@ mod tests {
             };
             assert_eq!(opened(&mut jets, &several(4.0, Some(far)), k), at);
         }
-        assert_eq!(seen, all);
         // With nothing in sight they open anyway.
         let none = Sight {
             body: [-500.0, 50.0, 30.0],
             ..sight
         };
         assert!(!opened(&mut Jets::default(), &several(1.0, Some(none)), 1).is_empty());
+    }
+
+    /// Olex 2027-01-02, of a record mostly off the screen: "all jets are bunching up in area of rim that left on
+    /// screen and it makes them much more intense ... Fix that behavior so that they look same way on first
+    /// screen as on second one".
+    #[test]
+    fn a_rim_partly_in_sight_has_as_many_jets_on_that_part_as_one_all_in_sight() {
+        let sight = Sight {
+            body: [0.0, 50.0, 30.0],
+            rect: [0.0, 0.0, 100.0, 100.0],
+            room: 6.0,
+        };
+        let seen = |hides: bool| {
+            let c = several(1.0, hides.then_some(sight));
+            let mut jets = Jets::default();
+            let (mut all, mut least) = (0, usize::MAX);
+            for step in 0..100u32 {
+                // Ten hats at a time, one new each time.
+                let sounds: Vec<Voice> = (step..step + 10)
+                    .map(|n| Voice::sounding(n, 8000.0, 1.0))
+                    .collect();
+                jets.advance(&c, f64::from(step) * 0.05);
+                jets.rim(&c, &sounds);
+                let at = sounds.iter().flat_map(|v| &jets.opened[&v.number].places);
+                let there = at.filter(|at| sight.sees(**at)).count();
+                all += there;
+                least = least.min(there);
+            }
+            (all as f32 / 100.0, least)
+        };
+        let ((part, least), (whole, _)) = (seen(true), seen(false));
+        assert!((part - whole).abs() < 1.0, "{part} {whole}");
+        assert!(least >= 1);
+        // A kick among all those hats is the only one of its kind: it shows.
+        let mut v: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
+        v[S::NOTE_LOWS as usize] = 100.0;
+        v[S::NOTE_HIGHS as usize] = 100.0;
+        let c = Control {
+            notes: Notes::of(&v).map(|n| Notes {
+                sight: Some(sight),
+                ..n
+            }),
+            ..notes(0.5)
+        };
+        let sounds = |k: u32| {
+            let hats = (0..10).map(move |n| Voice::sounding(100 * k + n, 8000.0, 1.0));
+            hats.chain([Voice::sounding(100 * k + 10, 60.0, 1.0)])
+                .collect::<Vec<_>>()
+        };
+        for k in 0..50 {
+            let mut jets = Jets::default();
+            jets.rim(&c, &sounds(k));
+            assert!(sight.sees(jets.opened[&(100 * k + 10)].places[0]), "{k}");
+        }
     }
 
     #[test]

@@ -1,5 +1,13 @@
 # engine changelog
 
+## 0.76.1
+
+- A record partly off the screen no longer has all its jets on the part that shows (Olex 2027-01-02: "on first screen,
+  all jets are bunching up in area of rim that left on screen and it makes them much more intense"). With Room in sight
+  (`note_room`) every note's jet opened there. Now as many do as that part of the rim has when all of it is in sight, and
+  the others open out of sight; of the lows, the mids and the highs that sound, at least one each shows.
+- What an app must change: nothing from 0.76.0 on.
+
 ## 0.76.0
 
 Needs an app change: Wall
