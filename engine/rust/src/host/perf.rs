@@ -105,6 +105,21 @@ impl Level {
     }
 }
 
+/// The frames a second a liquid that only drifts is drawn at, and how fast it must move somewhere to
+/// be more than that, CSS px a second.
+const DRIFT_FPS: i32 = 30;
+const DRIFTING: f32 = 24.0;
+
+/// The rate to draw a liquid at now, frames a second: `fps`, the governor's, while it moves faster
+/// anywhere than a drift (`quick`, CSS px a second); drifting, no more often than an eye sees.
+pub fn draw_fps(fps: i32, quick: f32) -> i32 {
+    if quick > DRIFTING {
+        fps
+    } else {
+        fps.min(DRIFT_FPS)
+    }
+}
+
 /// The most sparkles a level may carry, times as many as the liquid has at a share of 1.
 pub const MOST_SPARKLES: f32 = 3.0;
 

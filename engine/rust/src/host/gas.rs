@@ -117,6 +117,11 @@ const MUSIC_BEFORE: [(&str, f32); 13] = [
     ("music_quietest", -24.0),
 ];
 
+/// Whether `name` is one of the settings the music's jets had of their own before 0.72.0 ([`carried`]).
+pub fn was_music(name: &str) -> bool {
+    MUSIC_BEFORE.iter().any(|(n, _)| *n == name)
+}
+
 /// The music's jets as they were saved before 0.72.0, when they had sliders of their own, as today's
 /// settings: what to set so that they blow as they did. `saved` gives a setting's value by its name, the
 /// old ones' where saved and today's as they are now. Empty when nothing old is saved.

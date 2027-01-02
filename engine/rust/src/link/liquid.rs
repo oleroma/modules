@@ -6,14 +6,15 @@
 //! (DIPs) from the middle of the shape's box.
 
 use super::maps::{self, Freed, Maps};
-use super::tools::{put_mode, read_mode, read_vals, Values};
+use super::motion::Plan;
+use super::tools::{level_name, put_mode, read_mode, read_vals, Values};
 use super::{no_call, Part, Serve};
 use crate::governor::Mode;
 #[cfg(feature = "gpu")]
 use crate::gpu::handoff::{Graphics, On};
 #[cfg(feature = "gpu")]
 use crate::host::Chip;
-use crate::host::{argb, Host, Part as TextPart, Shape, Shown, EMISSION};
+use crate::host::{argb, perf, Host, Part as TextPart, Shape, Shown, EMISSION};
 use crate::look;
 use crate::pack::{self, fields, Fields, Pack, Val};
 use std::sync::Arc;
@@ -40,11 +41,15 @@ pub struct Seen {
     pub emission: f32,
     /// A step's length, s.
     pub step: f32,
+    /// How stirred it is as a whole, by the same rule as the look's at each place ([`look::stir`]).
+    pub stir: f32,
+    /// How it moves at the walls, shape by shape, for the body it is in ([`super::motion::Trail::push_rim`]).
+    pub rim: [f32; 5],
 }
 
 fields!(Seen {
     f ripple, f top, f core_x, f flat, f energy, f flow_x, f flow_y, f curl, f shear, f skin,
-    f shell, f emission, f step,
+    f shell, f emission, f step, f stir, fa rim,
 });
 
 /// The text's shallows' zone: 0..255 a device px, on the text as it was given.
@@ -66,6 +71,8 @@ pub(super) struct Served {
     zone: u64,
     /// The maps moved on since the app was last given them.
     drawn: bool,
+    /// Nothing is drawn yet where it runs now: its first step is taken at once.
+    blank: bool,
     #[cfg(feature = "gpu")]
     card: Option<(On, Graphics)>,
     /// Why the liquid isn't on the graphics chip, when it should be.
@@ -90,6 +97,7 @@ impl Default for Served {
             names: look::wgsl_uniforms(),
             zone: 0,
             drawn: false,
+            blank: true,
             #[cfg(feature = "gpu")]
             card: None,
             error: None,
@@ -160,6 +168,11 @@ impl Served {
                     h.pour(&self.shape, (x, y), argb([r, g, b], 1.0));
                 }
             }
+            "pour_new" => h.pour_new(&self.shape, point(v)),
+            "frame" => {
+                let (work, gap) = point(v);
+                h.frame_time(work, gap);
+            }
             "switched" => h.switched(v.bool().unwrap_or(true)),
             "dt" => {
                 let steps = self.advance(v.f32().unwrap_or(0.0))?;
@@ -215,14 +228,30 @@ impl Served {
         }
         if n > 0 {
             self.stepped(n)?;
+            self.blank = false;
         }
         Ok(n)
+    }
+
+    /// The first step where it runs now, taken before its time has come so that there are maps to
+    /// draw at once. How many steps it took.
+    fn first(&mut self) -> Result<usize, String> {
+        if !self.blank {
+            return Ok(0);
+        }
+        self.host.step(self.host.step_len(), &self.shape, None);
+        self.stepped(1)?;
+        self.blank = false;
+        Ok(1)
     }
 
     /// What the app draws and hears it by.
     fn show(&mut self, out: &mut Pack) -> Result<(), String> {
         if self.shape.half() <= 0.0 {
             return Ok(());
+        }
+        if self.first()? > 0 {
+            out.i("", "steps", 1);
         }
         let (b, h) = (&self.shape, &self.host);
         let (o, st, fx) = (h.out(), h.slosh(), h.skin_glow());
@@ -240,8 +269,14 @@ impl Served {
             shell: fx.thickness,
             emission: EMISSION,
             step: h.step_len(),
+            stir: look::stir(o.shear, o.top),
+            rim: std::array::from_fn(|k| o.push[k]),
         }
         .put(out, "");
+        let mut plan = Pack::new();
+        self.plan().put(&mut plan, "");
+        out.bs("", "plan", plan.bytes());
+        out.text("", "level", &level_name(h.level()));
         // No finger on the liquid: Rings under the stream ring where the tab's pour falls.
         let at = Shown {
             x: b.cx,
@@ -251,6 +286,7 @@ impl Served {
         let mut look = Vec::new();
         h.uniforms(&self.names, b, &at, &mut look);
         out.fs("", "look", &look[..4 * self.names.len()]);
+        out.fs("", "liquid", &h.liquid_block(b));
         if self.zone != h.zones_made {
             self.zone = h.zones_made;
             let m = &h.maps[4];
@@ -271,6 +307,26 @@ impl Served {
             out.text("", "error", e);
         }
         Ok(())
+    }
+
+    /// What the liquid's own governor lets a frame spend ([`Host::frame_time`]).
+    fn plan(&self) -> Plan {
+        let (h, b) = (&self.host, self.host.budget());
+        let (gov, p) = h.pace();
+        let quick = h.out().top * h.ripple(&self.shape);
+        Plan {
+            fps: p.fps,
+            budget_ms: p.budget_ms(),
+            cells: b.dot_cells(perf::DOT_R),
+            steps: p.liquid_hz,
+            sparkles: p.sparkles,
+            lobes: p.rim_lobes,
+            rung: gov.rung() as i32,
+            work_ms: gov.averages().0,
+            level_fps: b.fps,
+            detail: b.detail,
+            draw_fps: perf::draw_fps(p.fps, quick),
+        }
     }
 
     /// The maps' own uniform block: the grid's reach and cells, the glints' cells and size.
@@ -360,7 +416,7 @@ impl Served {
         self.host.detach_chip();
         self.host.gpu = false;
         self.card = None;
-        self.drawn = false;
+        (self.drawn, self.blank) = (false, true);
         self.error = None;
         let Some(on) = on else { return };
         let made = Graphics::new(&on).and_then(|g| {
@@ -441,6 +497,8 @@ pub struct Shot {
     /// The look's uniforms, four floats each in [`super::tools::Look::uniforms`]' order, the
     /// shape's box from (0, 0).
     pub look: Vec<f32>,
+    /// The rest of what it's lit and coloured by, for [`super::goo`] ([`Host::liquid_block`]).
+    pub liquid: Vec<f32>,
     pub zone: Option<Arc<Zone>>,
     /// The newest maps; none before the first step.
     pub maps: Option<Arc<Maps>>,
@@ -448,6 +506,10 @@ pub struct Shot {
     pub grid: String,
     /// Why it isn't on the graphics chip, when it was told to be.
     pub error: Option<String>,
+    /// What a frame may spend and the rate to draw at now ([`Plan::draw_fps`]), by the frames'
+    /// times the liquid was given ([`Liquid::frame`]), and the Performance level's name.
+    pub plan: Plan,
+    pub level: String,
 }
 
 /// The liquid.
@@ -582,6 +644,20 @@ impl Liquid {
         self.part.tell(|p| p.fs("", "pour", &[x, y, r, g, b]));
     }
 
+    /// Pours it in at `at` with no colour asked for: one of its own, unlike the last
+    /// ([`Host::pour_new`]).
+    pub fn pour_new(&mut self, at: (f32, f32)) {
+        self.at("pour_new", at);
+    }
+
+    /// A frame ended: its work (the app's own and the engine's) took `work_ms` and it came `gap_ms`
+    /// after the one before. The liquid's own governor goes by it ([`Shot::plan`]), and with Bigger
+    /// cells when slow on, coarsens its grid where no frame rate can be held: no [`super::motion::Pace`]
+    /// beside it is needed.
+    pub fn frame(&mut self, work_ms: f32, gap_ms: f32) {
+        self.at("frame", (work_ms, gap_ms));
+    }
+
     /// See [`Host::switched`].
     pub fn switched(&mut self, forward: bool) {
         self.part.tell(|p| p.b("", "switched", forward));
@@ -608,8 +684,15 @@ impl Liquid {
             },
             "zone" => zone = Some(read_zone(&v)),
             "look" => shot.look = v.f32s().collect(),
+            "liquid" => shot.liquid = v.f32s().collect(),
             "grid" => shot.grid = v.text(),
             "error" => shot.error = Some(v.text()),
+            "level" => shot.level = v.text(),
+            "plan" => {
+                let _ = pack::read(v.bytes(), |n, v| {
+                    shot.plan.take(n, &v);
+                });
+            }
             _ => {
                 shot.seen.take(n, &v);
             }

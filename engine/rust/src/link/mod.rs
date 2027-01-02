@@ -9,6 +9,7 @@
 //! part here:
 //!  - [`liquid::Liquid`]: the liquid in its shape, on the graphics chip, and what draws it (its
 //!    maps, the look's numbers, the text's zone);
+//!  - `goo::Goo` (feature `gpu`): that liquid drawn in the app's shape with one call in its shader;
 //!  - `gas::Gas` (feature `share-vulkan`): an app's gases, on the app's own graphics device;
 //!  - [`tools`]: the settings list and what the settings come to, and the look's shader;
 //!  - [`motion`]: the tab's trail and the frame-rate governor;
@@ -25,6 +26,8 @@
 
 #[cfg(feature = "share-vulkan")]
 pub mod gas;
+#[cfg(feature = "gpu")]
+pub mod goo;
 pub mod liquid;
 pub mod maps;
 pub mod motion;
@@ -39,7 +42,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The engine release this crate is: `engine/VERSION` (a test keeps them the same).
-pub const VERSION: &str = "0.77.0";
+pub const VERSION: &str = "0.81.0";
 
 /// The table an engine file gives. `call` returns 0 when it worked; its output stays valid until
 /// the next call on the same object.
@@ -491,6 +494,13 @@ pub fn status() -> String {
         None if why.is_empty() => format!("built-in engine {VERSION}"),
         None => format!("built-in engine {VERSION} ({why})"),
     }
+}
+
+/// The app can't use what the engine of `generation` gave it, `why` says (its look doesn't compile
+/// in the app's shader): back to the built-in engine for good, as when a call fails. Nothing when
+/// another engine was installed since.
+pub fn refuse(generation: u32, why: &str) {
+    failed(generation, why);
 }
 
 /// A call into the engine of `generation` failed: back to the built-in engine for good (until a

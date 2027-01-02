@@ -22,6 +22,7 @@ pub mod music;
 mod pace;
 pub mod perf;
 pub mod profile;
+pub mod saved;
 pub mod settings;
 
 pub use crate::governor::{Mode, Step};
@@ -155,6 +156,17 @@ pub fn hue_of(c: [f32; 3]) -> Option<f32> {
         (c[0] - c[1]) / d + 4.0
     };
     Some(h / 6.0)
+}
+
+/// A skin glow's strength and its shell, px, in a shape `half` px thick either way, as the look takes
+/// them: none for no glow, and never thinner than shows.
+fn skin_of(fx: &glow::InnerFx, half: f32) -> (f32, f32) {
+    if fx.strength <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let shell = fx.thickness.max(glow::MIN_SHELL);
+    let px = (shell * half).max(0.25 * (shell / 0.01).min(1.0));
+    (fx.strength, px)
 }
 
 /// A bright colour of hue `h` (0..1) and saturation `s` (0..1), as HSV with value 1.
@@ -307,6 +319,8 @@ pub struct Host {
     outline_domain: Option<([f32; 2], Arc<Domain>)>,
     /// How far the shape's middle moved through the liquid since the last step, CSS px.
     shift: (f32, f32),
+    /// The last pour's hue that had none of its own ([`Host::next_hue`]).
+    hue: f32,
     /// Where the finger was last step and where ink poured, which and in what colour (px from the shape's
     /// middle); none if none did.
     finger_was: Option<(f32, f32)>,
@@ -368,6 +382,7 @@ impl Default for Host {
             outline_domain: None,
             stir: 0.0,
             shift: (0.0, 0.0),
+            hue: 0.12,
             finger_was: None,
             pour_was: None,
             #[cfg(feature = "gpu")]
@@ -521,6 +536,22 @@ impl Host {
         self.input.pour_y = at.1 / r;
         self.input.ink_color = argb;
         self.input.pour_from = 0;
+    }
+
+    /// Pours the liquid in at `at` with no colour asked for: a new one each time, as vivid as the
+    /// liquid and as far from the last as can be ([`Host::next_hue`]).
+    pub fn pour_new(&mut self, shape: &Shape, at: (f32, f32)) {
+        let hue = self.next_hue();
+        let rgb = hsv(hue, self.get(S::LIQUID_SATURATION));
+        self.pour(shape, at, argb(rgb, 1.0));
+    }
+
+    /// The hue (0..1) of the next pour that has none of its own: the golden angle on round the
+    /// colour wheel, so no two after each other are alike.
+    pub fn next_hue(&mut self) -> f32 {
+        const GOLDEN: f32 = 0.381_966;
+        self.hue = (self.hue + GOLDEN) % 1.0;
+        self.hue
     }
 
     /// Where the pour's stream falls now, if anything pours, in the picture (CSS px, as
@@ -1527,20 +1558,7 @@ impl Host {
         let fx = self.skin_glow();
         let look = &self.input.look;
         let half = b.half() * s;
-        // The skin glow, as `innerGlow` and `put` set it.
-        let inner = if fx.strength > 0.0 {
-            fx.thickness.max(glow::MIN_SHELL)
-        } else {
-            0.0
-        };
-        let (sa, ia) = if inner > 0.0 {
-            (
-                fx.strength,
-                (inner * half).max(0.25 * (inner / 0.01).min(1.0)),
-            )
-        } else {
-            (0.0, 0.0)
-        };
+        let (sa, ia) = skin_of(&fx, half);
         let shallow = self.shallow_now();
         let skin = v(S::SKIN_TIGHT).clamp(0.0, 1.0);
         // Swipely's surface pattern: none when its strength is 0; rings where the stream presses.
@@ -1556,7 +1574,7 @@ impl Host {
             cy: at.y,
             r: self.ripple(b),
             lamp: self.lamp(),
-            tau: if inner > 0.0 { fx.tau() } else { 0.0 },
+            tau: if sa > 0.0 { fx.tau() } else { 0.0 },
             fx,
             look,
             st: &self.slosh,
@@ -1697,10 +1715,33 @@ impl Host {
 
     /// The dot's own block of uniforms (host.wgsl's `Dot`): where it is, its grids, its body's
     /// colour, its skin glow (`glow`: strength and reach), and the page.
+    /// What draws the liquid in `b` besides the look's uniforms ([`Host::uniforms`]), as
+    /// look/liquid.wgsl's `LIQUID` has it: the skin's glow (its strength, its shell in px, how opaque
+    /// it is, how far shapes melt in px), the liquid's colour and dye, the glow's colour, and whether
+    /// there are maps to read and how stirred it is.
+    pub fn liquid_block(&self, b: &Shape) -> [f32; crate::look::LIQUID_FLOATS] {
+        let s = self.dpr;
+        let (sa, ia) = skin_of(&self.skin_glow(), b.half() * s);
+        let on = f32::from(u8::from(self.steps > 0));
+        let stir = crate::look::stir(self.out.shear, self.out.top);
+        let rows = [
+            [sa, ia, 1.0, 10.0 * s],
+            self.water(),
+            [EMISSION, EMISSION, EMISSION, 1.0],
+            [on, stir, 0.0, 0.0],
+        ];
+        std::array::from_fn(|k| rows[k / 4][k % 4])
+    }
+
+    /// The liquid's colour (sRGB) and dye, as its shapes are filled.
+    fn water(&self) -> [f32; 4] {
+        let [r, g, b] = self.body();
+        [r, g, b, self.dye()]
+    }
+
     fn dot_block(&self, b: &Shape, k: &Ready, half: f32, glow: (f32, f32)) -> [[f32; 4]; 8] {
         let (s, cx, cy) = (k.s, k.cx, k.cy);
         let (sa, ia) = glow;
-        let body = self.body();
         let o = &self.out;
         let reach = if o.reach_x > 0.0 {
             (o.reach_x, o.reach_y)
@@ -1731,7 +1772,7 @@ impl Host {
             [cx * s, cy * s, b.rc * s, 0.0],
             grid,
             glints,
-            [body[0], body[1], body[2], self.dye()],
+            self.water(),
             [sa, ia, 1.0, 10.0 * s],
             [EMISSION, EMISSION, EMISSION, 1.0],
             [self.back[0], self.back[1], self.back[2], 0.0],

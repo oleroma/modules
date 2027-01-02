@@ -428,6 +428,164 @@ fn the_trail_through_a_file_moves_as_the_built_in_one() {
 }
 
 #[test]
+fn the_trail_goes_to_any_item_from_any_clock() {
+    let _turn = alone();
+    let run = |first: i64, began: i64| {
+        let mut t = Trail::default();
+        t.set(&Values::of(APP));
+        let poses = (0..40).map(|k| {
+            t.step(&Stride {
+                to: if k < 5 { first } else { first - 2 },
+                now: began + 16 * k,
+                speed: f32::NAN,
+                lobes: RIM_LOBES,
+                ..Stride::default()
+            });
+            (t.pose.head_by, t.pose.tail_by, t.pose.pinch, t.pose.moving)
+        });
+        let poses: Vec<_> = poses.collect();
+        (poses, t.pose)
+    };
+    let (own, _) = run(1000, 1);
+    assert!(own.iter().any(|p| p.0.abs() > 0.5), "it goes: {own:?}");
+    // Down to items below 0, on a clock that starts at 0.
+    let (others, last) = run(1, 0);
+    assert_eq!(others, own);
+    assert_eq!(last.head, -1.0 + last.head_by);
+}
+
+#[test]
+fn the_rim_wobbles_as_the_tab_lands_and_as_the_liquid_pushes_it() {
+    let _turn = alone();
+    let run = |rim: Option<[f32; 5]>, wobble: f32| {
+        let mut vals = Values::of(APP);
+        vals.set("gel_softness", 60.0);
+        vals.set("gel_rim", wobble);
+        let mut t = Trail::default();
+        t.set(&vals);
+        let poses = (0..30).map(|k| {
+            if let Some(rim) = &rim {
+                t.push_rim(rim);
+            }
+            t.step(&Stride {
+                to: i64::from(k >= 5),
+                now: 16 * k,
+                speed: f32::NAN,
+                lobes: RIM_LOBES,
+                pushed: k > 5,
+                per_item: 5.0,
+                dt: 0.016,
+                ..Stride::default()
+            });
+            t.pose
+        });
+        poses.collect::<Vec<_>>()
+    };
+    let bent = |p: &Pose| (p.rim_at(0.0) / p.rim_at(1.0) - 1.0).abs();
+    let own = run(None, 100.0);
+    assert_eq!(own[0].rim_at(0.7), 1.0, "round at rest");
+    assert!(own.iter().any(|p| bent(p) > 0.01));
+    assert!(run(None, 0.0).iter().all(|p| bent(p) < 1e-6));
+    let pushed = run(Some([0.0, 1.0, 0.0, 0.0, 0.0]), 100.0);
+    assert!(pushed.iter().zip(&own).any(|(a, b)| a.rim3y != b.rim3y));
+}
+
+#[test]
+fn a_liquid_has_maps_to_draw_before_its_first_step_is_due() {
+    let _turn = alone();
+    let mut l = linked();
+    assert_eq!(l.advance(None), 1);
+    assert!(l.shot().maps.is_some());
+    assert_eq!(l.advance(None), 0, "only the first");
+}
+
+#[test]
+fn a_liquid_told_its_frames_slows_them_and_then_coarsens() {
+    let _turn = alone();
+    let mut vals = Values::of(APP);
+    vals.set("brake", 1.0);
+    let mut l = linked();
+    l.set(&vals);
+    l.advance(Some(DT));
+    let (first, grid) = (l.shot().plan, l.shot().grid.clone());
+    assert!(
+        first.fps > 30 && first.draw_fps == 30,
+        "it drifts: {first:?}"
+    );
+    for _ in 0..900 {
+        l.frame(60.0, 66.0);
+        l.advance(None);
+    }
+    let slow = l.shot().plan;
+    assert!(slow.fps < first.fps && slow.rung > first.rung, "{slow:?}");
+    l.advance(Some(DT));
+    assert_ne!(l.shot().grid, grid, "bigger cells");
+    assert!(!l.shot().level.is_empty());
+    l.moved((60.0, 0.0));
+    l.moved((60.0, 0.0));
+    let quick = (0..30).any(|_| {
+        l.advance(Some(DT));
+        l.shot().plan.draw_fps == l.shot().plan.fps
+    });
+    assert!(quick, "drawn at the full rate while it moves");
+}
+
+#[test]
+fn pours_with_no_colour_are_each_another() {
+    let _turn = alone();
+    let mut h = Host::default();
+    let shape = Direct::new().shape;
+    let inks: Vec<i32> = (0..3)
+        .map(|_| {
+            h.pour_new(&shape, (10.0, 0.0));
+            h.ink()
+        })
+        .collect();
+    assert!(inks[0] != inks[1] && inks[1] != inks[2] && inks[0] != inks[2]);
+    // And through the table it pours.
+    let dyed = |pour: bool| {
+        let mut l = linked();
+        for k in 0..20 {
+            if pour && k == 2 {
+                l.pour_new((60.0, 0.0));
+            }
+            l.advance(Some(DT));
+        }
+        pictures(l.shot().maps.as_ref().unwrap())[1].rgba.clone()
+    };
+    assert!(dyed(true) != dyed(false));
+}
+
+#[test]
+fn an_engine_whose_look_the_app_cant_use_is_left_for_the_built_in_one() {
+    let _turn = alone();
+    install_file();
+    let mut l = linked();
+    l.advance(Some(DT));
+    let (old, was) = (l.shot().generation, link::current().0);
+    link::refuse(was.wrapping_sub(1), "late");
+    assert!(link::in_file(), "another engine's look");
+    link::refuse(old, "no such function");
+    assert!(!link::in_file() && link::status().contains("no such function"));
+}
+
+#[test]
+fn saved_settings_of_an_older_engine_come_through_a_file() {
+    let _turn = alone();
+    install_file();
+    let saved = [("gravity", 0.2), ("depth", 2.0), ("newer", 1.0)];
+    let saved = saved.map(|(n, v)| (n.to_string(), v));
+    let r = tools::restore(APP, &saved);
+    assert_eq!(r.vals.get("depth"), Some(2.0));
+    assert_eq!(
+        r.became,
+        [("wave".to_string(), r.vals.get("wave").unwrap())]
+    );
+    assert_eq!(r.gone, ["gravity"]);
+    assert!(link::in_file());
+}
+
+#[test]
 fn the_governor_steps_down_when_frames_run_late() {
     let _turn = alone();
     install_file();

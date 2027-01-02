@@ -26,15 +26,44 @@ pub struct Pose {
     pub pinch: f32,
     /// Whether it still moves or rings.
     pub moving: bool,
+    /// How far on from the item it goes to ([`Stride::to`]) the head and the tail are, in items.
+    pub head_by: f32,
+    pub tail_by: f32,
+    /// Its rim's lobes (Rim wobble), shares of its radius: three along the way it goes and a
+    /// quarter of a lobe round, and four ([`Pose::rim_at`]).
+    pub rim3x: f32,
+    pub rim3y: f32,
+    pub rim4x: f32,
+    pub rim4y: f32,
+    /// Its size, per its own: breathing, and so much smaller that its lobes keep its area.
+    pub size: f32,
 }
 
-fields!(Pose { f head, f tail, f way, f pinch, b moving });
+fields!(Pose {
+    f head, f tail, f way, f pinch, b moving, f head_by, f tail_by, f rim3x, f rim3y, f rim4x,
+    f rim4y, f size,
+});
+
+impl Pose {
+    /// How many times as far from its middle the edge lies in direction `angle` (radians from the
+    /// row's own, clockwise down the screen), as its rim wobbles and it breathes: multiply each
+    /// point of the outline by it. 1 at rest.
+    pub fn rim_at(&self, angle: f32) -> f32 {
+        let (s3, c3) = (3.0 * angle).sin_cos();
+        let (s4, c4) = (4.0 * angle).sin_cos();
+        let lobes = self.rim3x * c3 + self.rim3y * s3 + self.rim4x * c4 + self.rim4y * s4;
+        // (Before its first step there is no size yet.)
+        let size = if self.size > 0.0 { self.size } else { 1.0 };
+        size * (1.0 + lobes)
+    }
+}
 
 /// One step of the trail towards item `to`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stride {
+    /// Any number: items before the first are below 0.
     pub to: i64,
-    /// The clock, ms (never 0).
+    /// The clock, ms, from whenever the app likes.
     pub now: i64,
     /// How fast the finger moves along the row, items a second (NaN: a plain snap).
     pub speed: f32,
@@ -70,11 +99,15 @@ pub struct Plan {
     /// The level's own frame rate and Cell size, px.
     pub level_fps: i32,
     pub detail: f32,
+    /// The rate to draw at right now: `fps`, or slower while the liquid only drifts
+    /// ([`perf::draw_fps`]). Only a liquid's own plan knows ([`super::liquid::Shot::plan`]); the
+    /// governor alone says `fps`.
+    pub draw_fps: i32,
 }
 
 fields!(Plan {
     i fps, f budget_ms, i cells, i steps, f sparkles, i lobes, i rung, f work_ms, i level_fps,
-    f detail,
+    f detail, i draw_fps,
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -86,6 +119,12 @@ pub(super) struct ServedTrail {
     /// The gel body the settings make, and how much it stretches and flattens (Softness).
     body: Option<GooPhysics>,
     squash: f32,
+    /// Where the trail's own numbers start since it was last forgotten: the first item it went to
+    /// and when, which are its [`ServedTrail::HOME`] and 1 ms (to the trail itself an item below 0
+    /// is none, and a clock at 0 not started).
+    from: Option<(i64, i64)>,
+    /// The liquid's push on the rim's lobes and size since the last step ([`Trail::push_rim`]).
+    rim: [f32; 5],
 }
 
 impl Serve for ServedTrail {
@@ -95,6 +134,7 @@ impl Serve for ServedTrail {
         pack::read(input, |n, v| match n {
             "settings" => vals = Some(v.bytes()),
             "reset" => reset = true,
+            "rim" => pack::copy_f32s(&mut self.rim, &v),
             _ => {
                 s.take(n, &v);
             }
@@ -106,6 +146,7 @@ impl Serve for ServedTrail {
         }
         if reset {
             self.trail.reset();
+            (self.from, self.rim) = (None, [0.0; 5]);
         }
         match verb {
             "set" => Ok(()),
@@ -119,27 +160,41 @@ impl Serve for ServedTrail {
 }
 
 impl ServedTrail {
+    /// The first item's number in the trail itself: as many as anyone goes back stay above 0.
+    const HOME: i64 = 1000;
+
     fn step(&mut self, s: &Stride) -> Pose {
         if let Some(body) = self.body.as_ref().filter(|_| s.pushed) {
-            // Only its flattening is drawn: the rim's lobes get no push.
-            let push = [0.0, 0.0, 0.0, 0.0, 0.0, s.flat];
+            let [a, b, c, d, e] = std::mem::take(&mut self.rim);
+            let push = [a, b, c, d, e, s.flat];
             self.trail
                 .liquid_push(body, s.along, s.per_item, Some(&push), 0.0, s.dt, s.lobes);
         }
+        let (item, began) = *self.from.get_or_insert((s.to, s.now));
+        let (to, now) = (s.to - item + Self::HOME, s.now - began + 1);
         let moving = self
             .trail
-            .step(s.to as i32, s.now, self.body.as_ref(), s.speed, s.lobes);
+            .step(to as i32, now, self.body.as_ref(), s.speed, s.lobes);
         let flat = GelBody::limit(
             self.trail.body.flat(),
             GooTrail::FLAT_KNEE,
             GooTrail::FLAT_TOP,
         );
+        let t = &self.trail;
+        let (head_by, tail_by) = (t.head() - to as f32, t.tail() - to as f32);
         Pose {
-            head: self.trail.head(),
-            tail: self.trail.tail(),
-            way: self.trail.direction(),
+            head: s.to as f32 + head_by,
+            tail: s.to as f32 + tail_by,
+            way: t.direction(),
             pinch: self.squash * GooTrail::FLATTEN * flat,
             moving,
+            head_by,
+            tail_by,
+            rim3x: t.rim3x(),
+            rim3y: t.rim3y(),
+            rim4x: t.rim4x(),
+            rim4y: t.rim4y(),
+            size: t.bounce() * t.rim_size(),
         }
     }
 }
@@ -215,6 +270,7 @@ impl ServedGovernor {
             work_ms: gov.averages().0,
             level_fps: budget.fps,
             detail: budget.detail,
+            draw_fps: p.fps,
         }
         .put(out, "");
         let stepped = match step {
@@ -260,6 +316,12 @@ impl Trail {
     /// Forgets the motion: the next step puts it straight where it belongs.
     pub fn reset(&mut self) {
         self.part.tell(|p| p.b("", "reset", true));
+    }
+
+    /// The liquid's push on its rim's lobes and size, for the next step that is `pushed`
+    /// ([`super::liquid::Seen::rim`]): left out, the lobes ring from the tab's own moving alone.
+    pub fn push_rim(&mut self, rim: &[f32; 5]) {
+        self.part.tell(|p| p.fs("", "rim", rim));
     }
 
     /// Moves on as `s` says.

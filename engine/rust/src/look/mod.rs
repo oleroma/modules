@@ -25,6 +25,23 @@ pub const WGSL: &str = include_str!("goo.wgsl");
 /// The liquid's maps and how the look reads them, as WGSL: the shader's second group, for an app
 /// that takes the maps through [`crate::link`]. It goes in just before [`WGSL`].
 pub const MAPS_WGSL: &str = include_str!("maps.wgsl");
+/// A liquid in an app's shape drawn whole (`liquidAt`), with all it takes: see [`liquid_wgsl`].
+const LIQUID_WGSL: &str = include_str!("liquid.wgsl");
+/// How many floats its own block (`LIQUID`) has ([`crate::host::Host::liquid_block`]).
+pub const LIQUID_FLOATS: usize = 16;
+
+/// The look with the liquid's maps and everything else it takes from a host, as one text for an app
+/// that draws the liquid through [`crate::link::goo`]: the shader's second and third groups, the
+/// look's own uniforms the third's first.
+pub fn liquid_wgsl() -> String {
+    const OWN: &str = "@group(0) @binding(0) var<uniform> U";
+    assert_eq!(WGSL.matches(OWN).count(), 1, "the look's uniforms");
+    let look = WGSL.replace(OWN, "@group(2) @binding(0) var<uniform> U");
+    // (What the look only has a stand-in for, this has.)
+    let host = [MAPS_WGSL, LIQUID_WGSL].join("\n");
+    splice(&format!("{host}\n// @look\n"), &look)
+}
+
 /// What each of [`MAPS_WGSL`]'s maps holds where nothing was drawn yet (RGBA): no flow, no dye, a
 /// flat surface, no glint.
 pub const MAPS_EMPTY: [[u8; 4]; 4] = [
@@ -48,6 +65,13 @@ pub fn wgsl_uniforms() -> Vec<&'static str> {
         .filter_map(|l| l.trim().split(':').next())
         .map(|n| n.trim_end_matches('_'))
         .collect()
+}
+
+/// How stirred a liquid is as a whole, 0 still, from its mean strain rate and its fastest flow
+/// (radii a second): the rule the look goes by at each place (goo.look's `flowStirAt`).
+pub fn stir(shear: f32, fast: f32) -> f32 {
+    const BY_SHEAR: f32 = 0.75;
+    BY_SHEAR * shear / goo::FLOW_SHEAR + (1.0 - BY_SHEAR) * fast / goo::FLOW_FAST
 }
 
 /// Puts the look into an app's shader where it says "// @look" (alone on its line). What the look

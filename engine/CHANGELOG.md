@@ -1,5 +1,32 @@
 # engine changelog
 
+## 0.81.0
+
+Needs an app change: oryx-win
+
+What apps worked out round the engine themselves is the engine's now, for every app (Olex 2027-01-02: "Apps should have
+only app specific code"). Everything is added beside what was there, so an app that changes nothing runs as before.
+
+- **The liquid drawn with one call** (`link::goo`): an app puts `Look::splice_liquid` into its shader, binds `Goo`'s two
+  groups and calls `liquidAt(p)`, p in px from its shape's top left. Its colours, skin glow, maps, text shallows and
+  distances to the edge come with it. Before, an app worked out the distances and the text's cover on the processor,
+  handed the look 17 numbers, and moved its uniforms to where the liquid was by name; a colour it kept a copy of didn't
+  follow the sliders. For what an app draws of its own round the liquid: `edgeAt(p)`, `depthAt(p, soft)`, `shoalAt(p)`
+  and `stirAt(p)`. The edge map is drawn on the graphics chip, only when the outline changes.
+- **First picture**: a liquid takes its first step at once where it runs, so there are maps before the first is due.
+- **How stirred it is** as a whole: `Seen::stir`, by the same rule as the look at each place.
+- **Tab**: `Stride::to` may be any item, below 0 too, and the clock may start anywhere. `Pose::head_by` and `tail_by`
+  say how far from the item it goes to. Rim wobble (`gel_rim`) can be drawn: `Pose::rim_at(angle)`, pushed by the
+  liquid with `Trail::push_rim(&seen.rim)`.
+- **A pour with no colour** (`Liquid::pour_new`, `Host::pour_new`): a new hue each time, as vivid as the liquid.
+- **Slow PC**: `Liquid::frame(work, gap)` gives the liquid its frames' times, so Bigger cells when slow (`brake`)
+  reaches it. `Shot::plan` is what a frame may spend; `Plan::draw_fps` is the rate to draw at now, 30 at most while the
+  liquid only drifts. No `Pace` beside the liquid is needed.
+- **Old saved settings** (`link::tools::restore`): saved names and values in, today's settings out, with what the old ones
+  became and which names to forget. Carries over Gravity, Feature size and the music jets' old sliders.
+- **A look that doesn't compile** in the app's shader: `link::refuse(generation, why)` goes back to the built-in engine.
+- What an app must change: nothing to stay as it is. Oryx takes the calls above and drops its own code for them.
+
 ## 0.77.0
 
 Every beat blows a jet, from Wall's patch (Olex 2027-01-02: "I want to see jet firing on each beat", "We don't skip any

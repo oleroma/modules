@@ -4,7 +4,7 @@
 use super::{current, no_call, Part, Serve, VERSION};
 use crate::governor::Mode;
 use crate::host::settings::{self, S, SETTINGS};
-use crate::host::{perf, profile, Host, Shape};
+use crate::host::{perf, profile, saved, Host, Shape};
 use crate::pack::{self, Pack, Val};
 use crate::work::{self, Work};
 use std::collections::HashMap;
@@ -35,6 +35,7 @@ impl Serve for Served {
             }
             "tune.status" => out.text("", "status", &crate::tune::status()),
             "settings" => put_settings(&said(input, "app")?, out)?,
+            "restore" => put_restored(input, out)?,
             "json" => out.text("", "json", &settings::json()),
             "budget" => put_budget(input, out)?,
             "shown" => {
@@ -48,6 +49,8 @@ impl Serve for Served {
                 out.text("", "wgsl", crate::look::WGSL);
                 out.text("", "maps", crate::look::MAPS_WGSL);
                 out.bs("", "empty", crate::look::MAPS_EMPTY.as_flattened());
+                out.text("", "liquid", &crate::look::liquid_wgsl());
+                out.i("", "liquid_floats", crate::look::LIQUID_FLOATS as i64);
                 out.fs("", "maps_uniform", &crate::look::MAPS_EMPTY_UNIFORM);
                 for n in crate::look::wgsl_uniforms() {
                     out.b("uniform.", n, true);
@@ -94,6 +97,32 @@ fn put_settings(app: &str, out: &mut Pack) -> Result<(), String> {
             p.text("", "last", l);
         }
         out.bs("", d.name, p.bytes());
+    }
+    Ok(())
+}
+
+/// An app's saved settings as this engine has them ([`saved::restore`]).
+fn put_restored(input: &[u8], out: &mut Pack) -> Result<(), String> {
+    let (mut app, mut all) = (String::new(), Vec::new());
+    let mut told = Ok(());
+    pack::read(input, |n, v| match n {
+        "app" => app = v.text(),
+        "saved" => {
+            told = numbers(v.bytes())
+                .map(|s| all = s.into_iter().map(|(n, v)| (n.to_string(), v)).collect());
+        }
+        _ => {}
+    })?;
+    told?;
+    let r = saved::restore(&app, &all).ok_or("no such app")?;
+    for (d, v) in SETTINGS.iter().zip(&r.vals) {
+        out.f("vals.", d.name, *v);
+    }
+    for (s, v) in &r.became {
+        out.f("became.", SETTINGS[*s as usize].name, *v);
+    }
+    for n in &r.gone {
+        out.b("gone.", n, true);
     }
     Ok(())
 }
@@ -309,6 +338,51 @@ impl Values {
     }
 }
 
+/// An app's saved settings as the engine in use has them ([`restore`]).
+#[derive(Clone, Debug)]
+pub struct Restored {
+    /// What to run with.
+    pub vals: Values,
+    /// What settings of an older engine became, for the app to save in their place, and those's
+    /// names, to forget once it did. Both empty when nothing old was saved.
+    pub became: Vec<(String, f32)>,
+    pub gone: Vec<String>,
+}
+
+/// The settings `app` saved, by name and as they are saved, in the engine in use: renamed and split
+/// ones carried over, one not saved as the app's own ([`Values::of`]). A saved name that is in
+/// none of what this gives is one the engine doesn't know: the app keeps it, a newer engine's.
+pub fn restore(app: &'static str, saved: &[(String, f32)]) -> Restored {
+    let mut r = Restored {
+        vals: Values::of(app),
+        became: Vec::new(),
+        gone: Vec::new(),
+    };
+    ask(
+        "restore",
+        |p| {
+            p.text("", "app", app);
+            let mut s = Pack::new();
+            for (name, v) in saved {
+                s.f("", name, *v);
+            }
+            p.bs("", "saved", s.bytes());
+        },
+        |n, v| {
+            let x = v.f32().unwrap_or(0.0);
+            match n.split_once('.') {
+                Some(("vals", name)) => {
+                    r.vals.set(name, x);
+                }
+                Some(("became", name)) => r.became.push((name.into(), x)),
+                Some(("gone", name)) => r.gone.push(name.into()),
+                _ => {}
+            }
+        },
+    );
+    r
+}
+
 /// The look's shader, as the engine in use has it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Look {
@@ -317,6 +391,10 @@ pub struct Look {
     /// The look and its maps ([`crate::look::WGSL`], [`crate::look::MAPS_WGSL`]).
     pub wgsl: String,
     pub maps: String,
+    /// The look with all it takes, for [`super::goo`] ([`crate::look::liquid_wgsl`]), and the floats
+    /// of the liquid's own block there. Empty from an engine older than 0.81.
+    pub liquid: String,
+    pub liquid_floats: usize,
     /// What each map holds before the liquid drew it (RGBA): how many maps there are.
     pub empty: Vec<[u8; 4]>,
     /// The maps' own uniform block (`MAPS`) then.
@@ -329,6 +407,12 @@ impl Look {
     /// The look and the maps it reads put into an app's shader ([`crate::look::splice`]).
     pub fn splice(&self, app: &str) -> String {
         crate::look::splice(app, &[self.maps.as_str(), &self.wgsl].join("\n"))
+    }
+
+    /// The same, for an app that draws the liquid whole ([`super::goo`]): its shader calls
+    /// `liquidAt(p)` and declares nothing for the look.
+    pub fn splice_liquid(&self, app: &str) -> String {
+        crate::look::splice(app, &self.liquid)
     }
 }
 
@@ -350,6 +434,8 @@ pub fn look() -> Look {
         |n, v| match n {
             "wgsl" => l.wgsl = v.text(),
             "maps" => l.maps = v.text(),
+            "liquid" => l.liquid = v.text(),
+            "liquid_floats" => l.liquid_floats = v.i64().unwrap_or(0).max(0) as usize,
             "empty" => l.empty = v.bytes().as_chunks::<4>().0.to_vec(),
             "maps_uniform" => l.maps_uniform = v.f32s().collect(),
             _ => l
