@@ -1,5 +1,30 @@
 # engine changelog
 
+## 0.77.0
+
+Every beat blows a jet, from Wall's patch (Olex 2027-01-02: "I want to see jet firing on each beat", "We don't skip any
+highs or lows or mids").
+
+- A hit above the notes is one at 3.5 dB over what was there, if it grew so within 20 ms, as one below them is since
+  0.73.1. It had to be 6 dB, and hi-hats over ringing cymbals or loud guitars often opened nothing. Hats put into four
+  songs, as loud as what they lay over: 80 % heard, were 66 %; 4 dB louder 87 %, were 75 %. Noise starts no more jets.
+- Strength and gas go with a note's pitch as its width does, without a jump where lows, mids and highs meet: each
+  part's share holds at its middle, and what lies between is in between. Beyond the lowest middle and the highest it goes
+  on, half as steeply, for the width too. So each pitch has a jet of its own, and always the same one.
+- With Room in sight (`note_room`) the first jet of every sound opens in sight. Its others do only
+  while that part has no more jets than it would have with all of the rim in sight. In four songs, up to 5 jets a sound
+  and 28 % of the rim in sight, that part has 15 to 23 % more jets than the same part of a whole rim (0.76.1: as many,
+  but about a third of the sounds showed none). With Lows, Mids or Highs jets at 1 every jet of that kind is in sight.
+- What an app must change: nothing.
+
+## 0.76.1
+
+- A record partly off the screen no longer has all its jets on the part that shows (Olex 2027-01-02: "on first screen,
+  all jets are bunching up in area of rim that left on screen and it makes them much more intense"). With Room in sight
+  (`note_room`) every note's jet opened there. Now as many do as that part of the rim has when all of it is in sight, and
+  the others open out of sight; of the lows, the mids and the highs that sound, at least one each shows.
+- What an app must change: nothing from 0.76.0 on.
+
 ## 0.76.0
 
 Needs an app change: Wall
