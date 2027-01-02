@@ -6,22 +6,26 @@
 //! key. The grid's cells are a Performance level's Cell size ([`cell_of`]). The source that pours it
 //! is the app's WGSL.
 
-use super::backlight::{self, Backlight};
 use super::follow::{self, Beats};
 use super::freeze::{self, Freeze};
 use super::jets::{self, Control, Jets, Notes, Sight};
+use super::lights::{self, Drift};
 use super::music::{Ear, Taste};
 use super::pace::Falls;
 use super::rest::{self, Rest, Touch};
 use super::settings::{self, S, SETTINGS};
 use crate::bank::json::Json;
-use crate::gpu::{Effects, Fluid, Step};
+use crate::gpu::{Band, Effects, Fluid, Step};
 use crate::work::{self, Count, Timing};
 use std::collections::{HashMap, HashSet};
 
 /// The source of a gas whose app gives none: its body is solid, and its jets take the colours of the
 /// picture on it.
 const COVER: &str = include_str!("cover.wgsl");
+/// What an app's shader reads a gas's light with ([`Gases::light`], [`Gases::bloom`]): `gas_light(texture,
+/// sampler, uv)` and `gas_screen(light, pixel)`, to put in front of it.
+pub const WGSL: &str = crate::gpu::light::READ_WGSL;
+
 /// A free shear flow's mixing length over its width (Prandtl's, a round jet's).
 pub const MIXING_LENGTH: f32 = 0.075;
 /// The width of the jet Turbulence mixes as at 1, mm on the screen (14 px).
@@ -58,12 +62,15 @@ pub const USES: [S; 22] = [
 ];
 
 /// Every setting a gas runs on, in the order an app shows them: the flow's ([`USES`]), the jets'
-/// ([`settings::JETS`]), the light's behind it ([`settings::BACKLIGHT`]) and the freeze's
+/// ([`settings::JETS`]), the light's round its solid ([`settings::RIM`]), its own glow's
+/// ([`settings::GLOW`]), its colours' and bloom's ([`settings::GAS_LOOK`]) and the freeze's
 /// ([`settings::FREEZE`]); each with what belongs to it right after it: its randomness, then how it
 /// follows the music.
 pub fn all() -> impl Iterator<Item = S> {
     let own = USES.into_iter();
-    let own = own.chain(settings::JETS).chain(settings::BACKLIGHT);
+    let own = own.chain(settings::JETS);
+    let own = own.chain(settings::RIM).chain(settings::GLOW);
+    let own = own.chain(settings::GAS_LOOK);
     own.chain(settings::FREEZE).flat_map(|s| {
         let random = settings::RANDOMNESS.iter();
         // (After its randomness, where it has any.)
@@ -86,11 +93,12 @@ pub fn uses(name: &str) -> bool {
 
 /// Whether setting `s`, one a gas runs on, does anything with the settings `vals`.
 pub fn acts(s: S, vals: &[f32]) -> bool {
+    let lit: [&[S]; 3] = [&settings::RIM, &settings::GLOW, &settings::GAS_LOOK];
     match s {
         S::WAVE => vals[S::COMPRESSIBLE as usize] > 0.5,
         S::COVER_DEEPER => vals[S::COVER_COLOUR as usize] > 0.0,
         s if settings::JETS.contains(&s) => jets::acts(s, vals),
-        s if settings::BACKLIGHT.contains(&s) => backlight::acts(s, vals),
+        s if lit.iter().any(|all| all.contains(&s)) => lights::acts(s, vals),
         s if settings::FREEZE.contains(&s) => freeze::acts(s, vals),
         s => {
             let mut follows = settings::FOLLOWS.iter();
@@ -130,7 +138,19 @@ const MUSIC_BEFORE: [(&str, f32); 13] = [
 /// old ones' where saved and today's as they are now. Empty when nothing old is saved.
 ///
 /// Alone, the music's jets come out as they were. Beside others they now share those's Gas and randomness.
+/// The light behind it, as it was before 0.78.0, is carried over too. Once these are set, the app forgets
+/// the old ones.
 pub fn carried(saved: impl Fn(&str) -> Option<f32>) -> Vec<(S, f32)> {
+    let mut set = carried_jets(&saved);
+    set.extend(lights::carried(&saved));
+    for (s, v) in &mut set {
+        let d = &SETTINGS[*s as usize];
+        *v = v.clamp(d.min, d.max);
+    }
+    set
+}
+
+fn carried_jets(saved: impl Fn(&str) -> Option<f32>) -> Vec<(S, f32)> {
     if MUSIC_BEFORE.iter().all(|(name, _)| saved(name).is_none()) {
         return Vec::new();
     }
@@ -187,10 +207,6 @@ pub fn carried(saved: impl Fn(&str) -> Option<f32>) -> Vec<(S, f32)> {
             set.push((note, was(part) * times));
             set.push((note_width, 100.0 * was(&format!("{part}_width")) / width));
         }
-    }
-    for (s, v) in &mut set {
-        let d = &SETTINGS[*s as usize];
-        *v = v.clamp(d.min, d.max);
     }
     set
 }
@@ -311,9 +327,9 @@ pub struct Gases {
     vals: HashMap<String, Vec<f32>>,
     /// Each gas's jets, from its body's rim.
     jets: HashMap<String, Jets>,
-    /// The lamp behind each gas's body, and each gas's own colour in its light (linear).
-    lamps: HashMap<String, Backlight>,
-    tints: HashMap<String, [f32; 3]>,
+    /// Each gas's light, and its own colours (linear).
+    lights: HashMap<String, (Clock, Drift)>,
+    tints: HashMap<String, Vec<[f32; 3]>>,
     /// How frozen each gas is.
     freezes: HashMap<String, Freeze>,
     /// Each gas's own time.
@@ -355,7 +371,7 @@ impl Gases {
             fluid: Fluid::new(device),
             vals: HashMap::new(),
             jets: HashMap::new(),
-            lamps: HashMap::new(),
+            lights: HashMap::new(),
             tints: HashMap::new(),
             freezes: HashMap::new(),
             clocks: HashMap::new(),
@@ -470,10 +486,15 @@ impl Gases {
         }
     }
 
-    /// The colour gas `key` is in the light behind it where it carries none (linear; white until
-    /// told): what light it passes on takes this colour, the deeper in the more.
-    pub fn tint(&mut self, key: &str, rgb: [f32; 3]) {
-        if self.tints.insert(key.to_owned(), rgb) != Some(rgb) {
+    /// Gas `key`'s own colours where it carries none (linear; white until told), one to four, the first the
+    /// main one, and the others as far as Colour variety goes: it glows in them, and the light it passes on
+    /// takes them, the deeper in the more.
+    pub fn tint(&mut self, key: &str, colours: &[[f32; 3]]) {
+        if colours.is_empty() {
+            return;
+        }
+        let had = self.tints.insert(key.to_owned(), colours.to_vec());
+        if had.as_deref() != Some(colours) {
             self.changed(key);
         }
     }
@@ -546,15 +567,21 @@ impl Gases {
         let speed = speed_of(g(S::FLOW_SPEED));
         let mut e = effects_of(&vals, at.mm, at.colour || self.covered(key, wgsl, &vals));
         e.spin /= speed;
-        // (The lamp is no part of the gas: its beams move in our time.)
-        let lamp = self.lamps.entry(key.to_owned()).or_default().lamp(
-            (&set, &vals),
-            t,
-            (at.rect, at.body, at.mm),
-            self.tints.get(key).copied().unwrap_or([1.0; 3]),
-        );
         let freeze = self.freezes.entry(key.to_owned()).or_default();
         let frozen = freeze.advance(&set, at.mm, t);
+        // (The light is no part of the gas: its patches move in our time, and stand still while the solid
+        // rests. A ring's grid is bent round its middle: it glows, but no lamp's light is worked out for it.)
+        let body = at.body.filter(|_| at.ring.is_none());
+        let (clock, drift) = self.lights.entry(key.to_owned()).or_default();
+        let mut lights = drift.lights(
+            &vals,
+            clock.at(t, freeze.light()),
+            (at.rect, body, at.mm),
+            self.tints.get(key).map_or(&[[1.0; 3]], Vec::as_slice),
+        );
+        if let Some(l) = &mut lights {
+            freeze.dim(&set, l);
+        }
         // Frozen and left alone, no step would change it: none is taken, and its time stands still.
         let rests = freeze.rests(frozen, touched);
         if let Some(f) = &frozen {
@@ -587,22 +614,22 @@ impl Gases {
         let before = self.fluid.taken();
         self.fluid.begin_step(device, queue);
         if !rests {
-            self.fluid.rim(device, queue, key, rim.as_deref());
+            let band = band_of(at.mm);
+            self.fluid
+                .rim(device, queue, key, rim.as_deref().map(|r| (r, band)));
             self.fluid
                 .frame_with(device, queue, key, source, &step, &e, t)?;
         }
-        // What goes on by itself: jets that blow, gas that shows and isn't frozen still, light that isn't.
-        let (paused, shines) = (freeze.paused, lamp.is_some());
-        let shows = self
-            .fluid
-            .most_gas(key)
-            .is_none_or(|most| most > rest::SHOWS);
-        let moves = (rim.is_some() && !paused) || (shows && !rests) || (shines && !paused);
+        // What goes on by itself: jets that blow, gas that shows and isn't frozen still, a lamp that
+        // shines, and light on its way down or up.
+        let most = self.fluid.most_gas(key);
+        let shows = most.is_none_or(|most| most > rest::SHOWS);
+        let blows = rim.is_some() && !freeze.paused;
+        let shines = lights.as_ref().is_some_and(|l| l.lamp.is_some());
+        let moves = blows || (shows && !rests) || shines || freeze.turning();
         let rest = self.rests.entry(key.to_owned()).or_default();
         rest.stepped(now, asked_at, moves);
-        // (A ring's grid is bent round its middle: no light is worked out for it.)
-        let lamp = lamp.filter(|_| at.ring.is_none());
-        self.fluid.light(device, queue, key, lamp.as_ref());
+        self.fluid.light(device, queue, key, lights.as_ref());
         self.fluid.end_step(device, queue);
         work::add(Count::Steps, self.fluid.taken() - before);
         Ok(())
@@ -618,10 +645,17 @@ impl Gases {
         self.fluid.colour(key)
     }
 
-    /// The light gas `key` sends to the eye from the lamp behind it, for the app to add to its picture
-    /// (linear rgb, a texel a cell of [`Gases::read`]'s grid); none while the lamp is off.
+    /// All the light gas `key` sends to the eye, its own glow and the lamp's round its solid, for the app
+    /// to show (linear rgb, a texel a cell of [`Gases::read`]'s grid). Under the solid it goes on as it is
+    /// at the edge, so the app's picture can be read smoothly up to it. None while both are off.
     pub fn light(&self, key: &str) -> Option<&wgpu::Texture> {
         self.fluid.lit(key)
+    }
+
+    /// The glare of that light (Bloom), for the app to add over everything, the solid too: a coarse
+    /// picture of the same place. None while it is off.
+    pub fn bloom(&self, key: &str) -> Option<&wgpu::Texture> {
+        self.fluid.bloom(key)
     }
 
     /// Each gas's grid and steps so far.
@@ -660,6 +694,23 @@ pub fn effects_of(v: &[f32], mm: f32, colour: bool) -> Effects {
         // What a layer has besides (a floor under it, its depth; shallows) stays off: a gas has
         // none.
         ..Default::default()
+    }
+}
+
+/// Vinyl's record on the phone's second page, its radius, mm: what the jets are as strong as they were
+/// round, before they had sizes of their own.
+const RECORD_MM: f32 = 29.39;
+/// How deep a band outside the rim the jets come out in, mm, and how hard one of Strength 1 (a place that
+/// leaves 1) is pushed there, mm a second²: the same on the screen however big the solid is.
+const BAND_MM: f32 = 0.035 * RECORD_MM;
+const PUSH_MM: f32 = 40.0 * RECORD_MM;
+
+/// Where a gas's jets come out and how hard, on a screen of `mm` millimetres a design unit.
+fn band_of(mm: f32) -> Band {
+    let mm = mm.max(1e-6);
+    Band {
+        deep: BAND_MM / mm,
+        push: PUSH_MM / mm,
     }
 }
 

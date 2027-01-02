@@ -21,12 +21,29 @@ fn gas_source(p: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, 1.0 - smoothstep(COVER_SOLID, COVER_OPEN, r));
 }
 
+// How much of the way out the colour is taken at most, and at how many places from there in.
+const COVER_RIM: f32 = 0.985;
+const COVER_PLACES: i32 = 3;
+
+// The picture's colour where the jet leaves, its places from deeper in averaged. (The picture is as it is
+// unturned: the body's turn is undone.)
 fn gas_colour(p: vec2<f32>) -> vec4<f32> {
     let q = p - u_sim.k5.xy;
-    let way = q / max(length(q), 1e-4);
+    let r = length(q);
+    let far = (r - u_sim.k7.y) / max(u_sim.k13.y, 1e-3);
+    // (Only where jets pour.)
+    if (far < -SIM_RIM_INSIDE || far > SIM_RIM_REACH || r < 1e-3) {
+        return vec4<f32>(0.0);
+    }
     let c = cos(u_cover.k.z);
     let s = sin(u_cover.k.z);
-    let on = vec2<f32>(c * way.x + s * way.y, c * way.y - s * way.x);
-    let picked = sim_picture(0.5 + 0.5 * (1.0 - u_cover.k.y) * on);
+    let on = vec2<f32>(c * q.x + s * q.y, c * q.y - s * q.x) / r;
+    let deep = clamp(COVER_RIM - u_cover.k.y, 0.0, COVER_RIM);
+    var sum = vec4<f32>(0.0);
+    for (var k = 0; k < COVER_PLACES; k++) {
+        let out = mix(deep, COVER_RIM, f32(k) / f32(COVER_PLACES - 1));
+        sum += sim_picture(0.5 + 0.5 * out * on);
+    }
+    let picked = sum / f32(COVER_PLACES);
     return vec4<f32>(picked.rgb, u_cover.k.x * picked.a);
 }

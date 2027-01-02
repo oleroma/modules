@@ -64,7 +64,7 @@ function wav(seconds, f) {
       window.requestAnimationFrame = (f) => next(function wait(now) { if (busy > 6) next(wait); else f(now); });
     });
     // The software graphics card draws a frame in seconds: the coarsest level is enough here.
-    await p.addInitScript((look) => localStorage.setItem("goo-lab", JSON.stringify({ look, changed: { [look]: { power: 4, light_detail: 8, ...(look === "Vinyl" && { back_light: 400, back_uneven: 80, back_uneven_reach: 80, back_falloff: 20 }) } }, jets: true })), look);
+    await p.addInitScript((look) => localStorage.setItem("goo-lab", JSON.stringify({ look, changed: { [look]: { power: 4, light_detail: 8, ...(look === "Vinyl" && { rim_light: 400, rim_uneven: 80, rim_reach: 20, gas_bloom: 50 }) } }, jets: true })), look);
     const t0 = Date.now();
     await p.goto(`http://127.0.0.1:${server.address().port}/`);
     await p.waitForFunction(() => window.gooLab || !/Starting|Getting/.test(document.getElementById("note").textContent), null, { timeout: 60000, polling: 50 });

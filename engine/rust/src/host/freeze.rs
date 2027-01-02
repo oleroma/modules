@@ -9,6 +9,7 @@
 //! round it, further off the wider the solid is, however thick the gas.
 
 use super::settings::{S, SETTINGS};
+use crate::gpu::light::Lights;
 use crate::gpu::{Effects, Step};
 
 /// A flow held at a rate k has e^-this of its speed left after this / k seconds: at rest.
@@ -31,6 +32,8 @@ pub struct Freeze {
     pub paused: bool,
     /// 0 a gas as ever .. 1 frozen through.
     frozen: f32,
+    /// 0 its light as ever .. 1 as it is while the solid is paused, whether the gas freezes or not.
+    dimmed: f32,
     last: Option<f64>,
     /// How long the last move on was, s.
     dt: f32,
@@ -64,11 +67,13 @@ impl Freeze {
         let dt = self.last.map_or(0.0, |last| (t - last).max(0.0) as f32);
         self.dt = dt;
         self.last = Some(t);
-        self.frozen = if self.paused && g(S::FREEZE) > 0.5 {
-            (self.frozen + dt / g(S::FREEZE_TIME).max(1e-3)).min(1.0)
-        } else {
-            (self.frozen - dt / g(S::FREEZE_THAW).max(1e-3)).max(0.0)
-        };
+        let (on, off) = (
+            dt / g(S::FREEZE_TIME).max(1e-3),
+            dt / g(S::FREEZE_THAW).max(1e-3),
+        );
+        let moved = |x: f32, up: bool| (if up { x + on } else { x - off }).clamp(0.0, 1.0);
+        self.dimmed = moved(self.dimmed, self.paused);
+        self.frozen = moved(self.frozen, self.paused && g(S::FREEZE) > 0.5);
         if self.frozen <= 0.0 {
             return None;
         }
@@ -85,6 +90,31 @@ impl Freeze {
             reach: reach / mm,
             fastest: SETTINGS[S::WAVE as usize].max / mm,
         })
+    }
+
+    /// How much of its light the lamp gives now, 0..1, and how fast what drifts in the light goes.
+    pub fn light(&self) -> f32 {
+        1.0 - self.dimmed
+    }
+
+    /// Whether the light is on its way down or up.
+    pub fn turning(&self) -> bool {
+        self.dimmed > 0.0 && !(self.paused && self.dimmed >= 1.0)
+    }
+
+    /// Light `l` as the pause leaves it now, with settings `v`: the lamp goes out while the gas freezes,
+    /// the gas's own glow falls to Glow while paused, and both come back as it thaws.
+    pub fn dim(&self, v: &[f32], l: &mut Lights) {
+        let light = self.light();
+        l.lamp = l.lamp.take().filter(|_| light > 0.0);
+        if let Some(lamp) = &mut l.lamp {
+            lamp.colour = lamp.colour.map(|c| c * light);
+        }
+        let left = v[S::PAUSE_GLOW as usize] / 100.0;
+        if let Some(glow) = &mut l.glow {
+            glow.strength *= left + (1.0 - left) * light;
+        }
+        l.glow = l.glow.take().filter(|g| g.strength > 0.0);
     }
 
     /// Whether frozen gas `f`, after [`Freeze::advance`], has come to rest and nothing touches it
@@ -139,7 +169,16 @@ impl Frozen {
 
 /// Whether setting `s`, one of [`super::settings::FREEZE`], does anything with the settings `vals`.
 pub fn acts(s: S, vals: &[f32]) -> bool {
-    s == S::FREEZE || vals[S::FREEZE as usize] > 0.5
+    match s {
+        S::FREEZE => true,
+        // (The times are the light's too.)
+        S::FREEZE_TIME | S::FREEZE_THAW => {
+            let on = |s: S| vals[s as usize] > 0.0;
+            on(S::FREEZE) || on(S::RIM_LIGHT) || on(S::GLOW_LIQUID)
+        }
+        S::PAUSE_GLOW => vals[S::GLOW_LIQUID as usize] > 0.0,
+        _ => vals[S::FREEZE as usize] > 0.5,
+    }
 }
 
 #[cfg(test)]

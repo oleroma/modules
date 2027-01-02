@@ -1,27 +1,36 @@
-// The light behind a gas's solid (`gpu/light.rs`): beams that leave its rim and run through the gas.
-// Straight light (`cs_beams`) is followed ray by ray, thinned by what gas it met. What the gas
-// scatters of it (`cs_fill`) is passed on through the gas by holographic radiance cascades (Freeman,
-// Sannikov, Margel 2025, arXiv 2505.02041), on a grid of its own, much coarser than the gas's: in each
-// of four quarter turns rays are doubled in length level by level (`cs_trace`, `cs_extend`), and the
-// light that comes down them merged from the longest to the cell (`cs_top`, `cs_merge`, `cs_gather`).
-// Scattered light scatters again, a time a frame, from what the last frame left (`t_glow`).
+// The light of a gas (`gpu/light.rs`): a lamp's behind its solid, which leaves all round the solid's
+// rim, and the gas's own glow. Straight light (`cs_beams`) is followed ray by ray, thinned by what gas
+// it met. What the gas scatters of it (`cs_fill`) is passed on through the gas by holographic radiance
+// cascades (Freeman, Sannikov, Margel 2025, arXiv 2505.02041), on a grid of its own, much coarser than
+// the gas's: in each of four quarter turns rays are doubled in length level by level (`cs_trace`,
+// `cs_extend`), and the light that comes down them merged from the longest to the cell (`cs_top`,
+// `cs_merge`, `cs_gather`). Scattered light scatters again, a time a frame, from what the last frame left
+// (`t_glow`). `cs_shown` puts all of it together, and is all that runs for the glow alone.
 struct Lamp {
     // the gas's grid in design units
     rect: vec4<f32>,
-    // the solid's centre and radius, the furthest a beam is followed (design units)
+    // the solid's centre and radius (0: none), the furthest the light is followed (design units)
     body: vec4<f32>,
-    // the lamp's light (linear), how much of the light the gas stops goes on inside it
+    // the lamp's light (linear; black: off), how much of the light the gas stops goes on inside it
     light: vec4<f32>,
-    // the gas's own colour (linear), how much a design unit of gas as thick as 1 takes off
-    gas: vec4<f32>,
+    // the gas's own colours (linear), the first the main one; the first's fourth number: how much a
+    // design unit of gas as thick as 1 takes off
+    colours: array<vec4<f32>, 4>,
+    // how far the gas's colour goes from the main one; one over a colour's patch; how often they turned
+    // into others; how many colours there are
+    variety: vec4<f32>,
     // the coarse grid's cells across and down, a cell's sizes (design units)
     grid: vec4<f32>,
     // how thick the dust in the air is, everywhere; one over how far from the rim the light is half; how
-    // much finer bumps ride on the big ones; which bumps they are
+    // wide the lamp itself shows past the edge, and how deep the gas looks (design units)
     air: vec4<f32>,
-    // the rim light's edge: how far it bulges and dents, a share of Falloff, one over a bulge's size, how often they changed;
-    // how deep the gas looks (design units)
-    edge: vec4<f32>,
+    // how unlike the light is round the rim; one over a patch's size; how often they turned into others
+    patches: vec4<f32>,
+    // the gas's own glow: its strength (0: off), how much it goes by depth, by speed, one over what
+    // speed is fast (design units a second)
+    glow: vec4<f32>,
+    // the bloom: how much of the light it spreads, how far (coarse cells)
+    bloom: vec4<f32>,
 };
 // A level of the cascades: which quarter turn, its number (rays 2^n cells long), the grid's cells along
 // and across that way, a cell's size.
@@ -34,7 +43,6 @@ struct Level { turn: u32, n: u32, along: i32, across: i32, cell: f32, a: f32, b:
 @group(0) @binding(4) var t_tint: texture_2d<f32>;
 @group(0) @binding(5) var t_medium: texture_2d<f32>;
 @group(0) @binding(6) var t_glow: texture_2d<f32>;
-@group(0) @binding(7) var<storage, read> rim: array<vec2<f32>>;
 @group(0) @binding(8) var<storage, read> beams: array<f32>;
 @group(0) @binding(9) var<storage, read_write> o_beams: array<f32>;
 @group(0) @binding(10) var<storage, read> near: array<vec2<u32>>;
@@ -48,20 +56,61 @@ struct Level { turn: u32, n: u32, along: i32, across: i32, cell: f32, a: f32, b:
 const TURN: f32 = 6.2831853;
 // (`RAYS` round the lamp and `PLACES` along each: gpu/light.rs writes them in.)
 
-// How thick what light meets at `p` is (design units), gas and dust; behind the solid there is none.
+// The nearest place to `p` that reads only open cells: under the solid and right at its edge, that as
+// far round it, a cell and a half out. The cells under it hold no gas, and read as if they were air they
+// drew dark and bright lines round it.
+fn outside(p: vec2<f32>) -> vec2<f32> {
+    let q = p - u.body.xy;
+    let r = length(q);
+    let cell = u.rect.zw / vec2<f32>(textureDimensions(t_gas));
+    let least = u.body.z + 1.5 * max(cell.x, cell.y);
+    if (u.body.z <= 0.0 || r >= least) {
+        return p;
+    }
+    return u.body.xy + select(vec2<f32>(1.0, 0.0), q / max(r, 1e-6), r > 1e-3) * least;
+}
+fn uv_of(p: vec2<f32>) -> vec2<f32> {
+    return (p - u.rect.xy) / u.rect.zw;
+}
+// The gas at `p` (design units), as its nearest open place has it.
+fn gas_near(p: vec2<f32>) -> f32 {
+    return max(textureSampleLevel(t_gas, s, uv_of(outside(p)), 0.0).x, 0.0);
+}
+// How thick the gas that light meets at `p` is; under the solid and off the grid there is none.
 fn gas_at(p: vec2<f32>) -> f32 {
-    let uv = (p - u.rect.xy) / u.rect.zw;
+    let uv = uv_of(p);
     if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || distance(p, u.body.xy) < u.body.z) {
         return 0.0;
     }
-    return max(textureSampleLevel(t_gas, s, uv, 0.0).x, 0.0) + u.air.x;
+    return gas_near(p);
 }
 
-// The gas's colour at `uv`: its own, and as far as it carries one, that one.
-fn colour_at(uv: vec2<f32>) -> vec3<f32> {
-    let had = textureSampleLevel(t_tint, s, uv, 0.0);
+// The gas's own colour at `p`: the main one, and as far as Colour variety goes, patches of all of them
+// that melt into each other.
+fn own_colour(p: vec2<f32>) -> vec3<f32> {
+    let main = u.colours[0].rgb;
+    if (u.variety.x <= 0.0 || u.variety.w < 2.0) {
+        return main;
+    }
+    let n = 1.5 * smooth_chance(vec3<f32>(p * u.variety.y, u.variety.z), AGAIN);
+    let at = (0.5 + 0.5 * tanh(1.5 * n)) * (u.variety.w - 1.0);
+    let k = min(i32(at), i32(u.variety.w) - 2);
+    let here = mix(u.colours[k].rgb, u.colours[k + 1].rgb, smoothstep(0.0, 1.0, at - f32(k)));
+    return mix(main, here, u.variety.x);
+}
+// The gas's colour at `p`: its own, and as far as it carries one, that one.
+fn colour_at(p: vec2<f32>) -> vec3<f32> {
+    let had = textureSampleLevel(t_tint, s, uv_of(p), 0.0);
     let full = had.rgb / max(max(had.r, max(had.g, had.b)), 0.05);
-    return mix(u.gas.rgb, full, clamp(had.a, 0.0, 1.0));
+    let carried = clamp(had.a, 0.0, 1.0);
+    if (carried >= 1.0) {
+        return full;
+    }
+    return mix(own_colour(p), full, carried);
+}
+// What light takes on from `gas` of that colour and the dust beside it, which has none of its own.
+fn with_dust(colour: vec3<f32>, gas: f32) -> vec3<f32> {
+    return mix(vec3<f32>(1.0), colour, gas / max(gas + u.air.x, 1e-6));
 }
 
 // How much of the light is left `far` times as far as where half of it is: a glow that has an edge, but
@@ -70,7 +119,7 @@ fn left(far: f32) -> f32 {
     return exp2(-far * sqrt(far));
 }
 
-// Three chance numbers -1 to 1 for a corner of the bumps' lattice (PCG3D: Jarzynski, Olano 2020).
+// Three chance numbers -1 to 1 for a corner of the patches' lattice (PCG3D: Jarzynski, Olano 2020).
 fn chance(at: vec3<i32>) -> vec3<f32> {
     var v = vec3<u32>(at) * 1664525u + 1013904223u;
     v.x += v.y * v.z;
@@ -83,7 +132,7 @@ fn chance(at: vec3<i32>) -> vec3<f32> {
     return vec3<f32>(v >> vec3<u32>(8u)) / 8388608.0 - 1.0;
 }
 // Smooth chance in the plane and in time (gradient noise), about -1 to 1; it comes again after `again`.
-fn smooth_chance(p: vec3<f32>, again: i32, salt: i32) -> f32 {
+fn smooth_chance(p: vec3<f32>, again: i32) -> f32 {
     let i = vec3<i32>(floor(p));
     let f = fract(p);
     let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
@@ -92,30 +141,22 @@ fn smooth_chance(p: vec3<f32>, again: i32, salt: i32) -> f32 {
         let corner = vec3<i32>(k & 1, (k >> 1u) & 1, k >> 2u);
         let c = vec3<f32>(corner);
         let at = i + corner;
-        let slope = chance(vec3<i32>(at.x, at.y, at.z % again + salt));
+        let slope = chance(vec3<i32>(at.x, at.y, at.z % again));
         let share = mix(1.0 - w, w, c);
         sum += share.x * share.y * share.z * dot(slope, f - c);
     }
     return 1.6 * sum;
 }
-// How many times as far as Falloff the rim light goes toward `way`, `out` from the solid's middle: bumps
-// in the plane, drawn out a little, so that the edge is a wavering line and not rays.
-fn bulge(way: vec2<f32>, out: f32) -> f32 {
-    if (u.edge.x <= 0.0) {
-        return 1.0;
-    }
-    let q = way * (u.body.z + 0.5 * (out - u.body.z)) * u.edge.y;
-    let salt = i32(u.air.w) * 4096;
-    var n = smooth_chance(vec3<f32>(q, u.edge.z), AGAIN, salt);
-    if (u.air.z > 0.0) {
-        n += u.air.z * 0.5 * smooth_chance(vec3<f32>(2.1 * q + 7.3, 2.0 * u.edge.z), 2 * AGAIN, salt + 1024);
-        n += u.air.z * 0.25 * smooth_chance(vec3<f32>(4.3 * q + 3.1, 4.0 * u.edge.z), 4 * AGAIN, salt + 2048);
-    }
-    return 1.0 + u.edge.x * tanh(1.5 * n);
+// The patches toward `way`, `out` from the solid's middle, -1 to 1: chance in the plane, drawn out a
+// little, so that the light's edge is a wavering line and not rays.
+fn patch_at(way: vec2<f32>, out: f32) -> f32 {
+    let q = way * (u.body.z + 0.5 * (out - u.body.z)) * u.patches.y;
+    return tanh(1.5 * smooth_chance(vec3<f32>(q, u.patches.z), AGAIN));
 }
 
-// Each beam from the rim out: its light at every place along it, spread the wider the further, faded
-// with Falloff, and thinned by the gas on the way.
+// The light from the rim out, ray by ray: how much there is at every place along each, weaker the wider
+// it spreads, faded with Reach, and thinned by the gas on the way. A patch is brighter all along, as
+// bright in all as an even light (from none to three times), and reaches further where it is.
 @compute @workgroup_size(32)
 fn cs_beams(@builtin(global_invocation_id) id: vec3<u32>) {
     let ray = i32(id.x);
@@ -125,24 +166,28 @@ fn cs_beams(@builtin(global_invocation_id) id: vec3<u32>) {
     let turn = (f32(ray) / f32(RAYS) - 0.5) * TURN;
     let way = vec2<f32>(cos(turn), sin(turn));
     let step = (u.body.w - u.body.z) / f32(PLACES - 1);
-    let given = rim[ray];
+    let uneven = u.patches.x;
+    var bright = 1.0;
+    if (uneven > 0.0) {
+        let g = 0.5 + 0.5 * patch_at(way, u.body.z);
+        bright += uneven * (3.0 * g * g - 1.0);
+    }
     var met = 0.0;
     for (var k = 0; k < PLACES; k++) {
         let r = u.body.z + f32(k) * step;
-        let far = (r - u.body.z) * u.air.y;
-        let light = given.x * left(far) + given.y * left(far / bulge(way, r));
-        o_beams[ray * PLACES + k] = light * u.body.z / max(r, 1e-3) * exp(-met * u.gas.w);
-        met += gas_at(u.body.xy + way * (r + 0.5 * step)) * step;
+        var far = (r - u.body.z) * u.air.y;
+        if (uneven > 0.0) {
+            far *= exp2(-uneven * patch_at(way, r));
+        }
+        o_beams[ray * PLACES + k] = bright * left(far) * u.body.z / max(r, 1e-3) * exp(-met * u.colours[0].w);
+        met += (gas_at(u.body.xy + way * (r + 0.5 * step)) + u.air.x) * step;
     }
 }
 
-// The straight light at `p` (design units).
+// The straight light at `p` (design units); under the solid, as it leaves the rim there.
 fn beam_at(p: vec2<f32>) -> f32 {
     let q = p - u.body.xy;
-    let r = length(q);
-    if (r < u.body.z) {
-        return 0.0;
-    }
+    let r = max(length(q), u.body.z);
     let along = clamp((r - u.body.z) / (u.body.w - u.body.z) * f32(PLACES - 1), 0.0, f32(PLACES) - 1.001);
     let round = (atan2(q.y, q.x) / TURN + 0.5) * f32(RAYS);
     let i = i32(floor(round));
@@ -161,20 +206,26 @@ fn cs_fill(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     var gas = 0.0;
+    var open = 0.0;
     var lit = 0.0;
     for (var j = 0; j < 4; j++) {
         for (var i = 0; i < 4; i++) {
             let at = vec2<f32>(id.xy) + (vec2<f32>(f32(i), f32(j)) + 0.5) / 4.0;
             let p = u.rect.xy + at * u.grid.zw;
-            let g = gas_at(p) / 16.0;
-            gas += g;
-            lit += g * beam_at(p);
+            if (distance(p, u.body.xy) < u.body.z) {
+                continue;
+            }
+            let g = gas_at(p);
+            gas += g / 16.0;
+            open += 1.0 / 16.0;
+            lit += (g + u.air.x) / 16.0 * beam_at(p);
         }
     }
-    let uv = (vec2<f32>(id.xy) + 0.5) / u.grid.xy;
-    let met = lit * u.light.rgb + gas * max(textureLoad(t_glow, vec2<i32>(id.xy), 0).rgb, vec3<f32>(0.0));
-    let sent = met * u.gas.w * u.light.w / TURN * colour_at(uv);
-    textureStore(o_picture, vec2<i32>(id.xy), vec4<f32>(sent, gas * u.gas.w));
+    let middle = u.rect.xy + (vec2<f32>(id.xy) + 0.5) * u.grid.zw;
+    let all = gas + open * u.air.x;
+    let met = lit * u.light.rgb + all * max(textureLoad(t_glow, vec2<i32>(id.xy), 0).rgb, vec3<f32>(0.0));
+    let sent = met * u.colours[0].w * u.light.w / TURN * with_dust(colour_at(middle), gas);
+    textureStore(o_picture, vec2<i32>(id.xy), vec4<f32>(sent, all * u.colours[0].w));
 }
 
 // Four half floats a ray: the light that comes down it, and the share of light that gets through.
@@ -354,51 +405,62 @@ fn cs_glow(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(o_picture, vec2<i32>(id.xy), sum[id.y * u32(u.grid.x) + id.x]);
 }
 
-// The scattered light at `uv`, through a cubic B-spline (four reads between cells) so the coarse
-// grid shows no creases.
-fn glow_at(uv: vec2<f32>) -> vec3<f32> {
-    let at = uv * u.grid.xy - 0.5;
-    let i = floor(at);
-    let f = at - i;
-    let f2 = f * f;
-    let f3 = f2 * f;
-    let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
-    let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
-    let w3 = f3 / 6.0;
-    let low = w0 + w1;
-    let high = 1.0 - low;
-    let a = (i - 0.5 + w1 / low) / u.grid.xy;
-    let b = (i + 1.5 + w3 / high) / u.grid.xy;
-    return low.y * (low.x * textureSampleLevel(t_glow, s, a, 0.0).rgb + high.x * textureSampleLevel(t_glow, s, vec2<f32>(b.x, a.y), 0.0).rgb)
-        + high.y * (low.x * textureSampleLevel(t_glow, s, vec2<f32>(a.x, b.y), 0.0).rgb + high.x * textureSampleLevel(t_glow, s, b, 0.0).rgb);
-}
-
-// How much of the straight light at cell `c` the gas there catches: clouds are round, so the side that
-// faces the lamp is lit and the one that faces away is dark. A cloud stands off the screen the more the
-// thicker it is, up to `u.edge.w`.
-fn facing(c: vec2<i32>, p: vec2<f32>) -> f32 {
-    if (u.edge.w <= 0.0) {
+// How much of the straight light at `p` the gas there catches: clouds are round, so the side that faces
+// the lamp is lit and the one that faces away is dark. A cloud stands off the screen the more the thicker
+// it is, up to `u.air.w`.
+fn facing(p: vec2<f32>) -> f32 {
+    if (u.air.w <= 0.0) {
         return 1.0;
     }
-    let last = vec2<i32>(textureDimensions(t_gas)) - 1;
-    let cell = u.rect.zw / vec2<f32>(last + 1);
+    let cell = u.rect.zw / vec2<f32>(textureDimensions(t_gas));
     // (Sobel's: smooth across the slope as well.)
     var slope = vec2<f32>(0.0);
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
-            let g = max(textureLoad(t_gas, clamp(c + vec2<i32>(x, y), vec2<i32>(0), last), 0).x, 0.0);
             let side = vec2<f32>(f32(x * (2 - abs(y))), f32(y * (2 - abs(x))));
-            slope += side * (1.0 - exp(-g));
+            if (any(side != vec2<f32>(0.0))) {
+                slope += side * (1.0 - exp(-gas_near(p + vec2<f32>(f32(x), f32(y)) * cell)));
+            }
         }
     }
-    slope *= u.edge.w / (8.0 * cell);
+    slope *= u.air.w / (8.0 * cell);
     let away = normalize(p - u.body.xy + 1e-4);
     return 1.0 + dot(slope, away) / sqrt(1.0 + dot(slope, slope));
 }
 
-// The light the gas sends to the eye, a texel a cell of the gas's grid: the thicker, the more of the
-// light it meets. Very bright light levels off, half keeping its colour and half going white, as it does
-// to the eye.
+// The lamp's light that reaches the eye from `p`, where there is `gas` of `colour`: what the gas and the
+// dust send on, the thicker the more, and the lamp itself at the solid's edge. Very bright light levels
+// off, half keeping its colour and half going white, as it does to the eye.
+fn lamplight(p: vec2<f32>, uv: vec2<f32>, gas: f32, colour: vec3<f32>) -> vec3<f32> {
+    let straight = beam_at(p);
+    var met = straight * facing(p) * u.light.rgb;
+    if (u.light.w > 0.0) {
+        met += gas_light(t_glow, s, uv);
+    }
+    var sent = met * with_dust(colour, gas) * (1.0 - exp(-gas - u.air.x));
+    if (u.air.z > 0.0) {
+        // (A line thinner than a cell is drawn a cell wide and as much dimmer, or it would be a stair.)
+        let cell = u.rect.z / f32(textureDimensions(t_gas).x);
+        let wide = max(u.air.z, cell);
+        let far = max(distance(p, u.body.xy) - u.body.z, 0.0) / wide;
+        sent += u.air.z / wide * exp(-far * far) * straight * u.light.rgb;
+    }
+    let most = max(sent.r, max(sent.g, sent.b));
+    let level = select(1.0, (1.0 - exp(-most)) / most, most > 1e-4);
+    return mix(sent * level, 1.0 - exp(-sent), 0.5);
+}
+
+// The gas's own glow: the thicker it is the brighter, by From depth more than the gas there is, the
+// faster the brighter by From speed (levelling off), and white where it is brightest.
+fn own_glow(gas: f32, flow: vec2<f32>, colour: vec3<f32>) -> vec3<f32> {
+    let made = 1.0 - exp(-gas);
+    let fast = length(flow) * u.glow.w;
+    let light = made * mix(1.0, 0.3 + 1.5 * made, u.glow.y) * (1.0 + u.glow.z * fast / sqrt(1.0 + fast * fast));
+    let hot = smoothstep(0.5, 1.4, light) * 0.92;
+    return mix(colour, vec3<f32>(1.0), hot) * clamp(light * u.glow.x, 0.0, 1.0);
+}
+
+// All the light the gas sends to the eye, a texel a cell of its grid.
 @compute @workgroup_size(8, 8)
 fn cs_shown(@builtin(global_invocation_id) id: vec3<u32>) {
     let n = textureDimensions(o_picture);
@@ -407,11 +469,66 @@ fn cs_shown(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(n);
     let p = u.rect.xy + uv * u.rect.zw;
-    let gas = max(textureLoad(t_gas, vec2<i32>(id.xy), 0).x, 0.0) + u.air.x;
-    let met = beam_at(p) * facing(vec2<i32>(id.xy), p) * u.light.rgb + glow_at(uv);
-    let sent = met * colour_at(uv) * (1.0 - exp(-gas));
-    let most = max(sent.r, max(sent.g, sent.b));
-    let level = select(1.0, (1.0 - exp(-most)) / most, most > 1e-4);
-    let shown = mix(sent * level, 1.0 - exp(-sent), 0.5);
+    let at = outside(p);
+    let here = textureSampleLevel(t_gas, s, uv_of(at), 0.0);
+    let gas = max(here.x, 0.0);
+    let colour = colour_at(at);
+    var shown = vec3<f32>(0.0);
+    if (any(u.light.rgb > vec3<f32>(0.0))) {
+        shown += lamplight(p, uv, gas, colour);
+    }
+    if (u.glow.x > 0.0) {
+        shown += own_glow(gas, here.yz, colour);
+    }
     textureStore(o_picture, vec2<i32>(id.xy), vec4<f32>(shown, 1.0));
+}
+
+// The bloom: the glare of bright light in the eye or a lens, which spills over what stands in front of
+// it too. First the light the gas sends, on the coarse grid; what is under the solid isn't seen, and
+// gives none.
+@compute @workgroup_size(8, 8)
+fn cs_seen(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (any(vec2<f32>(id.xy) >= u.grid.xy)) {
+        return;
+    }
+    var light = vec3<f32>(0.0);
+    for (var j = 0; j < 4; j++) {
+        for (var i = 0; i < 4; i++) {
+            let at = vec2<f32>(id.xy) + (vec2<f32>(f32(i), f32(j)) + 0.5) / 4.0;
+            if (distance(u.rect.xy + at * u.grid.zw, u.body.xy) >= u.body.z) {
+                light += textureSampleLevel(t_medium, s, at / u.grid.xy, 0.0).rgb / 16.0;
+            }
+        }
+    }
+    textureStore(o_picture, vec2<i32>(id.xy), vec4<f32>(light, 1.0));
+}
+// It spread evenly round (a Gaussian, one way and then the other).
+fn spread(c: vec2<i32>, way: vec2<i32>) -> vec3<f32> {
+    let wide = max(u.bloom.y, 0.3);
+    let last = vec2<i32>(u.grid.xy) - 1;
+    let most = i32(ceil(3.0 * wide));
+    var sum = vec3<f32>(0.0);
+    var total = 0.0;
+    for (var k = -most; k <= most; k++) {
+        let w = exp(-0.5 * f32(k * k) / (wide * wide));
+        let at = c + k * way;
+        total += w;
+        if (all(at >= vec2<i32>(0)) && all(at <= last)) {
+            sum += w * textureLoad(t_medium, at, 0).rgb;
+        }
+    }
+    return sum / total;
+}
+@compute @workgroup_size(8, 8)
+fn cs_across(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (all(vec2<f32>(id.xy) < u.grid.xy)) {
+        textureStore(o_picture, vec2<i32>(id.xy), vec4<f32>(spread(vec2<i32>(id.xy), vec2<i32>(1, 0)), 1.0));
+    }
+}
+@compute @workgroup_size(8, 8)
+fn cs_down(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (all(vec2<f32>(id.xy) < u.grid.xy)) {
+        let light = u.bloom.x * spread(vec2<i32>(id.xy), vec2<i32>(0, 1));
+        textureStore(o_picture, vec2<i32>(id.xy), vec4<f32>(light, 1.0));
+    }
 }

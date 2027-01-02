@@ -20,7 +20,8 @@ type Picture = ([u32; 2], Vec<u8>);
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Told {
     settings: Vec<(String, f32)>,
-    tint: Option<[f32; 3]>,
+    /// The gas's own colours, the main one first.
+    tint: Vec<[f32; 3]>,
     paused: bool,
     volume: f32,
     turned: f32,
@@ -34,9 +35,7 @@ impl Told {
         for (name, v) in &self.settings {
             gases.set(key, name, *v);
         }
-        if let Some(rgb) = self.tint {
-            gases.tint(key, rgb);
-        }
+        gases.tint(key, &self.tint);
         gases.pause(key, self.paused);
         gases.volume(key, self.volume);
         gases.turn(key, self.turned);
@@ -52,8 +51,10 @@ impl Told {
             set.f("", name, *v);
         }
         p.bs("", "settings", set.bytes());
-        if let Some(rgb) = self.tint {
-            p.fs("", "tint", &rgb);
+        // (An engine file from before 0.78.0 knows the main colour alone.)
+        if let Some((main, others)) = self.tint.split_first() {
+            p.fs("", "tint", main);
+            p.fs("", "tints", others.as_flattened());
         }
         p.b("", "paused", self.paused);
         p.f("", "volume", self.volume);
@@ -69,7 +70,7 @@ impl Told {
             "settings" => pack::read(v.bytes(), |n, v| {
                 self.settings.extend(v.f32().map(|x| (n.to_owned(), x)));
             })?,
-            "tint" => self.tint = array(v.f32s()),
+            "tint" | "tints" => self.tint.extend(colours(v.f32s())),
             "paused" => self.paused = v.bool().unwrap_or(false),
             "volume" => self.volume = v.f32().unwrap_or(0.0),
             "turned" => self.turned = v.f32().unwrap_or(0.0),
@@ -186,6 +187,7 @@ impl Served {
             ("read", gases.read(&asked.key)),
             ("colour", gases.colour(&asked.key)),
             ("light", gases.light(&asked.key)),
+            ("bloom", gases.bloom(&asked.key)),
         ];
         // Left as the app's `wgpu` takes them up ([`same_device::borrowed`]).
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -234,6 +236,11 @@ struct Asked {
     sound: Vec<f32>,
     rate: f32,
     freed: Vec<i64>,
+}
+
+fn colours(all: impl Iterator<Item = f32>) -> Vec<[f32; 3]> {
+    let all: Vec<f32> = all.collect();
+    all.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
 }
 
 fn array<T: Copy + Default, const N: usize>(all: impl Iterator<Item = T>) -> Option<[T; N]> {
@@ -370,13 +377,14 @@ struct Grid {
     texture: wgpu::Texture,
 }
 
-/// What gas `key` shows: what [`Gases::read`], [`Gases::colour`], [`Gases::light`] and [`Gases::beats`]
+/// What gas `key` shows: what [`Gases::read`], [`Gases::colour`], [`Gases::light`], [`Gases::bloom`] and [`Gases::beats`]
 /// give.
 #[derive(Default)]
 struct Grids {
     read: Option<Grid>,
     colour: Option<Grid>,
     light: Option<Grid>,
+    bloom: Option<Grid>,
     beats: Beats,
 }
 
@@ -437,13 +445,15 @@ impl Far {
                 asked.i("", "freed", id);
             }
         }
-        let (mut status, mut read, mut colour, mut light) = (String::new(), None, None, None);
+        let (mut status, mut read, mut colour) = (String::new(), None, None);
+        let (mut light, mut bloom) = (None, None);
         let mut beats = Beats::default();
         pack::read(self.call("step", &asked)?, |n, v| match n {
             "status" => status = v.text(),
             "read" => read = Some(read_grid(&v)),
             "colour" => colour = Some(read_grid(&v)),
             "light" => light = Some(read_grid(&v)),
+            "bloom" => bloom = Some(read_grid(&v)),
             "beats" => beats = array(v.f32s()).unwrap_or_default(),
             _ => {}
         })?;
@@ -453,6 +463,7 @@ impl Far {
             read: self.take(read, had.read)?,
             colour: self.take(colour, had.colour)?,
             light: self.take(light, had.light)?,
+            bloom: self.take(bloom, had.bloom)?,
             beats,
         };
         self.grids.insert(key.to_owned(), grids);
@@ -561,8 +572,8 @@ impl Gas {
     }
 
     /// As [`Gases::tint`].
-    pub fn tint(&mut self, key: &str, rgb: [f32; 3]) {
-        self.tell(key).tint = Some(rgb);
+    pub fn tint(&mut self, key: &str, colours: &[[f32; 3]]) {
+        self.tell(key).tint = colours.to_vec();
     }
 
     /// As [`Gases::pause`]; an engine file older than freezing passes it over.
@@ -732,6 +743,14 @@ impl Gas {
         }
     }
 
+    /// As [`Gases::bloom`]; an engine file older than it gives none.
+    pub fn bloom(&self, key: &str) -> Option<&wgpu::Texture> {
+        match &self.runs {
+            Runs::Here(g) => g.bloom(key),
+            Runs::There(f) => Some(&f.grids.get(key)?.bloom.as_ref()?.texture),
+        }
+    }
+
     /// As [`Gases::beats`], at its last step; an engine file from before 0.72.0 gives silence.
     pub fn beats(&self, key: &str) -> Beats {
         match &self.runs {
@@ -766,7 +785,7 @@ mod tests {
         };
         let told = Told {
             settings: vec![("note_lows".to_owned(), 60.0)],
-            tint: Some([0.1, 0.2, 0.3]),
+            tint: vec![[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]],
             paused: true,
             volume: 0.4,
             turned: 1.5,

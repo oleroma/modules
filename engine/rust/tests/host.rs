@@ -46,7 +46,8 @@ fn every_liquid_has_the_same_settings_and_the_old_ones_are_gone() {
     let names = |group: &str| -> Vec<&str> {
         SETTINGS
             .iter()
-            .filter(|s| s.group == group)
+            // (What a setting follows in the music stands by it: no liquid shows that.)
+            .filter(|s| s.group == group && engine::host::settings::liquid_uses(s.name))
             .map(|s| s.label)
             .collect()
     };
@@ -116,7 +117,8 @@ fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
             || ["lows_to", "highs_from", "quietest"].contains(&s.name)
             || s.name.ends_with("_follows")
             || s.name.ends_with("_by")
-            || s.name.starts_with("back_")
+            || s.name.starts_with("rim_")
+            || s.name.starts_with("gas_")
             || s.name.starts_with("freeze");
         assert_eq!(
             !engine::host::settings::liquid_uses(s.name),

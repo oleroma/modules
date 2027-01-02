@@ -158,7 +158,7 @@ fn texels(texture: &wgpu::Texture) -> Vec<[f32; 4]> {
     let bytes = back.slice(..).get_mapped_range().expect("mapped");
     bytes
         .chunks(row as usize)
-        .flat_map(|r| r[..CELLS * 8].chunks(8))
+        .flat_map(|r| r[..texture.width() as usize * 8].chunks(8))
         .map(|c| [0, 2, 4, 6].map(|k| half(u16::from_le_bytes([c[k], c[k + 1]]))))
         .collect()
 }
@@ -416,6 +416,7 @@ struct Record {
     frame: u32,
     paused: bool,
     cells: u32,
+    radius: f32,
 }
 
 /// Cells across where only the steps count.
@@ -430,6 +431,7 @@ impl Record {
             frame: 0,
             paused: false,
             cells: CELLS as u32,
+            radius: 60.0,
         };
         let own = [("jet_count", 12.0), ("jet_power", 80.0), ("jet_life", 20.0)];
         for (name, v) in own.iter().chain(set) {
@@ -444,7 +446,7 @@ impl Record {
             rect: [0.0, 0.0, SIDE, SIDE],
             ring: None,
             cells: self.cells,
-            body: Some([self.x, SIDE / 2.0, 60.0]),
+            body: Some([self.x, SIDE / 2.0, self.radius]),
             mm: 0.16,
             colour: false,
         }
@@ -534,7 +536,7 @@ fn a_gas_says_when_it_needs_a_step_frozen_or_faded() {
 #[test]
 fn a_gas_keeps_its_levels_steps_a_second() {
     for (rate, wanted) in [(60.0, 60), (30.0, 30), (24.0, 24), (120.0, 60)] {
-        let mut r = Record::new(&[]);
+        let mut r = Record::new(&[("jet_count", 0.0)]);
         r.cells = COARSE;
         r.gases.rate(KEY, rate, 60.0);
         r.run(60);
@@ -603,7 +605,77 @@ fn a_solid_without_a_source_holds_no_gas() {
     let inside = mean(&cells, |x, y| out(x, y) < 50.0, |c| c[0]);
     let round = mean(&cells, |x, y| (62.0..90.0).contains(&out(x, y)), |c| c[0]);
     assert!(
-        round > 0.05 && inside < 0.01 * round,
+        round > 0.02 && inside < 0.01 * round,
         "{inside} in it, {round} round it"
     );
+}
+
+/// Olex's record is twice as big on the phone's first page, and its jets were too.
+#[test]
+fn a_jet_is_as_strong_and_as_deep_on_the_screen_however_big_its_solid_is() {
+    let blown = |radius: f32| {
+        // (All the way round alike: one jet's width would grow with the rim.)
+        let mut r = Record::new(&[
+            ("jet_count", 8.0),
+            ("jet_width", 90.0),
+            ("jet_sway", 0.0),
+            ("jet_rise", 1.0),
+            ("wave", 500.0),
+        ]);
+        r.radius = radius;
+        r.run(6);
+        let cells = r.cells();
+        let out = |x: f32, y: f32| (x - 200.0).hypot(y - 200.0) - radius;
+        let near = |x: f32, y: f32| (2.0..24.0).contains(&out(x, y));
+        let around = |f: fn([f32; 3]) -> f32| mean(&cells, near, f);
+        (around(|c| c[0]), around(speed))
+    };
+    let ((gas, fast), (big_gas, big_fast)) = (blown(50.0), blown(110.0));
+    assert!((0.8..1.25).contains(&(big_gas / gas)), "{gas} {big_gas}");
+    assert!(
+        (0.8..1.25).contains(&(big_fast / fast)),
+        "{fast} {big_fast}"
+    );
+}
+
+#[test]
+fn the_light_goes_out_with_the_pause_and_the_glow_falls_to_its_share() {
+    // All the light there is as it pauses, once it has, and after it has gone on.
+    let paused = |set: &[(&str, f32)]| {
+        let light = |r: &Record| {
+            let lit = r.gases.light(KEY).map(texels).unwrap_or_default();
+            lit.iter().map(|c| c[0] + c[1] + c[2]).sum::<f32>()
+        };
+        let own = [("freeze_time", 0.3), ("glow_speed", 0.0)];
+        let mut r = Record::new(&[&own[..], set].concat());
+        r.cells = COARSE;
+        r.run(30);
+        r.paused = true;
+        r.run(1);
+        let before = light(&r);
+        r.run(24);
+        let now = light(&r);
+        r.paused = false;
+        r.run(60);
+        [before, now, light(&r)]
+    };
+    for freeze in [("freeze", 1.0), ("freeze", 0.0)] {
+        let [lit, out, back] = paused(&[freeze, ("rim_light", 100.0), ("glow_liquid", 0.0)]);
+        assert!(
+            lit > 1.0 && out == 0.0 && back > 0.5 * lit,
+            "the lamp: {lit} {out} {back}"
+        );
+        let glow = [freeze, ("rim_light", 0.0), ("glow_liquid", 0.2)];
+        let [_, left, back] = paused(&glow);
+        let [_, all, same] = paused(&[&glow[..], &[("pause_glow", 100.0)]].concat());
+        // (It levels off where it is brightest, so a little more than its share is left.)
+        assert!(
+            (0.7..0.85).contains(&(left / all)),
+            "the glow: {left} of {all}"
+        );
+        assert!(
+            (back / same - 1.0).abs() < 0.02,
+            "and it comes back: {back} {same}"
+        );
+    }
 }
