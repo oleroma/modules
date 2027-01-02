@@ -65,13 +65,13 @@ jobs:
           find target/debug -name '*.exe' -printf '%h\n' | sort -u | while read -r d; do
             cp warp/build/native/bin/x64/d3d10warp.dll "$d/"
           done
-          cargo test --locked --features share,gpu-test --test handoff which 2>&1 | grep -aE "WHICH|error" || true
+          cargo test --locked --features share,gpu-test --test handoff --test link
       - name: Build engine.dll
-        if: false
+        if: ${{ !cancelled() }}
         working-directory: engine/dll
         run: cargo build --release --locked
       - name: The file, downloaded, checked and loaded as an app does
-        if: false
+        if: ${{ !cancelled() }}
         working-directory: engine/rust
         shell: bash
         run: ENGINE_FILE="$(cygpath -m "$PWD/../dll/target/release/engine_dll.dll")" cargo test --locked --features update --lib update

@@ -14,12 +14,15 @@ struct Liquid {
 
 fn mapsOn() -> bool { return LIQUID.on.x > 0.5; }
 
+// How far past the shape's box the edge's map reaches at each side, px (`PAST` in `link::goo`).
+const EDGE_PAST: f32 = 24.0;
+
 // How far p is inside the shape's edge, px: below 0 outside.
 fn edgeAt(p: vec2f) -> f32 {
-    let size = vec2f(textureDimensions(edgeMap));
-    // (The map reaches as far past the box at every side.)
-    let past = floor(0.5 * (size - SHAPE.xy));
-    let at = p + past - 0.5;
+    // (The map's size is worked out, not asked of it: Windows' older shader compiler, FXC, gives up
+    // on a shader that asks for it at every reading beside the liquid's own maps.)
+    let size = ceil(max(SHAPE.xy, vec2f(0.0))) + 2.0 * EDGE_PAST;
+    let at = p + EDGE_PAST - 0.5;
     let c = clamp(at, vec2f(0.0), size - 1.0);
     let f = floor(c);
     let t = c - f;

@@ -14,6 +14,7 @@ pub const GROUPS: [u32; 2] = [1, 2];
 
 /// How far past the shape's box the edge map reaches at each side, px: what an app draws close
 /// outside the edge (a shadow) has the true distance there, and about it further out.
+/// (`EDGE_PAST` in `look/liquid.wgsl`.)
 const PAST: u32 = 24;
 
 /// A shape as the app draws it this frame.
@@ -392,5 +393,14 @@ impl Edge {
         pass.draw(0..3, 0..1);
         self.of = (floats, size);
         anew
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_shader_reads_the_edges_map_where_it_is_drawn() {
+        let said = format!("const EDGE_PAST: f32 = {:.1};", super::PAST);
+        assert!(include_str!("../look/liquid.wgsl").contains(&said));
     }
 }
