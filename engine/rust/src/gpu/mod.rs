@@ -1497,6 +1497,13 @@ impl Fluid {
         sim.last.map(|_| &sim.grids[READ])
     }
 
+    /// The most gas in any open cell of fluid `key`, as last read back from the card (a frame or two
+    /// late); none before it has stepped.
+    pub(crate) fn most_gas(&mut self, key: &str) -> Option<f32> {
+        let sim = self.sims.get_mut(key)?.as_mut().ok()?;
+        sim.last.map(|_| sim.fastest.read().most)
+    }
+
     /// Lights fluid `key` as it is now with `lamp` behind its body; none puts it out.
     pub(crate) fn light(
         &mut self,
@@ -1647,9 +1654,9 @@ impl Fluid {
                     .speed
                     .get_or_insert_with(|| fastest::OfAGas::new(device));
                 let times = self.clock.pass();
-                // Its flow now, and before the pressure's push ([`Sim::step_once`]).
-                let flow = [V[sim.v], V[1 - sim.v]].map(|i| &sim.grids[i]);
-                speed.ask(device, queue, &sim.fastest, flow, times);
+                // Its flow now, and before the pressure's push ([`Sim::step_once`]), and the gas.
+                let of = [V[sim.v], V[1 - sim.v], D[sim.d]].map(|i| &sim.grids[i]);
+                speed.ask(device, queue, &sim.fastest, of, times);
             }
         }
         Ok(())

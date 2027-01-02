@@ -116,41 +116,51 @@ impl Air {
 
     /// Each cell's gas and flow.
     fn cells(&self) -> Vec<[f32; 3]> {
-        let (device, queue) = device();
-        let texture = self.gases.read(KEY).expect("stepped");
-        let row = (texture.width() * 8).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let back = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: u64::from(row * texture.height()),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &back,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: None,
-                },
-            },
-            texture.size(),
-        );
-        queue.submit([encoder.finish()]);
-        back.slice(..)
-            .map_async(wgpu::MapMode::Read, |r| r.expect("the gas back"));
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("done");
-        let bytes = back.slice(..).get_mapped_range().expect("mapped");
-        bytes
-            .chunks(row as usize)
-            .flat_map(|r| r[..CELLS * 8].chunks(8))
-            .map(|c| [0, 2, 4].map(|k| half(u16::from_le_bytes([c[k], c[k + 1]]))))
-            .collect()
+        gas_of(&self.gases)
     }
+}
+
+/// Each cell's gas and flow.
+fn gas_of(gases: &Gases) -> Vec<[f32; 3]> {
+    let all = texels(gases.read(KEY).expect("stepped"));
+    all.iter().map(|c| [c[0], c[1], c[2]]).collect()
+}
+
+/// A grid read back.
+fn texels(texture: &wgpu::Texture) -> Vec<[f32; 4]> {
+    let (device, queue) = device();
+    let row = (texture.width() * 8).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let back = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(row * texture.height()),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &back,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        },
+        texture.size(),
+    );
+    queue.submit([encoder.finish()]);
+    back.slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.expect("the gas back"));
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("done");
+    let bytes = back.slice(..).get_mapped_range().expect("mapped");
+    bytes
+        .chunks(row as usize)
+        .flat_map(|r| r[..CELLS * 8].chunks(8))
+        .map(|c| [0, 2, 4, 6].map(|k| half(u16::from_le_bytes([c[k], c[k + 1]]))))
+        .collect()
 }
 
 /// The mean of `f` over the cells whose middles `near` (their place, design units) holds for.
@@ -397,4 +407,203 @@ fn the_jets_blow_again_after_a_long_pause() {
     a.run(60, 0.0, 0.0);
     let after = gas(&a);
     assert!(after > 1.2 * before, "{before} {after}");
+}
+
+/// A solid on its own, without an app's source, in air that may hold jets.
+struct Record {
+    gases: Gases,
+    x: f32,
+    frame: u32,
+    paused: bool,
+    cells: u32,
+}
+
+/// Cells across where only the steps count.
+const COARSE: u32 = 50;
+const SOURCE_OF_ITS_OWN: &str = "";
+
+impl Record {
+    fn new(set: &[(&str, f32)]) -> Record {
+        let mut r = Record {
+            gases: Gases::new(&device().0),
+            x: 200.0,
+            frame: 0,
+            paused: false,
+            cells: CELLS as u32,
+        };
+        let own = [("jet_count", 12.0), ("jet_power", 80.0), ("jet_life", 20.0)];
+        for (name, v) in own.iter().chain(set) {
+            assert!(r.gases.set(KEY, name, *v), "{name}");
+        }
+        r
+    }
+
+    fn place(&self) -> GasPlace {
+        GasPlace {
+            uniforms: Vec::new(),
+            rect: [0.0, 0.0, SIDE, SIDE],
+            ring: None,
+            cells: self.cells,
+            body: Some([self.x, SIDE / 2.0, 60.0]),
+            mm: 0.16,
+            colour: false,
+        }
+    }
+
+    fn run(&mut self, frames: u32) {
+        let (device, queue) = device();
+        for _ in 0..frames {
+            self.frame += 1;
+            self.gases.pause(KEY, self.paused);
+            let t = f64::from(self.frame) / 60.0;
+            self.gases
+                .step(device, queue, KEY, SOURCE_OF_ITS_OWN, &self.place(), t)
+                .expect("stepped");
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("done");
+        }
+    }
+
+    fn wakes(&self) -> bool {
+        self.gases.needs(KEY, SOURCE_OF_ITS_OWN, &self.place()).step
+    }
+
+    /// Runs on until it needs no more steps: after how many frames.
+    fn rests_after(&mut self, most: u32) -> u32 {
+        (0..most)
+            .find(|_| {
+                self.run(1);
+                !self.wakes()
+            })
+            .unwrap_or_else(|| panic!("still awake after {most} frames"))
+    }
+
+    fn cells(&self) -> Vec<[f32; 3]> {
+        gas_of(&self.gases)
+    }
+
+    fn steps(&self) -> usize {
+        let status = self.gases.status();
+        let before = status.split(" steps of").next().expect("steps");
+        let last = before.rsplit(' ').next().expect("a number");
+        last.parse().expect("a number")
+    }
+}
+
+#[test]
+fn a_gas_says_when_it_needs_a_step_frozen_or_faded() {
+    for (freeze, least) in [(1.0, 30), (0.0, 60)] {
+        let mut r = Record::new(&[
+            ("freeze", freeze),
+            ("freeze_time", 0.2),
+            ("ink_fade", 0.2),
+            ("note_lows", 100.0),
+        ]);
+        r.cells = COARSE;
+        assert!(r.wakes(), "before its first step");
+        r.run(40);
+        assert!(r.wakes(), "jets blow");
+        assert!(r.gases.needs(KEY, SOURCE_OF_ITS_OWN, &r.place()).music);
+        r.paused = true;
+        r.run(1);
+        assert!(!r.gases.needs(KEY, SOURCE_OF_ITS_OWN, &r.place()).music);
+        let after = r.rests_after(240);
+        assert!(
+            after > least,
+            "freeze {freeze}: at rest after {after} frames"
+        );
+        // Anything that touches it wakes it, and it comes to rest again.
+        r.x += 1.0;
+        assert!(r.wakes(), "its solid moved");
+        r.rests_after(240);
+        r.gases.set(KEY, "swirl", 1.0);
+        assert!(r.wakes(), "a setting changed");
+        r.rests_after(240);
+        r.gases.set(KEY, "swirl", 1.0);
+        r.gases.pause(KEY, true);
+        assert!(!r.wakes(), "told the same again");
+        r.paused = false;
+        r.gases.pause(KEY, false);
+        assert!(r.wakes(), "it goes on");
+        r.run(60);
+        assert!(r.wakes(), "its jets blow again");
+    }
+}
+
+#[test]
+fn a_gas_keeps_its_levels_steps_a_second() {
+    for (rate, wanted) in [(60.0, 60), (30.0, 30), (24.0, 24), (120.0, 60)] {
+        let mut r = Record::new(&[]);
+        r.cells = COARSE;
+        r.gases.rate(KEY, rate, 60.0);
+        r.run(60);
+        assert!(r.steps().abs_diff(wanted) <= 1, "{rate}: {}", r.steps());
+    }
+}
+
+/// How coloured the gas is right of and left of the solid: red and blue there, by the share coloured.
+fn sides(r: &Record) -> Option<[[f32; 2]; 2]> {
+    let cells = texels(r.gases.colour(KEY)?);
+    let side = |right: bool| {
+        let near = (0..cells.len()).filter(|i| {
+            let (x, y) = (
+                (i % CELLS) as f32 * 2.0 - 200.0,
+                (i / CELLS) as f32 * 2.0 - 200.0,
+            );
+            y.abs() < 25.0 && (62.0..85.0).contains(&x.abs()) && (x > 0.0) == right
+        });
+        near.fold([0.0; 2], |s, i| {
+            let c = cells[i];
+            [s[0] + c[0] * c[3], s[1] + c[2] * c[3]]
+        })
+    };
+    Some([side(true), side(false)])
+}
+
+#[test]
+fn jets_take_the_colours_of_the_picture_on_the_solid_as_it_turns() {
+    let (device, queue) = device();
+    // Red on its right half, blue on its left.
+    let rgba: Vec<u8> = (0..64u32)
+        .flat_map(|i| {
+            if i % 8 > 3 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            }
+        })
+        .collect();
+    let blown = |turned: f32, cover: f32| {
+        let mut r = Record::new(&[("cover_colour", cover)]);
+        r.gases.picture(device, queue, KEY, Some(([8, 8], &rgba)));
+        r.gases.turn(KEY, turned);
+        r.run(30);
+        sides(&r)
+    };
+    let [right, left] = blown(0.0, 100.0).expect("coloured");
+    assert!(
+        right[0] > 10.0 * right[1] && left[1] > 10.0 * left[0],
+        "{right:?} {left:?}"
+    );
+    let [right, left] = blown(std::f32::consts::PI, 100.0).expect("coloured");
+    assert!(
+        right[1] > 10.0 * right[0] && left[0] > 10.0 * left[1],
+        "turned: {right:?} {left:?}"
+    );
+    assert!(blown(0.0, 0.0).is_none(), "off, it carries no colour");
+}
+
+#[test]
+fn a_solid_without_a_source_holds_no_gas() {
+    let mut r = Record::new(&[]);
+    r.run(40);
+    let cells = r.cells();
+    let out = |x: f32, y: f32| (x - 200.0).hypot(y - 200.0);
+    let inside = mean(&cells, |x, y| out(x, y) < 50.0, |c| c[0]);
+    let round = mean(&cells, |x, y| (62.0..90.0).contains(&out(x, y)), |c| c[0]);
+    assert!(
+        round > 0.05 && inside < 0.01 * round,
+        "{inside} in it, {round} round it"
+    );
 }

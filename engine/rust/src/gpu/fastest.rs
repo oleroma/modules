@@ -69,9 +69,11 @@ pub(super) struct Speeds {
     /// second; the most a gas's flow changes by the pressure's push in a step, design units a
     /// second: what its sources kicked it by.
     pub taken: f32,
+    /// The most gas in a cell (a liquid's: 0, not read).
+    pub most: f32,
 }
 
-const SPEEDS_BYTES: u64 = 8;
+const SPEEDS_BYTES: u64 = 12;
 /// Where the passes bind the reading.
 const READING_BINDING: u32 = 11;
 
@@ -118,6 +120,7 @@ impl Fastest {
                     Speeds {
                         flow: at(0),
                         taken: at(1),
+                        most: at(2),
                     }
                 }
                 Err(_) => Speeds::default(),
@@ -174,7 +177,7 @@ impl Fastest {
 }
 
 /// The pass that reads how fast a gas flows, and how much the pressure's push just changed its flow,
-/// in its open cells (velocity's z: walls).
+/// in its open cells (velocity's z: walls), and how much gas there is at most.
 pub(super) struct OfAGas {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
@@ -184,7 +187,8 @@ pub(super) struct OfAGas {
 const OF_A_GAS: &str = "
 @group(0) @binding(0) var t_flow: texture_2d<f32>;
 @group(0) @binding(1) var t_before: texture_2d<f32>;
-@group(0) @binding(11) var<storage, read_write> fastest: array<atomic<u32>, 2>;
+@group(0) @binding(2) var t_gas: texture_2d<f32>;
+@group(0) @binding(11) var<storage, read_write> fastest: array<atomic<u32>, 3>;
 @compute @workgroup_size(8, 8)
 fn cs_fastest(@builtin(global_invocation_id) id: vec3<u32>) {
     if (all(id.xy < textureDimensions(t_flow))) {
@@ -193,6 +197,7 @@ fn cs_fastest(@builtin(global_invocation_id) id: vec3<u32>) {
         let push = v.xy - textureLoad(t_before, id.xy, 0).xy;
         atomicMax(&fastest[0], bitcast<u32>(length(v.xy) * open));
         atomicMax(&fastest[1], bitcast<u32>(length(push) * open));
+        atomicMax(&fastest[2], bitcast<u32>(max(textureLoad(t_gas, id.xy, 0).x, 0.0) * open));
     }
 }
 ";
@@ -216,17 +221,17 @@ impl OfAGas {
     }
 
     /// Asks `into` for how fast the gas of velocity grid `flow` flows, which was `before` before the
-    /// pressure's push, in a submission of its own.
+    /// pressure's push, and how much of it (grid `gas`) there is, in a submission of its own.
     pub fn ask(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         into: &Fastest,
-        [flow, before]: [&wgpu::Texture; 2],
+        [flow, before, gas]: [&wgpu::Texture; 3],
         times: Option<wgpu::ComputePassTimestampWrites>,
     ) {
-        let views = [flow, before].map(|t| t.create_view(&Default::default()));
-        let entries = [0, 1].map(|k| wgpu::BindGroupEntry {
+        let views = [flow, before, gas].map(|t| t.create_view(&Default::default()));
+        let entries = [0, 1, 2].map(|k| wgpu::BindGroupEntry {
             binding: k as u32,
             resource: wgpu::BindingResource::TextureView(&views[k]),
         });

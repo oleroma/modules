@@ -22,6 +22,7 @@ pub mod music;
 mod pace;
 pub mod perf;
 pub mod profile;
+mod rest;
 pub mod settings;
 
 pub use crate::governor::{Mode, Step};
@@ -266,9 +267,8 @@ pub struct Host {
     /// Steps taken, and the time since the last one (s).
     pub steps: u64,
     left: f32,
-    /// On the graphics chip at fewer liquid steps than frames: how far into the wait for the next
-    /// step, s (below 0 when the last came a little early: [`Host::due`]).
-    waited: f32,
+    /// Which frames step on the graphics chip ([`Host::due`]).
+    falls: pace::Falls,
     /// The maps: flow, dye, surface, sparkles, and the text (device px, centred on the shape; 1 by
     /// 1 and empty with no text): its cover in red, green and blue, 0..255, and its shallows'
     /// zone in alpha ([`Host::set_text`]).
@@ -349,7 +349,7 @@ impl Default for Host {
             domain: None,
             steps: 0,
             left: 0.0,
-            waited: 0.0,
+            falls: pace::Falls::default(),
             maps: Default::default(),
             dome_for: None,
             text: false,
@@ -1204,25 +1204,11 @@ impl Host {
         n
     }
 
-    /// Whether the graphics chip's liquid steps this frame, `dt` s after the last. At or above the
-    /// frame rate, the level's liquid steps are every frame, however early or late it comes
-    /// (only frames shorter than the shortest step are stepped together). Below it, the frame
-    /// nearest to when the step falls due takes it, and what it was early or late counts towards
-    /// the next, so the steps keep their rate.
+    /// Whether the graphics chip's liquid steps this frame, `dt` s after the last ([`pace::Falls`]). (At
+    /// every frame, only those shorter than the shortest step are stepped together.)
     fn step_falls_due(&mut self, dt: f32) -> bool {
-        let steps = self.budget().steps;
-        if steps >= self.fps() {
-            self.waited = 0.0;
-            return self.left >= CHIP_STEP.0;
-        }
-        let every = 1.0 / steps as f32;
-        self.waited += dt;
-        if self.waited + 0.5 * dt < every {
-            return false;
-        }
-        // (Frames slower than the steps leave none to catch up on.)
-        self.waited = (self.waited - every).min(0.5 * every);
-        true
+        let (steps, fps) = (self.budget().steps, self.fps());
+        self.falls.due(steps as f32, fps as f32, dt) && (steps < fps || self.left >= CHIP_STEP.0)
     }
 
     /// Moves on by `dt` seconds, a step at a time, in `shape`. True when it

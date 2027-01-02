@@ -2,7 +2,7 @@
   "every": {
     "nu": 0.005, "flow": 1, "compressible": 1, "wave": 500, "turbulence": 0, "backscatter": 0,
     "drag": 0, "swirl": 4, "swirl_size": 2, "flow_speed": 100, "rise_y": -1, "grip": 2, "spin": 6,
-    "ink_spread": 0.3, "ink_fade": 3, "colour_mix": 3.1,
+    "ink_spread": 0.3, "ink_fade": 3, "colour_mix": 3.1, "cover_colour": 0, "cover_deeper": 3,
     "swirl_follows": 3, "swirl_by": 0.6,
     "jet_count": 24, "jet_random_count": 0,
     "jet_power": 50, "jet_random_power": 0, "jet_power_follows": 2, "jet_power_by": 0.6,

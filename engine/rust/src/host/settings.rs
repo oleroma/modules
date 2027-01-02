@@ -342,6 +342,10 @@ settings! {
     INK_FADE_BY = "Pouring" "ink_fade_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
     COLOUR_MIX = "Pouring" "colour_mix" "Colour mixing" 0.0, 0.0, 10.0, 0.01,
         "How fast the colours a gas carries mix besides its Spread, mm² a second.";
+    COVER_COLOUR = "Pouring" "cover_colour" "Cover colour" 0.0, 0.0, 100.0, 1.0,
+        "How much of what the jets blow takes the colour of the picture on the solid (a record's cover) under each jet, %: 0 off, the gas is all of its own colour.";
+    COVER_DEEPER = "Pouring" "cover_deeper" "Colour from deeper in" 3.0, 0.0, 50.0, 1.0,
+        "How far in from the solid's edge that colour is taken, % of the way to its middle: 0 the picture's very edge, more where the edge is all one colour.";
     GLOW_DEPTH = "Glow" "glow_depth" "From depth" 1.0, 0.0, 1.0, 0.01,
         "How much the glow follows the liquid's depth: 1 brighter where it heaps up and dimmer where it thins, as a real fluorescent layer; 0 even, whatever the depth.";
     GLOW_STIR = "Glow" "glow_stir" "From stirring" 3.0, 0.0, 6.0, 0.01,
@@ -665,7 +669,13 @@ pub fn last_stop(name: &str) -> Option<&'static str> {
 /// are there jets, which blow from that solid ([`JETS`]). A
 /// gas uses them ([`super::gas`]). Every other setting works the same in both (Olex 2026-12-18:
 /// "nothing that controls simulation should be app specific").
-pub const NOT_LIQUID: [S; 3] = [S::CLING, S::COLOUR_MIX, S::FLOW_SPEED];
+pub const NOT_LIQUID: [S; 5] = [
+    S::CLING,
+    S::COLOUR_MIX,
+    S::COVER_COLOUR,
+    S::COVER_DEEPER,
+    S::FLOW_SPEED,
+];
 
 /// The jets' settings ([`super::jets`]), as an app shows them: each with its randomness after it.
 pub const JETS: [S; 48] = [

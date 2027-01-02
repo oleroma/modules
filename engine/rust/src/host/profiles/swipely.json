@@ -122,6 +122,8 @@
     "ink_fade_follows": 0,
     "ink_fade_by": 0.6,
     "colour_mix": 0,
+    "cover_colour": 0,
+    "cover_deeper": 3,
     "glow_depth": 1,
     "glow_stir": 3,
     "glow_speed": 0,

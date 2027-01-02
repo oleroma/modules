@@ -34,18 +34,8 @@ pub struct Freeze {
     last: Option<f64>,
     /// How long the last move on was, s.
     dt: f32,
-    /// What it was last stepped with, and how long it has been the same, s.
-    was: Option<Touch>,
+    /// How long it has been left alone frozen, s.
     alone: f32,
-}
-
-/// What an app changes to touch a frozen gas: its source, its grid and its solid.
-#[derive(Clone, Debug, PartialEq)]
-struct Touch {
-    uniforms: Vec<u8>,
-    rect: [f32; 4],
-    cells: u32,
-    body: Option<[f32; 3]>,
 }
 
 /// What freezing makes of a gas now.
@@ -97,18 +87,10 @@ impl Freeze {
         })
     }
 
-    /// Whether frozen gas `f`, asked for step `s` after [`Freeze::advance`], has come to rest and
-    /// nothing touches it: a step would change nothing.
-    pub fn rests(&mut self, f: Option<Frozen>, s: &Step) -> bool {
-        let now = Touch {
-            uniforms: s.uniforms.clone(),
-            rect: s.rect,
-            cells: s.cells,
-            body: s.body,
-        };
-        let same = self.was.as_ref() == Some(&now);
-        self.was = Some(now);
-        let Some(f) = f.filter(|f| same && f.share >= 1.0) else {
+    /// Whether frozen gas `f`, after [`Freeze::advance`], has come to rest and nothing touches it
+    /// (`touched`: something did since the last step): a step would change nothing.
+    pub fn rests(&mut self, f: Option<Frozen>, touched: bool) -> bool {
+        let Some(f) = f.filter(|f| !touched && f.share >= 1.0) else {
             self.alone = 0.0;
             return false;
         };
@@ -201,23 +183,12 @@ mod tests {
         };
         f.advance(&on(), 0.2, 0.0);
         let frozen = f.advance(&on(), 0.2, 1.0);
-        let mut s = Step {
-            uniforms: Vec::new(),
-            rect: [0.0, 0.0, 100.0, 100.0],
-            ring: None,
-            cells: 50,
-            swirl: 0.0,
-            fade: 0.0,
-            drag: 0.0,
-            body: Some([50.0, 50.0, 10.0]),
-        };
-        assert!(!f.rests(frozen, &s));
+        assert!(!f.rests(frozen, true));
         assert!((1..60).any(|k| {
             f.advance(&on(), 0.2, 1.0 + f64::from(k) / 60.0);
-            f.rests(frozen, &s)
+            f.rests(frozen, false)
         }));
-        s.body = Some([51.0, 50.0, 10.0]);
-        assert!(!f.rests(frozen, &s));
-        assert!(!f.rests(None, &s));
+        assert!(!f.rests(frozen, true), "touched");
+        assert!(!f.rests(None, false), "not frozen");
     }
 }

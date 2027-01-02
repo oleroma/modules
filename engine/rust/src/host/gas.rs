@@ -11,12 +11,17 @@ use super::follow::{self, Beats};
 use super::freeze::{self, Freeze};
 use super::jets::{self, Control, Jets, Notes, Sight};
 use super::music::{Ear, Taste};
+use super::pace::Falls;
+use super::rest::{self, Rest, Touch};
 use super::settings::{self, S, SETTINGS};
 use crate::bank::json::Json;
 use crate::gpu::{Effects, Fluid, Step};
 use crate::work::{self, Count, Timing};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+/// The source of a gas whose app gives none: its body is solid, and its jets take the colours of the
+/// picture on it.
+const COVER: &str = include_str!("cover.wgsl");
 /// A free shear flow's mixing length over its width (Prandtl's, a round jet's).
 pub const MIXING_LENGTH: f32 = 0.075;
 /// The width of the jet Turbulence mixes as at 1, mm on the screen (14 px).
@@ -27,7 +32,7 @@ pub const MIXING_WIDTH_MM: f32 = crate::pushes::UNIT * crate::material::MM_PER_D
 /// Shallows) or a liquid's buckets and finger. An app with a gas shows these, with the engine's
 /// names, units and ranges (Olex 2026-12-18: "nothing that controls simulation should be app
 /// specific").
-pub const USES: [S; 20] = [
+pub const USES: [S; 22] = [
     S::NU,
     S::FLOW,
     S::COMPRESSIBLE,
@@ -48,6 +53,8 @@ pub const USES: [S; 20] = [
     S::INK_SPREAD,
     S::INK_FADE,
     S::COLOUR_MIX,
+    S::COVER_COLOUR,
+    S::COVER_DEEPER,
 ];
 
 /// Every setting a gas runs on, in the order an app shows them: the flow's ([`USES`]), the jets'
@@ -81,6 +88,7 @@ pub fn uses(name: &str) -> bool {
 pub fn acts(s: S, vals: &[f32]) -> bool {
     match s {
         S::WAVE => vals[S::COMPRESSIBLE as usize] > 0.5,
+        S::COVER_DEEPER => vals[S::COVER_COLOUR as usize] > 0.0,
         s if settings::JETS.contains(&s) => jets::acts(s, vals),
         s if settings::BACKLIGHT.contains(&s) => backlight::acts(s, vals),
         s if settings::FREEZE.contains(&s) => freeze::acts(s, vals),
@@ -249,6 +257,36 @@ pub struct GasPlace {
     pub colour: bool,
 }
 
+/// What a gas needs of its app now ([`Gases::needs`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Needs {
+    /// To be stepped and drawn: something of it moves, fades, freezes or thaws, or was changed. Without
+    /// it, it looks the same however often it is drawn.
+    pub step: bool,
+    /// The music ([`Gases::hear`]).
+    pub music: bool,
+}
+
+/// How many steps a second a gas takes of its app's frames.
+#[derive(Clone, Copy, Debug, Default)]
+struct Rate {
+    steps: f32,
+    frames: f32,
+    falls: Falls,
+    last: Option<f64>,
+}
+
+impl Rate {
+    /// Whether the frame at time `t` (s) takes a step.
+    fn due(&mut self, t: f64) -> bool {
+        let Some(last) = self.last.replace(t) else {
+            return true;
+        };
+        let dt = (t - last).max(0.0) as f32;
+        self.falls.due(self.steps, self.frames, dt)
+    }
+}
+
 /// What gas `at` lets be seen of jets that need `room` mm in front of them; none: with no room asked for,
 /// or no solid to blow from, they may open anywhere.
 fn sight_of(at: &GasPlace, room: f32) -> Option<Sight> {
@@ -284,6 +322,13 @@ pub struct Gases {
     ears: HashMap<String, Ear>,
     /// How far up the device's volume is, 0..1, as each gas was told.
     volumes: HashMap<String, f32>,
+    /// The gases with a picture on their body, and how far each body has turned, radians.
+    pictured: HashSet<String>,
+    turned: HashMap<String, f32>,
+    /// The gases that step less often than they are drawn.
+    rates: HashMap<String, Rate>,
+    /// How long each gas has been left alone.
+    rests: HashMap<String, Rest>,
 }
 
 /// A gas's own time, which Flow speed runs slower than ours: all of a gas is told this time, so it is
@@ -316,6 +361,10 @@ impl Gases {
             clocks: HashMap::new(),
             ears: HashMap::new(),
             volumes: HashMap::new(),
+            pictured: HashSet::new(),
+            turned: HashMap::new(),
+            rates: HashMap::new(),
+            rests: HashMap::new(),
         }
     }
 
@@ -324,8 +373,16 @@ impl Gases {
         let Some(k) = SETTINGS.iter().position(|s| s.name == name) else {
             return false;
         };
-        self.vals.entry(key.to_owned()).or_insert_with(gas_defaults)[k] = v;
+        let vals = self.vals.entry(key.to_owned()).or_insert_with(gas_defaults);
+        if std::mem::replace(&mut vals[k], v) != v {
+            self.changed(key);
+        }
         true
+    }
+
+    /// Something of gas `key` changed that it isn't stepped with.
+    fn changed(&mut self, key: &str) {
+        self.rests.entry(key.to_owned()).or_default().change();
     }
 
     /// Gas `key`'s setting `name`, as set (its default when not).
@@ -341,7 +398,8 @@ impl Gases {
         effects_of(self.vals.get(key).unwrap_or(&d), mm, colour)
     }
 
-    /// Hands gas `key`'s source the picture it reads (straight rgba, rows top first), or none.
+    /// Hands gas `key` the picture on its body, square round it (straight rgba, rows top first), which
+    /// its source reads, or none.
     pub fn picture(
         &mut self,
         device: &wgpu::Device,
@@ -349,18 +407,83 @@ impl Gases {
         key: &str,
         picture: Option<([u32; 2], &[u8])>,
     ) {
+        match picture {
+            Some(_) => self.pictured.insert(key.to_owned()),
+            None => self.pictured.remove(key),
+        };
         self.fluid.picture(device, queue, key, picture);
+        self.changed(key);
+    }
+
+    /// Tells gas `key` how far its body has turned, radians clockwise, and the picture on it with it.
+    pub fn turn(&mut self, key: &str, radians: f32) {
+        self.turned.insert(key.to_owned(), radians);
+    }
+
+    /// Has gas `key` take `steps` steps a second (a Performance level's) where `frames` frames a second
+    /// are drawn: an app calls [`Gases::step`] each frame, and those with no step due take none. Never
+    /// told, each frame takes one.
+    pub fn rate(&mut self, key: &str, steps: f32, frames: f32) {
+        let rate = self.rates.entry(key.to_owned()).or_default();
+        (rate.steps, rate.frames) = (steps, frames);
+    }
+
+    /// What gas `key` needs of its app now, which would step it with source `wgsl` where `at` says;
+    /// nothing is stepped. An app that has come to rest draws again only when this says so.
+    pub fn needs(&self, key: &str, wgsl: &str, at: &GasPlace) -> Needs {
+        let d = gas_defaults();
+        let vals = self.vals.get(key).unwrap_or(&d);
+        let paused = self.freezes.get(key).is_some_and(|f| f.paused);
+        let now = Touch::of(&self.asked(key, wgsl, at, vals));
+        Needs {
+            step: self.rests.get(key).is_none_or(|r| r.wakes(&now)),
+            music: !paused && hears(vals),
+        }
+    }
+
+    /// Whether gas `key`'s jets, poured by source `wgsl` with settings `vals`, take the colours of the
+    /// picture on its body.
+    fn covered(&self, key: &str, wgsl: &str, vals: &[f32]) -> bool {
+        wgsl.is_empty() && vals[S::COVER_COLOUR as usize] > 0.0 && self.pictured.contains(key)
+    }
+
+    /// The step gas `key` is asked for with settings `vals`, before anything freezes it.
+    fn asked(&self, key: &str, wgsl: &str, at: &GasPlace, vals: &[f32]) -> Step {
+        let g = |s: S| vals[s as usize];
+        let uniforms = if self.covered(key, wgsl, vals) {
+            let turned = self.turned.get(key).copied().unwrap_or(0.0);
+            let share = |s: S| g(s) / 100.0;
+            let cover = [share(S::COVER_COLOUR), share(S::COVER_DEEPER), turned, 0.0];
+            cover.iter().flat_map(|v| v.to_le_bytes()).collect()
+        } else {
+            at.uniforms.clone()
+        };
+        Step {
+            uniforms,
+            rect: at.rect,
+            ring: at.ring,
+            cells: at.cells,
+            swirl: g(S::SWIRL),
+            fade: fade_of(vals),
+            drag: g(S::DRAG),
+            body: at.body,
+        }
     }
 
     /// The colour gas `key` is in the light behind it where it carries none (linear; white until
     /// told): what light it passes on takes this colour, the deeper in the more.
     pub fn tint(&mut self, key: &str, rgb: [f32; 3]) {
-        self.tints.insert(key.to_owned(), rgb);
+        if self.tints.insert(key.to_owned(), rgb) != Some(rgb) {
+            self.changed(key);
+        }
     }
 
     /// Tells gas `key` whether the solid in it is paused: with Freeze on pause it freezes while it is.
     pub fn pause(&mut self, key: &str, paused: bool) {
-        self.freezes.entry(key.to_owned()).or_default().paused = paused;
+        let freeze = self.freezes.entry(key.to_owned()).or_default();
+        if std::mem::replace(&mut freeze.paused, paused) != paused {
+            self.changed(key);
+        }
     }
 
     /// Hands gas `key` the next of the music's samples (one channel, -1..1, `rate` a second), all that
@@ -392,7 +515,9 @@ impl Gases {
     }
 
     /// Steps gas `key` up to time `t` (s), poured by its source `wgsl` and by the jets from its
-    /// body's rim, where `at` says, as its settings say.
+    /// body's rim, where `at` says, as its settings say. With no source (""), `at`'s body is solid and the
+    /// jets take the colours of the picture on it (Cover colour). A frame with no step due
+    /// ([`Gases::rate`]) leaves it as it is.
     pub fn step(
         &mut self,
         device: &wgpu::Device,
@@ -402,6 +527,9 @@ impl Gases {
         at: &GasPlace,
         t: f64,
     ) -> Result<(), String> {
+        if self.rates.get_mut(key).is_some_and(|r| !r.due(t)) {
+            return Ok(());
+        }
         let set = self.vals.get(key).cloned().unwrap_or_else(gas_defaults);
         if let Some(ear) = self.ears.get_mut(key) {
             ear.keep(t, &Taste::of(&set));
@@ -410,19 +538,13 @@ impl Gases {
         let mut vals = follow::driven(&set, &self.beats(key));
         follow::by_device(&mut vals, self.volumes.get(key).copied().unwrap_or(0.0));
         let g = |s: S| vals[s as usize];
-        let mut step = Step {
-            uniforms: at.uniforms.clone(),
-            rect: at.rect,
-            ring: at.ring,
-            cells: at.cells,
-            swirl: g(S::SWIRL),
-            fade: fade_of(&vals),
-            drag: g(S::DRAG),
-            body: at.body,
-        };
+        let mut step = self.asked(key, wgsl, at, &vals);
+        // (What the music moves is no touch: it is as set that a gas at rest is asked for.)
+        let now = Touch::of(&self.asked(key, wgsl, at, &set));
+        let touched = self.rests.get(key).is_none_or(|r| r.touched(&now));
         // The solid turns, and its jets go round it, in our time: in the gas's, faster by as much.
         let speed = speed_of(g(S::FLOW_SPEED));
-        let mut e = effects_of(&vals, at.mm, at.colour);
+        let mut e = effects_of(&vals, at.mm, at.colour || self.covered(key, wgsl, &vals));
         e.spin /= speed;
         // (The lamp is no part of the gas: its beams move in our time.)
         let lamp = self.lamps.entry(key.to_owned()).or_default().lamp(
@@ -434,11 +556,12 @@ impl Gases {
         let freeze = self.freezes.entry(key.to_owned()).or_default();
         let frozen = freeze.advance(&set, at.mm, t);
         // Frozen and left alone, no step would change it: none is taken, and its time stands still.
-        let rests = freeze.rests(frozen, &step);
+        let rests = freeze.rests(frozen, touched);
         if let Some(f) = &frozen {
             f.hold(&mut step, &mut e);
         }
         let speed = if rests { 0.0 } else { speed };
+        let asked_at = t;
         let t = self.clocks.entry(key.to_owned()).or_default().at(t, speed);
         let _timing = Timing::of(Count::StepNs);
         let blowing = Control::of(&set, &vals);
@@ -460,13 +583,23 @@ impl Gases {
             rim.iter_mut().flatten().for_each(|x| *x *= blows);
             rim
         });
+        let source = if wgsl.is_empty() { COVER } else { wgsl };
         let before = self.fluid.taken();
         self.fluid.begin_step(device, queue);
         if !rests {
             self.fluid.rim(device, queue, key, rim.as_deref());
             self.fluid
-                .frame_with(device, queue, key, wgsl, &step, &e, t)?;
+                .frame_with(device, queue, key, source, &step, &e, t)?;
         }
+        // What goes on by itself: jets that blow, gas that shows and isn't frozen still, light that isn't.
+        let (paused, shines) = (freeze.paused, lamp.is_some());
+        let shows = self
+            .fluid
+            .most_gas(key)
+            .is_none_or(|most| most > rest::SHOWS);
+        let moves = (rim.is_some() && !paused) || (shows && !rests) || (shines && !paused);
+        let rest = self.rests.entry(key.to_owned()).or_default();
+        rest.stepped(now, asked_at, moves);
         // (A ring's grid is bent round its middle: no light is worked out for it.)
         let lamp = lamp.filter(|_| at.ring.is_none());
         self.fluid.light(device, queue, key, lamp.as_ref());
@@ -553,7 +686,7 @@ mod tests {
     #[test]
     fn every_setting_a_gas_shows_does_something() {
         // Olex 2026-12-18: no do-nothing sliders. Each of USES moves the gas's effects, its fade
-        // or (Swirl, Drag, Flow speed) its step.
+        // or (Swirl, Drag, Flow speed, the cover's colour) its step.
         let base = gas_defaults();
         for s in USES {
             let d = &SETTINGS[s as usize];
@@ -565,7 +698,10 @@ mod tests {
             };
             let moved = effects_of(&v, 0.2, true) != effects_of(&base, 0.2, true)
                 || fade_of(&v) != fade_of(&base)
-                || matches!(s, S::SWIRL | S::DRAG | S::FLOW_SPEED);
+                || matches!(
+                    s,
+                    S::SWIRL | S::DRAG | S::FLOW_SPEED | S::COVER_COLOUR | S::COVER_DEEPER
+                );
             assert!(moved, "{}", d.name);
         }
     }
