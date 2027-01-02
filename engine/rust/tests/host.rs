@@ -109,6 +109,7 @@ fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
             "cover_colour",
             "cover_deeper",
             "flow_speed",
+            "pause_glow",
         ]
         .contains(&s.name)
             || s.name.starts_with("jet_")
