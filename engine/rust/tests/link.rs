@@ -670,6 +670,102 @@ fn the_governor_steps_down_when_frames_run_late() {
 const SETUP: &str = r#"{"on":true,"volume":100,"voices":16}"#;
 
 #[test]
+fn an_apps_own_click_is_the_engines() {
+    let _turn = alone();
+    install_file();
+    let pick = Pick {
+        index: 0,
+        count: 5,
+        kick: 1.0,
+        x: 0.5,
+        ..Pick::default()
+    };
+    let mut s = Sounds::of("oryx-win");
+    s.set(&Values::of(APP));
+    assert!(s.pick(&pick).is_some());
+    assert!(link::in_file(), "{}", link::status());
+}
+
+#[test]
+fn a_colour_of_several_settings_is_one() {
+    let _turn = alone();
+    install_file();
+    let mut v = Values::of(APP);
+    let own = (v.clone(), v.colour("liquid").unwrap());
+    let of = |v: &Values, n: &str| v.settings().iter().find(|s| s.name == n).unwrap().clone();
+    assert_eq!(of(&v, "film_hue").colour.as_deref(), Some("film"));
+    assert_eq!(of(&v, "depth").colour, None);
+    assert!(v.set_colour("liquid", 0x80FF_0000));
+    assert_eq!(
+        (v.get("liquid_hue"), v.colour("liquid")),
+        (Some(0.0), Some(0x80FF_0000))
+    );
+    assert!(
+        v.set_colour("liquid", own.1) && v == own.0,
+        "the app's own again"
+    );
+    assert!(v.colour("none").is_none() && !v.set_colour("none", 0));
+    let depth = of(&v, "depth");
+    let s = depth.slider();
+    assert_eq!((s.value(s.stops()), s.stop(depth.min)), (depth.max, 0));
+}
+
+#[test]
+fn the_frames_told_are_on_record() {
+    let _turn = alone();
+    install_file();
+    let mut l = linked();
+    let run = |l: &mut Liquid| {
+        for _ in 0..130 {
+            l.frame(2.0, 16.0);
+            l.advance(None);
+        }
+    };
+    run(&mut l);
+    assert!(l.take_record().is_none(), "not asked for");
+    assert!(l.shot().readout.contains("fps"), "{}", l.shot().readout);
+    assert!(l.shot().governor.starts_with("Gov"));
+    assert!(l.shot().countdown.starts_with("Record ✓"));
+    l.records(true);
+    run(&mut l);
+    let csv = l.take_record().expect("a run over 2 s");
+    assert!(csv.starts_with("t_ms,") && csv.lines().count() > 120);
+    assert!(l.take_record().is_none() && l.shot().summary.contains("Whole frame"));
+    l.paused();
+    l.advance(None);
+    assert_eq!(l.shot().countdown, "Record –");
+}
+
+/// Told where its box is, the liquid does as when the app told it what moved and what was resized.
+#[test]
+fn a_box_moves_the_liquid_as_far_as_its_sides_went_alike() {
+    let _turn = alone();
+    link::install(None, "");
+    let ((w, h), at) = ((240.0, 56.0), (100.0, 40.0));
+    let play = |tell: &dyn Fn(&mut Liquid)| {
+        let mut l = linked();
+        l.placed(at, (w, h));
+        l.advance(Some(DT));
+        tell(&mut l);
+        (0..20).for_each(|_| _ = l.advance(Some(DT)));
+        l.shot().seen
+    };
+    let still = play(&|_| ());
+    // Moved by 30 while 4 px wider: the walls went 30 and 34.
+    let told = play(&|l| {
+        l.moved((30.0, 0.0));
+        l.shifted((2.0, 0.0));
+    });
+    assert_ne!(told, still);
+    assert_eq!(play(&|l| l.placed((130.0, 40.0), (w + 4.0, h))), told);
+    // Grown evenly each way it isn't moved, nor put far off at once, nor told the same again.
+    let grown = play(&|l| l.placed((90.0, 40.0), (w + 20.0, h)));
+    assert_eq!(grown, still);
+    assert_eq!(play(&|l| l.placed((3000.0, 40.0), (w, h))), still);
+    assert_eq!(play(&|l| l.placed(at, (w, h))), still);
+}
+
+#[test]
 fn a_pick_sounds_through_a_file_and_across_a_swap() {
     let _turn = alone();
     install_file();

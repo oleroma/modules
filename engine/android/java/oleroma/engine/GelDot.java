@@ -72,7 +72,7 @@ public final class GelDot implements AutoCloseable {
     /** The app's settings ({@link GelChip#settings}' values in order), the dot's and its liquid's; false: not those. */
     public boolean values(float[] vals) { return J.nValues(h(), liquid.handle(), vals); }
 
-    /** The system's power mode ({@link #BATTERY}...) and the screen's rate: with the settings they pick the performance level. */
+    /** The system's power mode ({@link #BATTERY}...) and the screen's rate ({@link Device} reads both): with the settings they pick the performance level. */
     public void power(int mode, int screenHz) {
         if (FAST) C.nPower(h(), mode, screenHz); else J.nPower(h(), mode, screenHz);
     }
@@ -167,6 +167,22 @@ public final class GelDot implements AutoCloseable {
     public float liquidMs() { return s.get(WORK_MS); }
     public int steps() { return (int) s.get(STEPS); }
 
+    /**
+     * The frames' record, always on: the latest run of frames that lasted 2 seconds or more, its last
+     * 6 seconds, as CSV for the app to write to a file. Null when there is nothing new: ask after
+     * {@link #gone} and now and then while the menu is open.
+     */
+    public String record() { return J.nRecord(h()); }
+
+    /** For a debug line: the system's power mode, the frame rate and step down the engine chose, its liquid's cells, the work against its budget, ms. */
+    public String governorLine() { return J.nReadout(h(), 0); }
+    /** The same: frames and liquid steps a second, a step's time, made anew twice a second. Empty before the first. */
+    public String frameLine() { return J.nReadout(h(), 1); }
+    /** The same: how long until this run is kept in the {@link #record}. */
+    public String recordLine() { return J.nReadout(h(), 2); }
+    /** The {@link #record} in a few lines: each column's middle and its worst. */
+    public String recordSummary() { return J.nReadout(h(), 3); }
+
     /** The sound's signals ({@link GelFeedback}'s order) as of the last {@link #end}, for a readout. */
     public void signals(float[] to) { J.nSignals(h(), to); }
 
@@ -201,6 +217,8 @@ public final class GelDot implements AutoCloseable {
         static native void nEnd(long h, long sound);
         static native void nGone(long h, long sound);
         static native void nSignals(long h, float[] to);
+        static native String nRecord(long h);
+        static native String nReadout(long h, int which);
         static native float[] nSnapCurve(float[] vals, int n, float ms);
         static native void nPower(long h, int mode, int screenHz);
         static native void nWork(long h, float workMs, float intervalMs);

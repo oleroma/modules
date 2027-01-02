@@ -22,6 +22,8 @@ pub struct Skin {
     pub strength: f32,
     pub thickness: f32,
     pub glow: [f32; 4],
+    /// It is all clear: its glow is light only added.
+    pub clear: bool,
 }
 
 /// How the shapes that follow show: how much of them, and what a dimmed level is tinted toward.
@@ -402,7 +404,7 @@ pub fn bend(dots: &[Dot], glow: [f32; 3]) -> ([f32; 2], [f32; 4]) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::list::{op, Frame};
+    use super::super::list::{op, Frame, Step};
     use super::*;
 
     const SKIN: Skin = Skin {
@@ -410,6 +412,7 @@ mod tests {
         strength: 0.6,
         thickness: 0.1,
         glow: [1.0, 0.5, 0.0, 1.0],
+        clear: false,
     };
 
     fn words(op: i32, numbers: &[f32]) -> Vec<u32> {
@@ -461,6 +464,23 @@ mod tests {
         assert!(p.rim[0].abs() < 1e-6 && (p.rim[1] + 0.1).abs() < 1e-6);
         // The liquid fills the drop and the tail.
         assert_eq!(f.dots[0].parts().count(), 2);
+    }
+
+    #[test]
+    fn a_clear_skins_glow_is_only_added_whatever_the_app_says() {
+        let adds = |clear: bool, part: f32, said: f32| {
+            let mut list = dot();
+            list.extend(words(op::GOO, &[part, said]));
+            let mut f = Frame::default();
+            f.read(&list, [400.0; 2], false, &Skin { clear, ..SKIN });
+            match f.steps[..] {
+                [Step::Goo { add, .. }] => add,
+                _ => panic!("one step: {:?}", f.steps),
+            }
+        };
+        let (dot, glow) = (2.0, 3.0);
+        assert!(adds(true, glow, 0.0) && !adds(false, glow, 1.0));
+        assert!(adds(false, dot, 1.0) && !adds(true, dot, 0.0));
     }
 
     #[test]

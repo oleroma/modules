@@ -1046,7 +1046,8 @@ pub fn log_scale(name: &str) -> bool {
 /// Every setting as JSON: a list of {group, name, label, default, min, max, step, about, log
 /// (its slider runs over its logarithm), lab (one of Goo lab's own controls: [`lab_only`]), and
 /// where it has them options ([`options`]) and last ([`last_stop`]), and where it belongs to another
-/// setting, of (that one's name) and part (random, follows or by: [`part_of`]).}.
+/// setting, of (that one's name) and part (random, follows or by: [`part_of`]), and
+/// where it is part of one colour with others, colour ([`super::rows::COLOURS`]' name).}.
 pub fn json() -> String {
     let defaults: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
     json_with(&defaults)
@@ -1069,7 +1070,7 @@ pub fn json_for(defaults: &[f32], idle: &[&str]) -> String {
         .map(|(i, (s, d))| {
             let of = parts.iter().find(|(part, _)| *part as usize == i);
             format!(
-                "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"log\":{},\"lab\":{}{}{}{}}}",
+                "{{\"group\":\"{}\",\"name\":\"{}\",\"label\":\"{}\",\"default\":{},\"min\":{},\"max\":{},\"step\":{},\"about\":\"{}\",\"log\":{},\"lab\":{}{}{}{}{}}}",
                 esc(s.group),
                 esc(s.name),
                 esc(s.label),
@@ -1089,6 +1090,10 @@ pub fn json_for(defaults: &[f32], idle: &[&str]) -> String {
                     ",\"of\":\"{}\",\"part\":\"{}\"",
                     SETTINGS[*of as usize].name,
                     part.name()
+                )),
+                S::of(i).and_then(super::rows::Colour::with).map_or(String::new(), |c| format!(
+                    ",\"colour\":\"{}\"",
+                    c.name
                 ))
             )
         })

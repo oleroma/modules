@@ -80,7 +80,7 @@ function wav(seconds, f) {
     const slider = () => p.evaluate(() => {
       const slide = [...document.querySelectorAll("input[type=range]")].filter((s) => s.checkVisibility())[3], box = slide.getBoundingClientRect();
       const grip = slide.parentNode.querySelector(".grip").getBoundingClientRect();
-      return { value: +slide.value, grip: grip.x + grip.width / 2, x: box.x, wide: box.width, y: box.y + box.height / 2, scrolled: document.getElementById("scroll").scrollTop };
+      return { value: +slide.value, most: +slide.max, grip: grip.x + grip.width / 2, x: box.x, wide: box.width, y: box.y + box.height / 2, scrolled: document.getElementById("scroll").scrollTop };
     });
     await p.evaluate(() => [...document.querySelectorAll("input[type=range]")].filter((s) => s.checkVisibility())[3].scrollIntoView({ block: "center" }));
     const was = await slider();
@@ -102,7 +102,7 @@ function wav(seconds, f) {
     await finger(...[0, 1, 2, 3, 4, 5].map((k) => [was.grip + way * 0.14 * k * was.wide, was.y]));
     await p.waitForFunction((v) => +[...document.querySelectorAll("input[type=range]")].filter((s) => s.checkVisibility())[3].value !== v, was.value, { timeout: 10000, polling: 50 }).catch(() => {});
     const dragged = await slider();
-    if (way * (dragged.value - was.value) < 50) problems.push(`${look}: dragging a slider's handle didn't move it (${was.value} to ${dragged.value})`);
+    if (way * (dragged.value - was.value) < 0.05 * was.most) problems.push(`${look}: dragging a slider's handle didn't move it (${was.value} to ${dragged.value})`);
     await p.evaluate(() => { document.getElementById("scroll").scrollTop = 0; });
     await p.mouse.move(180, 200);
     await p.mouse.down();

@@ -48,6 +48,15 @@ public final class DotReference {
             check(trail.getX() > 250f && trail.getR() > 10f, "on the last item");
             check(Math.abs(dot.items() - 500f / 60f) < 1f, "the finger's speed: " + dot.items());
 
+            // Its frames' record: nothing yet of a run this short, then kept once it is long enough.
+            check(dot.record() == null && dot.recordLine().equals("Record –"), "no record: " + dot.recordLine());
+            for (int k = 0; k < 150; k++) dot.work(2f, 20f);
+            check(dot.governorLine().startsWith("GovN ") && dot.frameLine().startsWith("50 fps"), dot.governorLine() + ", " + dot.frameLine());
+            dot.gone(sound);
+            String csv = dot.record();
+            check(csv != null && csv.startsWith("t_ms,gap_ms,") && dot.record() == null, "the record, once");
+            check(dot.recordSummary().startsWith("Last kept run: 150 frames"), dot.recordSummary());
+
             // A liquid started afresh and left alone rests: no frame is due and it isn't stepped.
             dot.lift();
             dot.gone(sound);

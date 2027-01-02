@@ -23,10 +23,13 @@ pub mod pack;
 pub mod physics;
 pub mod play;
 pub mod pushes;
+pub mod record;
 pub mod sdf;
 pub mod slosh;
 pub mod sound;
 pub mod taps;
 pub mod trail;
 pub mod tune;
+#[cfg(feature = "update")]
+pub mod update;
 pub mod work;

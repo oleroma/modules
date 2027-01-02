@@ -3,8 +3,9 @@
 
 use super::{current, no_call, Part, Serve, VERSION};
 use crate::governor::Mode;
+pub use crate::host::rows::Slider;
 use crate::host::settings::{self, S, SETTINGS};
-use crate::host::{perf, profile, saved, Host, Shape};
+use crate::host::{perf, profile, rows, saved, Host, Shape};
 use crate::pack::{self, Pack, Val};
 use crate::work::{self, Work};
 use std::collections::HashMap;
@@ -35,6 +36,7 @@ impl Serve for Served {
             }
             "tune.status" => out.text("", "status", &crate::tune::status()),
             "settings" => put_settings(&said(input, "app")?, out)?,
+            "colour" => put_colour(input, out)?,
             "restore" => put_restored(input, out)?,
             "json" => out.text("", "json", &settings::json()),
             "budget" => put_budget(input, out)?,
@@ -96,8 +98,40 @@ fn put_settings(app: &str, out: &mut Pack) -> Result<(), String> {
         if let Some(l) = settings::last_stop(d.name) {
             p.text("", "last", l);
         }
+        if let Some(c) = rows::COLOURS
+            .iter()
+            .find(|c| c.parts().any(|s| SETTINGS[s as usize].name == d.name))
+        {
+            p.text("", "colour", c.name);
+        }
         out.bs("", d.name, p.bytes());
     }
+    Ok(())
+}
+
+/// A colour of several settings ([`rows::Colour`]): as they stand, and, given another, what they are then.
+fn put_colour(input: &[u8], out: &mut Pack) -> Result<(), String> {
+    let (mut vals, mut own) = (Ok(Vec::new()), Ok(Vec::new()));
+    let (mut name, mut to) = (String::new(), None);
+    pack::read(input, |n, v| match n {
+        "settings" => vals = read_vals(v.bytes()),
+        "own" => own = read_vals(v.bytes()),
+        "colour" => name = v.text(),
+        "to" => to = v.i64(),
+        _ => {}
+    })?;
+    let (mut vals, own) = (vals?, own?);
+    let c = rows::Colour::named(&name).ok_or("no such colour")?;
+    if vals.is_empty() || own.is_empty() {
+        return Err("no settings given".into());
+    }
+    if let Some(to) = to {
+        c.set(&mut vals, &own, to as u32 as i32);
+        for s in c.parts() {
+            out.f("vals.", SETTINGS[s as usize].name, vals[s as usize]);
+        }
+    }
+    out.i("", "argb", i64::from(c.of(&vals) as u32));
     Ok(())
 }
 
@@ -247,6 +281,21 @@ pub struct Setting {
     pub options: Vec<String>,
     /// What its slider's last stop is called, to write in place of the number there.
     pub last: Option<String>,
+    /// The colour it is part of ([`Values::colour`]): an app shows one row for its settings together.
+    pub colour: Option<String>,
+}
+
+impl Setting {
+    /// Its slider's stops, and how its value is written.
+    pub fn slider(&self) -> Slider<'_> {
+        Slider {
+            min: self.min,
+            max: self.max,
+            step: self.step,
+            log: self.log,
+            last: self.last.as_deref(),
+        }
+    }
 }
 
 /// The settings list of one engine, for one app.
@@ -303,6 +352,53 @@ impl Values {
         for (d, v) in self.list.settings.iter().zip(&self.vals) {
             p.f("", &d.name, *v);
         }
+    }
+
+    /// Colour `name` ([`Setting::colour`]: "liquid", "film", "rim"), ARGB, its alpha its opacity. None:
+    /// this engine has no such colour.
+    pub fn colour(&self, name: &str) -> Option<u32> {
+        self.list
+            .settings
+            .iter()
+            .find(|s| s.colour.as_deref() == Some(name))?;
+        let mut argb = None;
+        let put = |p: &mut Pack| self.put_colour(p, name);
+        ask("colour", put, |n, v| {
+            if n == "argb" {
+                argb = v.i64().map(|c| c as u32);
+            }
+        });
+        argb
+    }
+
+    /// Sets its settings so that it is `argb`; the app's own colour is its own settings again. False:
+    /// this engine has no such colour.
+    pub fn set_colour(&mut self, name: &str, argb: u32) -> bool {
+        if self.colour(name).is_none() {
+            return false;
+        }
+        let mut new = Vec::new();
+        let put = |p: &mut Pack| {
+            self.put_colour(p, name);
+            p.i("", "to", i64::from(argb));
+        };
+        ask("colour", put, |n, v| {
+            if let (Some(n), Some(v)) = (n.strip_prefix("vals."), v.f32()) {
+                new.push((n.to_string(), v));
+            }
+        });
+        new.iter().for_each(|(n, v)| _ = self.set(n, *v));
+        !new.is_empty()
+    }
+
+    fn put_colour(&self, p: &mut Pack, name: &str) {
+        p.settings(self);
+        let mut own = Pack::new();
+        for d in &self.list.settings {
+            own.f("", &d.name, d.default);
+        }
+        p.bs("", "own", own.bytes());
+        p.text("", "colour", name);
     }
 
     /// Whether each setting does anything as they stand (one that needs another on is hidden
@@ -548,6 +644,7 @@ fn read_setting(name: &str, packed: &[u8]) -> Setting {
         liquid: true,
         options: Vec::new(),
         last: None,
+        colour: None,
     };
     let _ = pack::read(packed, |n, v| {
         let f = v.f32().unwrap_or(0.0);
@@ -564,6 +661,7 @@ fn read_setting(name: &str, packed: &[u8]) -> Setting {
             "liquid" => s.liquid = on,
             "option" => s.options.push(v.text()),
             "last" => s.last = Some(v.text()),
+            "colour" => s.colour = Some(v.text()),
             _ => {}
         }
     });

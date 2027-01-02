@@ -10,7 +10,7 @@ use crate::click::{kind, ClickAt, ClickMoment, Goo, GooAt};
 use crate::host::gel;
 use crate::pack::{self, fields, Pack, Val};
 use crate::physics::Settings;
-use crate::play::{json, Cmd, Do, Player, Setup, NO_LOOK};
+use crate::play::{json, presets, Cmd, Do, Player, Setup, NO_LOOK};
 use crate::sound::SynthMixer;
 
 /// The mixer's rate, Hz.
@@ -69,6 +69,11 @@ impl ServedPlayer {
                 let mut s = json::setup(&v.text()).ok_or("the sound's setup isn't JSON")?;
                 s.click.wobble = self.player.setup().click.wobble;
                 self.set(s);
+            }
+            // An app's own click, as this engine has it.
+            "app" => {
+                let own = presets::of_app(&v.text()).ok_or("no sound for it")?;
+                self.told("setup", &Val::Bs(own.as_bytes()))?;
             }
             "settings" => {
                 let body = gel::physics(&read_vals(v.bytes())?, &Settings::default());
@@ -212,6 +217,16 @@ impl Sounds {
     pub fn new(setup: &str) -> Sounds {
         let mut part = Part::new("player");
         part.keep("setup", |p| p.text("", "setup", setup));
+        Sounds {
+            part,
+            settings: None,
+        }
+    }
+
+    /// The player with `app`'s own click, as the engine in use has it ([`crate::play::presets`]).
+    pub fn of(app: &str) -> Sounds {
+        let mut part = Part::new("player");
+        part.keep("app", |p| p.text("", "app", app));
         Sounds {
             part,
             settings: None,

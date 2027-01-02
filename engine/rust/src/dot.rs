@@ -222,6 +222,8 @@ pub struct Now {
     pub finger: f32,
     /// The settings let the liquid drift at rest.
     pub drifts: bool,
+    /// Rings spread on its surface round the finger ([`crate::host::rings`]), a still one's too.
+    pub rings: bool,
 }
 
 /// The goo dot, from frame to frame.
@@ -412,7 +414,7 @@ impl GooDot {
                     || (spread(d) - spread(s)).abs() > sleep::MOVED * r
             }
         };
-        pushed |= self.sleep.moved(x, y, r);
+        pushed |= now.rings || self.sleep.moved(x, y, r);
         if pushed {
             self.rested = Some(*d);
         }
@@ -496,6 +498,7 @@ mod tests {
         input: FluidInput,
         ms: i64,
         id: i64,
+        rings: bool,
     }
 
     impl Run {
@@ -511,6 +514,7 @@ mod tests {
                 input: FluidInput::default(),
                 ms: 5_000,
                 id: 1,
+                rings: false,
             }
         }
 
@@ -524,6 +528,7 @@ mod tests {
                 ring: 0.0,
                 finger: 0.0,
                 drifts: false,
+                rings: self.rings,
             };
             let ask = self.dot.frame(shown, 1, &self.read, now, &mut self.input);
             self.read.steps += ask.steps as u64;
@@ -540,6 +545,22 @@ mod tests {
             over_s: 0.008,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn rings_under_a_still_finger_keep_it_awake() {
+        let mut r = Run::new();
+        r.rings = true;
+        for _ in 0..300 {
+            r.frame(16, &still());
+        }
+        assert_eq!(r.dot.state(), AWAKE);
+        assert_eq!(r.dot.next_ms(60, 60), Some(0.0));
+        r.rings = false;
+        for _ in 0..300 {
+            r.frame(16, &still());
+        }
+        assert_eq!(r.dot.next_ms(60, 60), None, "asleep once it lifts");
     }
 
     #[test]

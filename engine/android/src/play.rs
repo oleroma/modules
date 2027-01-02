@@ -753,6 +753,11 @@ pub extern "system" fn sound_scales(mut env: JNIEnv, _c: JClass, tunes: jboolean
     fill(&mut env).unwrap_or(std::ptr::null_mut())
 }
 
+/// The ready-made sounds, as JSON ([`engine::play::presets::json`]).
+pub extern "system" fn sound_presets(env: JNIEnv, _c: JClass) -> jstring {
+    crate::chip::string(&env, &engine::play::presets::json())
+}
+
 /// How far a full Pitch effect bends by a signal that shifts it, cents.
 pub extern "system" fn sound_shift_cents(_env: JNIEnv, _c: JClass) -> jfloat {
     engine::sound::fx::SHIFT_CENTS

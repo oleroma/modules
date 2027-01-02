@@ -10,6 +10,7 @@ use super::perf::{self, Budget, Level};
 use super::Host;
 use crate::frame::quality::AnimQuality;
 use crate::governor::{self, Base, Governor, Mode, Plan, Step};
+use crate::record::{self, Recorder, Spent};
 
 /// The grid level the ladder starts from: the governor's finest. Its brake is the level below,
 /// which the host turns into a coarser cell by the same ratio.
@@ -70,6 +71,8 @@ pub struct Pace {
     /// The system's power mode and the screen's rate, as the app last handed them in.
     power: (Mode, i32),
     followed: Option<Budget>,
+    /// How the frames went ([`Pace::frame`]).
+    pub record: Recorder,
 }
 
 impl Default for Pace {
@@ -79,6 +82,7 @@ impl Default for Pace {
             gov: Governor::new(Mode::Normal, 60, base()),
             power: (Mode::Normal, 60),
             followed: None,
+            record: Recorder::default(),
         }
     }
 }
@@ -100,7 +104,31 @@ impl Pace {
     /// A frame ended ([`Host::frame_time`]), the settings `vals`.
     pub fn frame(&mut self, vals: &[f32], work_ms: f32, interval_ms: f32) -> Step {
         self.follow(vals);
+        let (cells, hz) = (self.dot_cells(vals), self.gov.plan().liquid_hz);
+        let governor = &self.gov;
+        let spent = Spent {
+            governor,
+            cells,
+            hz,
+        };
+        self.record.frame(work_ms, interval_ms, spent);
         self.gov.frame(work_ms, interval_ms)
+    }
+
+    /// The governor in a line, for a readout ([`record::governor_line`]).
+    pub fn line(&self, vals: &[f32]) -> String {
+        let spent = Spent {
+            governor: &self.gov,
+            cells: self.dot_cells(vals),
+            hz: self.gov.plan().liquid_hz,
+        };
+        record::governor_line(self.power.0, spent)
+    }
+
+    /// The grid's cells across a dot of [`perf::DOT_R`] now, the brake counted in.
+    pub fn dot_cells(&self, vals: &[f32]) -> i32 {
+        let cells = self.budget(vals).dot_cells(perf::DOT_R) as f32 / self.brake_ratio();
+        cells.round() as i32
     }
 
     /// Sets the governor to the level's budget when it changed (Power or the level's settings).
@@ -144,8 +172,7 @@ impl Pace {
     /// braked when the governor does, its liquid stepped every frame where it is due that often.
     pub fn dot_quality(&self, vals: &[f32]) -> AnimQuality {
         let b = self.budget(vals);
-        let cells = b.dot_cells(perf::DOT_R) as f32 / self.brake_ratio();
-        let mut q = b.quality(cells.round() as i32);
+        let mut q = b.quality(self.dot_cells(vals));
         if b.steps >= self.gov.plan().fps {
             q.liquid_hz = crate::frame::quality::SCREEN;
         }
@@ -172,6 +199,20 @@ impl Host {
     /// The frame rate to draw at now, frames a second.
     pub fn fps(&self) -> i32 {
         self.pace.gov.plan().fps
+    }
+
+    /// How the frames told went ([`Host::frame_time`]), and the governor in a line, for a readout.
+    pub fn record(&mut self) -> &mut Recorder {
+        &mut self.pace.record
+    }
+
+    pub fn pace_line(&self) -> String {
+        self.pace.line(&self.vals)
+    }
+
+    /// The grid's cells across a dot of [`perf::DOT_R`] now ([`Pace::dot_cells`]).
+    pub fn dot_cells_now(&self) -> i32 {
+        self.pace.dot_cells(&self.vals)
     }
 
     /// Whether the brake is on: the liquid's grid one level coarser, for good.

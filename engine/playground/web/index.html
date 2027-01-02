@@ -152,7 +152,7 @@ textarea { width: 100%; height: 110px; font-size: 13px; padding: 8px; }
 </main>
 <script id="tests" type="application/json">__TESTS__</script>
 <script type="module">
-import init, { open as openLab, engine_version } from "./goolab.js";
+import init, { open as openLab, engine_version, Slider } from "./goolab.js";
 
 const $ = (id) => document.getElementById(id);
 const say = (s) => { $("said").textContent = s; };
@@ -201,14 +201,8 @@ const showSpeed = () => $("speed").setAttribute("aria-pressed", String(speed() <
 
 // ---- The settings panel --------------------------------------------------------------------
 
-const digits = (s, v) => (s.step >= 1 ? 0 : s.log ? Math.max(0, 3 - Math.floor(Math.log10(Math.max(Math.abs(v), 1e-3)) + 1)) : s.step >= 0.1 ? 1 : s.step >= 0.01 ? 2 : 3);
-const written = (s, v) => (s.last && v >= s.max ? s.last : String(+v.toFixed(Math.min(digits(s, v), 4))));
-// Where value `v` is on its slider, 0 to 1000, and back (log ones run over the logarithm).
-const place = (s, v) => 1000 * (s.log ? Math.log(v / s.min) / Math.log(s.max / s.min) : (v - s.min) / (s.max - s.min));
-const at = (s, p) => {
-  const v = s.log ? s.min * (s.max / s.min) ** (p / 1000) : s.min + (s.max - s.min) * p / 1000;
-  return s.step && p < 1000 ? Math.min(s.max, s.min + Math.round((v - s.min) / s.step) * s.step) : p >= 1000 ? s.max : v;
-};
+// The slider of setting `s` and the number beside it: the engine's own, as every app shows them.
+const slider = (s) => (s.slider ??= new Slider(s.min, s.max, s.step, s.log, s.last));
 
 function set(s, v) {
   v = Math.min(s.max, Math.max(s.min, v));
@@ -269,14 +263,14 @@ function gripOf(slide) {
       held.x = e.clientX;
       held.moving = true;
     }
-    const place = Math.min(1000, Math.max(0, held.from + 1000 * (e.clientX - held.x) / (slide.clientWidth - 16)));
+    const place = Math.min(slide.max, Math.max(0, held.from + slide.max * (e.clientX - held.x) / (slide.clientWidth - 16)));
     slide.value = place;
     slide.oninput();
     // (Under the finger, also between two steps of a coarse setting; let go, it stands on its step.)
-    grip.style.setProperty("--at", place / 1000);
+    grip.style.setProperty("--at", place / slide.max);
   };
   grip.onpointerup = grip.onpointercancel = () => {
-    if (held?.moving) grip.style.setProperty("--at", slide.value / 1000);
+    if (held?.moving) grip.style.setProperty("--at", slide.value / slide.max);
     held = null;
   };
   return grip;
@@ -307,19 +301,19 @@ function rowOf(s) {
   } else {
     const val = el("input", { type: "text", className: "val", inputMode: "decimal", id: `v-${s.name}` });
     val.setAttribute("aria-label", `${whose}${s.label}, number`);
-    val.onchange = () => { const v = parseFloat(val.value); if (Number.isFinite(v)) set(s, v); else val.value = written(s, valueOf(s)); };
+    val.onchange = () => { const v = parseFloat(val.value); if (Number.isFinite(v)) set(s, v); else val.value = slider(s).text(valueOf(s)); };
     val.onfocus = () => val.select();
-    const slide = el("input", { type: "range", min: 0, max: 1000, step: "any", id: `s-${s.name}` });
+    const slide = el("input", { type: "range", min: 0, max: slider(s).stops(), step: 1, id: `s-${s.name}` });
     slide.setAttribute("aria-label", whose + s.label);
-    slide.oninput = () => set(s, at(s, +slide.value));
+    slide.oninput = () => set(s, slider(s).value(+slide.value));
     const grip = gripOf(slide);
     controls.push((v) => {
-      val.value = written(s, v);
-      if (document.activeElement !== slide) slide.value = place(s, v);
-      grip.style.setProperty("--at", slide.value / 1000);
-      slide.setAttribute("aria-valuetext", written(s, v));
+      val.value = slider(s).text(v);
+      if (document.activeElement !== slide) slide.value = slider(s).stop(v);
+      grip.style.setProperty("--at", slide.value / slide.max);
+      slide.setAttribute("aria-valuetext", val.value);
     });
-    back.textContent = `Back to ${written(s, s.default)}`;
+    back.textContent = `Back to ${slider(s).text(s.default)}`;
     row.append(val, el("div", { className: "slide" }, slide, grip));
   }
   row.append(about);

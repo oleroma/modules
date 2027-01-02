@@ -12,6 +12,10 @@ publish = false
 wgpu = { version = "~30.0.1", default-features = false, features = ["std", "wgsl"], optional = true }
 # Vulkan's handles, for a gas on the app's own device (src/gpu/same_device.rs): wgpu's own version.
 ash = { version = "0.38", optional = true }
+# The signature and hash of a downloaded engine (src/update), for apps that take one while they run.
+base64 = { version = "0.22", optional = true }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pem"], optional = true }
+sha2 = { version = "0.10", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # wgpu's own, for the maps shared with an app on its Direct3D 12 device (src/gpu/handoff.rs).
@@ -31,6 +35,8 @@ share = ["gpu", "dep:windows", "wgpu/dx12"]
 # A gas in an engine file on the app's own Vulkan device (Wall through engine::link::gas, the
 # phone's library).
 share-vulkan = ["gpu", "dep:ash", "wgpu/vulkan"]
+# "Update engine" (engine::update): the newest engine downloaded, checked and taken while the app runs.
+update = ["dep:base64", "dep:p256", "dep:sha2"]
 # The gpu tests: a real device (Vulkan on Linux, such as Mesa's lavapipe; DirectX 12 on Windows).
 gpu-test = ["gpu", "wgpu/vulkan", "wgpu/dx12"]
 

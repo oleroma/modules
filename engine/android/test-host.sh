@@ -13,6 +13,8 @@ java -Djava.library.path="$lib" -cp "$out/classes" WorkReference
 java -Djava.library.path="$lib" -cp "$out/classes" RestartReference
 java -Djava.library.path="$lib" -cp "$out/classes" DotReference
 java -Djava.library.path="$lib" -cp "$out/classes" MenuReference
+java -Djava.library.path="$lib" -cp "$out/classes" RowsReference
+java -cp "$out/classes" oleroma.engine.EngineUpdateReference "$here/phone-engine.pub"
 # An app built before a class of the optional calls came still loads the engine.
 mkdir -p "$out/older" && cp -r "$out/classes/." "$out/older" && rm "$out/older/oleroma/engine/Work"*.class "$out/older/oleroma/engine/Restart\$J.class"
 java -Djava.library.path="$lib" -cp "$out/older" ProfileReference
