@@ -13,7 +13,7 @@ use std::fmt::Write;
 pub const MIN_MS: f64 = 2_000.0;
 /// So much of a run is kept, its end, ms.
 pub const WINDOW_MS: f64 = 6_000.0;
-/// Frames further apart than this, ms, are two runs.
+/// Frames further apart than this, ms, are two runs, unless a run goes [`Recorder::through_rests`].
 pub const PAUSE_MS: f32 = 250.0;
 /// A run still going is handed over again so often, ms ([`Recorder::take_csv`]).
 const AGAIN_MS: f64 = 1_000.0;
@@ -52,6 +52,8 @@ pub struct Spent<'a> {
 
 #[derive(Clone, Debug, Default)]
 pub struct Recorder {
+    /// A run goes on through rests, however long: only [`Recorder::end`] ends it.
+    pub through_rests: bool,
     run: VecDeque<Row>,
     start: f64,
     /// The time of the last frame, each gap added up, ms.
@@ -86,7 +88,7 @@ impl Recorder {
 
     fn add(&mut self, work_ms: f32, gap_ms: f32, did: Work, spent: Spent) {
         let apart = gap_ms.is_nan() || gap_ms > PAUSE_MS;
-        if apart {
+        if apart && !(self.through_rests && gap_ms > PAUSE_MS) {
             self.end();
         }
         let gap = if self.run.is_empty() {
@@ -216,6 +218,11 @@ impl Recorder {
     }
 
     fn count(&mut self, r: &Row) {
+        if r.gap > PAUSE_MS {
+            // (A rest has no frame rate.)
+            self.counted = Counted::default();
+            return;
+        }
         let c = &mut self.counted;
         c.ms += f64::from(r.gap);
         c.frames += 1;
@@ -339,6 +346,28 @@ mod tests {
         run(&mut r, 3, 300.0);
         assert_eq!(r.countdown(), "Record keep in 2.0 s");
         assert_eq!(r.take_csv().expect("the one before").lines().count(), 302);
+    }
+
+    #[test]
+    fn a_swipe_keeps_its_rests_when_the_app_says_where_it_ends() {
+        let mut r = Recorder {
+            through_rests: true,
+            ..Default::default()
+        };
+        // A second, a rest of a second and a half, and half a second more.
+        run(&mut r, 50, f32::NAN);
+        run(&mut r, 25, 1500.0);
+        r.end();
+        let csv = r.take_csv().expect("3 s with its rest");
+        assert_eq!(csv.lines().count(), 1 + 75);
+        assert!(csv
+            .lines()
+            .nth(51)
+            .unwrap()
+            .starts_with("2480.0,1500.00,2000,0,0,"));
+        run(&mut r, 25, f32::NAN);
+        r.end();
+        assert!(r.take_csv().is_none(), "another swipe, half a second");
     }
 
     #[test]
