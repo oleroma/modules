@@ -119,6 +119,8 @@ pub struct Notes {
     /// sound blows at most.
     pub parts: [(f32, f32, usize); 3],
     pub taste: Taste,
+    /// How much stronger and how much wider a louder sound's jets are: 0 all alike, 1 as much as it is louder.
+    pub louder: (f32, f32),
     /// How far from the others each opens: 0 anywhere, 1 where it is furthest from them.
     pub apart: f32,
     /// Where they are seen; none: they may open anywhere.
@@ -142,6 +144,7 @@ impl Notes {
         parts.iter().any(|(s, ..)| *s > 0.0).then(|| Notes {
             parts,
             taste: Taste::of(v),
+            louder: (share(S::NOTE_LOUD), share(S::NOTE_LOUD_WIDTH)),
             apart: share(S::NOTE_APART),
             sight: None,
         })
@@ -166,6 +169,14 @@ impl Notes {
     /// How strong the jets of `part` are, times the others.
     fn strength(&self, part: Part) -> f32 {
         self.parts[part as usize].0
+    }
+
+    /// How strong (0..1 of its part's strongest) the jets of sound `v` are now, and how wide, of its pitch's
+    /// width, as loud as it has been. They die down as the sound does, whatever it has been.
+    fn louder(&self, v: &Voice) -> (f32, f32) {
+        let most = v.loudest.max(v.loud).clamp(1e-3, 1.0);
+        let (strong, wide) = self.louder;
+        (v.loud * most.powf(strong - 1.0), most.powf(wide))
     }
 
     /// How many jets sound `v` blows: by chance, from one to as many as its part may have, each as likely.
@@ -289,6 +300,7 @@ pub fn acts(s: S, v: &[f32]) -> bool {
         S::LOWS_TO | S::HIGHS_FROM | S::QUIETEST => notes || follow::any(v),
         S::NOTE_LOWS_WIDTH | S::NOTE_MIDS_WIDTH | S::NOTE_HIGHS_WIDTH => notes,
         S::NOTE_LOWS_JETS | S::NOTE_MIDS_JETS | S::NOTE_HIGHS_JETS => notes,
+        S::NOTE_LOUD | S::NOTE_LOUD_WIDTH => notes,
         S::NOTE_APART | S::NOTE_ROOM | S::NOTE_FALL => notes,
         S::JET_RANDOM_COUNT | S::JET_RANDOM_PLACE => own,
         S::JET_LIFE => own,
@@ -505,7 +517,7 @@ impl Jets {
             turn + 0.5 * c.random.place * c.random.place * dice(c.seed, slot, k, Die::Place);
         // Whole swings round the rim, so the last jet follows on to the first.
         let behind = (c.sway_behind / 360.0 * c.count as f32).round() * turn;
-        self.blown(c, (slot, k), place, behind, (alive, c.width))
+        self.blown(c, (slot, k), place, behind, (alive, c.width, 1.0))
     }
 
     /// Opens the jets of each of `voices` not heard before, as many as chance makes them
@@ -530,9 +542,12 @@ impl Jets {
                 taken.extend(o.places.iter().copied().zip(o.halves.iter().copied()));
             }
             let before = taken.len();
+            // (It opens before its sound is as loud as it gets: room for the widest it may become.)
+            let mut full = *v;
+            full.loudest = 1.0;
             for one in 0..n.many(c.seed, v) {
                 let place = place_of(c.seed, n, v, (one, turned), &taken);
-                taken.push((place, half(&self.of_note(c, n, v, (one, place)))));
+                taken.push((place, half(&self.of_note(c, n, &full, (one, place)))));
             }
             let (places, halves) = taken.split_off(before).into_iter().unzip();
             let heard = now;
@@ -550,25 +565,26 @@ impl Jets {
     /// Jet `one` of the music's sound `v`, which opened at `place`, as strong as the sound is loud. Each
     /// has dice of its own, so no two are alike but for what the settings leave to no chance.
     fn of_note(&self, c: &Control, n: &Notes, v: &Voice, (one, place): (usize, f32)) -> Jet {
-        let alive = v.loud * n.strength(n.taste.part(v.hz));
+        let (loud, wide) = n.louder(v);
+        let alive = loud * n.strength(n.taste.part(v.hz));
         self.blown(
             c,
             (note_slot(one), i64::from(v.number)),
             place,
             0.0,
-            (alive, c.width * n.width(v.hz)),
+            (alive, c.width * n.width(v.hz), wide),
         )
     }
 
     /// The jet of throw `(slot, k)` of the dice at `place` (turns), its swing `behind`, `alive` of its full
-    /// self and `wide` degrees but for chance.
+    /// self and `wide` degrees but for chance, of which a quiet sound leaves `share`.
     fn blown(
         &self,
         c: &Control,
         (slot, k): (usize, i64),
         place: f32,
         behind: f32,
-        (alive, wide): (f32, f32),
+        (alive, wide, share): (f32, f32, f32),
     ) -> Jet {
         let d = |die| dice(c.seed, slot, k, die);
         let swing = self.swings as f32 - behind + 0.5 * c.random.sway * d(Die::Sway);
@@ -577,6 +593,8 @@ impl Jets {
         // (A push gives a jet a speed that goes as its square root; and what leaves faster must be more
         // to leave as dense.)
         let faster = (c.width / width.max(STRAND_LEAST)).powf(c.faster);
+        // (A quiet sound's jet isn't faster for being narrower: it has less behind it.)
+        let width = width.min((width * share).max(STRAND_LEAST));
         Jet {
             at: (place + self.turns as f32).rem_euclid(1.0),
             strength: alive
@@ -932,6 +950,58 @@ mod tests {
         let jet = |loud| note(&notes(0.5), 3, 60.0, loud);
         assert!((jet(1.0).strength / jet(0.25).strength - 4.0).abs() < 1e-3);
         assert_eq!(jet(1.0).at, jet(0.25).at);
+    }
+
+    /// Olex 2027-01-01: "volume in the track (louder bass gets stronger and thicker for example, specifics
+    /// you decide) would be controllable by sliders".
+    #[test]
+    fn a_louder_sound_blows_a_stronger_and_wider_jet_as_the_sliders_say() {
+        let jet = |strong, wide, v: &Voice| {
+            let mut c = notes(0.0);
+            let n = c.notes.as_mut().expect("notes");
+            n.louder = (strong, wide);
+            let n = *n;
+            Jets::default().of_note(&c, &n, v, (0, 0.0))
+        };
+        let [loud, quiet] = [1.0, 0.25].map(|l| Voice::sounding(3, 60.0, l));
+        for (strong, wide, more, wider) in [
+            (1.0, 0.0, 4.0, 1.0),
+            (0.0, 0.5, 1.0, 2.0),
+            (2.0, 1.0, 16.0, 4.0),
+        ] {
+            let (a, b) = (jet(strong, wide, &loud), jet(strong, wide, &quiet));
+            assert!(
+                (a.strength / b.strength / more - 1.0).abs() < 1e-3,
+                "{strong}"
+            );
+            assert!((a.gas / b.gas / more - 1.0).abs() < 1e-3, "{strong}");
+            assert!((a.width / b.width / wider - 1.0).abs() < 1e-3, "{wide}");
+        }
+        // Narrower for being quiet isn't faster for being thin: what is louder still blows harder.
+        let mut c = notes(1.0);
+        c.notes.as_mut().expect("notes").louder = (1.0, 1.0);
+        let n = c.notes.expect("notes");
+        let of = |v| Jets::default().of_note(&c, &n, v, (0, 0.0));
+        assert!((of(&loud).strength / of(&quiet).strength - 4.0).abs() < 1e-3);
+        // As the sound dies its jet does too, as wide as it was, even where all blow alike.
+        let mut dying = loud;
+        dying.loud = 0.25;
+        let (a, b) = (jet(0.0, 1.0, &loud), jet(0.0, 1.0, &dying));
+        assert!((a.strength / b.strength - 4.0).abs() < 1e-3 && a.width == b.width);
+    }
+
+    /// A sound is quiet as it starts: its jet keeps the room it takes once the sound is at its loudest.
+    #[test]
+    fn a_jet_opens_with_room_for_as_wide_as_it_may_become() {
+        let mut c = notes(0.0);
+        c.notes.as_mut().expect("notes").louder = (1.0, 1.0);
+        let n = c.notes.expect("notes");
+        let half = |loud| {
+            let mut jets = Jets::default();
+            jets.open(&c, &n, &[Voice::sounding(3, 60.0, loud)], &[]);
+            jets.opened[&3].halves[0]
+        };
+        assert_eq!(half(0.1), half(1.0));
     }
 
     /// One set of sliders: a note's jet takes the jets' own strength, gas, width and randomness.

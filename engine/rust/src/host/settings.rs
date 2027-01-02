@@ -182,6 +182,10 @@ settings! {
         "How wide the highs' jets are, % of Width.";
     NOTE_HIGHS_JETS = "Jets from notes" "note_highs_jets" "Highs jets" 1.0, 1.0, 12.0, 1.0,
         "The most jets one high sound blows, a number by chance from 1 to this.";
+    NOTE_LOUD = "Jets from notes" "note_loud" "Louder is stronger" 100.0, 0.0, 200.0, 5.0,
+        "How much harder a loud sound's jet blows than a quiet one's, and with how much more gas, %: 100 as much as it is louder, by the loudest of its kind lately; 0 all alike; more, and the quiet ones blow hardly at all.";
+    NOTE_LOUD_WIDTH = "Jets from notes" "note_loud_width" "Louder is wider" 0.0, 0.0, 200.0, 5.0,
+        "How much wider a loud sound's jet is than a quiet one's, %: 0 all alike; 100 as much as it is louder. The loudest have the widths above, the others less.";
     NOTE_APART = "Jets from notes" "note_apart" "Keep apart" 60.0, 0.0, 100.0, 5.0,
         "How far from the jets that blow (or did a moment ago) a note's jet opens, %: 0 anywhere by chance, 100 always where it is furthest from them all, between them by chance among the places that are clear enough.";
     NOTE_ROOM = "Jets from notes" "note_room" "Room in sight" 0.0, 0.0, 50.0, 0.5,
@@ -654,7 +658,7 @@ pub fn last_stop(name: &str) -> Option<&'static str> {
 pub const NOT_LIQUID: [S; 3] = [S::CLING, S::COLOUR_MIX, S::FLOW_SPEED];
 
 /// The jets' settings ([`super::jets`]), as an app shows them: each with its randomness after it.
-pub const JETS: [S; 41] = [
+pub const JETS: [S; 43] = [
     S::JETS,
     S::JET_RANDOM_COUNT,
     S::JET_POWER,
@@ -690,6 +694,8 @@ pub const JETS: [S; 41] = [
     S::NOTE_HIGHS,
     S::NOTE_HIGHS_WIDTH,
     S::NOTE_HIGHS_JETS,
+    S::NOTE_LOUD,
+    S::NOTE_LOUD_WIDTH,
     S::NOTE_APART,
     S::NOTE_ROOM,
     S::NOTE_FALL,

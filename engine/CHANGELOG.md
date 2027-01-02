@@ -1,5 +1,22 @@
 # engine changelog
 
+## 0.75.0
+
+Needs an app change: Wall
+
+- How loud a note or hit is can shape its jet (Olex 2027-01-01: "louder bass gets stronger and thicker for example").
+  Two new settings in Jets from notes, both 0 to 200 %:
+  - Louder is stronger (`note_loud`, default 100, as before): how much harder a loud sound's jet blows than a quiet
+    one's, and with how much more gas. 0: all alike.
+  - Louder is wider (`note_loud_width`, default 0, as before): how much wider it is. The loudest have the full Lows,
+    Mids and Highs width, the others less. Being narrower for being quiet doesn't make a jet faster (Thinner is
+    faster), and none gets narrower than one strand (1.5 degrees) for it.
+  A sound counts as loud as it has been at its loudest, against the loudest of its kind (lows, mids, highs) lately.
+- These tell one sound's jet from another's. What a setting follows (Strength follows Lows, and so on) moves all the
+  jets together with the music instead, and both work at once.
+- What an app must change: Wall lists the two sliders and sets Vinyl's own start for them. Without that nothing looks
+  different from 0.74.0.
+
 ## 0.74.0
 
 - A note's jet opens away from the jets that blow, and from those that closed up to 0.6 s ago (Olex 2027-01-01: "fire
