@@ -94,6 +94,7 @@ impl Served {
             gases.tint(&asked.key, rgb);
         }
         gases.pause(&asked.key, asked.paused);
+        gases.volume(&asked.key, asked.volume);
         if !asked.sound.is_empty() {
             gases.hear(&asked.key, asked.rate, &asked.sound);
         }
@@ -150,6 +151,7 @@ struct Asked<'a> {
     settings: Vec<(&'a str, f32)>,
     tint: Option<[f32; 3]>,
     paused: bool,
+    volume: f32,
     /// The music since the last step, and its samples a second.
     sound: Vec<f32>,
     rate: f32,
@@ -178,6 +180,7 @@ impl<'a> Asked<'a> {
             settings: Vec::new(),
             tint: None,
             paused: false,
+            volume: 0.0,
             sound: Vec::new(),
             rate: 0.0,
             freed: Vec::new(),
@@ -196,6 +199,7 @@ impl<'a> Asked<'a> {
             "t" => a.t = f64::from_bits(v.i64().unwrap_or(0) as u64),
             "tint" => a.tint = array(v.f32s()),
             "paused" => a.paused = v.bool().unwrap_or(false),
+            "volume" => a.volume = v.f32().unwrap_or(0.0),
             "settings" => settings = v.bytes(),
             "sound" => a.sound = v.f32s().collect(),
             "rate" => a.rate = v.f32().unwrap_or(0.0),
@@ -432,6 +436,8 @@ pub struct Gas {
     tints: HashMap<String, [f32; 3]>,
     /// Whether each gas's solid is paused.
     paused: HashMap<String, bool>,
+    /// How far up the device's volume is, as each gas was told.
+    volumes: HashMap<String, f32>,
     /// The music each gas is to hear with its next step.
     sounds: HashMap<String, Sound>,
 }
@@ -445,6 +451,7 @@ impl Gas {
             pictures: HashMap::new(),
             tints: HashMap::new(),
             paused: HashMap::new(),
+            volumes: HashMap::new(),
             sounds: HashMap::new(),
         }
     }
@@ -480,6 +487,11 @@ impl Gas {
     /// As [`Gases::pause`]; an engine file older than freezing passes it over.
     pub fn pause(&mut self, key: &str, paused: bool) {
         self.paused.insert(key.to_owned(), paused);
+    }
+
+    /// As [`Gases::volume`]; an engine file older than 0.76.0 passes it over.
+    pub fn volume(&mut self, key: &str, volume: f32) {
+        self.volumes.insert(key.to_owned(), volume);
     }
 
     /// As [`Gases::picture`].
@@ -562,11 +574,13 @@ impl Gas {
         let set = self.settings.get(key).map_or(&[][..], Vec::as_slice);
         let tint = self.tints.get(key).copied();
         let paused = self.paused.get(key).copied().unwrap_or(false);
+        let volume = self.volumes.get(key).copied().unwrap_or(0.0);
         let sound = self.sounds.remove(key);
         if let Runs::There(f) = &mut self.runs {
             let mut asked = put_step(key, wgsl, at, t, set);
             put_sound(&mut asked, sound.as_ref());
             asked.b("", "paused", paused);
+            asked.f("", "volume", volume);
             if let Some(rgb) = tint {
                 asked.fs("", "tint", &rgb);
             }
@@ -586,6 +600,7 @@ impl Gas {
                     g.tint(key, rgb);
                 }
                 g.pause(key, paused);
+                g.volume(key, volume);
                 if let Some(s) = &sound {
                     g.hear(key, s.rate, &s.samples);
                 }
@@ -659,7 +674,9 @@ mod tests {
             samples: vec![0.0, 0.5, -0.5],
         };
         put_sound(&mut asked, Some(&sound));
+        asked.f("", "volume", 0.4);
         let read = Asked::read(asked.bytes()).expect("a step");
+        assert_eq!(read.volume, 0.4);
         assert_eq!((read.rate, read.sound), (sound.rate, sound.samples));
         assert_eq!(read.settings, [("note_lows", 60.0)]);
     }

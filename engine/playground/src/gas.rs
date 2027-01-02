@@ -186,6 +186,11 @@ impl GasScene {
         gases.hear(KEY, rate, samples);
     }
 
+    /// Tells the gas how far up the music's volume is, 0..1.
+    pub fn volume(&self, gases: &mut Gases, volume: f32) {
+        gases.volume(KEY, volume);
+    }
+
     /// Moves on by `dt` seconds on `gases`.
     pub fn advance(
         &mut self,

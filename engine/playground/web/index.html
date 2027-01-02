@@ -41,6 +41,8 @@ button[aria-pressed=true] { background: var(--pink); color: #1b0419; border-colo
 #deck { padding: 12px 0; display: grid; gap: 8px; border-bottom: 1px solid var(--line); }
 .keys { display: flex; flex-wrap: wrap; gap: 8px; }
 .keys button { flex: 1 1 auto; }
+.keys label { flex: 1 1 100%; display: flex; align-items: center; gap: 10px; }
+.keys label input { flex: 1; }
 .keys button, #find button { padding: 0 6px; }
 #compare { touch-action: none; user-select: none; -webkit-user-select: none; }
 details { border-bottom: 1px solid var(--line); }
@@ -130,6 +132,7 @@ textarea { width: 100%; height: 110px; font-size: 13px; padding: 8px; }
           <button id="song" type="button" aria-pressed="false">Your song…</button>
           <button id="mic" type="button" aria-pressed="false">Microphone</button>
           <input id="file" type="file" accept="audio/*,video/*" aria-label="A song from this device" hidden>
+          <label>Device volume <input id="volume" type="range" min="0" max="100" value="100"></label>
         </div>
         <div class="keys">
           <button id="compare" type="button">Hold for the app's values</button>
@@ -635,11 +638,12 @@ function listen(id, node, aloud, stop) {
   ears.onaudioprocess = ({ inputBuffer: b }) => {
     const l = b.getChannelData(0), r = b.getChannelData(b.numberOfChannels - 1);
     for (let i = 0; i < TAP; i++) mono[i] = (l[i] + r[i]) / 2;
+    lab?.volume(volume());
     if (moves) lab?.hear(b.sampleRate, mono);
   };
   node.connect(ears);
   ears.connect(audio.destination);
-  if (aloud) node.connect(audio.destination);
+  if (aloud) node.connect(speakers);
   playing = { id, stop() { stop(); node.disconnect(); ears.disconnect(); ears.onaudioprocess = null; } };
   setMoves(true);
   wantJets();
@@ -651,7 +655,19 @@ function loop(id, buffer) {
   listen(id, from, true, () => from.stop());
   from.start();
 }
-const wake = async () => { audio ??= new AudioContext(); await audio.resume(); };
+// (The engine hears the music as it is in the track, and is told the volume beside it, as an app does.)
+let speakers = null;
+const wake = async () => {
+  audio ??= new AudioContext();
+  if (!speakers) { speakers = audio.createGain(); speakers.connect(audio.destination); turn(); }
+  await audio.resume();
+};
+const volume = () => $("volume").value / 100;
+function turn() {
+  if (speakers) speakers.gain.value = volume() ** 2;
+  lab?.volume(volume());
+}
+$("volume").oninput = turn;
 
 // The built-in tune: eight bars of a kick, a held bass, chords, a melody and hats, that start one after
 // another, so each one's jets show by themselves first.

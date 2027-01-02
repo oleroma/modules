@@ -3,7 +3,7 @@
 //! driven by music loudness, mid high and lows ... should have that near them"). How loud each is now
 //! comes from the gas's ear ([`super::music::Ear::beats`]).
 
-use super::settings::{last_stop, Follows, FOLLOWS, S, SETTINGS};
+use super::settings::{last_stop, Follows, BY_DEVICE, FOLLOWS, S, SETTINGS};
 
 /// What in the music a setting follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +64,17 @@ pub fn driven(v: &[f32], beats: &Beats) -> Vec<f32> {
     now
 }
 
+/// Moves settings `v` as the device's `volume` (0..1) does: up from where they are at 0, and only while it
+/// may (Olex 2027-01-02: "sliders that can increase strength of the jets based on device volume").
+pub fn by_device(v: &mut [f32], volume: f32) {
+    if v[S::DEVICE_VOLUME as usize] < 0.5 {
+        return;
+    }
+    for (s, by) in BY_DEVICE {
+        v[s as usize] *= 1.0 + v[by as usize] / 100.0 * volume;
+    }
+}
+
 /// Whether any setting follows the music with settings `v`.
 pub fn any(v: &[f32]) -> bool {
     FOLLOWS.iter().any(|f| source(f, v).is_some())
@@ -110,6 +121,26 @@ mod tests {
             "nothing follows yet"
         );
         assert!(any(&v) && !any(&set(&[])));
+    }
+
+    #[test]
+    fn the_devices_volume_moves_the_jets_only_when_asked_and_never_stops_them() {
+        let at = |on: f32, volume: f32| {
+            let mut v = set(&[
+                (S::DEVICE_VOLUME, on),
+                (S::DEVICE_POWER, 200.0),
+                (S::DEVICE_WIDTH, 50.0),
+                (S::DEVICE_GAS, 0.0),
+            ]);
+            by_device(&mut v, volume);
+            [S::JET_POWER, S::JET_GAS, S::JET_WIDTH].map(|s| v[s as usize])
+        };
+        let set = at(0.0, 0.0);
+        assert_eq!(at(0.0, 1.0), set, "off");
+        assert_eq!(at(1.0, 0.0), set, "silent");
+        let [power, gas, width] = set;
+        assert_eq!(at(1.0, 0.5), [2.0 * power, gas, 1.25 * width]);
+        assert_eq!(at(1.0, 1.0), [3.0 * power, gas, 1.5 * width]);
     }
 
     #[test]

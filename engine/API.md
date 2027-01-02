@@ -253,6 +253,7 @@ ranges. Its grid's cells are a Performance level's Cell size (`gas::cell_of`).
 | `gases.set(key, name, v)`, `gases.get(key, name)` | A gas's setting by name, each frame as the app's scene says. |
 | `gases.picture(device, queue, key, picture)` | The picture its source reads. |
 | `gases.hear(key, rate, samples)` | The music since the last call, one channel, -1 to 1: its notes and hits may blow jets (group Jets from notes), and settings may follow it. Call it while `gas::hears(vals)` says something does, or while the app wants the beats. |
+| `gases.volume(key, volume)` | How far up the device's volume is, 0 to 1, each frame or when it changes: the group Device volume moves the jets by it. Hand `hear` the music without that volume, or the track's own loudness can't be told from it. |
 | `gases.beats(key)` | How hard that music beats now, 0 to 1: all of it, its lows, mids and highs, for what the app moves itself. |
 | `settings::parts()` | Every setting that belongs to another: that one's randomness, what in the music it follows, by how much. An app shows it right under the other; in the settings' JSON it is `of` and `part`. |
 | `gas::carried(saved)` | What the music's jets saved before 0.72.0 are in today's settings. |

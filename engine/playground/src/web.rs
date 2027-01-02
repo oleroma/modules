@@ -175,6 +175,11 @@ impl WebLab {
         self.lab.hear(rate, samples);
     }
 
+    /// How far up the page plays its music, 0..1 (`Lab::volume`).
+    pub fn volume(&mut self, volume: f32) {
+        self.lab.volume(volume);
+    }
+
     /// The liquid thrown as a tab switch throws it.
     pub fn shake(&mut self) {
         self.lab.goo.shake();

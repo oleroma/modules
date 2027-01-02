@@ -182,16 +182,26 @@ settings! {
         "How wide the highs' jets are, % of Width.";
     NOTE_HIGHS_JETS = "Jets from notes" "note_highs_jets" "Highs jets" 1.0, 1.0, 12.0, 1.0,
         "The most jets one high sound blows, a number by chance from 1 to this.";
-    NOTE_LOUD = "Jets from notes" "note_loud" "Louder is stronger" 100.0, 0.0, 200.0, 5.0,
-        "How much harder a loud sound's jet blows than a quiet one's, and with how much more gas, %: 100 as much as it is louder, by the loudest of its kind lately; 0 all alike; more, and the quiet ones blow hardly at all.";
-    NOTE_LOUD_WIDTH = "Jets from notes" "note_loud_width" "Louder is wider" 0.0, 0.0, 200.0, 5.0,
-        "How much wider a loud sound's jet is than a quiet one's, %: 0 all alike; 100 as much as it is louder. The loudest have the widths above, the others less.";
     NOTE_APART = "Jets from notes" "note_apart" "Keep apart" 60.0, 0.0, 100.0, 5.0,
         "How far from the jets that blow (or did a moment ago) a note's jet opens, %: 0 anywhere by chance, 100 always where it is furthest from them all, between them by chance among the places that are clear enough.";
     NOTE_ROOM = "Jets from notes" "note_room" "Room in sight" 0.0, 0.0, 50.0, 0.5,
         "Notes' jets start only where at least this much of the gas in front of them is on the screen, mm, so none is lost past its edge when the record is half off it. 0: anywhere on the edge, seen or not.";
     NOTE_FALL = "Jets from notes" "note_fall" "Die away after a note" 0.12, 0.02, 2.0, 0.01,
         "How long a note's jet takes to die away after its sound has ended, seconds.";
+    NOTE_LOUD = "Track volume" "note_loud" "Louder is stronger" 100.0, 0.0, 200.0, 5.0,
+        "How much harder the jet of a note that is loud in the track blows than a quiet one's, %: 100 as much as it is louder, by the loudest of its kind lately; 0 all alike; more, and the quiet ones blow hardly at all. How loud the phone or computer plays doesn't matter here.";
+    NOTE_LOUD_GAS = "Track volume" "note_loud_gas" "Louder has more gas" 100.0, 0.0, 200.0, 5.0,
+        "How much more gas a loud note's jet carries than a quiet one's, %: 0 all alike; 100 as much as it is louder.";
+    NOTE_LOUD_WIDTH = "Track volume" "note_loud_width" "Louder is wider" 0.0, 0.0, 200.0, 5.0,
+        "How much wider a loud note's jet is than a quiet one's, %: 0 all alike; 100 as much as it is louder. The loudest have the widths of Jets from notes, the others less.";
+    DEVICE_VOLUME = "Device volume" "device_volume" "Device volume drives" 0.0, 0.0, 1.0, 1.0,
+        "Whether how far up the phone's or computer's volume is moves the jets, all of them, as the sliders below say. Off, the jets are the same at any volume.";
+    DEVICE_POWER = "Device volume" "device_power" "Stronger" 100.0, 0.0, 300.0, 5.0,
+        "How much harder the jets blow with the volume all the way up, %: 100 twice as hard. With the volume at 0 they blow as they are set; halfway up, by half of this.";
+    DEVICE_GAS = "Device volume" "device_gas" "More gas" 100.0, 0.0, 300.0, 5.0,
+        "How much more gas the jets carry with the volume all the way up, %.";
+    DEVICE_WIDTH = "Device volume" "device_width" "Wider" 0.0, 0.0, 300.0, 5.0,
+        "How much wider the jets are with the volume all the way up, %.";
     LOWS_TO = "Listening" "lows_to" "Lows up to" 200.0, 60.0, 500.0, 5.0,
         "Sounds below this pitch are lows, Hz, for everything that follows the music.";
     HIGHS_FROM = "Listening" "highs_from" "Highs from" 3000.0, 1000.0, 8000.0, 50.0,
@@ -658,7 +668,7 @@ pub fn last_stop(name: &str) -> Option<&'static str> {
 pub const NOT_LIQUID: [S; 3] = [S::CLING, S::COLOUR_MIX, S::FLOW_SPEED];
 
 /// The jets' settings ([`super::jets`]), as an app shows them: each with its randomness after it.
-pub const JETS: [S; 43] = [
+pub const JETS: [S; 48] = [
     S::JETS,
     S::JET_RANDOM_COUNT,
     S::JET_POWER,
@@ -694,11 +704,16 @@ pub const JETS: [S; 43] = [
     S::NOTE_HIGHS,
     S::NOTE_HIGHS_WIDTH,
     S::NOTE_HIGHS_JETS,
-    S::NOTE_LOUD,
-    S::NOTE_LOUD_WIDTH,
     S::NOTE_APART,
     S::NOTE_ROOM,
     S::NOTE_FALL,
+    S::NOTE_LOUD,
+    S::NOTE_LOUD_GAS,
+    S::NOTE_LOUD_WIDTH,
+    S::DEVICE_VOLUME,
+    S::DEVICE_POWER,
+    S::DEVICE_GAS,
+    S::DEVICE_WIDTH,
     S::LOWS_TO,
     S::HIGHS_FROM,
     S::QUIETEST,
@@ -885,6 +900,13 @@ pub const FOLLOWS: [Follows; 25] = [
         source: S::BACK_WIDTH_FOLLOWS,
         by: S::BACK_WIDTH_BY,
     },
+];
+
+/// What the device's volume moves while [`S::DEVICE_VOLUME`] is on, each with by how much, % at full volume.
+pub const BY_DEVICE: [(S, S); 3] = [
+    (S::JET_POWER, S::DEVICE_POWER),
+    (S::JET_GAS, S::DEVICE_GAS),
+    (S::JET_WIDTH, S::DEVICE_WIDTH),
 ];
 
 /// What a setting is to another one it stands by.

@@ -1,5 +1,23 @@
 # engine changelog
 
+## 0.76.0
+
+Needs an app change: Wall
+
+- What loudness does to the jets has two groups of its own (Olex 2027-01-02: "just make proper fix stop patching one on
+  top of another").
+  - **Track volume**: how loud each note is in the track shapes its own jet, by any of three at once. Louder is
+    stronger (`note_loud`, 100), Louder has more gas (`note_loud_gas`, new, 100) and Louder is wider
+    (`note_loud_width`, 0), 0 to 200 %. Until now `note_loud` moved the gas as well.
+  - **Device volume**: how far up the phone's or computer's volume is. Off, the jets are the same at any volume.
+    With Device volume drives (`device_volume`, a switch, off) all the jets grow with it: Stronger (`device_power`,
+    100), More gas (`device_gas`, 100) and Wider (`device_width`, 0), 0 to 300 % more at full volume. At volume 0
+    they blow as they are set, so turning the volume down never stops them.
+- New call `gases.volume(key, 0..1)` tells a gas the device's volume. Goo lab has a slider for it.
+- What an app must change: Wall lists the two groups, calls `volume` each frame or when it changes, goes on handing
+  `hear` the sound with the device's volume taken out, and drops its own switch for it. `note_loud` no longer moves the
+  gas: give `note_loud_gas` the same value to keep a look. With the defaults nothing looks different.
+
 ## 0.75.0
 
 Needs an app change: Wall
