@@ -42,10 +42,11 @@ const HIDES_BELOW: f32 = 18.0;
 const HIDES_MOST: f32 = 40.0;
 /// How many times stronger than it just was a sound that is struck anew becomes (6 dB).
 const STRUCK: f32 = 2.0;
-/// The same of a sound below the notes (3.5 dB), when it grew so much within [`QUICK`] ticks: in a full
-/// song a kick drum hits on top of a bass that holds, and adds less to it than it would to silence. (A
-/// wobbling bass, or two that beat, grow as much, but slower.)
-const STRUCK_LOW: f32 = 1.5;
+/// The same of a sound below the notes or above them (3.5 dB), when it grew so much within [`QUICK`] ticks:
+/// in a full song a kick drum hits on top of a bass that holds, and a hi-hat over cymbals that ring, and adds
+/// less to it than it would to silence. (A wobbling bass, or two that beat, grow as much, but slower. Less
+/// than this found hardly any more hats, but more jets where nothing hit.)
+const STRUCK_QUICK: f32 = 1.5;
 const QUICK: usize = 4;
 /// How long a strike counts as just now, s; how long a note's must have lasted first, so that its
 /// harmonics, which are quicker to show, aren't taken for notes; and how close two are to be one sound's.
@@ -513,7 +514,7 @@ impl Ear {
                 .iter()
                 .copied()
                 .fold(0.0, f32::max);
-            let quick = b.hz < NOTES.start && near > STRUCK_LOW * b.was.max(b.before[0]);
+            let quick = !NOTES.contains(&b.hz) && near > STRUCK_QUICK * b.was.max(b.before[0]);
             let is_struck = quick || near > STRUCK * b.was;
             if is_struck && loud[k] > 0.05 && self.now - b.struck > again(b.hz) {
                 b.struck = self.now;
@@ -599,8 +600,8 @@ impl Ear {
     /// How many times stronger than it just was a voice in band `at` must be to be struck anew.
     fn struck_by(&self, at: usize) -> f32 {
         let b = &self.bands[at];
-        if b.hz < NOTES.start && self.now - b.struck < JUST_NOW {
-            STRUCK_LOW
+        if !NOTES.contains(&b.hz) && self.now - b.struck < JUST_NOW {
+            STRUCK_QUICK
         } else {
             STRUCK
         }
@@ -1016,6 +1017,20 @@ mod tests {
         let hats = |i: usize, t: f32| 0.2 * noise(i) * (-(t % 0.25) / 0.03).exp();
         let n = started(Part::Highs, 4.0, hats);
         assert!((16..=40).contains(&n), "{n} for 16 hats");
+    }
+
+    /// Olex 2027-01-02: "We don't skip any highs".
+    #[test]
+    fn each_hat_over_a_ringing_cymbal_opens_a_high_voice() {
+        let song = |i: usize, t: f32| {
+            let hat = 2.4 * noise(i) * (-(t % 0.25) / 0.03).exp();
+            0.1 * (hat + noise(i + 1_000_000))
+        };
+        let began = |v: &[Voice]| v.iter().any(|v| v.age < 0.05 && v.hz > 3000.0);
+        let heard = listen(6.0, song, began);
+        let caught = (4..24).filter(|k| heard[k * 15..k * 15 + 6].contains(&true));
+        let caught = caught.count();
+        assert!(caught >= 19, "{caught}");
     }
 
     #[test]

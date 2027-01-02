@@ -185,7 +185,7 @@ settings! {
     NOTE_APART = "Jets from notes" "note_apart" "Keep apart" 60.0, 0.0, 100.0, 5.0,
         "How far from the jets that blow (or did a moment ago) a note's jet opens, %: 0 anywhere by chance, 100 always where it is furthest from them all, between them by chance among the places that are clear enough.";
     NOTE_ROOM = "Jets from notes" "note_room" "Room in sight" 0.0, 0.0, 50.0, 0.5,
-        "A note's jet counts as in sight where at least this much of the gas in front of it is on the screen, mm. Of the lows, mids and highs that sound at least one jet each opens in sight, and no more than that part of the edge has when all of it shows. 0: anywhere on the edge, seen or not.";
+        "A note's jet counts as in sight where at least this much of the gas in front of it is on the screen, mm. Each sound's first jet opens in sight, and of its others as many as that part of the edge has when all of it shows. 0: anywhere on the edge, seen or not.";
     NOTE_FALL = "Jets from notes" "note_fall" "Die away after a note" 0.12, 0.02, 2.0, 0.01,
         "How long a note's jet takes to die away after its sound has ended, seconds.";
     NOTE_LOUD = "Track volume" "note_loud" "Louder is stronger" 100.0, 0.0, 200.0, 5.0,

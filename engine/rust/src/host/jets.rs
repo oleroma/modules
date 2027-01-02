@@ -13,7 +13,7 @@
 //! is drawn from the clock: the same settings and moment give the same jets.
 
 use super::follow;
-use super::music::{Part, Taste, Voice, HIGHEST, LOWEST};
+use super::music::{Taste, Voice, HIGHEST, LOWEST};
 use super::settings::{S, SETTINGS};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
@@ -77,10 +77,10 @@ impl Sight {
         seen.count() as f32 / LOOKS as f32
     }
 
-    /// Whether one more jet opens in sight, `seen` of the `blowing` ones like it being there: as many do as a
-    /// rim all in sight would have on the part that is, and always one. (All of them there ran together.)
+    /// Whether a sound's further jet opens in sight too, `seen` of the `blowing` ones like it being there: no
+    /// more do than a rim all in sight would have on the part that is. (All of them there ran together.)
     fn wants(&self, seen: usize, blowing: usize) -> bool {
-        seen == 0 || (seen + 1) as f32 <= self.share() * (blowing + 1) as f32 + 0.5
+        (seen + 1) as f32 <= self.share() * (blowing + 1) as f32
     }
 }
 
@@ -164,9 +164,11 @@ impl Notes {
         })
     }
 
-    /// How many times as wide as the others the jet of a sound at `hz` is: the lows', mids' and highs'
-    /// widths at the middle of each, and what lies between them in between.
-    fn width(&self, hz: f32) -> f32 {
+    /// `of` each part (the lows', mids' and highs') for a sound at `hz`: each part's at its middle, what lies
+    /// between two of them in between, and half as steeply on beyond the lowest and the highest. So no two
+    /// pitches' jets are alike, and one pitch's always are (Olex 2027-01-02: "logic should stay solid, not
+    /// random variation").
+    fn at_pitch(&self, hz: f32, of: [f32; 3]) -> f32 {
         let middle = |a: f32, b: f32| 0.5 * (a.ln() + b.ln());
         let (lows_to, highs_from) = (self.taste.lows_to, self.taste.highs_from);
         let at = [
@@ -174,15 +176,31 @@ impl Notes {
             middle(lows_to, highs_from),
             middle(highs_from, HIGHEST),
         ];
-        let widths = self.parts.map(|(_, width, _)| width.ln());
-        let k = usize::from(hz.ln() > at[1]);
-        let on = ((hz.ln() - at[k]) / (at[k + 1] - at[k])).clamp(0.0, 1.0);
-        (widths[k] + (widths[k + 1] - widths[k]) * on).exp()
+        let hz = hz.clamp(LOWEST, HIGHEST).ln();
+        let k = usize::from(hz > at[1]);
+        let on = (hz - at[k]) / (at[k + 1] - at[k]);
+        let on = match on {
+            on if on < 0.0 => 0.5 * on,
+            on if on > 1.0 => 0.5 + 0.5 * on,
+            on => on,
+        };
+        of[k] * (of[k + 1] / of[k]).powf(on)
     }
 
-    /// How strong the jets of `part` are, times the others.
-    fn strength(&self, part: Part) -> f32 {
-        self.parts[part as usize].0
+    /// How many times as wide as the others the jet of a sound at `hz` is.
+    fn width(&self, hz: f32) -> f32 {
+        self.at_pitch(hz, self.parts.map(|(_, width, _)| width))
+    }
+
+    /// How strong the jets of a sound at `hz` are, times the others: a low voice's, which are wide, need more
+    /// than a high one's to come as far. A part with none has none at any pitch, and bends no other's.
+    fn strength(&self, hz: f32) -> f32 {
+        let own = self.parts[self.taste.part(hz) as usize].0;
+        if own <= 0.0 {
+            return 0.0;
+        }
+        let of = self.parts.map(|(s, ..)| if s > 0.0 { s } else { own });
+        self.at_pitch(hz, of)
     }
 
     /// How strong and how full of gas (0..1 of its part's most) the jets of sound `v` are now, and how wide,
@@ -572,10 +590,12 @@ impl Jets {
             let mut full = *v;
             full.loudest = 1.0;
             for one in 0..n.many(c.seed, v) {
-                let seen = n.sight.is_none_or(|sight| {
-                    let seen = alike.iter().filter(|at| sight.sees(**at + turned));
-                    sight.wants(seen.count(), alike.len())
-                });
+                // (Every sound shows; its other jets leave the part in sight no fuller than the rest.)
+                let seen = one == 0
+                    || n.sight.is_none_or(|sight| {
+                        let seen = alike.iter().filter(|at| sight.sees(**at + turned));
+                        sight.wants(seen.count(), alike.len())
+                    });
                 let place = place_of(c.seed, n, v, (one, turned), seen, &taken);
                 alike.push(place);
                 taken.push((place, half(&self.of_note(c, n, &full, (one, place)))));
@@ -598,7 +618,7 @@ impl Jets {
     /// has dice of its own, so no two are alike but for what the settings leave to no chance.
     fn of_note(&self, c: &Control, n: &Notes, v: &Voice, (one, place): (usize, f32)) -> Jet {
         let [strong, gas, wide] = n.louder(v);
-        let alive = [strong, gas].map(|x| x * n.strength(n.taste.part(v.hz)));
+        let alive = [strong, gas].map(|x| x * n.strength(v.hz));
         self.blown(
             c,
             (note_slot(one), i64::from(v.number)),
@@ -1071,6 +1091,138 @@ mod tests {
         );
     }
 
+    /// Olex 2027-01-02: "different mids they could also slightly variate", "as well as highs and lows", "logic
+    /// should stay solid, not random variation".
+    #[test]
+    fn a_sounds_pitch_and_nothing_else_shapes_its_jets() {
+        let c = Control {
+            notes: notes(0.5).notes.map(|n| Notes {
+                parts: [(4.0, 3.5, 5), (2.5, 1.5, 5), (4.5, 0.75, 5)],
+                ..n
+            }),
+            ..notes(0.5)
+        };
+        for hz in [
+            50.0, 110.0, 190.0, 210.0, 440.0, 1000.0, 2900.0, 3100.0, 9000.0,
+        ] {
+            let one = note(&c, 1, hz, 1.0);
+            for other in 2..20 {
+                let other = note(&c, other, hz, 1.0);
+                let same = |f: fn(&Jet) -> f32| f(&one) == f(&other);
+                assert!(same(|j| j.strength) && same(|j| j.gas) && same(|j| j.width));
+            }
+            // A whole tone up: another jet, but a like one, where the parts meet too.
+            let up = note(&c, 1, hz * 1.12, 1.0);
+            for (a, b) in [(one.width, up.width), (one.strength, up.strength)] {
+                assert!(a != b && (a / b).ln().abs() < 0.25, "{hz}: {a} {b}");
+            }
+            assert!(up.width < one.width, "{hz}");
+        }
+        // A part with none has none, and leaves the others theirs.
+        let mut n = c.notes.expect("notes");
+        n.parts[1].0 = 0.0;
+        assert_eq!(n.strength(600.0), 0.0);
+        assert!(n.strength(60.0) > 3.0 && n.strength(9000.0) > 3.0);
+    }
+
+    /// Olex 2027-01-02: "I want to see jet firing on each beat ... We don't skip any highs or lows or mids. So
+    /// each beat should have at least 1 jet", "voice does not [have] any jets".
+    #[test]
+    fn every_beat_of_a_full_song_blows_a_jet_in_sight() {
+        const RATE: f32 = 48_000.0;
+        let noise = |i: usize| {
+            let v = (i as u32 ^ 0x5bd1_e995).wrapping_mul(0x9e37_79b9);
+            let v = (v ^ (v >> 15)).wrapping_mul(0x85eb_ca6b);
+            (v ^ (v >> 13)) as f32 / u32::MAX as f32 * 2.0 - 1.0
+        };
+        let sin = |x: f32| (TAU * x).sin();
+        // Kicks on 1 and 3, snares on 2 and 4, hats between, a held bass, and a voice that sings a new note
+        // every half second with a tremble in it.
+        let sung = [262.0, 330.0, 294.0, 392.0, 349.0, 220.0];
+        let mut was = 0.0;
+        let song = (0..(8.0 * RATE) as usize).map(|i| {
+            let t = i as f32 / RATE;
+            let (k, s, h, v) = (
+                t % 1.0,
+                (t + 0.5) % 1.0,
+                (t + 0.125) % 0.25,
+                (t + 0.3) % 0.5,
+            );
+            let kick =
+                (k / 0.005).min(1.0) * sin(45.0 * k - 4.0 * (-k / 0.04).exp()) * (-k / 0.12).exp();
+            let snare = (sin(185.0 * s) * 0.5 + 0.6 * noise(i)) * (-s / 0.07).exp();
+            let hiss = noise(i) - was;
+            was = noise(i);
+            let hat = 0.5 * hiss * (-h / 0.03).exp();
+            let hz = sung[((t + 0.3) / 0.5) as usize % sung.len()];
+            let at = hz * v + 0.02 * hz / 35.0 * sin(5.5 * v);
+            let swell = (v / 0.04).min(1.0) * ((0.45 - v) / 0.05).clamp(0.0, 1.0);
+            let voice: f32 = (1..6).map(|h| sin(h as f32 * at) / h as f32).sum();
+            let bass = sin(55.0 * t) + 0.4 * sin(110.0 * t);
+            (0.9 * kick + 0.5 * snare + 0.25 * hat + 0.2 * swell * voice + 0.15 * bass).tanh()
+        });
+        let song: Vec<f32> = song.collect();
+        let mut v: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
+        for (s, to) in [
+            (S::NOTE_LOWS, 400.0),
+            (S::NOTE_MIDS, 250.0),
+            (S::NOTE_HIGHS, 450.0),
+            (S::NOTE_LOWS_JETS, 5.0),
+            (S::NOTE_MIDS_JETS, 5.0),
+            (S::NOTE_HIGHS_JETS, 5.0),
+            (S::QUIETEST, -28.0),
+        ] {
+            v[s as usize] = to;
+        }
+        let sight = Sight {
+            body: [0.0, 50.0, 30.0],
+            rect: [0.0, 0.0, 100.0, 100.0],
+            room: 6.0,
+        };
+        let mut c = Control::of(&v, &v).expect("notes");
+        let n = c.notes.as_mut().expect("notes");
+        n.sight = Some(sight);
+        let taste = n.taste;
+        let (mut ear, mut jets) = (super::super::music::Ear::new(RATE), Jets::default());
+        // When each sound's jets opened, and of which part it is.
+        let mut began: HashMap<u32, (f32, f32)> = HashMap::new();
+        for (frame, piece) in song.chunks(800).enumerate() {
+            let t = frame as f32 / 60.0;
+            ear.hear(piece, &taste);
+            jets.advance(&c, f64::from(t));
+            jets.rim(&c, ear.voices());
+            for v in ear.voices() {
+                let places = &jets.opened[&v.number].places;
+                assert!((1..=5).contains(&places.len()));
+                assert!(places.iter().any(|at| sight.sees(*at)));
+                began.entry(v.number).or_insert((t, v.hz)).1 = v.hz;
+            }
+        }
+        // (The first second finds the ear empty.)
+        let blew = |first: f32, every: f32, from: f32, to: f32| {
+            let beats = (0..)
+                .map(|k| first + k as f32 * every)
+                .take_while(|t| *t < 7.8);
+            let (mut all, mut hit) = (0, 0);
+            for beat in beats {
+                let own = |(t, hz): &(f32, f32)| {
+                    (-0.02..0.12).contains(&(t - beat)) && (from..to).contains(hz)
+                };
+                all += 1;
+                hit += usize::from(began.values().any(own));
+            }
+            (hit, all)
+        };
+        for (name, (hit, all)) in [
+            ("kicks", blew(1.0, 1.0, 20.0, 200.0)),
+            ("snares", blew(1.5, 1.0, 120.0, 16_000.0)),
+            ("hats", blew(1.125, 0.25, 3000.0, 20_000.0)),
+            ("sung notes", blew(1.2, 0.5, 200.0, 3000.0)),
+        ] {
+            assert_eq!(hit, all, "{name}");
+        }
+    }
+
     /// The notes' jets with at most `most` for one sound, seen as `sight` says.
     fn several(most: f32, sight: Option<Sight>) -> Control {
         let mut v: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
@@ -1227,26 +1379,27 @@ mod tests {
             room: 6.0,
         };
         let seen = |hides: bool| {
-            let c = several(1.0, hides.then_some(sight));
+            let c = several(5.0, hides.then_some(sight));
             let mut jets = Jets::default();
-            let (mut all, mut least) = (0, usize::MAX);
-            for step in 0..100u32 {
-                // Ten hats at a time, one new each time.
-                let sounds: Vec<Voice> = (step..step + 10)
+            let mut all = 0;
+            for step in 0..200u32 {
+                // Six hats at a time, one new each time.
+                let sounds: Vec<Voice> = (step..step + 6)
                     .map(|n| Voice::sounding(n, 8000.0, 1.0))
                     .collect();
                 jets.advance(&c, f64::from(step) * 0.05);
                 jets.rim(&c, &sounds);
-                let at = sounds.iter().flat_map(|v| &jets.opened[&v.number].places);
-                let there = at.filter(|at| sight.sees(**at)).count();
-                all += there;
-                least = least.min(there);
+                for v in &sounds {
+                    let at = &jets.opened[&v.number].places;
+                    let there = at.iter().filter(|at| sight.sees(**at)).count();
+                    assert!(!hides || there >= 1, "each sound shows");
+                    all += there;
+                }
             }
-            (all as f32 / 100.0, least)
+            all as f32 / 200.0
         };
-        let ((part, least), (whole, _)) = (seen(true), seen(false));
-        assert!((part - whole).abs() < 1.0, "{part} {whole}");
-        assert!(least >= 1);
+        let (part, whole) = (seen(true), seen(false));
+        assert!((part / whole - 1.0).abs() < 0.15, "{part} {whole}");
         // A kick among all those hats is the only one of its kind: it shows.
         let mut v: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
         v[S::NOTE_LOWS as usize] = 100.0;

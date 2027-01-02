@@ -540,7 +540,7 @@ of when and where a jet starts and how long it lives, which the note says.
 | Jets from notes | Highs width (`note_highs_width`) | % | 10–1000 | 35 |  | How wide the highs' jets are, % of Width. |
 | Jets from notes | Highs jets (`note_highs_jets`) | – | 1–12 | 1 |  | The most jets one high sound blows, a number by chance from 1 to this. |
 | Jets from notes | Keep apart (`note_apart`) | % | 0–100 | 60 |  | How far from the jets that blow (or did a moment ago) a note's jet opens, %: 0 anywhere by chance, 100 always where it is furthest from them all, between them by chance among the places that are clear enough. |
-| Jets from notes | Room in sight (`note_room`) | mm | 0–50 | 0 |  | A note's jet counts as in sight where at least this much of the gas in front of it is on the screen, mm. Of the lows, mids and highs that sound at least one jet each opens in sight, and no more than that part of the edge has when all of it shows. 0: anywhere on the edge, seen or not. |
+| Jets from notes | Room in sight (`note_room`) | mm | 0–50 | 0 |  | A note's jet counts as in sight where at least this much of the gas in front of it is on the screen, mm. Each sound's first jet opens in sight, and of its others as many as that part of the edge has when all of it shows. 0: anywhere on the edge, seen or not. |
 | Jets from notes | Die away after a note (`note_fall`) | s | 0.02–2 | 0.12 |  | How long a note's jet takes to die away after its sound has ended, seconds. |
 | Track volume | Louder is stronger (`note_loud`) | % | 0–200 | 100 |  | How much harder the jet of a note that is loud in the track blows than a quiet one's, %: 100 as much as it is louder, by the loudest of its kind lately; 0 all alike; more, and the quiet ones blow hardly at all. How loud the phone or computer plays doesn't matter here. |
 | Track volume | Louder has more gas (`note_loud_gas`) | % | 0–200 | 100 |  | How much more gas a loud note's jet carries than a quiet one's, %: 0 all alike; 100 as much as it is louder. |
@@ -557,7 +557,7 @@ of when and where a jet starts and how long it lives, which the note says.
   (160 Hz to 3 kHz), 4 elsewhere. 200 times a second of the sound's own time, whatever the frame rate, each
   one's strength is read. Treble is made up for (3 dB an octave), and a loud sound hides much quieter ones
   beside it.
-- **A sound is one voice.** A peak struck just now (6 dB over what was there; below the notes 3.5 dB within 20 ms,
+- **A sound is one voice.** A peak struck just now (6 dB over what was there; below the notes and above them 3.5 dB within 20 ms,
   as a kick adds little to a bass that holds, 0.73.1) starts a voice, and so does one that swelled up and has stood out for 0.15 s. Struck again while it dies down, as a drum still ringing is, the old
   one ends and a new one starts elsewhere. A gliding sound (a kick drum's) keeps its voice. A note's harmonics
   are part of it. Noise, such as a hat, is a voice or two, not one a filter.
@@ -568,16 +568,17 @@ of when and where a jet starts and how long it lives, which the note says.
   loudness is felt (strength to the power 0.6). So the song's volume doesn't matter, and quiet passages stay
   quieter. Hiss alone is silence. With no samples for 0.15 s the voices die away.
 - **Its jet** opens anywhere on the rim by the dice and stays there. Its strength and gas are its loudness
-  times its part's share (Lows, Mids or Highs) of Strength and Gas. Its width goes with its pitch, from Lows width
-  over Mids width to Highs width, shares of Width.
+  times a share of Strength and Gas, and its width a share of Width, by its pitch: Lows, Mids and Highs (and their
+  widths) at the middle of each part, in between what lies between, and half as steeply on beyond the lowest and the
+  highest (0.77.0). A part at 0 blows none, and bends no other's.
 - **Louder in the track** (0.76.0), at the loudest a sound has been: its jet's strength, gas and width each go with
   that loudness to the power of their own slider (Track volume). As the sound dies its jet dies with it at any of them.
 - **The device's volume** (`gases.volume`, 0.76.0) is another thing: with Device volume drives on, every jet's Strength,
   Gas and Width are 1 + slider × volume times themselves. (At volume 0 Android hands an app silence, so notes blow no jets there.)
 - **It may be several** (0.73.0). The number is thrown once, as the sound starts, and each jet has dice of its own. With
   Room in sight, a place counts only if the point that far out from the rim is inside the gas's rectangle; if none
-  of 64 throws does, the first counts. Of the jets of one part (lows, mids, highs) that blow together, as many open there
-  as the seen share of the rim, and at least one (0.76.1). A jet keeps its place on the solid as long as it lasts.
+  of 64 throws does, the first counts. A sound's first jet opens there (0.77.0); of the others, as many as
+  make the jets of its part (lows, mids, highs) that blow together as many there as the seen share of the rim (0.76.1). A jet keeps its place on the solid as long as it lasts.
 
 Tests: `host::music` (a held bass, a swelling one, kicks, a chord, a string's harmonics, hats, a whole band,
 volume and hiss, ringing kicks, notes held through drums, a kick over a bass, a trembling note, a note over a
