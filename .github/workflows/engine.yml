@@ -65,7 +65,7 @@ jobs:
           find target/debug -name '*.exe' -printf '%h\n' | sort -u | while read -r d; do
             cp warp/build/native/bin/x64/d3d10warp.dll "$d/"
           done
-          cargo test --locked --features share,gpu-test --test handoff which 2>&1 | grep -E "WHICH|error" || true
+          cargo test --locked --features share,gpu-test --test handoff which 2>&1 | grep -aE "WHICH|error" || true
       - name: Build engine.dll
         if: ${{ !cancelled() }}
         working-directory: engine/dll
