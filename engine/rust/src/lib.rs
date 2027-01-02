@@ -30,4 +30,6 @@ pub mod sound;
 pub mod taps;
 pub mod trail;
 pub mod tune;
+#[cfg(feature = "update")]
+pub mod update;
 pub mod work;

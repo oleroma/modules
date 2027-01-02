@@ -271,6 +271,35 @@ impl Link {
         }
     }
 
+    /// The engine file at `path` (a `.dll`), named after `from` ([`Link::new`]).
+    ///
+    /// # Safety
+    /// The file is an engine's, checked by the app: loading it runs it.
+    #[cfg(windows)]
+    pub unsafe fn load(path: &std::path::Path, from: &str) -> Result<Link, String> {
+        use std::ffi::c_char;
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LoadLibraryW(path: *const u16) -> *mut c_void;
+            fn GetProcAddress(lib: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        unsafe {
+            let lib = LoadLibraryW(wide.as_ptr());
+            if lib.is_null() {
+                let why = std::io::Error::last_os_error();
+                return Err(format!("the engine file didn't load: {why}"));
+            }
+            let api = GetProcAddress(lib, c"engine_api".as_ptr());
+            if api.is_null() {
+                return Err("the engine file has no table".into());
+            }
+            let api: extern "C" fn() -> *const Api = std::mem::transmute(api);
+            Link::new(api(), from)
+        }
+    }
+
     /// An object of the engine's, by its kind.
     pub fn make(&self, kind: &str) -> Result<Remote, String> {
         let obj = unsafe { (self.api.make)(kind.as_ptr(), kind.len()) };

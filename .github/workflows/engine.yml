@@ -70,6 +70,11 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: engine/dll
         run: cargo build --release --locked
+      - name: The file, downloaded, checked and loaded as an app does
+        if: ${{ !cancelled() }}
+        working-directory: engine/rust
+        shell: bash
+        run: ENGINE_FILE="$(cygpath -m "$PWD/../dll/target/release/engine_dll.dll")" cargo test --locked --features update --lib update
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
