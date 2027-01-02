@@ -349,7 +349,7 @@ settings! {
     GLOW_STIR = "Glow" "glow_stir" "From stirring" 3.0, 0.0, 6.0, 0.01,
         "How much brighter it glows where the water is stretched and sheared, as glowing plankton lights up where the sea is churned: what the water went through over the last half second, levelling off.";
     GLOW_SPEED = "Glow" "glow_speed" "From speed" 0.0, 0.0, 6.0, 0.01,
-        "How much brighter it glows where the liquid moves fast, levelling off: a look, not physics (0 none).";
+        "How much brighter it glows where the liquid moves fast, and in a gas mostly where it whirls fast, levelling off: a look, not physics (0 none).";
     CLOUD = "Body" "cloud" "Milky" 0.0, 0.0, 1.0, 0.01,
         "How milky the gel is.";
     FULLNESS = "Body" "fullness" "Fullness" 1.0, 0.0, 1.0, 0.01,
@@ -535,7 +535,7 @@ settings! {
     RIM_VIVID = "Rim light" "rim_vivid" "Vividness" 25.0, 0.0, 100.0, 1.0,
         "How vivid that colour is, %: 0 white, 100 the pure hue.";
     RIM_EDGE = "Rim light" "rim_edge" "Edge width" 0.0, 0.0, 5.0, 0.1,
-        "How wide the lamp itself shows past the solid's edge, mm: a bright line round it, whether there is gas or not. 0 none.";
+        "How wide the lamp itself shows past the solid's edge, mm: a bright line round it in the gas's colour, whether there is gas there or not. 0 none.";
     RIM_EDGE_FOLLOWS = "Rim light" "rim_edge_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
     RIM_EDGE_BY = "Rim light" "rim_edge_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
     RIM_REACH = "Rim light" "rim_reach" "Reach" 60.0, 1.0, 300.0, 1.0,
@@ -555,12 +555,12 @@ settings! {
     RIM_DRIFT = "Rim light" "rim_drift" "Patch drift" 6.0, 0.0, 120.0, 1.0,
         "How fast the patches turn into others, times a minute; 0 they stand still.";
     GAS_VARIETY = "Gas colour" "gas_variety" "Colour variety" 0.0, 0.0, 100.0, 1.0,
-        "How far the gas's own colour goes from the main one to patches of all it was given (a cover's, say), %: 0 one colour, 100 clouds of each that melt into each other.";
+        "How far apart the gas's own colours (a cover's, say) lie in it, %: 0 one even blend of them all, 100 clouds of each that melt into each other.";
     GAS_VARIETY_FOLLOWS = "Gas colour" "gas_variety_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
     GAS_VARIETY_BY = "Gas colour" "gas_variety_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
-    GAS_VARIETY_SIZE = "Gas colour" "gas_variety_size" "Colour size" 20.0, 3.0, 150.0, 1.0,
+    GAS_VARIETY_SIZE = "Gas colour" "gas_variety_size" "Colour size" 30.0, 3.0, 150.0, 1.0,
         "How big a patch of one colour is, mm.";
-    GAS_VARIETY_DRIFT = "Gas colour" "gas_variety_drift" "Colour drift" 6.0, 0.0, 120.0, 1.0,
+    GAS_VARIETY_DRIFT = "Gas colour" "gas_variety_drift" "Colour drift" 15.0, 0.0, 120.0, 1.0,
         "How fast the patches turn into other colours, times a minute; 0 they stand still.";
     GAS_BLOOM = "Bloom" "gas_bloom" "Bloom" 0.0, 0.0, 200.0, 1.0,
         "How much of the gas's light, its glow and the lamp's, spills over all round it, the solid too, as bright light does in the eye, %. 0 none.";

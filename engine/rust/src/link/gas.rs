@@ -160,7 +160,7 @@ struct Asked<'a> {
 
 fn colours(all: impl Iterator<Item = f32>) -> Vec<[f32; 3]> {
     let all: Vec<f32> = all.collect();
-    all.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+    all.as_chunks().0.to_vec()
 }
 
 fn array<T: Copy + Default, const N: usize>(all: impl Iterator<Item = T>) -> Option<[T; N]> {

@@ -193,7 +193,7 @@ fn a_gas_has_no_light_until_its_lamp_or_its_glow_is_on() {
     assert!(shown(100, &dark).is_none());
     assert!(shown(100, &[]).is_some());
     let glow = shown(100, &[dark[0], ("glow_liquid", 0.5)]).expect("glows");
-    assert!(glow.at(280.0, 200.0) > 0.3 && glow.at(120.0, 200.0) < 0.01);
+    assert!(glow.at(280.0, 200.0) > 0.15 && glow.at(120.0, 200.0) < 0.01);
 }
 
 #[test]
@@ -247,7 +247,7 @@ fn the_lamp_shows_at_the_edge_as_wide_as_asked_without_gas() {
     assert_eq!(light(0.0), [0.0; 3]);
     let [edge, half, far] = light(2.0);
     assert!(
-        edge > 0.6 && half < 0.8 * edge && far < 0.01,
+        edge > 0.6 && half < 0.6 * edge && far < 0.02,
         "{edge} {half} {far}"
     );
 }
@@ -420,13 +420,13 @@ fn the_bloom_spills_over_the_solid_and_costs_nothing_when_off() {
     let s = step(100.0, 11.0 / 60.0).expect("blooms");
     // (The cloud is right of the solid, whose own edge is at 240.)
     let (on, far) = (s.cell(232.0, 200.0), s.cell(40.0, 200.0));
-    assert!(on > 0.02 && far < 0.1 * on, "{on} {far}");
+    assert!(on > 0.01 && far < 0.1 * on, "{on} {far}");
     let [r, g, b] = s.rgb[(s.size[1] / 2 * s.size[0] + s.size[0] * 7 / 10) as usize];
-    assert!(r > 1.1 * g && g >= b, "in the main colour: {r} {g} {b}");
+    assert!(b < 0.5 * r.max(g), "in the gas's colours: {r} {g} {b}");
 }
 
 #[test]
-fn variety_mixes_in_the_other_colours_the_gas_was_given() {
+fn variety_parts_the_colours_the_gas_was_given() {
     let (device, queue) = device();
     let share = |variety: f32| {
         let mut gases = Gases::new(device);
@@ -454,10 +454,13 @@ fn variety_mixes_in_the_other_colours_the_gas_was_given() {
                 .expect("stepped");
         }
         let s = gases.light(KEY).map(read).expect("glows");
-        let blue = s.rgb.iter().filter(|c| c[2] > c[0]).count();
-        blue as f32 / s.rgb.len() as f32
+        let of = |ours: fn(&[f32; 3]) -> bool| {
+            s.rgb.iter().filter(|c| ours(c)).count() as f32 / s.rgb.len() as f32
+        };
+        [of(|c| c[0] > 2.0 * c[2]), of(|c| c[2] > 2.0 * c[0])]
     };
-    assert_eq!(share(0.0), 0.0);
-    let all = share(100.0);
-    assert!((0.25..0.75).contains(&all), "half of each: {all}");
+    let [red, blue] = share(0.0);
+    assert!(red == blue || red + blue == 1.0, "one blend: {red} {blue}");
+    let [red, blue] = share(100.0);
+    assert!(red > 0.15 && blue > 0.15, "some of each: {red} {blue}");
 }

@@ -48,12 +48,12 @@ pub struct Lights {
 /// The most colours a gas has of its own.
 pub const COLOURS_MOST: usize = 4;
 
-/// A gas's own colours, linear, the first the main one, and how they lie in it.
+/// A gas's own colours, linear, and how they lie in it.
 #[derive(Clone, Debug)]
 pub struct Colours {
     /// One to [`COLOURS_MOST`].
     pub all: Vec<[f32; 3]>,
-    /// How far the gas goes from the main one to patches of all of them, 0..1; how big a patch is, and how
+    /// How far they lie apart, 0..1: at 0 it has an even blend of them all, at 1 clouds of each; how big a patch is, and how
     /// many times each has turned into another.
     pub variety: f32,
     pub patch: f32,
@@ -126,10 +126,18 @@ impl Lights {
         block[..8].copy_from_slice(&[x, y, w, h, cx, cy, r, far.max(r * 1.01)]);
         let c = &self.colours;
         for (k, rgb) in c.all.iter().take(COLOURS_MOST).enumerate() {
-            block[12 + 4 * k..15 + 4 * k].copy_from_slice(rgb);
+            block[12 + 4 * k..15 + 4 * k].copy_from_slice(&oklab(*rgb));
         }
-        let count = c.all.len().min(COLOURS_MOST) as f32;
-        block[28..32].copy_from_slice(&[c.variety, over(c.patch), c.turned, count]);
+        let mut count = c.all.len().min(COLOURS_MOST);
+        if c.variety <= 0.0 && count > 1 {
+            // (One blend everywhere: worked out here, not in every cell.)
+            let mean =
+                |i: usize| (0..count).map(|k| block[12 + 4 * k + i]).sum::<f32>() / count as f32;
+            let blend = [0, 1, 2].map(mean);
+            block[12..15].copy_from_slice(&blend);
+            count = 1;
+        }
+        block[28..32].copy_from_slice(&[c.variety, over(c.patch), c.turned, count as f32]);
         block[32..36].copy_from_slice(&[across, down, w / across, h / down]);
         if let Some(l) = &self.lamp {
             let [lr, lg, lb] = l.colour;
@@ -156,6 +164,19 @@ impl Lights {
             (Work::Scattered, lamp) => lamp.as_ref().is_some_and(|l| l.scatter > 0.0),
         }
     }
+}
+
+/// Linear sRGB as OKLab, as light.wgsl's `oklab`.
+fn oklab([r, g, b]: [f32; 3]) -> [f32; 3] {
+    let cone = |x: f32, y: f32, z: f32| (x * r + y * g + z * b).max(0.0).cbrt();
+    let l = cone(0.412_221_47, 0.536_332_55, 0.051_445_993);
+    let m = cone(0.211_903_5, 0.680_699_5, 0.107_396_96);
+    let s = cone(0.088_302_46, 0.281_718_85, 0.629_978_7);
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
 }
 
 /// What a pass is for.
@@ -247,7 +268,6 @@ impl Light {
         key: &str,
         (gas, colour): (&wgpu::Texture, Option<&wgpu::Texture>),
         lights: &Lights,
-        times: Option<wgpu::ComputePassTimestampWrites>,
     ) {
         let cells = lights.cells();
         let fits = |l: &Lit| l.of.0 == *gas && l.of.1.as_ref() == colour && l.cells == cells;
@@ -265,7 +285,7 @@ impl Light {
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("gas light"),
-                timestamp_writes: times,
+                timestamp_writes: None,
             });
             for r in lit.passes.iter().filter(|r| lights.needs(r.work)) {
                 pass.set_pipeline(&r.pipeline);
@@ -476,6 +496,40 @@ impl Cascades {
     }
 }
 
+/// The glare of the light in `shown`, and its passes: that light on the coarse grid, spread across and
+/// then down it.
+fn blooming(
+    device: &wgpu::Device,
+    passes: &Passes,
+    (numbers, sampler): (&wgpu::Buffer, &wgpu::Sampler),
+    shown: &wgpu::TextureView,
+    cells: [u32; 2],
+) -> (wgpu::Texture, Vec<Ready>) {
+    use wgpu::BindingResource::{Sampler, TextureView};
+    let bloom = grid(device, cells, READ_FORMAT);
+    let [seen, across] =
+        [0, 1].map(|_| grid(device, cells, READ_FORMAT).create_view(&Default::default()));
+    let spread = [
+        (&passes.seen, shown, &seen),
+        (&passes.across, &seen, &across),
+        (
+            &passes.down,
+            &across,
+            &bloom.create_view(&Default::default()),
+        ),
+    ];
+    let made = spread.into_iter().enumerate().map(|(k, (pass, from, to))| {
+        let numbers = (0, numbers.as_entire_binding());
+        let mut bound = vec![numbers, (5, TextureView(from)), (16, TextureView(to))];
+        if k == 0 {
+            bound.push((2, Sampler(sampler)));
+        }
+        ready(device, Work::Bloom, pass, &bound, cells, [GROUP; 2])
+    });
+    let made = made.collect();
+    (bloom, made)
+}
+
 impl Lit {
     fn new(
         device: &wgpu::Device,
@@ -511,7 +565,9 @@ impl Lit {
         let tint_in = || (4, TextureView(&tint));
         let glow_in = || (6, TextureView(&glow));
         let beams_in = || (8, beams.as_entire_binding());
-        let square = [GROUP; 2];
+        let pass = |work, pipeline, bound: &[Bound], size| {
+            ready(device, work, pipeline, bound, size, [GROUP; 2])
+        };
 
         let bound = [u(), smooth(), gas_in(), (9, beams.as_entire_binding())];
         let mut all = vec![ready(
@@ -531,14 +587,7 @@ impl Lit {
             beams_in(),
             (16, TextureView(&medium)),
         ];
-        all.push(ready(
-            device,
-            Work::Scattered,
-            &passes.fill,
-            &bound,
-            cells,
-            square,
-        ));
+        all.push(pass(Work::Scattered, &passes.fill, &bound, cells));
         let cascades = Cascades::new(device, cells);
         for turn in 0..TURNS {
             let through = (&medium, &sampler);
@@ -556,14 +605,7 @@ impl Lit {
             (15, cascades.sum.as_entire_binding()),
             (16, TextureView(&glow)),
         ];
-        all.push(ready(
-            device,
-            Work::Scattered,
-            &passes.glow,
-            &bound,
-            cells,
-            square,
-        ));
+        all.push(pass(Work::Scattered, &passes.glow, &bound, cells));
         let bound = [
             u(),
             smooth(),
@@ -573,30 +615,9 @@ impl Lit {
             beams_in(),
             (16, TextureView(&out)),
         ];
-        all.push(ready(
-            device,
-            Work::Shown,
-            &passes.shown,
-            &bound,
-            size,
-            square,
-        ));
-        // (The light as shown, on the coarse grid, and spread across and down it.)
-        let seen = view(&grid(device, cells, READ_FORMAT));
-        let across = view(&grid(device, cells, READ_FORMAT));
-        let bloom = grid(device, cells, READ_FORMAT);
-        let spread = [
-            (&passes.seen, &out, &seen),
-            (&passes.across, &seen, &across),
-            (&passes.down, &across, &view(&bloom)),
-        ];
-        for (k, (pass, from, to)) in spread.into_iter().enumerate() {
-            let mut bound = vec![u(), (5, TextureView(from)), (16, TextureView(to))];
-            if k == 0 {
-                bound.push(smooth());
-            }
-            all.push(ready(device, Work::Bloom, pass, &bound, cells, square));
-        }
+        all.push(pass(Work::Shown, &passes.shown, &bound, size));
+        let (bloom, spread) = blooming(device, passes, (&numbers, &sampler), &out, cells);
+        all.extend(spread);
         Lit {
             of: (gas.clone(), colour.cloned()),
             cells,

@@ -6,8 +6,9 @@
 use super::settings::{last_stop, S, SETTINGS};
 use crate::gpu::light::{Bloom, Colours, Glow, Lamp, Lights, PATCHES_AGAIN};
 
-/// How fast a gas moves where its glow From speed is half way up, near enough, mm a second.
-const FAST_MM: f32 = 40.0;
+/// How fast a gas flows where its glow From speed is half way up, mm a second (most of that glow comes
+/// from how fast it whirls, as light.wgsl has it).
+const FAST_MM: f32 = 175.0;
 
 /// Whether the light's setting `s` does anything with settings `v`: the lamp's and the glow's own do
 /// nothing while that is off, nor do the patches' while the light is even.
@@ -84,7 +85,7 @@ impl Drift {
             lamp,
             glow,
             colours: Colours {
-                all: colours.to_vec(),
+                all: colours.iter().map(|c| bright(*c)).collect(),
                 variety: (g(S::GAS_VARIETY) / 100.0).clamp(0.0, 1.0),
                 patch: length(S::GAS_VARIETY_SIZE),
                 turned: again(self.recoloured),
@@ -97,6 +98,12 @@ impl Drift {
             body,
         })
     }
+}
+
+/// A linear colour as light: a dark one lifted to its hue at full brightness (near black stays dark).
+fn bright(c: [f32; 3]) -> [f32; 3] {
+    let most = c.iter().fold(0.05, |a: f32, b| a.max(*b));
+    c.map(|x| (x / most).clamp(0.0, 1.0))
 }
 
 /// An sRGB channel as linear light.
@@ -149,9 +156,10 @@ const RIM_MM: f32 = 93.0;
 
 /// What was saved of the light behind a gas before 0.78.0, when it was beams and a rim light beside them,
 /// as today's settings: as bright in all, the beams' light given to the whole rim. `saved` gives an old
-/// setting's value where it was saved. Empty when none was.
+/// setting's value where it was saved. Empty when that light was off.
 pub(super) fn carried(saved: impl Fn(&str) -> Option<f32>) -> Vec<(S, f32)> {
-    if BACK_BEFORE.iter().all(|(name, _)| saved(name).is_none()) {
+    // (Off, or never touched: today's own start goes.)
+    if saved("back_light").unwrap_or(0.0) <= 0.0 {
         return Vec::new();
     }
     let was = |name: &str| {
@@ -254,6 +262,7 @@ mod tests {
         };
         let of = |set: &[(S, f32)], s: S| set.iter().find(|(k, _)| *k == s).expect("set").1;
         assert!(carry(&[("jet_count", 16.0)]).is_empty());
+        assert!(carry(&[("back_light", 0.0), ("back_hue", 200.0)]).is_empty());
         let alone = [
             ("back_light", 400.0),
             ("back_beams", 0.0),
