@@ -10,38 +10,114 @@ permissions:
   contents: read
 
 jobs:
-  trial:
+  # This job and the last one ping Pipe, once for the whole run.
+  started:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # signs in to Google for a few minutes to ping Pipe; no key is stored
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Ping, started
+        uses: ./.agents/ci/ping
+        with:
+          state: started
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust reference tests
+        working-directory: engine/rust
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - name: Java bridge against the same references
+        run: bash engine/android/test-host.sh
+
+  # The liquid's maps shared with an app on a Direct3D 12 device, as in Oryx: on the runner, Microsoft's
+  # software one. Each drawing test takes long there, and on some machines many times longer, so each gets
+  # a machine of its own ("1/7" is the first seventh of them); "link" is the engine as a file.
+  drawing:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        machine: [1, 2, 3, 4, 5, 6, 7, 8]
+        part: ["1/7", "2/7", "3/7", "4/7", "5/7", "6/7", "7/7", link]
     steps:
-      - name: Which processor
-        id: cpu
-        shell: bash
-        run: |
-          name="$(powershell -c "(Get-CimInstance Win32_Processor).Name")"
-          echo "TRIAL processor $name"
-          if [[ "$name" == *7763* || "${{ matrix.machine }}" == 1 ]]; then echo "go=1" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
-        if: steps.cpu.outputs.go
-      - name: Each software card
-        if: steps.cpu.outputs.go
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine/rust
+      - name: The maps shared with an app's own device
         working-directory: engine/rust
         env:
           WGPU_BACKEND: dx12
           WGPU_FORCE_FALLBACK_ADAPTER: 1
+          PART: ${{ matrix.part }}
         shell: bash
         run: |
-          cargo test --locked --features share,gpu-test --test handoff --no-run
-          exe="$(find target/debug -name 'handoff-*.exe' | head -n 1)"
-          for v in 1.65535.23-preview 1.0.15.1 1.0.23; do
-            mkdir -p "$v" && cp "$exe" "$v/handoff.exe"
-            curl -sSfL -o "$v/warp.zip" "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/$v/microsoft.direct3d.warp.$v.nupkg"
-            7z e -y -bd "-o$v" "$v/warp.zip" build/native/bin/x64/d3d10warp.dll >/dev/null
-            s=$SECONDS
-            timeout 400 "$v/handoff.exe" --exact the_app_reads_the_maps_the_engine_draws --nocapture 2>&1 | grep -aE "TRIAL|panicked|test result" || true
-            echo "TRIAL $v: $((SECONDS - s)) s"
+          [ "$PART" = link ] && suite=link || suite=handoff
+          tests() { cargo test --locked --features share,gpu-test --test "$suite" "$@"; }
+          # Microsoft's current software card, beside the tests' programs: Windows takes it over its
+          # own, whose old one gives the liquid's shaders numbers that are none, and crashes.
+          tests --no-run
+          curl -sSfL -o warp.zip https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg
+          7z x -y -bd -owarp warp.zip build/native/bin/x64/d3d10warp.dll >/dev/null
+          find target/debug -name '*.exe' -printf '%h\n' | sort -u | while read -r d; do
+            cp warp/build/native/bin/x64/d3d10warp.dll "$d/"
           done
+          if [ "$suite" = link ]; then tests; exit; fi
+          # Dealt out in turn from the program's own list, so a new test always lands in a part.
+          listed="$(tests -- --list)"
+          names="$(tr -d '\r' <<<"$listed" | sed -n 's/: test$//p' |
+            awk -v nth="${PART%/*}" -v of="${PART#*/}" 'NR % of == nth % of')"
+          [ -n "$names" ] || { echo "No drawing tests in part $PART."; exit 1; }
+          tests -- --exact $names
+
+  # engine.dll for Oryx (engine/dev.sh oryx-win <file>).
+  dll:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            engine/rust
+            engine/dll
+      - name: Build engine.dll
+        working-directory: engine/dll
+        run: cargo build --release --locked
+      - name: The file, downloaded, checked and loaded as an app does
+        if: ${{ !cancelled() }}
+        working-directory: engine/rust
+        shell: bash
+        run: ENGINE_FILE="$(cygpath -m "$PWD/../dll/target/release/engine_dll.dll")" cargo test --locked --features update --lib update
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: engine-dll
+          path: engine/dll/target/release/engine_dll.dll
+
+  ended:
+    needs: [started, test, drawing, dll]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # signs in to Google for a few minutes to ping Pipe; no key is stored
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Ping, ended
+        if: always()
+        uses: ./.agents/ci/ping
+        with:
+          state: ended
