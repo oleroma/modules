@@ -85,8 +85,10 @@ pub fn restore(app: &str, saved: &[(String, f32)]) -> Option<Restored> {
             vals[s as usize] = v;
         }
     }
+    // (Not what does nothing in this app: it keeps no such setting.)
+    let idle = profile::idle(app);
     let became = (0..vals.len())
-        .filter(|&k| vals[k] != before[k])
+        .filter(|&k| vals[k] != before[k] && !idle.contains(&SETTINGS[k].name))
         .filter_map(|k| S::of(k).map(|s| (s, vals[k])))
         .collect();
     Some(Restored { vals, became, gone })
@@ -136,7 +138,7 @@ mod tests {
         // Smooth, its cells 2 px: 8 px is 4 cells.
         let saved = [("power", 3.0), ("smooth_detail", 2.0), ("feature", 8.0)];
         let r = restored("swipely", &saved);
-        assert_eq!(became(&r), [("pour_width", 4.0), ("finger_width", 4.0)]);
+        assert_eq!(became(&r), [("pour_width", 4.0)], "no Finger width there");
         assert_eq!(r.gone, ["feature"]);
         // In a shape the sparkles were as many times their Size.
         let names: Vec<_> = became(&restored("oryx-win", &saved))

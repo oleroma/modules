@@ -278,6 +278,7 @@ impl Dot {
             ring: self.ring,
             finger: if finger.down() { finger.speed() } else { 0.0 },
             drifts: self.vals[S::DRIFT as usize] > 0.0,
+            rings: finger.down() && engine::host::rings(&self.vals),
         };
         let mut a = lock(&self.link.asked);
         a.input.want_push = want_push;

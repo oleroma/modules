@@ -367,56 +367,95 @@ fn which() {
         }));
         println!(
             "WHICH {name}: {} in {:.1} s",
-            if ran.is_ok() { "ok" } else { "FAILS" },
+            match &ran {
+                Ok(_) => "ok".into(),
+                Err(e) => format!("FAILS {:?}", e.downcast_ref::<String>()),
+            },
             start.elapsed().as_secs_f32()
         );
     };
-    try_it("edgeAt", "return vec4f(edgeAt(p));", &[]);
-    try_it("depthAt 0", "return vec4f(depthAt(p, 0.0));", &[]);
-    try_it("depthAt 4", "return vec4f(depthAt(p, 4.0));", &[]);
-    try_it("stirAt", "return vec4f(stirAt(p));", &[]);
-    try_it("shoalAt", "return vec4f(shoalAt(p));", &[]);
-    try_it(
-        "depth, no early return",
-        "return vec4f(depthAt(p, 4.0));",
-        &[("    if (soft <= 0.0) { return d; }\n", "")],
-    );
-    try_it("depth, rows by hand", "return vec4f(depthAt(p, 4.0));", &[
-        ("fn depthAt(", "fn rowAt(p: vec2f, soft: f32, x: f32) -> f32 {\n var s = 0.0;\n for (var y = -2; y <= 2; y++) { s += (1.0 - 0.4 * f32(abs(y))) * max(edgeAt(p + 0.8 * soft * vec2f(x, f32(y))), 0.0); }\n return s * (1.0 - 0.4 * abs(x));\n}\nfn depthAt("),
-        ("    for (var y = -2; y <= 2; y++) {\n        for (var x = -2; x <= 2; x++) {\n            let w = (1.0 - 0.4 * f32(abs(x))) * (1.0 - 0.4 * f32(abs(y)));\n            sum += w * max(edgeAt(p + 0.8 * soft * vec2f(f32(x), f32(y))), 0.0);\n        }\n    }\n",
-         "    sum = rowAt(p, soft, -2.0) + rowAt(p, soft, -1.0) + rowAt(p, soft, 0.0) + rowAt(p, soft, 1.0) + rowAt(p, soft, 2.0);\n"),
-    ]);
+    let edge = ("fn edgeAt(p: vec2f) -> f32 {", "fn edgeAt(p: vec2f) -> f32 {\n if (true) { let c = clamp(p, vec2f(20.0), max(SHAPE.xy - 20.0, vec2f(20.0))); return 20.0 - distance(p, c); }\n return 0.0;\n}\nfn edgeOld(p: vec2f) -> f32 {");
     let whole = "return liquidAt(p);";
-    try_it("liquidAt", whole, &[]);
-    try_it("liquidAt, no taps", whole, &[("    return vec4f(fieldAt(p + vec2f(e, 0.0)), fieldAt(p - vec2f(e, 0.0)), fieldAt(p + vec2f(0.0, e)), fieldAt(p - vec2f(0.0, e)));", "    return vec4f(0.0);")]);
     try_it(
-        "liquidAt, no shoal",
+        "edge+stir",
+        "return vec4f(edgeAt(p), stirAt(p), 0.0, 0.0);",
+        &[],
+    );
+    try_it(
+        "edge+depth4",
+        "return vec4f(edgeAt(p), depthAt(p, 4.0), 0.0, 0.0);",
+        &[],
+    );
+    try_it(
+        "depth4+stir",
+        "return vec4f(depthAt(p, 4.0), stirAt(p), 0.0, 0.0);",
+        &[],
+    );
+    try_it(
+        "depth0+depth4",
+        "return vec4f(depthAt(p, 0.0), depthAt(p, 4.0), 0.0, 0.0);",
+        &[],
+    );
+    try_it(
+        "edge+shoal",
+        "return vec4f(edgeAt(p), shoalAt(p), 0.0, 0.0);",
+        &[],
+    );
+    try_it(
+        "stir+shoal",
+        "return vec4f(stirAt(p), shoalAt(p), 0.0, 0.0);",
+        &[],
+    );
+    try_it("edge+glint", "return vec4f(edgeAt(p)) + glintAt(p);", &[]);
+    try_it("edge+height", "return vec4f(edgeAt(p)) + hgtAt(p);", &[]);
+    try_it("shoal+height", "return vec4f(shoalAt(p)) + hgtAt(p);", &[]);
+    try_it("liquid, edge by sums", whole, &[edge]);
+    try_it(
+        "liquid, edge by sums, no shoal",
+        whole,
+        &[
+            edge,
+            (
+                "    return mix(a, b, t.y);\n}\n\n// How stirred",
+                "    return 0.0;\n}\n\n// How stirred",
+            ),
+        ],
+    );
+    try_it(
+        "liquid, edge by sums, no maps",
+        whole,
+        &[edge, ("return LIQUID.on.x > 0.5;", "return false;")],
+    );
+    try_it(
+        "liquid, no maps",
+        whole,
+        &[("return LIQUID.on.x > 0.5;", "return false;")],
+    );
+    try_it("liquid, edge sampled", whole, &[
+        ("@group(2) @binding(3) var edgeMap: texture_2d<f32>;", "@group(2) @binding(3) var edgeMap: texture_2d<f32>;\nfn edgeTexel(i: vec2i) -> f32 { return textureLoad(edgeMap, i, 0).r; }"),
+        ("textureLoad(edgeMap, i, 0).r, textureLoad(edgeMap, vec2i(j.x, i.y), 0).r", "edgeTexel(i), edgeTexel(vec2i(j.x, i.y))"),
+        ("textureLoad(edgeMap, vec2i(i.x, j.y), 0).r, textureLoad(edgeMap, j, 0).r", "edgeTexel(vec2i(i.x, j.y)), edgeTexel(j)"),
+    ]);
+    try_it(
+        "liquid, skin as numbers",
         whole,
         &[(
-            "    return mix(a, b, t.y);\n}\n\n// How stirred",
-            "    return 0.0;\n}\n\n// How stirred",
+            "LIQUID.water, LIQUID.skin.z, 1.0, LIQUID.skin.y, LIQUID.skin.x, LIQUID.glow,",
+            "vec4f(0.1, 0.5, 0.9, 0.5), 1.0, 1.0, 4.0, 0.5, vec4f(1.0),",
         )],
     );
     try_it(
-        "liquidAt, edge of one texel",
+        "liquid, middle as numbers",
         whole,
         &[(
-            "    return mix(a, b, t.y) - distance(at, c);",
-            "    return textureLoad(edgeMap, i, 0).r;",
+            "let wide = SHAPE.z;\n    let mid = 0.5 * SHAPE.xy;",
+            "let wide = 20.0;\n    let mid = vec2f(80.0, 20.0);",
         )],
     );
     try_it(
-        "liquidAt, maps always",
+        "liquid, no glow",
         whole,
-        &[("return LIQUID.on.x > 0.5;", "return true;")],
-    );
-    try_it(
-        "edge with no bounds",
-        "return vec4f(depthAt(p, 4.0));",
-        &[(
-            "let size = vec2f(textureDimensions(edgeMap));",
-            "let size = SHAPE.xy + 48.0;",
-        )],
+        &[("LIQUID.skin.x, LIQUID.glow", "0.0, vec4f(0.0)")],
     );
     let start = std::time::Instant::now();
     let hand = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| by_hand(on, &look, &l)));

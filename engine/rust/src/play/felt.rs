@@ -28,8 +28,10 @@ pub struct Felt {
 pub fn vibration(p: &Pulses, f: &Felt, taps: (&[f32], &[f32])) -> Vec<i32> {
     let n = taps.0.len().min(taps.1.len());
     let count = if f.repeats { p.count.max(1) } else { 1 };
-    let most = f.length_ms.clamp(STEP_MS, MOST_MS) as f32;
-    let each = (p.attack_ms + p.decay_ms * 1.5).max(LEAST_MS).min(most);
+    // (Whole steps, the last one begun still felt; never longer than set.)
+    let most = f.length_ms.clamp(STEP_MS, MOST_MS) / STEP_MS;
+    let whole = (p.attack_ms + p.decay_ms * 1.5).max(LEAST_MS) / STEP_MS as f32;
+    let each = whole.ceil().min(most as f32) * STEP_MS as f32;
     let decay = p.decay_ms.max(LEAST_MS);
     let total = (p.gap_ms * (count - 1) as f32 + each)
         .max(BounceTaps::length_ms(n, taps.0, each))
@@ -37,7 +39,7 @@ pub fn vibration(p: &Pulses, f: &Felt, taps: (&[f32], &[f32])) -> Vec<i32> {
     let step = STEP_MS as f32;
     let strength = f.strength.clamp(0.0, 1.0) * p.level.clamp(0.0, 1.0);
     let pulse = |u: f32| match u {
-        _ if u < 0.0 || u >= each + step => 0.0,
+        _ if u < 0.0 || u >= each => 0.0,
         _ if u < p.attack_ms => (u / p.attack_ms).max(0.3),
         _ => (-(u - p.attack_ms) / decay).exp(),
     };
@@ -103,6 +105,12 @@ mod tests {
             ..FELT
         };
         assert_eq!(vibration(&CLICK, &once, (&[], &[])).len(), 3);
+        let short = Felt {
+            length_ms: 14,
+            ..once
+        };
+        let v = vibration(&CLICK, &short, (&[], &[]));
+        assert_eq!(v.len(), 2, "no longer than set");
         let off = Felt {
             strength: 0.0,
             ..FELT

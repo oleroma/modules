@@ -404,6 +404,20 @@ impl Default for Host {
     }
 }
 
+/// The surface's pattern with the settings `vals`; 0 none, as at no strength.
+fn pattern(vals: &[f32]) -> f32 {
+    if vals[S::SURFACE_STRENGTH as usize] > 0.0 {
+        vals[S::SURFACE as usize].round().clamp(0.0, 7.0)
+    } else {
+        0.0
+    }
+}
+
+/// Whether, with the settings `vals`, rings spread on the surface round a finger on it.
+pub fn rings(vals: &[f32]) -> bool {
+    pattern(vals) > 0.0 && vals[S::SURFACE_FINGER as usize] > 0.5
+}
+
 impl Host {
     pub fn get(&self, s: S) -> f32 {
         self.vals[s as usize]
@@ -1583,12 +1597,8 @@ impl Host {
         let (sa, ia) = skin_of(&fx, half);
         let shallow = self.shallow_now();
         let skin = v(S::SKIN_TIGHT).clamp(0.0, 1.0);
-        // Swipely's surface pattern: none when its strength is 0; rings where the stream presses.
-        let kind = if v(S::SURFACE_STRENGTH) > 0.0 {
-            v(S::SURFACE).round().clamp(0.0, 7.0)
-        } else {
-            0.0
-        };
+        // Rings where the stream presses.
+        let kind = pattern(&self.vals);
         let step = self.step_len();
         let k = Ready {
             s,
@@ -1624,7 +1634,7 @@ impl Host {
             fin: at.pointer.unwrap_or((0.0, 0.0)),
             kind,
             ring: match at.pointer {
-                Some(p) if kind > 0.0 && v(S::SURFACE_FINGER) > 0.5 => (p.0 * s, p.1 * s),
+                Some(p) if rings(&self.vals) => (p.0 * s, p.1 * s),
                 _ => (-1e5, -1e5),
             },
             age: self.left.clamp(0.0, step.min(0.05)),

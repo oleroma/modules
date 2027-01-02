@@ -739,10 +739,13 @@ impl Frame {
 
     fn goo(&mut self, w: &mut Words) {
         let part = Part::of(w.f() as i32);
-        let add = w.on();
+        let mut add = w.on();
         let (Some(part), Some(pass)) = (part, self.pass_n.checked_sub(1)) else {
             return;
         };
+        if part == Part::Glow {
+            add = self.skin.clear;
+        }
         let from = self.tiles.len();
         tiles::tiles(&self.passes[pass], part, self.size, &mut self.tiles);
         let to = self.tiles.len();

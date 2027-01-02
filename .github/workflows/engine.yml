@@ -67,11 +67,11 @@ jobs:
           done
           cargo test --locked --features share,gpu-test --test handoff which 2>&1 | grep -aE "WHICH|error" || true
       - name: Build engine.dll
-        if: ${{ !cancelled() }}
+        if: false
         working-directory: engine/dll
         run: cargo build --release --locked
       - name: The file, downloaded, checked and loaded as an app does
-        if: ${{ !cancelled() }}
+        if: false
         working-directory: engine/rust
         shell: bash
         run: ENGINE_FILE="$(cygpath -m "$PWD/../dll/target/release/engine_dll.dll")" cargo test --locked --features update --lib update

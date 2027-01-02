@@ -370,7 +370,7 @@ public final class GelMenu implements AutoCloseable {
         n += k * SHAPE_N;
     }
 
-    /** {@code part} ({@link #ALL}...) of the last {@link #pass}, here in the order; {@code add}: light only added. */
+    /** {@code part} ({@link #ALL}...) of the last {@link #pass}, here in the order; {@code add}: light only added (a {@link #GLOW} is by the settings: where the skin is all clear). */
     public void goo(int part, boolean add) {
         if (full(3)) return;
         put(GOO);
