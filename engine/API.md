@@ -10,7 +10,7 @@ what comes back.
 Where an app still goes around this door today, the [Divergences](#divergences) table at the end
 says what, why, and whether it has to.
 
-As of engine 0.81.0. Each part names the code it describes; the code's own comments
+As of engine 0.83.0. Each part names the code it describes; the code's own comments
 are the fine print.
 
 ## Who uses it
@@ -91,6 +91,8 @@ Skin, Light, Shape, Gel body, Moving, Surface, Text, Shallows, Performance.
 | `host.set_vals(&vals)` | Every setting at once, as an app's settings page saved them. Notices a bucket taken away and turns its liquid back into base liquid. |
 | `settings::json_with(&defaults)` | The whole list as JSON with the app's defaults: what an app builds its settings page from (`GelChip.settings(app)` on Android). |
 | `settings::shown(i, &vals)` | Whether setting `i` is shown now (a bucket past the count, a part switched off). |
+| `rows::Slider::of(setting)`: `stops`, `stop(v)`, `value(k)`, `text(v)` (`Setting::slider`, Android `GelSlider`) | A setting's slider and the number beside it, for the app's own settings too. |
+| `rows::COLOURS`, `Colour::{of, set}` (`Values::{colour, set_colour}`, Android `GelColour`) | The settings that are one colour together, as ARGB: shown as one row. `settings_json` names a setting's under `colour`. |
 | `settings::lab_only(name)` | The test tools' own controls (the playground's), not shown in apps. |
 | `settings::FeatureSize::saved(get)`, `.carry(get, cell, shape, vals)` | The Feature size an app saved (before 0.54.0), turned into the settings that do its work now, at the Cell size it was used with. |
 | `settings::IN_CELLS` | The settings counted in cells of the grid: Finger width, Pour width, Snap swirl size. |
@@ -122,6 +124,7 @@ same in every app.
 |---|---|
 | `step(.., finger)` | A finger or pointer on the liquid (one beside it pushes nothing): where (from the middle), its speed (px/s), and an extra push along it. |
 | `moved(dx, dy)` | The shape moved on the screen; the liquid is carried and sloshes. `lag()` says how far the shown shape is from where the liquid feels it. |
+| `placed(at, size)` | Instead of `moved`, for a window: where the shape is on the screen now, each frame. What of it was a move the liquid feels; a resize or a jump of the box it doesn't. |
 | `kick(way)` | Thrown along a unit vector, as hard as Moving › Shake. |
 | `switched(forward)` | A tab switch: thrown sideways and landing. `switches()` counts them. |
 | `typed(at, added)` | A character typed (or deleted) at the caret: pushes out and up (or back in). |
@@ -212,6 +215,7 @@ The engine keeps the frame rate up itself. The app hands in what only the operat
 | `host.fps()` | The frame rate to draw at now. |
 | `host.braked()` | Only when even 24 fps can't be held: the liquid's grid is one level coarser for the session, and never with Bigger cells when slow (`brake`) off (the liquid's settings unchanged). |
 | `host.pace()`, `host.hold_pace(true)` | The governor's state for a readout; holding it at its first rung (reference runs, a debug switch). |
+| `host.record()`, `pace_line()` (`Liquid::take_record`, `Shot::{readout, governor, countdown, summary}`, Android `GelDot.record` and its lines) | How the goo ran: the last run of frames that lasted 2 s or more, its last 6 s, as CSV for the app to write; and lines for a debug box. |
 | The Performance group | Power (Follow system, Battery saver, Balanced, Smooth, Light, Ultra; Follow system never picks the last two), then each level's frame rate, liquid steps, Cell size (px; finer costs more), most cells and sparkles; and for every level Bigger cells when slow. Every app shows this one group; the values differ per app (its profile), the names and order never. |
 | `host.level()`, `host.budget()` | The level the engine runs at (Power's, or with Follow system the mode `set_power` gave) and what it may spend: `fps`, `steps`, `detail`, `sparkles`. The governor starts from the level's frame rate; the chip steps at most `steps` a second; the grid follows `detail`. |
 | `engine::host::perf::{Level::of, budget}` | The same, from settings values alone, with no host (the Android bridge; Swipely's own frame governor). `Budget::quality(cells)` gives it as Swipely's `AnimQuality`. |
@@ -236,6 +240,17 @@ and counts, not energy: only the phone's own battery readings know that.
 | `w.gpu_ms_a_step()`, `w.gpu_s()` (`gpuMsAStep`, `gpuSeconds`) | The graphics chip's time a step and over all of them, reckoned from one step in eight (`work::TIMED_EVERY`); none until one was timed, or on a chip that gives no times. The app's own drawing isn't in it, nor copying the maps to where the app draws them. |
 | `w.cpu_s()` (`cpuSeconds`) | Time the app's threads spent handing over steps and mixing sound. The whole app's processor time is the system's to give (Android `Process.getElapsedCpuTime`). |
 | `w.sound_s()` (`soundSeconds`) | How long the app's sound output was open, playing or silent. |
+
+### "Update engine"
+
+[PHONE-UPDATES.md](PHONE-UPDATES.md) says what is published and how it is checked; the engine does all of it.
+
+| Call | What it does |
+|---|---|
+| `update::Engines::new(place)`, `start(log)`, `update(get)`, `state()` (feature `update`) | Windows and other apps on `engine::link`: the file beside the app, taken while it runs. The app gives how an address is read (`get`) and shows `state`. |
+| Android `EngineUpdate.start(context, pushedAt)` | First thing in the process: runs the downloaded engine, unless it is off, doesn't pass its check, or the app is newer. |
+| `EngineUpdate.update(context, library)` | Downloads the newest, for the next start. `Refused` says why not, in words for the user. |
+| `installed`, `running`, `note`, `switchOff`, `switchOn`, `remove` | For the settings and the log. Restarting the app is the app's. |
 
 ### Starting it afresh
 
@@ -315,6 +330,8 @@ mixer does, and the app's audio thread only hands the mixer's blocks to the spea
 | `player.play(kind, look, at, moment, &mut out)` | A moment (an item picked, a level opened, an action run) at a place: what the mixer does (`Do`). |
 | `player.settings()` | The mixer's settings and goo sounds, as commands, each time the settings change. |
 | `Cmd::of(do, at_ns)`, `cmd.apply(&mut mixer)` | What every app sends its mixer (`SynthMixer`) and how the audio thread does it: notes, pulses, the liquid's motion, settings. |
+| `play::presets`: `LABELS`, `RECIPES`, `SOUNDS`, `of_app(app)` (`Sounds::of`, Android `GelSound.presets`) | Ready-made sounds for an app's page: instruments, starting points of a built sound, the goo's sounds; an app's own click. |
+| Android `GelSound.follow(context)` | Keeps `output` right as headphones come and go. |
 | `host.sound_liquid()` | How the liquid sounds now (its surface's energy and flow, its curl and shear): two commands for the mixer, once a frame. |
 
 ### For an app that steps the liquid itself
@@ -395,6 +412,8 @@ draws with `GelMenu`; the dot steps its `GelFluid` on a thread of its own. One a
 |---|---|
 | `new GelDot(liquid)`, `values(vals)` | the dot of that liquid; the settings, its own and the liquid's |
 | `power(mode, screenHz)`, `work(workMs, intervalMs)` | the power mode and screen, and a frame's work: the performance level's frame rate (`fps`) |
+| `Device.read(context)`: `mode`, `screenHz` | what the phone says of both, for `power` |
+| `record()`, `frameLine()`, `governorLine()`, `recordLine()`, `recordSummary()` | how the goo ran, as a file and as lines |
 | `finger(t, x, y)`, `lift()` | the touch events |
 | `begin(now)`, `row(dx, dy)` | a frame, and one item's step along its row (`items()`: the finger's speed along it) |
 | `show(trail, type, pullX, pullY, share, limit, pour, density)` | the dot where the trail has it; gives `AWAKE`, `IDLE` or `ASLEEP` |
@@ -426,7 +445,8 @@ honest answer to whether it has to stay that way.
 | 4 | Oryx runs its chip on the frame's thread, its host on the goo's | Oryx (`rune/src/chip.rs`) | Its host and its graphics device live on different threads | Fixed in 0.46.0: it runs `host::Chip::run` and hands the read-back to `Host::take_out`, the same output as `run_chip`'s; its own liquid loop, read-back and measures are gone. |
 | 12 | Oryx works out its shape's distances, the text's cover, the look's numbers, a pour's hue and old saved settings itself | Oryx | The engine had no calls for them | No: since 0.81.0 it has (`link::goo`, `pour_new`, `tools::restore`…); Oryx drops its own. |
 | 13 | Swipely steps the liquid, shapes the goo, and carries numbers between the engine's parts itself | Swipely | The engine had no calls for them | No: since 0.82.0 it has (`GelDot`, `GelMenu`'s shapes, `GelTrail.place`...); Swipely drops its own. |
-| 5 | Reading the system's power mode and screen rate | Swipely, Oryx | Operating-system calls (Android's power saver and the phone maker's modes; Windows' power mode) | Yes: only that. The governor, its ladder and the brake are the host's (`set_power`, `frame_time`). |
+| 14 | Engine updates, the frame record and readout, number text, colour rows, the preset sounds, speaker or headphones, what a moved window does | Swipely, Oryx | The engine had no calls for them | No: since 0.83.0 it has; the apps drop their own. |
+| 5 | Reading the system's power mode and screen rate | Oryx | Windows' own calls | Yes: only that (on Android `Device.read` does it since 0.83.0). The governor, its ladder and the brake are the host's (`set_power`, `frame_time`). |
 | 6 | Zones: Swipely's icons fixed (`set_icons`), Oryx's text live (`set_text`) | Swipely, Oryx | Icons don't change; typed text does | Yes, accepted (Olex 2026-12-17): the engine offers both, shaped by the same Shallows settings. |
 | 7 | Swipely's Finger pull | Swipely | Only Swipely's goo is touched by a finger (Oryx's tab is not) | Yes, while no other app has a finger on its goo. Finger grip is the engine's since 0.48.0 (Moving › Finger grip); Oryx's Tab knobs are the Gel body group and its tab margin Shallows › Margin. |
 | 8 | Old app setting names (`profile::ORYX`, `profile::SWIPELY` key tables, `appValues`) | Oryx, Swipely | To carry settings users saved before the one list | Only until saved settings have moved over; then they go. |

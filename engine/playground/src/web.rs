@@ -3,6 +3,7 @@
 use crate::goo::Stream;
 use crate::looks::Look;
 use crate::Lab;
+use engine::host::rows;
 use js_sys::{Promise, Uint8Array};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -92,6 +93,58 @@ pub async fn open(canvas: HtmlCanvasElement) -> Result<WebLab, JsValue> {
 #[wasm_bindgen]
 pub fn engine_version() -> String {
     crate::ENGINE.trim().to_owned()
+}
+
+/// A setting's slider and the number beside it ([`rows::Slider`]).
+#[wasm_bindgen]
+pub struct Slider {
+    min: f32,
+    max: f32,
+    step: f32,
+    log: bool,
+    last: Option<String>,
+}
+
+impl Slider {
+    fn shown(&self) -> rows::Slider<'_> {
+        rows::Slider {
+            min: self.min,
+            max: self.max,
+            step: self.step,
+            log: self.log,
+            last: self.last.as_deref(),
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl Slider {
+    #[wasm_bindgen(constructor)]
+    pub fn new(min: f32, max: f32, step: f32, log: bool, last: Option<String>) -> Slider {
+        Slider {
+            min,
+            max,
+            step,
+            log,
+            last,
+        }
+    }
+
+    pub fn stops(&self) -> i32 {
+        self.shown().stops()
+    }
+
+    pub fn stop(&self, v: f32) -> i32 {
+        self.shown().stop(v)
+    }
+
+    pub fn value(&self, k: i32) -> f32 {
+        self.shown().value(k)
+    }
+
+    pub fn text(&self, v: f32) -> String {
+        self.shown().text(v)
+    }
 }
 
 #[wasm_bindgen]

@@ -47,7 +47,8 @@ New fields may appear without a new `format`: ignore the ones you don't know.
 
 ## What an app checks
 
-The public key is `engine/android/phone-engine.pub`; the app has a copy built in. In this order:
+The engine does this for the app since 0.83.0: `oleroma.engine.EngineUpdate` on Android, `engine::update` (feature `update`)
+for an app on `engine::link`. The public key is `engine/android/phone-engine.pub`; both have a copy built in, which their tests compare. In this order:
 
 1. The signature over line 1, before reading it as JSON.
 2. `format`, `abi` and `api` (Wall: `link`); and `build` is higher than the last one it took.
@@ -61,7 +62,8 @@ An app installed after the download runs its own engine. An engine file pushed f
 
 `Engine` falls back to the app's own engine only when the library doesn't load; the table also when a
 call fails. An engine that crashes
-later is the app's to notice: go back to its own after a crash soon after the start.
+later is noticed by `EngineUpdate` at the next start (a crash, a hang, or five starts that didn't last 20 s) and by
+`engine::update` (ended twice within 20 s of taking it): the app goes back to its own.
 
 If `engine.txt` or the library answers 404 for a moment, a new one is being put in place: try again.
 
@@ -73,7 +75,7 @@ Oryx (Rune) reads `engine-windows.txt`: the same two lines, signed by the same k
   `abi` than its own, so one key can sign for all.
 - `api` and `link` are both `engine::pack::API`: Oryx calls the library's table, as Wall does.
 
-Its "Update engine" (oryx-win, `src/engine_update` and `src/sys/engine_update.rs`) puts the library beside
+Its "Update engine" (`engine::update`) puts the library beside
 Oryx as `engine.dll`, with the text as `engine.txt`. Oryx swaps to it while it runs, as to one
 `engine/dev.sh oryx-win` puts there. An engine Oryx ends with twice, right after taking it, is left alone.
 

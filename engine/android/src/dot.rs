@@ -3,6 +3,7 @@
 //! for it (but the first of a swipe, a moment, which would show the last swipe's liquid). The two meet
 //! at the [`Link`].
 
+use crate::chip::string;
 use crate::fluid::{self, values_of};
 use crate::io::{free, new, obj, Io};
 use crate::play;
@@ -18,7 +19,7 @@ use engine::menu::goo;
 use engine::menu::list::Type;
 use engine::trail::Placed;
 use jni::objects::{JByteBuffer, JClass, JFloatArray};
-use jni::sys::{jboolean, jfloatArray, jint, jlong};
+use jni::sys::{jboolean, jfloatArray, jint, jlong, jstring};
 use jni::JNIEnv;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -335,6 +336,7 @@ impl Dot {
         self.feedback.take_events().for_each(drop);
         self.events.clear();
         self.dot.restart();
+        self.pace.record.end();
         (self.body, self.ring) = (None, 0.0);
         let mut a = lock(&self.link.asked);
         (a.ask, a.input.tick_n) = (Ask::default(), 0);
@@ -532,6 +534,26 @@ pub extern "system" fn dot_snap_curve(
         Ok(()) => a.into_raw(),
         Err(_) => null,
     }
+}
+
+/// The record as CSV when there is something new to keep, else null ([`engine::record::Recorder`]).
+pub extern "system" fn dot_record(env: JNIEnv, _c: JClass, h: jlong) -> jstring {
+    let csv = obj::<Dot>(h).and_then(|t| t.pace.record.take_csv());
+    csv.map_or(std::ptr::null_mut(), |s| string(&env, &s))
+}
+
+/// A readout in words, `which` as GelDot.java numbers them.
+pub extern "system" fn dot_readout(env: JNIEnv, _c: JClass, h: jlong, which: jint) -> jstring {
+    let Some(t) = obj::<Dot>(h) else {
+        return std::ptr::null_mut();
+    };
+    let text = match which {
+        0 => t.pace.line(&t.vals),
+        1 => t.pace.record.line().to_string(),
+        2 => t.pace.record.countdown(),
+        _ => t.pace.record.summary(),
+    };
+    string(&env, &text)
 }
 
 /// The signals as the last frame's end gave them, for a readout.

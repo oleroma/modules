@@ -19,7 +19,7 @@ public final class Engine {
      * (engine/android/API). An engine file, pushed or downloaded, is taken only when it says the
      * same number.
      */
-    public static final int API = 28;
+    public static final int API = 29;
 
     private static volatile Boolean loaded;
     private static volatile Throwable failure;
@@ -81,7 +81,7 @@ public final class Engine {
 
     /**
      * Run the engine in {@code lib} instead of the app's own: a library in the app's private storage
-     * that the app has checked itself (a downloaded one: engine/PHONE-UPDATES.md). {@code label} is
+     * that the app has checked itself ({@link EngineUpdate} does, for a downloaded one). {@code label} is
      * what {@link #source()} calls it, such as "0.55.0, downloaded". It's made read-only, as Android
      * wants of code an app loads. Call it once, before anything of the engine is used.
      */
@@ -110,6 +110,9 @@ public final class Engine {
     public static boolean fromFile() {
         return engineFile != null && Boolean.TRUE.equals(loaded) && failure == null;
     }
+
+    /** Whether the library was asked for yet, loaded or not. */
+    static boolean tried() { return loaded != null; }
 
     /** Loads the library if it isn't yet. Whether it is usable. Safe from any thread. */
     public static boolean available() {

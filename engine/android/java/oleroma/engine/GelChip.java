@@ -59,7 +59,9 @@ public final class GelChip implements AutoCloseable {
     /**
      * Every setting as Goo lab lists them, JSON: a list of {group, name, label, default (app
      * {@code app}'s own), min, max, step, about, log (its slider runs over its logarithm), lab
-     * (Goo lab's own control, or one that does nothing in {@code app}: its page leaves it out)}.
+     * (Goo lab's own control, or one that does nothing in {@code app}: its page leaves it out)}, and where
+     * it has one, last (what its last stop is called) and colour (it is part of a {@link GelColour}:
+     * show those settings as one row). {@link GelSlider} says how its slider steps and its number reads.
      */
     public static String settings(String app) { return J.nSettings(app); }
 

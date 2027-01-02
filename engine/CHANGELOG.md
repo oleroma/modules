@@ -1,5 +1,32 @@
 # engine changelog
 
+## 0.83.0
+
+Needs an app change: swipely, oryx-win
+
+Nine more things apps did themselves are the engine's (Olex 2027-01-02: "Yes" to the list). Everything is added beside what
+was there; the bridge's API number is 29.
+
+- **A window moved and resized** (`Liquid::placed(at, size)`, `Host::placed`): the app says where the shape is on the screen each
+  frame, and the liquid feels what of it was a move, and not that its box was resized or jumped.
+- **"Update engine"** (feature `update`: `engine::update::Engines`; Android `EngineUpdate`): the newest published engine downloaded,
+  its signature, size and hash checked, kept, and run. On Windows it is taken while the app runs (`Link::load` reads a dll now
+  too), and one that ends the app twice right after it was taken is left alone. On Android it runs from the next start, and the
+  app goes back to its own after a crash, a hang, or five starts that didn't last 20 s. Restarting the app stays the app's.
+- **The record of how the goo ran** (`record::Recorder`; `Liquid::take_record`, `GelDot.record`): every frame's work, the liquid's
+  steps, the sound and the governor, always on, the same columns everywhere, as CSV for the app to write. Lines for a
+  debug box: `Shot::{readout, governor, countdown, summary}`, `GelDot.{frameLine, governorLine, recordLine, recordSummary}`.
+- **How settings are shown** (`host::rows`): a slider's stops and the number beside it (`Setting::slider`, `GelSlider`), and the settings
+  that are one colour together as one row (`Values::colour`, `set_colour`, `GelColour`; `settings_json` names it under `colour`).
+  Goo lab shows its own with them.
+- **Ready-made sounds** (`play::presets`): the instruments' names, the starting points of a built sound, the goo's sounds an
+  editor offers (`GelSound.presets`), and Oryx's click (`Sounds::of("oryx-win")`).
+- **The phone's power mode and screen rate** (`Device.read`), battery saver and OnePlus' and Oppo's own modes counted in.
+- **Speaker or headphones** (`GelSound.follow`): `output` is kept right as headphones come and go.
+- The shadow's direction and length from the lamp were the engine's already: `GelFrame.lamp`'s `out[6]` and `out[7]`.
+- What an app must change: nothing to stay as it is, but Swipely must be built with this engine's classes (API 29). Each app
+  takes the calls above and drops its own code for them. Oryx turns the feature `update` on in its engine dependency.
+
 ## 0.82.0
 
 Needs an app change: swipely, oryx-win

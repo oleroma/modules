@@ -32,6 +32,7 @@ mod menu;
 mod out;
 mod play;
 mod restart;
+mod rows;
 mod slosh;
 mod sound;
 mod trail;
@@ -293,6 +294,7 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
         vec![("oleroma/engine/GelDot", dot_calls())],
         vec![("oleroma/engine/GelMenu", menu_calls())],
         chip_calls(),
+        rows_calls(),
         play_calls(),
         frame_calls(),
     ]
@@ -333,6 +335,16 @@ fn dot_calls() -> Vec<Native> {
         ("nEnd", "(JJ)V", f(dot::dot_end as *const ())),
         ("nGone", "(JJ)V", f(dot::dot_gone as *const ())),
         ("nSignals", "(J[F)V", f(dot::dot_signals as *const ())),
+        (
+            "nRecord",
+            "(J)Ljava/lang/String;",
+            f(dot::dot_record as *const ()),
+        ),
+        (
+            "nReadout",
+            "(JI)Ljava/lang/String;",
+            f(dot::dot_readout as *const ()),
+        ),
         (
             "nSnapCurve",
             "([FIF)[F",
@@ -613,6 +625,46 @@ fn chip_calls() -> Vec<(&'static str, Vec<Native>)> {
     )]
 }
 
+/// How an app shows the engine's settings ([`rows`]).
+fn rows_calls() -> Vec<(&'static str, Vec<Native>)> {
+    let f = |p: *const ()| p as *mut c_void;
+    vec![
+        (
+            "oleroma/engine/GelSlider",
+            vec![
+                ("nStops", "(FFFZ)I", f(rows::slider_stops as *const ())),
+                ("nStop", "(FFFZF)I", f(rows::slider_stop as *const ())),
+                ("nValue", "(FFFZI)F", f(rows::slider_value as *const ())),
+                (
+                    "nText",
+                    "(FFFZLjava/lang/String;F)Ljava/lang/String;",
+                    f(rows::slider_text as *const ()),
+                ),
+            ],
+        ),
+        (
+            "oleroma/engine/GelColour",
+            vec![
+                (
+                    "nLabel",
+                    "(Ljava/lang/String;)Ljava/lang/String;",
+                    f(rows::colour_label as *const ()),
+                ),
+                (
+                    "nOf",
+                    "(Ljava/lang/String;[F)I",
+                    f(rows::colour_of as *const ()),
+                ),
+                (
+                    "nSet",
+                    "(Ljava/lang/String;[F[FI)Z",
+                    f(rows::colour_set as *const ()),
+                ),
+            ],
+        ),
+    ]
+}
+
 /// The app's whole sound ([`play`]): its settings, the vibration's shape, the settings' graph.
 fn play_calls() -> Vec<(&'static str, Vec<Native>)> {
     let f = |p: *const ()| p as *mut c_void;
@@ -659,6 +711,11 @@ fn play_calls() -> Vec<(&'static str, Vec<Native>)> {
                 "nScales",
                 "(Z)[Ljava/lang/String;",
                 f(play::sound_scales as *const ()),
+            ),
+            (
+                "nPresets",
+                "()Ljava/lang/String;",
+                f(play::sound_presets as *const ()),
             ),
             (
                 "nShiftCents",

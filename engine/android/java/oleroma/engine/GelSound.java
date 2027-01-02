@@ -1,5 +1,10 @@
 package oleroma.engine;
 
+import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import dalvik.annotation.optimization.CriticalNative;
 import dalvik.annotation.optimization.FastNative;
 import java.nio.ByteBuffer;
@@ -135,9 +140,44 @@ public final class GelSound implements AutoCloseable {
         if (FAST) C.nWake(handle.now()); else J.nWake(handle.now());
     }
 
-    /** Where the mix plays: {@link #FULL_RANGE} or {@link #PHONE_SPEAKER} (the bass it can't play cut). */
+    /** Where the mix plays: {@link #FULL_RANGE} or {@link #PHONE_SPEAKER} (the bass it can't play cut). {@link #follow(android.content.Context)} sees to it. */
     public void output(int output) {
         if (FAST) C.nOutput(handle.now(), output); else J.nOutput(handle.now(), output);
+    }
+
+    /** What plays the app's sounds now, kept up with as headphones come and go; one follower an app. */
+    private static AudioDeviceCallback follower;
+
+    /** From now on {@link #output} is what the phone plays the app's sounds on: its own speaker, or anything else (headphones, Bluetooth, a car). */
+    public void follow(Context context) {
+        AudioManager audio = context.getSystemService(AudioManager.class);
+        if (audio == null) return;
+        // As the engine opens its stream: routed like the system's touch sounds.
+        AudioAttributes ours = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+        AudioDeviceCallback next = new AudioDeviceCallback() {
+            @Override
+            public void onAudioDevicesAdded(AudioDeviceInfo[] added) { output(outputOf(audio, ours)); }
+            @Override
+            public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { output(outputOf(audio, ours)); }
+        };
+        output(outputOf(audio, ours));
+        synchronized (GelSound.class) {
+            if (follower != null) audio.unregisterAudioDeviceCallback(follower);
+            follower = next;
+            audio.registerAudioDeviceCallback(next, null);
+        }
+    }
+
+    private static int outputOf(AudioManager audio, AudioAttributes ours) {
+        for (AudioDeviceInfo first : audio.getAudioDevicesForAttributes(ours)) {
+            int type = first.getType();
+            boolean own = type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE;
+            return own ? PHONE_SPEAKER : FULL_RANGE;
+        }
+        return FULL_RANGE;
     }
 
     /** The stream's status now, then {@link #info} reads it. */
@@ -180,6 +220,14 @@ public final class GelSound implements AutoCloseable {
 
     /** The tunes a click can play: each one's id, then its label; "off" isn't among them. */
     public static String[] tunes() { return J.nScales(true); }
+
+    /**
+     * The ready-made sounds, JSON: {"instruments": [{id, label, recipe}], "recipes": [{id, label, tone:
+     * [partials, tilt, hollow, stretch, damping, noise], sharpness, ring, body, attack}], "sounds":
+     * [...]}. An instrument's recipe is the one nearest it, for a sound set before it could be built;
+     * "sounds" are entries of a setup's bank, each off.
+     */
+    public static String presets() { return J.nPresets(); }
 
     /** How far a goo sound's Pitch effect bends at full amount by a signal that shifts it, cents. */
     public static float shiftCents() { return J.nShiftCents(); }
@@ -233,6 +281,7 @@ public final class GelSound implements AutoCloseable {
         static native float nNote(long h, int index, int count, boolean down);
         static native String nNoteName(float cents);
         static native String[] nScales(boolean tunes);
+        static native String nPresets();
         static native float nShiftCents();
         static native boolean nAudition(long h, String json, int source, float size, float kick, boolean held);
         static native void nClick(long h, int kind, int look);
