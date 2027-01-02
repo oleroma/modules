@@ -4,12 +4,16 @@
 
 Needs an app change: swipely, oryx-win
 
-Two faults in 0.83.0's "Update engine", found by Oryx as it took the engine's in place of its own (0.83.0 has no release of its
-own).
+What Oryx and Swipely found as they took 0.83.0's in place of their own (0.83.0 has no release of its own).
 
 - A signed engine whose `kind` is neither `release` nor `test` is refused, on the phone too. It was taken as a release.
 - `update::Engines`: an update that fails is told to the log given to `start` too ("engine update: …"), not only to the page.
-- What an app must change: as for 0.83.0.
+- `EngineUpdate.start(context, pushedAt, log)`: `log` is told why an engine was switched off as it turns out, also when that is
+  20 s after the start (a library that didn't load). `note()` stays. What an older app kept in its folder goes with the engine.
+- The phone's frame record keeps a swipe whole, its rests in it: a pause of 250 ms ended the run, so a swipe with a rest could
+  be missing. It has the slow frames of the liquid's drift too.
+- `GelDot.work` is called for every frame: the engine itself counts only those that came at the full rate for the governor.
+- What an app must change: as for 0.83.0. Swipely calls `work` every frame and gives `start` its log.
 
 ## 0.83.0
 

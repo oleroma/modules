@@ -138,6 +138,17 @@ pub struct Dot {
     link: Arc<Link>,
     thread: Option<JoinHandle<()>>,
     io: Io<0, { out::N }>,
+    frames: Frames,
+}
+
+/// Which frame a [`dot_work`] is about: one is told of as the next starts.
+#[derive(Default)]
+struct Frames {
+    /// When the frame it is about began, until it is told of, and the one told of before it.
+    begun: Option<i64>,
+    told: Option<i64>,
+    /// The next one comes by itself at the full rate ([`dot_next`]): it is late when the device is slow.
+    paced: bool,
 }
 
 impl Drop for Dot {
@@ -210,6 +221,8 @@ impl Dot {
             .ok()?;
         let mut pace = Pace::default();
         pace.restart(&vals);
+        // (A swipe is one run, its rests in it: `gone` ends it.)
+        pace.record.through_rests = true;
         let mut dot = GooDot::default();
         dot.quality = pace.dot_quality(&vals);
         Some(Dot {
@@ -224,12 +237,14 @@ impl Dot {
             link,
             thread: Some(thread),
             io: Io::default(),
+            frames: Frames::default(),
         })
     }
 
     /// A new frame at `now`, ms: nothing shown in it yet.
     fn begin(&mut self, now: i64) {
         self.feedback.begin_frame(now);
+        self.frames.begun = Some(now);
         self.body = None;
         self.events.clear();
         self.pace.follow(&self.vals);
@@ -338,6 +353,7 @@ impl Dot {
         self.events.clear();
         self.dot.restart();
         self.pace.record.end();
+        self.frames = Frames::default();
         (self.body, self.ring) = (None, 0.0);
         let mut a = lock(&self.link.asked);
         (a.ask, a.input.tick_n) = (Ask::default(), 0);
@@ -427,7 +443,15 @@ pub fn dot_power(h: jlong, mode: jint, screen_hz: jint) {
 pub fn dot_work(h: jlong, work_ms: f32, interval_ms: f32) {
     with(h, |t| {
         let work = work_ms.max(t.read.work_ms);
-        t.pace.frame(&t.vals, work, interval_ms);
+        // (Its own time, not the interval told: what a rest lasted is in the record too.)
+        if let Some(at) = t.frames.begun.take() {
+            let gap = t.frames.told.replace(at);
+            let gap = gap.map_or(f32::NAN, |last| (at - last) as f32);
+            t.pace.record(&t.vals, work, gap);
+        }
+        if t.frames.paced {
+            t.pace.pace(&t.vals, work, interval_ms);
+        }
     })
 }
 
@@ -507,10 +531,12 @@ pub fn dot_next(h: jlong, moving: jboolean) -> f32 {
     } else {
         1000.0 / fps as f32
     };
+    let liquid = t.body.as_ref().and_then(|_| t.dot.next_ms(fps, screen));
+    t.frames.paced =
+        moving != 0 || liquid.is_some() && t.dot.state() == engine::frame::sleep::AWAKE;
     if moving != 0 {
         return frame;
     }
-    let liquid = t.body.as_ref().and_then(|_| t.dot.next_ms(fps, screen));
     liquid.unwrap_or(-1.0)
 }
 

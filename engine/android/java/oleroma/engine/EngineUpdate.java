@@ -93,10 +93,22 @@ public final class EngineUpdate {
     /** The engine this process was started on; null for the app's own. */
     private static volatile Installed used;
     private static volatile String note = "";
+    static volatile Consumer<String> log = s -> { };
 
     private static EngineStore store(Context context) {
         String app = String.valueOf(context.getApplicationInfo().loadLabel(context.getPackageManager()));
         return new EngineStore(new File(context.getFilesDir(), "engine-update"), KEY, app);
+    }
+
+    /** {@link #start(Context, long)}, and {@code log} is told each {@link #note} as it comes: one comes only once the app has run a while. Main thread. */
+    public static long start(Context context, long pushedAt, Consumer<String> log) {
+        EngineUpdate.log = log;
+        return start(context, pushedAt);
+    }
+
+    private static void say(String what) {
+        note = what;
+        log.accept(what);
     }
 
     /**
@@ -113,20 +125,20 @@ public final class EngineUpdate {
         }
         if (!store.start(appAt(context), before == null ? 0 : lastCrash(context))) {
             Installed now = store.installed();
-            if (before != null && now == null) note = "engine " + before.label + " is gone: the app was updated";
-            else if (now != null && now.off != before.off) note = "engine " + now.label + " is off: " + now.offText();
+            if (before != null && now == null) say("engine " + before.label + " is gone: the app was updated");
+            else if (now != null && now.off != before.off) say("engine " + now.label + " is off: " + now.offText());
             return 0;
         }
         Engine.useEngine(store.library(), before.label);
         used = before;
-        new Handler(Looper.getMainLooper()).postDelayed(() -> settle(store, before), SETTLED_MS);
+        new Handler(Looper.getMainLooper()).postDelayed(() -> settle(store, before, !Engine.tried() || Engine.fromFile()), SETTLED_MS);
         return before.installedAt;
     }
 
-    private static void settle(EngineStore store, Installed ran) {
-        if (Engine.tried() && !Engine.fromFile()) {
+    static void settle(EngineStore store, Installed ran, boolean loaded) {
+        if (!loaded) {
             store.switchOff(Off.NOT_LOADED, ran.installedAt);
-            note = "engine " + ran.label + " is off: its library didn't load";
+            say("engine " + ran.label + " is off: its library didn't load");
         } else {
             store.settled(ran.installedAt);
         }

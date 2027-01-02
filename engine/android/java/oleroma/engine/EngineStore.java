@@ -33,7 +33,7 @@ final class EngineStore {
     /** The file is read and written back in one go: a download ends on a thread of its own. */
     private static final Object LOCK = new Object();
 
-    private final File dir, pack, state, newest;
+    private final File dir, pack, state, newest, work;
     /** The public key engines are signed with, and the app's name in what the user reads. */
     private final String key, app;
 
@@ -42,6 +42,7 @@ final class EngineStore {
         this.key = key;
         this.app = app;
         pack = new File(dir, "pack");
+        work = new File(dir, "new");
         state = new File(dir, "state");
         // Kept when the engine itself is removed, so an older signed one can't come back.
         newest = new File(dir, "newest-build");
@@ -151,7 +152,9 @@ final class EngineStore {
         synchronized (LOCK) {
             // The state first: without it nothing runs.
             state.delete();
-            delete(pack);
+            // All but the last build's number and a download going on, so also what an older app kept here.
+            File[] inside = dir.listFiles();
+            if (inside != null) for (File f : inside) if (!f.equals(newest) && !f.equals(work)) delete(f);
         }
     }
 
@@ -161,7 +164,6 @@ final class EngineStore {
      * installed stays when this throws.
      */
     boolean update(String address, Get get, long now, java.util.function.Consumer<String> library) throws EngineUpdate.Refused, IOException {
-        File work = new File(dir, "new");
         delete(work);
         if (!work.mkdirs()) throw new IOException("can't make " + work);
         try {
@@ -173,14 +175,14 @@ final class EngineStore {
             library.accept(m.label);
             save(get, address + m.file, new File(work, LIBRARY), m.size);
             check(work);
-            install(work, m, now);
+            install(m, now);
             return true;
         } finally {
             delete(work);
         }
     }
 
-    private void install(File work, EngineManifest m, long now) throws EngineUpdate.Refused, IOException {
+    private void install(EngineManifest m, long now) throws EngineUpdate.Refused, IOException {
         synchronized (LOCK) {
             // (Another download may have ended meanwhile.)
             fits(m);

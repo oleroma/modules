@@ -248,7 +248,7 @@ and counts, not energy: only the phone's own battery readings know that.
 | Call | What it does |
 |---|---|
 | `update::Engines::new(place)`, `start(log)`, `update(get)`, `state()` (feature `update`) | Windows and other apps on `engine::link`: the file beside the app, taken while it runs. The app gives how an address is read (`get`) and shows `state`. |
-| Android `EngineUpdate.start(context, pushedAt)` | First thing in the process: runs the downloaded engine, unless it is off, doesn't pass its check, or the app is newer. |
+| Android `EngineUpdate.start(context, pushedAt, log)` | First thing in the process: runs the downloaded engine, unless it is off, doesn't pass its check, or the app is newer. `log` hears why it was switched off. |
 | `EngineUpdate.update(context, library)` | Downloads the newest, for the next start. `Refused` says why not, in words for the user. |
 | `installed`, `running`, `note`, `switchOff`, `switchOn`, `remove` | For the settings and the log. Restarting the app is the app's. |
 
@@ -411,9 +411,9 @@ draws with `GelMenu`; the dot steps its `GelFluid` on a thread of its own. One a
 | Java | What it does |
 |---|---|
 | `new GelDot(liquid)`, `values(vals)` | the dot of that liquid; the settings, its own and the liquid's |
-| `power(mode, screenHz)`, `work(workMs, intervalMs)` | the power mode and screen, and a frame's work: the performance level's frame rate (`fps`) |
+| `power(mode, screenHz)`, `work(workMs, intervalMs)` | the power mode and screen, and each frame's work, told as the next starts: the performance level's frame rate (`fps`) |
 | `Device.read(context)`: `mode`, `screenHz` | what the phone says of both, for `power` |
-| `record()`, `frameLine()`, `governorLine()`, `recordLine()`, `recordSummary()` | how the goo ran, as a file and as lines |
+| `record()`, `frameLine()`, `governorLine()`, `recordLine()`, `recordSummary()` | how the goo ran, as a file and as lines; a swipe is one run, its rests in it |
 | `finger(t, x, y)`, `lift()` | the touch events |
 | `begin(now)`, `row(dx, dy)` | a frame, and one item's step along its row (`items()`: the finger's speed along it) |
 | `show(trail, type, pullX, pullY, share, limit, pour, density)` | the dot where the trail has it; gives `AWAKE`, `IDLE` or `ASLEEP` |
