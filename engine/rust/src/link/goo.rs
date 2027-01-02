@@ -400,7 +400,7 @@ impl Edge {
 mod tests {
     #[test]
     fn the_shader_reads_the_edges_map_where_it_is_drawn() {
-        let said = format!("const EDGE_PAST: f32 = {:.1};", super::PAST);
+        let said = format!("const EDGE_PAST: f32 = {}.0;", super::PAST);
         assert!(include_str!("../look/liquid.wgsl").contains(&said));
     }
 }
