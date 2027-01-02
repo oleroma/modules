@@ -9,6 +9,7 @@
 //! round it, further off the wider the solid is, however thick the gas.
 
 use super::settings::{S, SETTINGS};
+use crate::gpu::light::Lights;
 use crate::gpu::{Effects, Step};
 
 /// A flow held at a rate k has e^-this of its speed left after this / k seconds: at rest.
@@ -31,21 +32,13 @@ pub struct Freeze {
     pub paused: bool,
     /// 0 a gas as ever .. 1 frozen through.
     frozen: f32,
+    /// 0 its light as ever .. 1 as it is while the solid is paused, whether the gas freezes or not.
+    dimmed: f32,
     last: Option<f64>,
     /// How long the last move on was, s.
     dt: f32,
-    /// What it was last stepped with, and how long it has been the same, s.
-    was: Option<Touch>,
+    /// How long it has been left alone frozen, s.
     alone: f32,
-}
-
-/// What an app changes to touch a frozen gas: its source, its grid and its solid.
-#[derive(Clone, Debug, PartialEq)]
-struct Touch {
-    uniforms: Vec<u8>,
-    rect: [f32; 4],
-    cells: u32,
-    body: Option<[f32; 3]>,
 }
 
 /// What freezing makes of a gas now.
@@ -74,11 +67,13 @@ impl Freeze {
         let dt = self.last.map_or(0.0, |last| (t - last).max(0.0) as f32);
         self.dt = dt;
         self.last = Some(t);
-        self.frozen = if self.paused && g(S::FREEZE) > 0.5 {
-            (self.frozen + dt / g(S::FREEZE_TIME).max(1e-3)).min(1.0)
-        } else {
-            (self.frozen - dt / g(S::FREEZE_THAW).max(1e-3)).max(0.0)
-        };
+        let (on, off) = (
+            dt / g(S::FREEZE_TIME).max(1e-3),
+            dt / g(S::FREEZE_THAW).max(1e-3),
+        );
+        let moved = |x: f32, up: bool| (if up { x + on } else { x - off }).clamp(0.0, 1.0);
+        self.dimmed = moved(self.dimmed, self.paused);
+        self.frozen = moved(self.frozen, self.paused && g(S::FREEZE) > 0.5);
         if self.frozen <= 0.0 {
             return None;
         }
@@ -97,18 +92,37 @@ impl Freeze {
         })
     }
 
-    /// Whether frozen gas `f`, asked for step `s` after [`Freeze::advance`], has come to rest and
-    /// nothing touches it: a step would change nothing.
-    pub fn rests(&mut self, f: Option<Frozen>, s: &Step) -> bool {
-        let now = Touch {
-            uniforms: s.uniforms.clone(),
-            rect: s.rect,
-            cells: s.cells,
-            body: s.body,
-        };
-        let same = self.was.as_ref() == Some(&now);
-        self.was = Some(now);
-        let Some(f) = f.filter(|f| same && f.share >= 1.0) else {
+    /// How far the light is from as the pause leaves it, 0..1 (1: as set), and how fast what drifts in it
+    /// goes.
+    pub fn light(&self) -> f32 {
+        1.0 - self.dimmed
+    }
+
+    /// Whether the light is on its way down or up.
+    pub fn turning(&self) -> bool {
+        self.dimmed > 0.0 && !(self.paused && self.dimmed >= 1.0)
+    }
+
+    /// Light `l` as the pause leaves it now, with settings `v`: the lamp and the gas's own glow fall to
+    /// Light while paused as the gas freezes, and come back as it thaws. (Their bloom is made of them.)
+    pub fn dim(&self, v: &[f32], l: &mut Lights) {
+        let left = v[S::PAUSE_GLOW as usize] / 100.0;
+        let share = left + (1.0 - left) * self.light();
+        // (A glow's strength is as the screen shows it, a lamp's colour is light: about its square.)
+        if let Some(lamp) = &mut l.lamp {
+            lamp.colour = lamp.colour.map(|c| c * share * share);
+        }
+        l.lamp = l.lamp.take().filter(|_| share > 0.0);
+        if let Some(glow) = &mut l.glow {
+            glow.strength *= share;
+        }
+        l.glow = l.glow.take().filter(|g| g.strength > 0.0);
+    }
+
+    /// Whether frozen gas `f`, after [`Freeze::advance`], has come to rest and nothing touches it
+    /// (`touched`: something did since the last step): a step would change nothing.
+    pub fn rests(&mut self, f: Option<Frozen>, touched: bool) -> bool {
+        let Some(f) = f.filter(|f| !touched && f.share >= 1.0) else {
             self.alone = 0.0;
             return false;
         };
@@ -157,7 +171,16 @@ impl Frozen {
 
 /// Whether setting `s`, one of [`super::settings::FREEZE`], does anything with the settings `vals`.
 pub fn acts(s: S, vals: &[f32]) -> bool {
-    s == S::FREEZE || vals[S::FREEZE as usize] > 0.5
+    match s {
+        S::FREEZE => true,
+        // (The times are the light's too.)
+        S::FREEZE_TIME | S::FREEZE_THAW => {
+            let on = |s: S| vals[s as usize] > 0.0;
+            on(S::FREEZE) || on(S::RIM_LIGHT) || on(S::GLOW_LIQUID)
+        }
+        S::PAUSE_GLOW => vals[S::GLOW_LIQUID as usize] > 0.0,
+        _ => vals[S::FREEZE as usize] > 0.5,
+    }
 }
 
 #[cfg(test)]
@@ -201,23 +224,12 @@ mod tests {
         };
         f.advance(&on(), 0.2, 0.0);
         let frozen = f.advance(&on(), 0.2, 1.0);
-        let mut s = Step {
-            uniforms: Vec::new(),
-            rect: [0.0, 0.0, 100.0, 100.0],
-            ring: None,
-            cells: 50,
-            swirl: 0.0,
-            fade: 0.0,
-            drag: 0.0,
-            body: Some([50.0, 50.0, 10.0]),
-        };
-        assert!(!f.rests(frozen, &s));
+        assert!(!f.rests(frozen, true));
         assert!((1..60).any(|k| {
             f.advance(&on(), 0.2, 1.0 + f64::from(k) / 60.0);
-            f.rests(frozen, &s)
+            f.rests(frozen, false)
         }));
-        s.body = Some([51.0, 50.0, 10.0]);
-        assert!(!f.rests(frozen, &s));
-        assert!(!f.rests(None, &s));
+        assert!(!f.rests(frozen, true), "touched");
+        assert!(!f.rests(None, false), "not frozen");
     }
 }

@@ -239,7 +239,7 @@ fn music_blows_the_records_jets() {
     };
     let seconds = std::env::var("LAB_SECONDS").map_or(0.5, |s| s.parse().expect("seconds"));
     let frames = (seconds / FRAME) as usize;
-    let mut step = |lab: &mut Lab, n: usize| {
+    let step = |lab: &mut Lab, n: usize| {
         for _ in 0..n {
             lab.step(FRAME);
             device

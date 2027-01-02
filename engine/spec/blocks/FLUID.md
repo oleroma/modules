@@ -11,7 +11,7 @@ other amounts, so smoke over water, thick smoke or thin ink need no switch.
 |---|---|---|
 | Runs in | swipely, Oryx, the playground; the reference | Wall; later Oryx if it wants bigger grids |
 | Grid | up to ~12,000 cells (`most_cells`) | tens to hundreds of thousands (Vinyl: 640 × 81) |
-| Numbers | `f32`, swipely's bit for bit (`spec/fluid`) | Full-float grids (`Rgba32Float`, `Rg32Float`, `R32Float`; read as `Rgba16Float`), compute passes, each a dispatch in one compute pass a frame |
+| Numbers | `f32`, swipely's bit for bit (`spec/fluid`) | Full-float grids (`Rgba32Float`, `Rg32Float`, `R32Float`; read as `Rgba16Float`, and a gas's colour kept in it), compute passes, each a dispatch in one compute pass a frame |
 
 Both take the same recipe and pass the same shared cases (on the graphics card within a tolerance,
 as the look's golden pictures are). Until a block exists on both, a recipe that uses it runs only
@@ -133,7 +133,9 @@ equations with different materials; the plan is the doc "Physically based fluid 
   multigrid cycles on the pressure solve's coarser grids, so honey is as thick as its number
   says at any cell size and step. (Engine 0.26 mixed each cell toward its neighbours once a
   step by min(ν dt / h², 0.24): nothing above about 1 mm²/s was any thicker.) A fluid with no
-  viscosity skips the solve and its drag acts with the forces.
+  viscosity skips the solve and its drag acts with the forces. A thin fluid as thick everywhere
+  (Vinyl's gas) needs one red and one black sweep, done in one pass (`cs_sim_thin`, 0.79.0; test
+  `a_thin_gass_friction_in_one_pass_is_what_its_sweeps_make_of_it`).
 - **A raised floor (shallows under text and icons).** The text's or an icon's zone is a floor
   under the liquid as deep as Shallows › Depth leaves the water there (Olex 2026-12-17: "where
   depth is 0, water cant pass there, so it naturally avoids that zone, and if theres some depth
@@ -336,8 +338,17 @@ Colour mixing need on this grid (`spread_stages`), usually two to six. (One step
 made most of the slider do nothing on a fine grid.) What the small eddies mix in stays held to
 0.24 of a cell's area a step. Test `gas_spreads_as_far_as_its_spread_says_on_any_grid`.
 
+**As few passes as the step needs** (0.79.0). What a step costs on a phone is the grids it reads and
+writes, not its sums, so passes that read the same cells are one: the flow's divergence, its spin and
+the pressure's first red half sweep (`cs_sim_begin`), a coarser grid's first sweep (`cs_sim_start2`),
+what a coarser grid adds with the red half sweep after it (`cs_sim_lift_red`). The pressure's grid
+holds beside each pressure how solid its cell is, so a neighbour is one read, and what is left
+unsettled is asked only where the sweep before left anything. What the app's shader reads is written
+in a frame's last step alone. It takes no workgroup memory for it: on a phone that was 2 to 4 times
+slower in an ink pass (PR 47). Test `a_coloured_gass_step_stays_as_few_passes_as_it_was_made`.
+
 **A floor under a side** (text at a Depth) lets as much through it in what the flow packs
-(`sim_div`) as in what the pressure moves (`sim_face`), and a cell with every side shut has no
+(`cs_sim_begin`) as in what the pressure moves (`sim_face`), and a cell with every side shut has no
 pressure: sealed, one asked for a pressure without end (test
 `sealed_the_liquid_goes_round_text_and_settles`).
 
@@ -513,7 +524,10 @@ Those with "yes" under Music may follow it ("Settings that follow the music").
 - **What leaves the rim** is worked out on the processor once a frame at 1,024 places round it, clockwise
   from the left: gas, and the push on it straight out and clockwise (`Jets::rim`). The solver
   reads it as a texture (`Fluid::rim`, `sim_rim`) and gives it to the air just outside the rim, thinning as
-  e^(-depth / 0.035 radii), none past 1.12 radii: gas at 7 a second, push at 40 radii a second².
+  e^(-depth / 1.03 mm), none past 3.43 times that: gas at 7 a second, push at 1,176 mm a second². They are
+  lengths on the screen, so a jet is as strong and as deep however big its solid is (0.80.0; they were 0.035 and 40
+  radii, and a record twice as big blew twice as hard). Round Vinyl's record on the phone's second page, 29.39 mm
+  from middle to rim, they are what they were.
 - **The dice** are a hash of Dice, the jet's number and which life it is on, so the same settings give the
   same jets in every app, on every device.
 
@@ -585,6 +599,15 @@ volume and hiss, ringing kicks, notes held through drums, a kick over a bass, a 
 ringing kick, two notes a tone apart, kicks over a held bass in a full song, a wobbling bass), `host::jets` (widths, speeds, places, several for one sound, places in sight), `gpu_fluid.rs`'s `jets` (at every setting's top the gas
 holds, on coarse and fine cells).
 
+## A solid without a source, and its picture's colours
+
+An app that gives no source has its `Step::body` solid (`host/cover.wgsl`, 0.80.0): open from 0.995 of its radius out.
+With Cover colour (`cover_colour`, %, 0) above 0 and a picture on the body, that share of what the jets blow takes the
+picture's colour under each jet: the mean of three places from 0.985 of the radius in by Colour from deeper in
+(`cover_deeper`, % of the radius, 0 to 50, 3). The picture turns with the body (`Gases::turn`). At 0 the gas carries
+no colour, and costs nothing for it. Tests: `gas_freeze.rs`'s `jets_take_the_colours_of_the_picture_on_the_solid_as_it_turns`,
+`a_solid_without_a_source_holds_no_gas`.
+
 ## Settings that follow the music
 
 A gas's setting may follow the music (`host::follow`, 0.72.0; Olex 2027-01-01: "each parameter that can be driven by
@@ -622,6 +645,11 @@ it. So object does not create empty space").
 | Freezing time (`freeze_time`) | s | 0.05–5 | 1.5 | From a gas to frozen through. |
 | Thawing time (`freeze_thaw`) | s | 0.05–5 | 0.8 | And back. |
 | Frozen viscosity (`freeze_nu`) | mm²/s, log | 10–100,000,000 | 100,000 | ν, how thick it gets: low, hot honey, high, very cold. |
+| Light while paused (`pause_glow`) | % | 0–100 | 73 | How bright the gas's light still is on the screen (0.80.0). |
+
+- The light follows the pause, with Freeze off too (0.80.0): over the Freezing time the rim light, the glow and with
+  them their bloom fall to Light while paused, and what drifts in them comes to a stand; over the Thawing time all of it
+  comes back. (Of light, that is the square: a screen's numbers aren't light.)
 
 - Viscosity alone would carry a push further the thicker the gas. So the frozen gas is also held where it is by a
   drag ν / L² (Brinkman's law, a thick fluid in a fine mesh): what the solid drags along falls to 1/e over L, whatever ν is, and the
@@ -643,78 +671,78 @@ it. So object does not create empty space").
 - The flow is solved once a frame, in three pressure cycles while the solid moves, and goes along with the solid
   through the step (`sim_back_by`), so a fast swipe costs no more steps than a slow one.
 - Frozen and left alone, no step is taken.
+- Frozen or not, a gas says when it needs its app (`Gases::needs`, `host::rest`, 0.80.0): not once nothing blows,
+  no light goes up or down, and what gas there is stands frozen or is too thin to show (under 0.001 everywhere,
+  as read back from the card), for half a second. Anything told anew wakes it: its place, its body, a setting, its picture.
 
 It is right when (`rust/tests/gas_freeze.rs`): a paused gas stays as it is and has no flow; where a solid moved
 away, slow or fast, there is gas again, and none is lost; taken back, the swirls are nearly as they were; it stays
 so; the thicker, the less of the gas moves; and it flows again after, none of it blown away.
 
-## The light behind
+## The light
 
-A lamp behind the solid in a gas shines out past its edge and through the gas (`host::backlight`, `gpu::light`,
-0.70.0; Olex 2026-12-31: "a light source behind our vinyl that will shoot light of different intensity in
-random patterns ... and it will naturally light up our gas"). Off by default, and then nothing is worked out.
+A gas has one light (`host::lights`, `gpu::light`, 0.78.0; Olex 2027-01-02, through Wall's project: one light source,
+no beams, the light behind and the rim light one), and may glow by itself. Each is off at 0, by itself, and then
+costs nothing; with both off nothing is worked out. It replaces the light behind of 0.70.0 and what Vinyl drew itself.
 
 | Group | Setting | Unit | Range | Default | Music | What it is |
 |---|---|---|---|---|---|---|
-| Light behind | Brightness (`back_light`) | % | 0–1000 | 0 | yes | How bright a lamp behind the solid in the gas (a record) is, %: its beams leave the solid's edge and show only where they meet gas. 0 off. |
-| Light behind | Hue (`back_hue`) | ° | 0–360 | 40 |  | The lamp's colour, degrees round the colour wheel. |
-| Light behind | Vividness (`back_vivid`) | % | 0–100 | 25 |  | How vivid that colour is, %: 0 white, 100 the pure hue. |
-| Light behind | Reach through gas (`back_reach`) | mm | 0.5–300 | 3 |  | How far the light gets through thick gas before a third of it is left, mm. Short: clouds glow on the side the light comes from and throw dark shadows. Long: it shines through them all. |
-| Light behind | Glow inside (`back_inside`) | % | 0–98 | 70 |  | How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds glow from within, and shadows fill with soft light. 0: only what the beams hit shows. |
-| Light behind | Gas depth (`back_relief`) | mm | 0–20 | 6 |  | How far the thickest gas stands off the screen, mm, for the light to shade it round: bright on the side toward the record, dark on the far one. 0 flat. (A cheat: the gas itself is flat.) |
-| Light behind | Dust in the air (`back_dust`) | % | 0–30 | 2 | yes | Fine dust all through the air, % of thick gas: the beams show in it even where there is no gas, with the shadows the clouds throw. 0: light shows only on the gas. |
-| Light behind | Dice (`back_dice`) | – | 1–99 | 1 |  | Another number throws the beams', the bumps' and the zones' dice again: other places and strengths, just as random. |
-| Rim light | Even rim light (`back_between`) | % | 0–100 | 8 | yes | Light all the way round the edge, besides the beams, % of Brightness. With Beams at once at 0 it is the only light. |
-| Rim light | Uneven brightness (`back_uneven`) | % | 0–100 | 0 |  | How unlike the rim light is in brightness round the edge, %: 0 the same all round, 100 zones from dark to three times as bright that melt into each other. |
-| Rim light | Bright zones (`back_zones`) | – | 1–8 | 3 |  | About how many brighter zones Uneven brightness makes round the edge; no two are alike. |
-| Rim light | Zone drift (`back_zone_change`) | times/min | 0–30 | 2 |  | How fast those zones drift and turn into others, about how many times a minute; 0 they stand still. |
-| Rim light | Falloff (`back_falloff`) | mm | 1–300 | none |  | How far from the edge the light has faded to half, mm: small, a thin glow close to the edge; big, it fills the screen. At the last stop it only thins out as it spreads. |
-| Rim light | Uneven rim light (`back_uneven_reach`) | % | 0–100 | 0 |  | How far the rim light's outer edge bulges out and dents in, %: 0 a clean ring, 100 up to nearly twice as far as Falloff in one place and a fifth of it in another, with smooth ways between. Nothing while Falloff is at its last stop. |
-| Rim light | Bump size (`back_bump_size`) | mm | 1–100 | 8 |  | How big those bulges are, mm: small, a frayed edge; big, a few wide swells. |
-| Rim light | Bump detail (`back_bump_detail`) | % | 0–100 | 25 |  | How much finer bumps ride on the big ones, %: 0 round and smooth, 100 ragged like a flame. |
-| Rim light | Bump speed (`back_bump_speed`) | times/min | 0–200 | 20 |  | How fast the bulges swell, sink and turn into others, times a minute; 0 they stand still. |
-| Light beams | Beams at once (`back_beams`) | – | 0–60 | 9 | yes | How many beams the lamp throws at the same time. |
-| Light beams | Random start (`back_random_start`) | % | 0–100 | 100 |  | When a new beam comes, %: 0 all together, 100 at any moment. |
-| Light beams | Random brightness (`back_random_light`) | % | 0–100 | 100 |  | How unlike the beams are in brightness, %: at 100 most are dimmer than Brightness and a few up to four times as bright. |
-| Light beams | Width (`back_width`) | ° | 2–120 | 22 | yes | How wide each beam is, degrees (all the way round is 360). |
-| Light beams | Random width (`back_random_width`) | % | 0–100 | 70 |  | How unlike the beams are in width, %: at 100 from a tenth to nearly twice Width. |
-| Light beams | Life (`back_life`) | s | 0.1–20 | 3 |  | How long a beam shines before it is gone, seconds: short flickers, long drifts. |
-| Light beams | Travel (`back_travel`) | turns/min | -60–60 | 0 |  | How fast the beams sweep round, turns a minute (below 0: anticlockwise). |
-| Light beams | Random place (`back_random_place`) | % | 0–100 | 100 |  | Where a new beam comes, %: 0 evenly spaced, 100 anywhere round the edge. |
+| Base liquid | Glow (`glow_liquid`) | – | 0–4 | 1.29 | yes | How much its dye glows: it is fluorescent and gives off light in its colour as much as there is of it (0 none; with Dye 0 there is no dye to glow). A gas glows in its own colour, 1 as bright as white where it is thick. |
+| Glow | From depth (`glow_depth`) | – | 0–1 | 1 |  | How much the glow follows the liquid's depth: 1 brighter where it heaps up and dimmer where it thins, as a real fluorescent layer; 0 even, whatever the depth. |
+| Glow | From speed (`glow_speed`) | – | 0–6 | 0 |  | How much brighter it glows where the liquid moves fast, and in a gas mostly where it whirls fast, levelling off: a look, not physics (0 none). |
+| Rim light | Brightness (`rim_light`) | % | 0–1000 | 0 | yes | How bright the lamp behind the solid in the gas (a record) is, %: its light leaves all round the solid's edge and shows where it meets gas. 0 off. |
+| Rim light | Hue (`rim_hue`) | ° | 0–360 | 40 |  | The light's colour, degrees round the colour wheel. |
+| Rim light | Vividness (`rim_vivid`) | % | 0–100 | 25 |  | How vivid that colour is, %: 0 white, 100 the pure hue. |
+| Rim light | Edge width (`rim_edge`) | mm | 0–5 | 0 | yes | How wide the lamp itself shows past the solid's edge, mm: a bright line round it in the gas's colour, whether there is gas there or not. 0 none. |
+| Rim light | Reach (`rim_reach`) | mm | 1–300 | 60 |  | How far from the edge the light has faded to half, mm: small, a thin glow close to the edge; big, it fills the screen. At the last stop it only thins out as it spreads. |
+| Rim light | Through gas (`rim_through`) | mm | 0.5–300 | 10 |  | How far the light gets through thick gas before a third of it is left, mm. Short: clouds are bright on the side the light comes from and throw dark shadows. Long: it shines through them all. |
+| Rim light | Scatter (`rim_scatter`) | % | 0–98 | 70 |  | How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds are lit from within, and shadows fill with soft light. 0: only what the light hits straight shows. |
+| Rim light | Relief (`rim_relief`) | mm | 0–20 | 6 |  | How far the thickest gas stands off the screen, mm, for the light to shade it round: bright on the side toward the record, dark on the far one. 0 flat. (A cheat: the gas itself is flat.) |
+| Rim light | Dust in the air (`rim_dust`) | % | 0–30 | 2 |  | Fine dust all through the air, % of thick gas: a soft halo of the light round the edge, with the shadows the clouds throw in it. 0: light shows only on the gas. |
+| Rim light | Unevenness (`rim_uneven`) | % | 0–100 | 0 |  | How unlike the light is round the edge, %: 0 the same all round, 100 patches from dark to three times as bright that reach from half to twice as far and melt into each other. |
+| Rim light | Patch size (`rim_patch`) | mm | 3–150 | 30 |  | How big those patches are, mm: small, a frayed edge; big, a few wide swells. |
+| Rim light | Patch drift (`rim_drift`) | times/min | 0–120 | 6 |  | How fast the patches turn into others, times a minute; 0 they stand still. |
+| Gas colour | Colour variety (`gas_variety`) | % | 0–100 | 0 | yes | How far apart the gas's own colours (a cover's, say) lie in it, %: 0 one even blend of them all, 100 clouds of each that melt into each other. |
+| Gas colour | Colour size (`gas_variety_size`) | mm | 3–150 | 30 |  | How big a patch of one colour is, mm. |
+| Gas colour | Colour drift (`gas_variety_drift`) | times/min | 0–120 | 15 |  | How fast the patches turn into other colours, times a minute; 0 they stand still. |
+| Bloom | Bloom (`gas_bloom`) | % | 0–200 | 0 | yes | How much of the gas's light, its glow and the lamp's, spills over all round it, the solid too, as bright light does in the eye, %. 0 none. |
+| Bloom | Bloom size (`gas_bloom_size`) | mm | 1–30 | 5 |  | How far it spills, mm. |
 
-- **Beams.** What leaves the edge is worked out as the jets are (`host::jets`: lives, chance, dice), at 1,024
-  places round it, in our time, not the gas's (Flow speed leaves it). Each ray is followed straight out through
-  256 places, weaker as 1 / distance as it spreads, and by e^(-gas met / Reach): Beer and Lambert's law.
-  So a cloud is bright toward the lamp and throws a shadow.
-- **Falloff** thins it once more, by 2^(-(d / Falloff)^1.5), d the way from the edge: half at Falloff, a seventh
-  twice as far out. A glow with an edge of its own, but a soft one. None at its last stop.
-- **The rim light** shines all the way round besides the beams, or alone (Beams at once 0). Uneven rim light makes
-  its outer edge a wavering line, not rays (Olex 2026-12-31, with a drawing: "something like this, with smooth
-  transitions, animated and controllable"): Falloff grows and shrinks over the plane by smooth chance (gradient
-  noise in the plane and in time) as big as Bump size, up to 0.8 of itself, with Bump detail's finer bumps, a half
-  and a quarter as big, on it. The noise is drawn out to twice its size outward, or the light broke up into
-  clouds; more, and it became rays. Bump speed runs it, in our time.
-- **Uneven brightness** makes zones of the rim light (Olex 2026-12-31: "zones of stronger and weaker light around"):
-  waves round the rim, most of them about Bright zones to a turn, of chance heights, each drifting its own way at
-  about Zone drift. The light is as much in all as an even one's, from none to three times as much at a place.
-- **Scattering.** Of the light a place in the gas stops, Glow inside is sent on evenly all round, in the gas's
-  colour, and meets more gas. It is solved with holographic radiance cascades (Freeman, Sannikov, Margel
-  2025, arXiv 2505.02041), as the Living matter lab's light was, with the gas as the medium. One more
-  scattering goes in each frame, starting from the light the last frame left, so a flash takes a few frames
-  to fill a thick cloud.
-- **Gas depth** (a cheat: the gas is flat) shades the straight light as if a cloud were round and stood off the
-  screen, by Gas depth × (1 - e^(-gas)): times 1 + n · a, n how much that surface leans and a the way the light
-  goes. So a cloud is bright on the side toward the record and dark on the far one, and its swirls stand out
-  (Olex 2027-01-01: "I don't see even rim light interacts with our gas too much": an even light that shines
-  through lit all of a cloud alike). The scattered light comes from all round and isn't shaded.
-- **Dust in the air** is a thin even gas that only light sees: it stops and scatters as the rest does.
-- **What is seen** at a place is the light it meets, straight and scattered, times its colour times
-  1 - e^(-gas), as the gas's own glow. Bright light levels off, half keeping its colour, half going white.
-- **Its cost** hardly depends on the gas's grid: the scattered light is soft, so at most 5,000 cells carry it
-  (30,000 gave the same picture, to 7 steps of 8-bit colour), and only one pass runs on the gas's own grid.
-- The gas on a ring's bent grid (`GasPlace::ring`) gets no light.
+- **The lamp** is behind the solid and its light leaves all round the rim. It is followed out at 1,024 places round,
+  through 256 places each, weaker as 1 / distance as it spreads, and by e^(-gas met / Through gas): Beer and
+  Lambert's law. So a cloud is bright toward the lamp and throws a shadow.
+- **Reach** thins it once more, by 2^(-(d / Reach)^1.5), d the way from the edge: half at Reach, a seventh twice as
+  far out. None at its last stop.
+- **Unevenness** makes patches, brighter and reaching further in one place, dimmer and nearer in another, by one
+  smooth chance (gradient noise in the plane and in time, as big as Patch size, drawn out to twice its size outward,
+  or it broke up into clouds; more, and it became rays). As much light in all as an even one's, from none to three
+  times as much at a place, and from half to twice as far. Patch drift runs it, in our time.
+- **Edge width** shows the lamp itself as a line round the solid: e^(-d / width), in the gas's colour.
+- **Scatter.** Of the light a place in the gas stops, this much is sent on evenly all round, in the gas's colour, and
+  meets more gas. It is solved with holographic radiance cascades (Freeman, Sannikov, Margel 2025,
+  arXiv 2505.02041) on at most 5,000 cells (30,000 gave the same picture, to 7 steps of 8-bit colour). One more
+  scattering goes in each frame, so a flash takes a few frames to fill a thick cloud. At 0 none of it runs.
+- **Relief** (a cheat: the gas is flat) shades the straight light as if a cloud were round and stood off the screen
+  by Relief × (1 - e^(-gas)): times 1 + n · a, n how much that surface leans and a the way the light goes.
+- **Dust** is a thin even gas that only light sees: it stops and scatters as the rest does, without a colour.
+- **The gas's own glow** (the liquid's Glow settings, for a gas): made = 1 - e^(-0.7 gas), and light = made × (0.3 +
+  1.5 made) at From depth 1, made alone at 0, times 1 + From speed × s / (1 + s), s = (spin / 20 a second)² +
+  (speed / 175 mm a second)². It whitens from 0.9 to 2.4, up to 0.65. These are Vinyl's own numbers, and like the
+  edge they are the screen's (sRGB), not light: linear, the same gas looked pale and flat.
+- **What is seen** is the light a place meets, straight and scattered, times its colour times 1 - e^(-gas), and the
+  glow. Bright light levels off, half keeping its colour, half going white, and two bright lights join softly.
+- **Colours.** The app gives up to four (`Gases::tint`); each is lifted to its hue at full brightness. They are
+  blended in OKLab, by shares e^(4 · Colour variety · n), n smooth chance numbers of 0 to 1 in the plane and in time:
+  at 0 one even blend. Gas that carries a colour (`gas_colour`) shows that one as far as it is coloured.
+- **Bloom** is the light seen, less what the solid hides, spread by a Gaussian on the coarse grid: a picture of its
+  own (`Gases::bloom`), as it lies over the solid too.
+- Under the solid's edge the picture goes on as it is a cell and a half outside: the cells there hold no gas, and read
+  as air they drew dark and bright lines round it.
+- The gas on a ring's bent grid (`GasPlace::ring`) has its glow but no lamp.
 
-Tests: `tests/gas_light.rs` (shadows; falloff; the bumps of the rim light's edge; zones; the lit and the dark side; what Glow inside fills; as bright on any grid), `host::backlight`.
+Tests: `tests/gas_light.rs` (off at 0; no lines at the solid's edge; shadows; Reach; patches; the edge; the lit and
+the dark side; what Scatter fills; the glow by speed and depth; the colours; the bloom; as bright on any grid),
+`host::lights`.
 
 ## Swirl's push
 
@@ -731,7 +759,8 @@ never gives more energy than the carry took. Test: `swirl_never_tears_the_gas_in
 The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)
 and cap the flow's speed (`sim_speed`). Engine 0.20.0 fixed their three causes at the root and
 removed both: swirl is energy-safe, fast gas is traced in hops of at most a cell, and the solver's
-grids are full floats (the grid shaders read stays half floats, which every device filters).
+grids are full floats (the grid shaders read stays half floats, which every device filters; so is a
+gas's colour since 0.79.0, rounded to the nearest by `sim_half`, as some cards cut off what doesn't fit).
 `tests/gpu_fluid.rs` checks that swirl never adds energy. Vinyl's look is no longer byte-identical
 to Wall's old gas: Olex (2026-12-10) wants only the baseline shared, and Wall's look may change.
 

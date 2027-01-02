@@ -1064,6 +1064,114 @@ fn hue_at(grid: &[Vec<[f32; 4]>], x: f32, y: f32) -> [f32; 4] {
 }
 
 #[test]
+fn a_gass_colour_stays_as_strong_as_the_gas_however_often_it_is_stepped() {
+    // The colour rides in half floats, blurred in stages: had each one cut off what a half float can't
+    // hold, the gas would have turned plain within seconds.
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    fluid.picture(&device, &queue, "colour", Some(([2, 1], &RED_BLUE)));
+    let e = Effects {
+        colour: Some(3.0),
+        spread: 2.0,
+        ..Effects::default()
+    };
+    let mut step = boxed(app(1.0, 0.0, 0.0), 0.0);
+    step.fade = 0.2;
+    for k in 0..480 {
+        fluid
+            .step_with(
+                &device,
+                &queue,
+                "colour",
+                TWO_COLOURS,
+                &step,
+                &e,
+                f64::from(k) / 240.0,
+            )
+            .expect("the shader compiles");
+    }
+    let gas = densities(&device, &queue, fluid.read("colour").unwrap());
+    let hue = cells(&device, &queue, fluid.colour("colour").unwrap());
+    let (mut all, mut tinted) = (0.0, 0.0);
+    for (g, c) in gas.iter().flatten().zip(hue.iter().flatten()) {
+        all += g;
+        tinted += g * c[3];
+    }
+    // (All the gas is poured coloured; blurred further than its gas, a little colour is past where the gas is.)
+    assert!(
+        tinted / all > 0.95,
+        "{tinted} of {all} gas is still coloured"
+    );
+}
+
+#[test]
+fn a_coloured_gass_step_stays_as_few_passes_as_it_was_made() {
+    // Each pass is a walk over the grid's memory, and that is what a phone's frame waits for. This gas
+    // took 42 before 0.79.0.
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    fluid.picture(&device, &queue, "few", Some(([2, 1], &RED_BLUE)));
+    let e = Effects {
+        colour: Some(3.0),
+        spread: 2.0,
+        viscosity: 0.02,
+        ..Effects::default()
+    };
+    let step = Step {
+        cells: 424,
+        ..boxed(app(1.0, 0.0, 0.0), 4.0)
+    };
+    fluid
+        .step_with(&device, &queue, "few", TWO_COLOURS, &step, &e, 0.0)
+        .expect("the shader compiles");
+    let status = fluid.status();
+    assert!(status.contains(" steps of 30 passes"), "{status}");
+}
+
+#[test]
+fn a_thin_gass_friction_in_one_pass_is_what_its_sweeps_make_of_it() {
+    // A fluid as thick everywhere has its friction solved in one pass, one with a thickness of its own in
+    // five: made as thick everywhere, the second flows as the first does, round a wall too.
+    let (device, queue, _turn) = device();
+    let e = Effects {
+        viscosity: 2.0,
+        ..Effects::default()
+    };
+    let run = |wgsl: &str| {
+        let mut fluid = Fluid::new(&device);
+        for k in 0..30 {
+            let mut step = boxed(app(f32::from(u8::from(k < 15)), 1.0, 1.0), 4.0);
+            step.drag = 1.0;
+            fluid
+                .step_with(
+                    &device,
+                    &queue,
+                    "thin",
+                    wgsl,
+                    &step,
+                    &e,
+                    f64::from(k) / 60.0,
+                )
+                .expect("the shader compiles");
+        }
+        (
+            cells(&device, &queue, fluid.read("thin").unwrap()),
+            fluid.status(),
+        )
+    };
+    let (thin, passes) = run(STIR);
+    let thickness = "fn gas_thickness(c: vec2<i32>) -> f32 { return 1.0; }";
+    let (swept, more) = run(&format!("{STIR}{thickness}"));
+    assert_ne!(passes, more, "one took fewer passes");
+    let top = fastest(&swept);
+    assert!(top > 1.0, "it flows: {top}");
+    for (a, b) in thin.iter().flatten().zip(swept.iter().flatten()) {
+        let off = (a[1] - b[1]).hypot(a[2] - b[2]);
+        assert!(off < 0.005 * top, "{a:?} and {b:?}, {top} at the fastest");
+    }
+}
+
+#[test]
 fn gas_carries_the_colour_of_the_picture_where_it_was_poured() {
     let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);
@@ -5286,6 +5394,9 @@ mod jets {
 
     const SIDE: f32 = 100.0;
     const RADIUS: f32 = 25.0;
+    /// Millimetres a design unit that make the disc as big as Vinyl's record on the phone's second page:
+    /// jets are as strong on the screen round any body, so round a tiny one they'd be a storm.
+    const MM: f32 = 29.39 / RADIUS;
     /// A source that pours nothing round a solid disc.
     const ONLY_A_DISC: &str = "fn gas_source(p: vec2<f32>) -> vec4<f32> {
         return vec4(0.0, 0.0, 0.0, 1.0 - smoothstep(24.0, 25.0, length(p - vec2(50.0))));
@@ -5309,7 +5420,7 @@ mod jets {
             ring: None,
             cells,
             body: Some([SIDE / 2.0, SIDE / 2.0, RADIUS]),
-            mm: 0.16,
+            mm: MM,
             colour: false,
         };
         let speed = f64::from(gases.get("k", "flow_speed").unwrap()) / 100.0;
@@ -5325,7 +5436,7 @@ mod jets {
 
     /// The gas after a second of hats and a bass at 30 steps a second, with settings `set`.
     fn gas_of_music(cells: u32, set: &[(&str, f32)]) -> Vec<Vec<f32>> {
-        gas_of_music_on(0.16, (30, 30), cells, set)
+        gas_of_music_on(MM, (30, 30), cells, set)
     }
 
     /// The same after `steps` steps, `fps` a second, on a screen of `mm` millimetres a design unit.
@@ -5397,7 +5508,7 @@ mod jets {
             ("note_lows_width", 300.0),
             ("note_lows_jets", 3.0),
         ];
-        let after = |fps: usize| gas_of_music_on(0.8, (fps, fps * 2 / 5), 300, &set);
+        let after = |fps: usize| gas_of_music_on(MM, (fps, fps * 2 / 5), 300, &set);
         let (slow, fast) = (rough(&after(30)), rough(&after(240)));
         eprintln!("rough: {slow} at 30 fps, {fast} at 240");
         assert!(slow < 1.5 * fast, "torn: {slow}, at 240 fps {fast}");
@@ -5547,10 +5658,13 @@ mod jets {
         for s in engine::host::gas::all() {
             assert!(gases.set("k", SETTINGS[s as usize].name, look[s as usize]));
         }
+        let (side, radius, mm) = (428.0, 120.0, 0.16);
+        // (The jets are for a record as big as Vinyl's: as strong for this smaller one's size.)
+        let power = look[S::JET_POWER as usize] * radius * mm / (RADIUS * MM);
+        assert!(gases.set("k", "jet_power", power));
         for (name, v) in set {
             assert!(gases.set("k", name, *v), "{name}");
         }
-        let (side, radius) = (428.0, 120.0);
         let source = ONLY_A_DISC
             .replace("24.0, 25.0", "116.0, 119.0")
             .replace("vec2(50.0)", "vec2(214.0)");
@@ -5560,7 +5674,7 @@ mod jets {
             ring: None,
             cells: (side / cell) as u32,
             body: Some([side / 2.0, side / 2.0, radius]),
-            mm: 0.16,
+            mm,
             colour: false,
         };
         let (mut torn, mut all) = (0.0, 0.0);
@@ -5604,9 +5718,15 @@ mod jets {
     fn swirl_never_tears_the_gas_into_teeth_on_coarse_cells() {
         // Olex 2026-12-31: "there's still some tearing occasionally on edges of swirls", in Wall. Swirl's
         // push turned about from one cell to the next.
-        let [with, without] = [8.0, 0.0].map(|swirl| teeth(4.0, &[("swirl", swirl)]));
+        // (Summed over three lives of the jets: one alone goes anywhere from 1.3 to 1.7 times as torn as
+        // without Swirl. With its push turning about, twice to 2.7 times.)
+        let life = engine::host::gas::looks()[0].vals[S::JET_LIFE as usize];
+        let [with, without] = [8.0, 0.0].map(|swirl| {
+            let torn = |by: f32| teeth(4.0, &[("swirl", swirl), ("jet_life", by * life)]);
+            torn(0.8) + torn(1.0) + torn(1.25)
+        });
         eprintln!("teeth: {with:.5} with Swirl, {without:.5} without");
-        assert!(with < 1.4 * without, "{with} torn, {without} without Swirl");
+        assert!(with < 1.9 * without, "{with} torn, {without} without Swirl");
     }
 
     #[test]

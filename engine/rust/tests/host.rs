@@ -46,7 +46,8 @@ fn every_liquid_has_the_same_settings_and_the_old_ones_are_gone() {
     let names = |group: &str| -> Vec<&str> {
         SETTINGS
             .iter()
-            .filter(|s| s.group == group)
+            // (What a setting follows in the music stands by it: no liquid shows that.)
+            .filter(|s| s.group == group && engine::host::settings::liquid_uses(s.name))
             .map(|s| s.label)
             .collect()
     };
@@ -102,14 +103,23 @@ fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
     // (Colour mixing) or a time of its own (Flow speed), jets, what follows the music, the light behind that solid and the freeze while it is paused are a gas's alone, and a liquid's page leaves those out.
     let vals: Vec<f32> = SETTINGS.iter().map(|s| s.default).collect();
     for (i, s) in SETTINGS.iter().enumerate() {
-        let gas_only = ["cling", "colour_mix", "flow_speed"].contains(&s.name)
+        let gas_only = [
+            "cling",
+            "colour_mix",
+            "cover_colour",
+            "cover_deeper",
+            "flow_speed",
+            "pause_glow",
+        ]
+        .contains(&s.name)
             || s.name.starts_with("jet_")
             || s.name.starts_with("note_")
             || s.name.starts_with("device_")
             || ["lows_to", "highs_from", "quietest"].contains(&s.name)
             || s.name.ends_with("_follows")
             || s.name.ends_with("_by")
-            || s.name.starts_with("back_")
+            || s.name.starts_with("rim_")
+            || s.name.starts_with("gas_")
             || s.name.starts_with("freeze");
         assert_eq!(
             !engine::host::settings::liquid_uses(s.name),

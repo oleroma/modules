@@ -243,6 +243,12 @@ fn a_files_gas_on_the_apps_device_is_the_built_in_one() {
     assert_eq!(w.get(Count::Steps), 24);
     assert!(w.get(Count::Timed) > 0, "timed on the app's device");
     assert!(gas.status().contains("96×96"), "{}", gas.status());
+    // The file says what it needs too: a frame's worth more steps, and the music once something hears it.
+    let needs = gas.needs("k", SOURCE, &place(96));
+    assert!(needs.step && !needs.music);
+    gas.set("k", "swirl_follows", 1.0);
+    assert!(gas.needs("k", SOURCE, &place(96)).music);
+    gas.set("k", "swirl_follows", 0.0);
     // Another file, then back to the built-in engine.
     link::install(Some(file()), "");
     assert!(

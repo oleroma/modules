@@ -15,6 +15,7 @@
 use super::follow;
 use super::music::{Taste, Voice, HIGHEST, LOWEST};
 use super::settings::{S, SETTINGS};
+
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
@@ -401,8 +402,6 @@ pub(super) enum Die {
     Width,
     Lean,
     Sway,
-    #[cfg(feature = "gpu")]
-    Zone,
     /// (The same number with and without the one before: another would be other dice.)
     Count = 9,
 }

@@ -1,5 +1,5 @@
-//! What draws the scenes on the graphics card: the liquid by the engine's look, the gas by the
-//! page's own light.
+//! What draws the scenes on the graphics card: the liquid by the engine's look, the gas by its
+//! light, as the engine makes it.
 
 use crate::goo::{Goo, Map};
 use std::borrow::Cow;
@@ -210,7 +210,7 @@ pub struct Paint {
     gas_block: wgpu::Buffer,
     copied: [Copied; 2],
     sampler: wgpu::Sampler,
-    /// Stands in for the gas's colour and light while it has none.
+    /// Stands in for the gas's light and its glare while it has none.
     none: wgpu::Texture,
 }
 
@@ -221,11 +221,17 @@ impl Paint {
         let goo = [Uniform, Uniform, Map, Map, Map, Map, Sampler, Map, Map];
         Paint {
             goo: Pass::new(device, format, "liquid", look.into(), &goo),
-            gas: Pass::new(device, format, "gas", GAS.into(), &[Uniform, Map, Map, Map]),
+            gas: Pass::new(
+                device,
+                format,
+                "gas",
+                format!("{}{GAS}", engine::host::gas::WGSL).into(),
+                &[Uniform, Map, Map, Sampler],
+            ),
             names: engine::look::wgsl_uniforms(),
             uniforms: Vec::new(),
             goo_blocks: None,
-            gas_block: uniform(device, 12),
+            gas_block: uniform(device, 8),
             copied: [Copied::new(device), Copied::new(device)],
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear,
@@ -268,7 +274,7 @@ impl Paint {
         self.goo.draw(device, queue, target, bound);
     }
 
-    /// The gas from its grid, its colour and the light behind it, with `show` (`gas::GasScene::show`).
+    /// The gas's light and its glare with the record between them, with `show` (`gas::GasScene::show`).
     pub fn gas(
         &self,
         device: &wgpu::Device,
@@ -278,10 +284,11 @@ impl Paint {
         target: &wgpu::TextureView,
     ) {
         queue.write_buffer(&self.gas_block, 0, &bytes(show));
-        let maps = [Some(grids.gas), grids.colour, grids.light];
+        let maps = [grids.light, grids.bloom];
         let views = maps.map(|t| t.unwrap_or(&self.none).create_view(&Default::default()));
         let mut bound = vec![self.gas_block.as_entire_binding()];
         bound.extend(views.iter().map(wgpu::BindingResource::TextureView));
+        bound.push(wgpu::BindingResource::Sampler(&self.sampler));
         self.gas.draw(device, queue, target, bound);
     }
 }

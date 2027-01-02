@@ -45,7 +45,7 @@ impl Restored {
 /// Whether `name` is one an older engine's gas had (an engine without the graphics chip has no gas).
 fn of_a_gas(_name: &str) -> bool {
     #[cfg(feature = "gpu")]
-    return super::gas::was_music(_name);
+    return super::gas::was(_name);
     #[cfg(not(feature = "gpu"))]
     false
 }
@@ -152,9 +152,10 @@ mod tests {
             ("gravity", 0.2),
             ("feature_cells", 9.0),
             ("music_power", 50.0),
+            ("back_light", 100.0),
         ];
         let r = restored("oryx-win", &old);
-        assert_eq!(r.gone.len(), if cfg!(feature = "gpu") { 3 } else { 2 });
+        assert_eq!(r.gone.len(), if cfg!(feature = "gpu") { 4 } else { 2 });
         let again = restored("oryx-win", &became(&r));
         assert_eq!(again.vals, r.vals);
         assert!(again.became.is_empty() && again.gone.is_empty());

@@ -1423,7 +1423,8 @@ mod tests {
     #[test]
     fn the_ink_takes_as_many_substeps_as_its_flow_and_spread_ask() {
         let dt = 0.01;
-        let of = |flow, taken, blur| substeps(Speeds { flow, taken }, blur, dt);
+        let most = 0.0;
+        let of = |flow, taken, blur| substeps(Speeds { flow, taken, most }, blur, dt);
         assert_eq!(of(0.0, 0.0, 0.0), 1, "a still liquid's");
         // Running straight through its cells, a flow empties none: only how far it reaches counts.
         assert_eq!(of(2.0 * REACH / dt, 0.0, 0.0), 2);

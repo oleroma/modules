@@ -227,7 +227,9 @@ settings! {
     LIQUID_DYE = "Base liquid" "liquid_dye" "Dye" 46.0, 0.0, 100.0, 1.0,
         "How much dye it holds, %: 0 clear water, 100 full ink (its colour, solid).";
     GLOW_LIQUID = "Base liquid" "glow_liquid" "Glow" 1.29, 0.0, 4.0, 0.01,
-        "How much its dye glows: it is fluorescent and gives off light in its colour as much as there is of it (0 none; with Dye 0 there is no dye to glow).";
+        "How much its dye glows: it is fluorescent and gives off light in its colour as much as there is of it (0 none; with Dye 0 there is no dye to glow). A gas glows in its own colour, 1 as bright as white where it is thick.";
+    GLOW_LIQUID_FOLLOWS = "Base liquid" "glow_liquid_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
+    GLOW_LIQUID_BY = "Base liquid" "glow_liquid_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
     B1_HUE = "Bucket 1" "b1_hue" "Hue" 190.0, 0.0, 360.0, 1.0,
         "Bucket 1's colour, degrees round the colour wheel. As made: Plain ink.";
     B1_VIVID = "Bucket 1" "b1_vivid" "Vividness" 0.8, 0.0, 1.0, 0.01,
@@ -342,12 +344,16 @@ settings! {
     INK_FADE_BY = "Pouring" "ink_fade_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
     COLOUR_MIX = "Pouring" "colour_mix" "Colour mixing" 0.0, 0.0, 10.0, 0.01,
         "How fast the colours a gas carries mix besides its Spread, mm² a second.";
+    COVER_COLOUR = "Pouring" "cover_colour" "Cover colour" 0.0, 0.0, 100.0, 1.0,
+        "How much of what the jets blow takes the colour of the picture on the solid (a record's cover) under each jet, %: 0 off, the gas is all of its own colour.";
+    COVER_DEEPER = "Pouring" "cover_deeper" "Colour from deeper in" 3.0, 0.0, 50.0, 1.0,
+        "How far in from the solid's edge that colour is taken, % of the way to its middle: 0 the picture's very edge, more where the edge is all one colour.";
     GLOW_DEPTH = "Glow" "glow_depth" "From depth" 1.0, 0.0, 1.0, 0.01,
         "How much the glow follows the liquid's depth: 1 brighter where it heaps up and dimmer where it thins, as a real fluorescent layer; 0 even, whatever the depth.";
     GLOW_STIR = "Glow" "glow_stir" "From stirring" 3.0, 0.0, 6.0, 0.01,
         "How much brighter it glows where the water is stretched and sheared, as glowing plankton lights up where the sea is churned: what the water went through over the last half second, levelling off.";
     GLOW_SPEED = "Glow" "glow_speed" "From speed" 0.0, 0.0, 6.0, 0.01,
-        "How much brighter it glows where the liquid moves fast, levelling off: a look, not physics (0 none).";
+        "How much brighter it glows where the liquid moves fast, and in a gas mostly where it whirls fast, levelling off: a look, not physics (0 none).";
     CLOUD = "Body" "cloud" "Milky" 0.0, 0.0, 1.0, 0.01,
         "How milky the gel is.";
     FULLNESS = "Body" "fullness" "Fullness" 1.0, 0.0, 1.0, 0.01,
@@ -524,74 +530,58 @@ settings! {
         "The most cells the grid may have at this level: a shape so big that Cell size would need more gets bigger cells instead (the size in use shows by Cell size). On the processor at most 40,000, whatever this says.";
     ULTRA_SPARKLES = "Performance" "ultra_sparkles" "Ultra: sparkles" 1.0, 0.0, 3.0, 0.01,
         "The share of the sparkles the liquid carries at this level: 1 as many as Smooth, 3 three times as many.";
-    BACK_LIGHT = "Light behind" "back_light" "Brightness" 0.0, 0.0, 1000.0, 5.0,
-        "How bright a lamp behind the solid in the gas (a record) is, %: its beams leave the solid's edge and show only where they meet gas. 0 off.";
-    BACK_LIGHT_FOLLOWS = "Light behind" "back_light_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
-    BACK_LIGHT_BY = "Light behind" "back_light_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
-    BACK_HUE = "Light behind" "back_hue" "Hue" 40.0, 0.0, 360.0, 1.0,
-        "The lamp's colour, degrees round the colour wheel.";
-    BACK_VIVID = "Light behind" "back_vivid" "Vividness" 25.0, 0.0, 100.0, 1.0,
+    RIM_LIGHT = "Rim light" "rim_light" "Brightness" 0.0, 0.0, 1000.0, 5.0,
+        "How bright the lamp behind the solid in the gas (a record) is, %: its light leaves all round the solid's edge and shows where it meets gas. 0 off.";
+    RIM_LIGHT_FOLLOWS = "Rim light" "rim_light_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
+    RIM_LIGHT_BY = "Rim light" "rim_light_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
+    RIM_HUE = "Rim light" "rim_hue" "Hue" 40.0, 0.0, 360.0, 1.0,
+        "The light's colour, degrees round the colour wheel.";
+    RIM_VIVID = "Rim light" "rim_vivid" "Vividness" 25.0, 0.0, 100.0, 1.0,
         "How vivid that colour is, %: 0 white, 100 the pure hue.";
-    BACK_REACH = "Light behind" "back_reach" "Reach through gas" 3.0, 0.5, 300.0, 0.5,
-        "How far the light gets through thick gas before a third of it is left, mm. Short: clouds glow on the side the light comes from and throw dark shadows. Long: it shines through them all.";
-    BACK_INSIDE = "Light behind" "back_inside" "Glow inside" 70.0, 0.0, 98.0, 1.0,
-        "How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds glow from within, and shadows fill with soft light. 0: only what the beams hit shows.";
-    BACK_RELIEF = "Light behind" "back_relief" "Gas depth" 6.0, 0.0, 20.0, 0.1,
-        "How far the thickest gas stands off the screen, mm, for the light to shade it round: bright on the side toward the record, dark on the far one. 0 flat. (A cheat: the gas itself is flat.)";
-    BACK_DUST = "Light behind" "back_dust" "Dust in the air" 2.0, 0.0, 30.0, 0.5,
-        "Fine dust all through the air, % of thick gas: the beams show in it even where there is no gas, with the shadows the clouds throw. 0: light shows only on the gas.";
-    BACK_DUST_FOLLOWS = "Light behind" "back_dust_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
-    BACK_DUST_BY = "Light behind" "back_dust_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
-    BACK_DICE = "Light behind" "back_dice" "Dice" 1.0, 1.0, 99.0, 1.0,
-        "Another number throws the beams', the bumps' and the zones' dice again: other places and strengths, just as random.";
-    BACK_BETWEEN = "Rim light" "back_between" "Even rim light" 8.0, 0.0, 100.0, 1.0,
-        "Light all the way round the edge, besides the beams, % of Brightness. With Beams at once at 0 it is the only light.";
-    BACK_BETWEEN_FOLLOWS = "Rim light" "back_between_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
-    BACK_BETWEEN_BY = "Rim light" "back_between_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
-    BACK_UNEVEN = "Rim light" "back_uneven" "Uneven brightness" 0.0, 0.0, 100.0, 1.0,
-        "How unlike the rim light is in brightness round the edge, %: 0 the same all round, 100 zones from dark to three times as bright that melt into each other.";
-    BACK_ZONES = "Rim light" "back_zones" "Bright zones" 3.0, 1.0, 8.0, 1.0,
-        "About how many brighter zones Uneven brightness makes round the edge; no two are alike.";
-    BACK_ZONE_CHANGE = "Rim light" "back_zone_change" "Zone drift" 2.0, 0.0, 30.0, 0.5,
-        "How fast those zones drift and turn into others, about how many times a minute; 0 they stand still.";
-    BACK_FALLOFF = "Rim light" "back_falloff" "Falloff" 300.0, 1.0, 300.0, 1.0,
+    RIM_EDGE = "Rim light" "rim_edge" "Edge width" 0.0, 0.0, 5.0, 0.1,
+        "How wide the lamp itself shows past the solid's edge, mm: a bright line round it in the gas's colour, whether there is gas there or not. 0 none.";
+    RIM_EDGE_FOLLOWS = "Rim light" "rim_edge_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
+    RIM_EDGE_BY = "Rim light" "rim_edge_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
+    RIM_REACH = "Rim light" "rim_reach" "Reach" 60.0, 1.0, 300.0, 1.0,
         "How far from the edge the light has faded to half, mm: small, a thin glow close to the edge; big, it fills the screen. At the last stop it only thins out as it spreads.";
-    BACK_UNEVEN_REACH = "Rim light" "back_uneven_reach" "Uneven rim light" 0.0, 0.0, 100.0, 1.0,
-        "How far the rim light's outer edge bulges out and dents in, %: 0 a clean ring, 100 up to nearly twice as far as Falloff in one place and a fifth of it in another, with smooth ways between. Nothing while Falloff is at its last stop.";
-    BACK_BUMP_SIZE = "Rim light" "back_bump_size" "Bump size" 8.0, 1.0, 100.0, 0.5,
-        "How big those bulges are, mm: small, a frayed edge; big, a few wide swells.";
-    BACK_BUMP_DETAIL = "Rim light" "back_bump_detail" "Bump detail" 25.0, 0.0, 100.0, 1.0,
-        "How much finer bumps ride on the big ones, %: 0 round and smooth, 100 ragged like a flame.";
-    BACK_BUMP_SPEED = "Rim light" "back_bump_speed" "Bump speed" 20.0, 0.0, 200.0, 1.0,
-        "How fast the bulges swell, sink and turn into others, times a minute; 0 they stand still.";
-    BACK_BEAMS = "Light beams" "back_beams" "Beams at once" 9.0, 0.0, 60.0, 1.0,
-        "How many beams the lamp throws at the same time.";
-    BACK_RANDOM_START = "Light beams" "back_random_start" "Random start" 100.0, 0.0, 100.0, 1.0,
-        "When a new beam comes, %: 0 all together, 100 at any moment.";
-    BACK_BEAMS_FOLLOWS = "Light beams" "back_beams_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
-    BACK_BEAMS_BY = "Light beams" "back_beams_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
-    BACK_RANDOM_LIGHT = "Light beams" "back_random_light" "Random brightness" 100.0, 0.0, 100.0, 1.0,
-        "How unlike the beams are in brightness, %: at 100 most are dimmer than Brightness and a few up to four times as bright.";
-    BACK_WIDTH = "Light beams" "back_width" "Width" 22.0, 2.0, 120.0, 1.0,
-        "How wide each beam is, degrees (all the way round is 360).";
-    BACK_RANDOM_WIDTH = "Light beams" "back_random_width" "Random width" 70.0, 0.0, 100.0, 1.0,
-        "How unlike the beams are in width, %: at 100 from a tenth to nearly twice Width.";
-    BACK_WIDTH_FOLLOWS = "Light beams" "back_width_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
-    BACK_WIDTH_BY = "Light beams" "back_width_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
-    BACK_LIFE = "Light beams" "back_life" "Life" 3.0, 0.1, 20.0, 0.1,
-        "How long a beam shines before it is gone, seconds: short flickers, long drifts.";
-    BACK_TRAVEL = "Light beams" "back_travel" "Travel" 0.0, -60.0, 60.0, 1.0,
-        "How fast the beams sweep round, turns a minute (below 0: anticlockwise).";
-    BACK_RANDOM_PLACE = "Light beams" "back_random_place" "Random place" 100.0, 0.0, 100.0, 1.0,
-        "Where a new beam comes, %: 0 evenly spaced, 100 anywhere round the edge.";
+    RIM_THROUGH = "Rim light" "rim_through" "Through gas" 10.0, 0.5, 300.0, 0.5,
+        "How far the light gets through thick gas before a third of it is left, mm. Short: clouds are bright on the side the light comes from and throw dark shadows. Long: it shines through them all.";
+    RIM_SCATTER = "Rim light" "rim_scatter" "Scatter" 70.0, 0.0, 98.0, 1.0,
+        "How much of the light the gas stops is passed on inside it, %, and lights the gas round it: thick clouds are lit from within, and shadows fill with soft light. 0: only what the light hits straight shows.";
+    RIM_RELIEF = "Rim light" "rim_relief" "Relief" 6.0, 0.0, 20.0, 0.1,
+        "How far the thickest gas stands off the screen, mm, for the light to shade it round: bright on the side toward the record, dark on the far one. 0 flat. (A cheat: the gas itself is flat.)";
+    RIM_DUST = "Rim light" "rim_dust" "Dust in the air" 2.0, 0.0, 30.0, 0.5,
+        "Fine dust all through the air, % of thick gas: a soft halo of the light round the edge, with the shadows the clouds throw in it. 0: light shows only on the gas.";
+    RIM_UNEVEN = "Rim light" "rim_uneven" "Unevenness" 0.0, 0.0, 100.0, 1.0,
+        "How unlike the light is round the edge, %: 0 the same all round, 100 patches from dark to three times as bright that reach from half to twice as far and melt into each other.";
+    RIM_PATCH = "Rim light" "rim_patch" "Patch size" 30.0, 3.0, 150.0, 1.0,
+        "How big those patches are, mm: small, a frayed edge; big, a few wide swells.";
+    RIM_DRIFT = "Rim light" "rim_drift" "Patch drift" 6.0, 0.0, 120.0, 1.0,
+        "How fast the patches turn into others, times a minute; 0 they stand still.";
+    GAS_VARIETY = "Gas colour" "gas_variety" "Colour variety" 0.0, 0.0, 100.0, 1.0,
+        "How far apart the gas's own colours (a cover's, say) lie in it, %: 0 one even blend of them all, 100 clouds of each that melt into each other.";
+    GAS_VARIETY_FOLLOWS = "Gas colour" "gas_variety_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
+    GAS_VARIETY_BY = "Gas colour" "gas_variety_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
+    GAS_VARIETY_SIZE = "Gas colour" "gas_variety_size" "Colour size" 30.0, 3.0, 150.0, 1.0,
+        "How big a patch of one colour is, mm.";
+    GAS_VARIETY_DRIFT = "Gas colour" "gas_variety_drift" "Colour drift" 15.0, 0.0, 120.0, 1.0,
+        "How fast the patches turn into other colours, times a minute; 0 they stand still.";
+    GAS_BLOOM = "Bloom" "gas_bloom" "Bloom" 0.0, 0.0, 200.0, 1.0,
+        "How much of the gas's light, its glow and the lamp's, spills over all round it, the solid too, as bright light does in the eye, %. 0 none.";
+    GAS_BLOOM_FOLLOWS = "Bloom" "gas_bloom_follows" "Music" 0.0, 0.0, 4.0, 1.0, FOLLOWS_ABOUT;
+    GAS_BLOOM_BY = "Bloom" "gas_bloom_by" "By how much" 0.6, -3.0, 3.0, 0.05, BY_ABOUT;
+    GAS_BLOOM_SIZE = "Bloom" "gas_bloom_size" "Bloom size" 5.0, 1.0, 30.0, 0.5,
+        "How far it spills, mm.";
     FREEZE = "Pause" "freeze" "Freeze on pause" 0.0, 0.0, 1.0, 1.0,
         "On: while the solid in the gas is paused (a record that stops), the gas turns so thick that its swirls freeze where they are. It can still be stirred, as thick cold honey: it parts before a solid that moves, flows round it and closes behind it, and stops when it stops. Off: the gas drifts on and fades away.";
     FREEZE_TIME = "Pause" "freeze_time" "Freezing time" 1.5, 0.05, 5.0, 0.05,
-        "How long the gas takes to freeze through after the pause, seconds.";
+        "How long the gas takes to freeze through after the pause, and its light to go down, seconds.";
     FREEZE_THAW = "Pause" "freeze_thaw" "Thawing time" 0.8, 0.05, 5.0, 0.05,
-        "How long it takes to be a gas again once the solid goes on, seconds.";
+        "How long it takes to be a gas again, and its light to come back, once the solid goes on, seconds.";
     FREEZE_NU = "Pause" "freeze_nu" "Frozen viscosity" 100000.0, 10.0, 1e8, 0.0,
         "How thick the frozen gas is, mm² a second: low, hot honey, a solid that moves swings much of the gas along and it creeps on after; high, very cold honey, hardly more moves than what makes way for the solid, and it stops dead.";
+    PAUSE_GLOW = "Pause" "pause_glow" "Light while paused" 73.0, 0.0, 100.0, 1.0,
+        "How bright the gas's light, its rim light and its glow, still is on the screen while the solid is paused, %.";
 }
 
 /// Each bucket's settings, in order from its Hue (Bucket 1's at [`S::B1_HUE`], the next's after).
@@ -653,7 +643,7 @@ pub fn last_stop(name: &str) -> Option<&'static str> {
     match name {
         "wave" => Some("Incompressible"),
         "jet_life" => Some("For ever"),
-        "back_falloff" => Some("None"),
+        "rim_reach" => Some("No end"),
         _ => None,
     }
 }
@@ -665,7 +655,13 @@ pub fn last_stop(name: &str) -> Option<&'static str> {
 /// are there jets, which blow from that solid ([`JETS`]). A
 /// gas uses them ([`super::gas`]). Every other setting works the same in both (Olex 2026-12-18:
 /// "nothing that controls simulation should be app specific").
-pub const NOT_LIQUID: [S; 3] = [S::CLING, S::COLOUR_MIX, S::FLOW_SPEED];
+pub const NOT_LIQUID: [S; 5] = [
+    S::CLING,
+    S::COLOUR_MIX,
+    S::COVER_COLOUR,
+    S::COVER_DEEPER,
+    S::FLOW_SPEED,
+];
 
 /// The jets' settings ([`super::jets`]), as an app shows them: each with its randomness after it.
 pub const JETS: [S; 48] = [
@@ -719,37 +715,36 @@ pub const JETS: [S; 48] = [
     S::QUIETEST,
 ];
 
-/// The settings of the light behind a gas's solid ([`super::backlight`]), as an app shows them.
-pub const BACKLIGHT: [S; 25] = [
-    S::BACK_LIGHT,
-    S::BACK_HUE,
-    S::BACK_VIVID,
-    S::BACK_REACH,
-    S::BACK_INSIDE,
-    S::BACK_RELIEF,
-    S::BACK_DUST,
-    S::BACK_DICE,
-    S::BACK_BETWEEN,
-    S::BACK_UNEVEN,
-    S::BACK_ZONES,
-    S::BACK_ZONE_CHANGE,
-    S::BACK_FALLOFF,
-    S::BACK_UNEVEN_REACH,
-    S::BACK_BUMP_SIZE,
-    S::BACK_BUMP_DETAIL,
-    S::BACK_BUMP_SPEED,
-    S::BACK_BEAMS,
-    S::BACK_RANDOM_START,
-    S::BACK_RANDOM_LIGHT,
-    S::BACK_WIDTH,
-    S::BACK_RANDOM_WIDTH,
-    S::BACK_LIFE,
-    S::BACK_TRAVEL,
-    S::BACK_RANDOM_PLACE,
+/// The settings of the light round a gas's solid ([`super::lights`]), as an app shows them.
+pub const RIM: [S; 12] = [
+    S::RIM_LIGHT,
+    S::RIM_HUE,
+    S::RIM_VIVID,
+    S::RIM_EDGE,
+    S::RIM_REACH,
+    S::RIM_THROUGH,
+    S::RIM_SCATTER,
+    S::RIM_RELIEF,
+    S::RIM_DUST,
+    S::RIM_UNEVEN,
+    S::RIM_PATCH,
+    S::RIM_DRIFT,
+];
+
+/// The settings of a gas's own glow: the liquid's, which glows by them too.
+pub const GLOW: [S; 3] = [S::GLOW_LIQUID, S::GLOW_DEPTH, S::GLOW_SPEED];
+
+/// The settings of a gas's own colours and of the glare of its light.
+pub const GAS_LOOK: [S; 5] = [
+    S::GAS_VARIETY,
+    S::GAS_VARIETY_SIZE,
+    S::GAS_VARIETY_DRIFT,
+    S::GAS_BLOOM,
+    S::GAS_BLOOM_SIZE,
 ];
 
 /// Each setting that is left to chance in part, and how much of it is: its randomness.
-pub const RANDOMNESS: [(S, S); 12] = [
+pub const RANDOMNESS: [(S, S); 9] = [
     (S::JETS, S::JET_RANDOM_COUNT),
     (S::JET_POWER, S::JET_RANDOM_POWER),
     (S::JET_GAS, S::JET_RANDOM_GAS),
@@ -759,9 +754,6 @@ pub const RANDOMNESS: [(S, S); 12] = [
     (S::JET_TRAVEL, S::JET_RANDOM_PLACE),
     (S::JET_LEAN, S::JET_RANDOM_LEAN),
     (S::JET_SWAY_OFFSET, S::JET_RANDOM_SWAY),
-    (S::BACK_WIDTH, S::BACK_RANDOM_WIDTH),
-    (S::BACK_TRAVEL, S::BACK_RANDOM_PLACE),
-    (S::BACK_BEAMS, S::BACK_RANDOM_START),
 ];
 
 /// A setting of a gas that may follow the music ([`super::follow`]): which, what it follows
@@ -876,29 +868,29 @@ pub const FOLLOWS: [Follows; 25] = [
         by: S::INK_FADE_BY,
     },
     Follows {
-        setting: S::BACK_LIGHT,
-        source: S::BACK_LIGHT_FOLLOWS,
-        by: S::BACK_LIGHT_BY,
+        setting: S::RIM_LIGHT,
+        source: S::RIM_LIGHT_FOLLOWS,
+        by: S::RIM_LIGHT_BY,
     },
     Follows {
-        setting: S::BACK_DUST,
-        source: S::BACK_DUST_FOLLOWS,
-        by: S::BACK_DUST_BY,
+        setting: S::GLOW_LIQUID,
+        source: S::GLOW_LIQUID_FOLLOWS,
+        by: S::GLOW_LIQUID_BY,
     },
     Follows {
-        setting: S::BACK_BETWEEN,
-        source: S::BACK_BETWEEN_FOLLOWS,
-        by: S::BACK_BETWEEN_BY,
+        setting: S::RIM_EDGE,
+        source: S::RIM_EDGE_FOLLOWS,
+        by: S::RIM_EDGE_BY,
     },
     Follows {
-        setting: S::BACK_BEAMS,
-        source: S::BACK_BEAMS_FOLLOWS,
-        by: S::BACK_BEAMS_BY,
+        setting: S::GAS_VARIETY,
+        source: S::GAS_VARIETY_FOLLOWS,
+        by: S::GAS_VARIETY_BY,
     },
     Follows {
-        setting: S::BACK_WIDTH,
-        source: S::BACK_WIDTH_FOLLOWS,
-        by: S::BACK_WIDTH_BY,
+        setting: S::GAS_BLOOM,
+        source: S::GAS_BLOOM_FOLLOWS,
+        by: S::GAS_BLOOM_BY,
     },
 ];
 
@@ -943,7 +935,13 @@ pub fn parts() -> Vec<(S, (S, Part))> {
 }
 
 /// The settings of a gas that freezes while its solid is paused ([`super::freeze`]), as an app shows them.
-pub const FREEZE: [S; 4] = [S::FREEZE, S::FREEZE_TIME, S::FREEZE_THAW, S::FREEZE_NU];
+pub const FREEZE: [S; 5] = [
+    S::FREEZE,
+    S::FREEZE_TIME,
+    S::FREEZE_THAW,
+    S::FREEZE_NU,
+    S::PAUSE_GLOW,
+];
 
 /// Waves this fast or faster are an incompressible fluid's (Liquid › Wave speed at its slider's last
 /// stop, [`last_stop`]; a value saved when the slider ran to 5000 too): it never piles up.
@@ -967,13 +965,14 @@ pub fn waves(get: impl Fn(S) -> f32) -> f32 {
 }
 
 /// Whether the liquid layer uses setting `name` (all but [`NOT_LIQUID`], [`JETS`],
-/// [`BACKLIGHT`] and [`FREEZE`], which need a solid in the fluid, and what follows the music,
+/// [`RIM`], [`GAS_LOOK`] and [`FREEZE`], which need a solid in the fluid, and what follows the music,
 /// which only a gas hears).
 pub fn liquid_uses(name: &str) -> bool {
     !NOT_LIQUID
         .iter()
         .chain(&JETS)
-        .chain(&BACKLIGHT)
+        .chain(&RIM)
+        .chain(&GAS_LOOK)
         .chain(&FREEZE)
         .chain(FOLLOWS.iter().flat_map(|f| [&f.source, &f.by]))
         .any(|s| SETTINGS[*s as usize].name == name)
@@ -1037,7 +1036,7 @@ impl FeatureSize {
 }
 
 /// Settings whose slider runs evenly over the value's logarithm (they span decades).
-const LOG: [&str; 5] = ["nu", "wave", "back_falloff", "back_reach", "freeze_nu"];
+const LOG: [&str; 5] = ["nu", "wave", "rim_reach", "rim_through", "freeze_nu"];
 
 /// Whether setting `name`'s slider runs over its logarithm.
 pub fn log_scale(name: &str) -> bool {

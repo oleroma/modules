@@ -60,7 +60,9 @@ struct FluidSim {
     // in before), and how much of the last step's pressure pushes the flow before it is carried,
     // and how far the body still has to go in the frame (`Effects::ahead`)
     k12: vec4<f32>,
-    // whether the fluid follows the body closely (`Effects::follows`)
+    // whether the fluid follows the body closely (`Effects::follows`), how deep a band outside the body
+    // what leaves its rim comes out in (design units), and the push on what a place that leaves 1 gives
+    // (design units a second²)
     k13: vec4<f32>,
 };
 @group(0) @binding(1) var<uniform> u_sim: FluidSim;
@@ -107,22 +109,23 @@ fn sim_mixture(c: vec2<i32>) -> vec4<f32> {
 // What leaves the body's rim (`engine::gpu::Fluid::rim`; none: one empty texel), in places evenly
 // round it, clockwise from the left: gas, and the push on it straight out and clockwise.
 @group(0) @binding(13) var t_rim: texture_2d<f32>;
-// How deep a band outside the rim it comes out in, and how far out it is still any (radii).
-const SIM_RIM_DEEP: f32 = 0.035;
-const SIM_RIM_REACH: f32 = 1.12;
-// The gas a second, and the push (radii a second²), of a place that leaves 1.
+// How far outside the rim it is still any, and how far inside it begins, bands (`k13.y`).
+const SIM_RIM_REACH: f32 = 3.43;
+const SIM_RIM_INSIDE: f32 = 0.43;
+// The gas a second of a place that leaves 1.
 const SIM_RIM_GAS: f32 = 7.0;
-const SIM_RIM_PUSH: f32 = 40.0;
 // The gas (x) and the push (yz) the rim gives at `p` (design units).
 fn sim_rim(p: vec2<f32>) -> vec3<f32> {
     let n = i32(textureDimensions(t_rim).x);
     let radius = u_sim.k7.y;
-    if (n < 2 || radius <= 0.0) {
+    let deep = u_sim.k13.y;
+    if (n < 2 || radius <= 0.0 || deep <= 0.0) {
         return vec3<f32>(0.0);
     }
-    let q = (p - u_sim.k5.xy) / radius;
+    let q = p - u_sim.k5.xy;
     let r = length(q);
-    if (r > SIM_RIM_REACH || r < 0.5) {
+    let far = (r - radius) / deep;
+    if (far > SIM_RIM_REACH || far < -SIM_RIM_INSIDE || r < 1e-3) {
         return vec3<f32>(0.0);
     }
     let out = q / r;
@@ -130,10 +133,10 @@ fn sim_rim(p: vec2<f32>) -> vec3<f32> {
     let i = i32(floor(at));
     let left = textureLoad(t_rim, vec2<i32>(((i % n) + n) % n, 0), 0);
     let right = textureLoad(t_rim, vec2<i32>((((i + 1) % n) + n) % n, 0), 0);
-    let band = exp(-max(r - 1.0, 0.0) / SIM_RIM_DEEP) * smoothstep(0.985, 1.0, r);
+    let band = exp(-max(far, 0.0)) * smoothstep(-SIM_RIM_INSIDE, 0.0, far);
     let leaves = mix(left, right, fract(at)) * band;
     let push = out * leaves.y + vec2<f32>(-out.y, out.x) * leaves.z;
-    return vec3<f32>(leaves.x * SIM_RIM_GAS, push * radius * SIM_RIM_PUSH);
+    return vec3<f32>(leaves.x * SIM_RIM_GAS, push * u_sim.k13.z);
 }
 
 // Two grids more, for the passes that carry the gas and its colour together.
