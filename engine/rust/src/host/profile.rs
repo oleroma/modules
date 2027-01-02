@@ -14,6 +14,15 @@ use crate::bank::json::Json;
 /// The apps with a profile, by the name their repository has.
 pub const APPS: [&str; 2] = ["oryx-win", "swipely"];
 
+/// Settings that do nothing in app `app`: what they move isn't there. Swipely's dot has no text on
+/// it, and the finger is never on its liquid.
+pub fn idle(app: &str) -> &'static [&'static str] {
+    match app {
+        "swipely" => &["typing", "text_size", "finger_width", "finger_grip"],
+        _ => &[],
+    }
+}
+
 /// The profiles as shipped.
 fn shipped(app: &str) -> Option<&'static str> {
     match app {

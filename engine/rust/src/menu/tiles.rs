@@ -89,6 +89,7 @@ impl Shape<'_> {
                 swept(qx, qy, mid, s[6].atan2(s[7]), [s[2], s[2]]) - s[3]
             }
             Type::MagnifiedBand => return self.low_band(qx, qy, within, merge),
+            Type::MagnifiedStrip => self.low_strip(qx, qy),
             _ => circle,
         };
         circle.max(own)
@@ -132,6 +133,16 @@ impl Shape<'_> {
         } else {
             found
         }
+    }
+
+    /// A magnified strip: the box its middle line can bend through, as thick as it can grow.
+    fn low_strip(&self, qx: f32, qy: f32) -> f32 {
+        let s = self.s;
+        let (along, across) = (qx * s[4] + qy * s[5], qy * s[4] - qx * s[5]);
+        let grow = (s[16] - 1.0).max(0.0);
+        let out = grow * s[18];
+        let past = across - across.clamp(out.min(0.0), out.max(0.0));
+        len((along.abs() - s[2]).max(0.0), past) - s[3] - grow * s[7]
     }
 
     /// A magnified band: the ring it can bend through, as thick as it can grow, no nearer than the

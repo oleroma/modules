@@ -295,6 +295,88 @@ pub mod melodies {
     }
 }
 
+/// A scale: its id, its label, its notes within an octave, cents from its root.
+pub type Scale = (&'static str, &'static str, Option<&'static [i32]>);
+
+/// The scales a click's pitch can follow, in the order the settings list them.
+pub const SCALES: &[Scale] = &[
+    (SoundFx::SCALE_OFF, "Off", None),
+    (SoundFx::SCALE_SMOOTH, "Smooth", None),
+    ("major", "Major", Some(&[0, 200, 400, 500, 700, 900, 1100])),
+    (
+        "pentatonic",
+        "Pentatonic major",
+        Some(&[0, 200, 400, 700, 900]),
+    ),
+    (
+        "lydian",
+        "Lydian",
+        Some(&[0, 200, 400, 600, 700, 900, 1100]),
+    ),
+    (
+        "minor",
+        "Natural minor",
+        Some(&[0, 200, 300, 500, 700, 800, 1000]),
+    ),
+    (
+        "pentatonic_minor",
+        "Pentatonic minor",
+        Some(&[0, 300, 500, 700, 1000]),
+    ),
+    (
+        "harmonic_minor",
+        "Harmonic minor",
+        Some(&[0, 200, 300, 500, 700, 800, 1100]),
+    ),
+    (
+        "dorian",
+        "Dorian",
+        Some(&[0, 200, 300, 500, 700, 900, 1000]),
+    ),
+    ("blues", "Blues", Some(&[0, 300, 500, 600, 700, 1000])),
+    (
+        "hirajoshi",
+        "Hirajoshi (Japanese)",
+        Some(&[0, 200, 300, 700, 800]),
+    ),
+    (
+        "double_harmonic",
+        "Double harmonic (Middle Eastern)",
+        Some(&[0, 100, 400, 500, 700, 800, 1100]),
+    ),
+    (
+        "whole_tone",
+        "Whole tone",
+        Some(&[0, 200, 400, 600, 800, 1000]),
+    ),
+    (
+        "semitones",
+        "Chromatic (semitones)",
+        Some(&[0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100]),
+    ),
+    ("fifths", "Fifths", Some(&[0, 700])),
+    ("octaves", "Octaves", Some(&[0])),
+];
+
+/// `cents` from middle C (C4) as the nearest note's name, with the cents off it when it falls
+/// between notes: "E4", "C4 +40¢".
+pub fn note_name(cents: f32) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let semis = crate::jm::round(cents / 100.0);
+    let off = crate::jm::round(cents - semis as f32 * 100.0);
+    let name = NAMES[semis.rem_euclid(12) as usize];
+    let octave = 4 + semis.div_euclid(12);
+    match off {
+        0 => format!("{name}{octave}"),
+        _ => {
+            let sign = if off > 0 { "+" } else { "−" };
+            format!("{name}{octave} {sign}{}¢", off.abs())
+        }
+    }
+}
+
 /// The global sound effects that make each item click a little differently (swipely `SoundFx`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SoundFx {
@@ -344,25 +426,23 @@ impl SoundFx {
     pub const SCALE_OFF: &'static str = "off";
     pub const SCALE_SMOOTH: &'static str = "smooth";
 
-    /// Each scale's notes within an octave, cents from its root.
+    /// Each scale's notes within an octave, cents from its root; `None` for Off, Smooth and an
+    /// unknown one.
     pub fn scale_notes(scale: &str) -> Option<&'static [i32]> {
-        Some(match scale {
-            "major" => &[0, 200, 400, 500, 700, 900, 1100],
-            "pentatonic" => &[0, 200, 400, 700, 900],
-            "lydian" => &[0, 200, 400, 600, 700, 900, 1100],
-            "minor" => &[0, 200, 300, 500, 700, 800, 1000],
-            "pentatonic_minor" => &[0, 300, 500, 700, 1000],
-            "harmonic_minor" => &[0, 200, 300, 500, 700, 800, 1100],
-            "dorian" => &[0, 200, 300, 500, 700, 900, 1000],
-            "blues" => &[0, 300, 500, 600, 700, 1000],
-            "hirajoshi" => &[0, 200, 300, 700, 800],
-            "double_harmonic" => &[0, 100, 400, 500, 700, 800, 1100],
-            "whole_tone" => &[0, 200, 400, 600, 800, 1000],
-            "semitones" => &[0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100],
-            "fifths" => &[0, 700],
-            "octaves" => &[0],
-            _ => return None,
-        })
+        SCALES.iter().find(|s| s.0 == scale)?.2
+    }
+
+    /// The note of item `index` of `count`, listed down the screen or up it (`down`), cents from the
+    /// plain pitch, as [`note_at`](Self::note_at) gives it at the place [`Self::direction`] counts:
+    /// what the settings show beside an item.
+    pub fn note_of(&self, index: i32, count: i32, down: bool) -> Option<f32> {
+        if !(0..count).contains(&index) {
+            return Some(0.0);
+        }
+        let falls = self.direction == Self::DIR_DOWN;
+        let turned = self.direction != Self::DIR_SWIPE && falls != down;
+        let place = if turned { count - 1 - index } else { index };
+        self.note_at(place, count)
     }
 
     /// The note, cents from the plain pitch, the item at `place` of `count` gets; `None` when a tune plays by sequence.
@@ -890,6 +970,46 @@ fn pan_at(s: &ClickSetup, x: Option<f32>) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_items_note_goes_by_where_it_is_on_screen() {
+        let fx = |direction: &str| SoundFx {
+            scale: "major".into(),
+            direction: direction.into(),
+            ..Default::default()
+        };
+        // As the click itself counts them, from where they are.
+        for (ys, down) in [
+            ([100.0, 200.0, 300.0], true),
+            ([300.0, 200.0, 100.0], false),
+        ] {
+            for direction in [SoundFx::DIR_UP, SoundFx::DIR_DOWN, SoundFx::DIR_SWIPE] {
+                let fx = fx(direction);
+                for index in 0..3 {
+                    let at = ClickAt {
+                        index,
+                        count: 3,
+                        ys: Some(&ys),
+                        ..Default::default()
+                    };
+                    let heard = fx.note_at(at.place(direction), 3);
+                    assert_eq!(fx.note_of(index, 3, down), heard, "{direction} {index}");
+                }
+            }
+        }
+        let tune = SoundFx {
+            melody: "canon".into(),
+            melody_mode: SoundFx::MELODY_SEQUENCE.into(),
+            ..Default::default()
+        };
+        assert_eq!(tune.note_of(0, 3, true), None, "the next in the tune");
+    }
+
+    #[test]
+    fn notes_have_names() {
+        let names = [0.0, 400.0, 1800.0, -100.0, 40.0, -40.0].map(note_name);
+        assert_eq!(names, ["C4", "E4", "F#5", "B3", "C4 +40¢", "C4 −40¢"]);
+    }
 
     #[test]
     fn music_box_notes_are_cents_around_its_middle() {

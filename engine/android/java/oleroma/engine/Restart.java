@@ -9,7 +9,7 @@ final class Restart {
 
     /** What an object is (engine/android {@code restart.rs}). */
     static final int NOTHING = 0, BODY = 1, TRAIL = 2, TAPS = 3, FEEDBACK = 4, DRIVE = 5, SLOSH = 6, FRAME = 7,
-        GOVERNOR = 8, FLUID = 9, CHIP = 10, SOUND = 11;
+        GOVERNOR = 8, FLUID = 9, CHIP = 10, SOUND = 11, DOT = 12;
 
     private static volatile int starts;
 

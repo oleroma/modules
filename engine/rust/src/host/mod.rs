@@ -19,11 +19,12 @@ pub mod jets;
 #[cfg(feature = "gpu")]
 pub mod lights;
 pub mod music;
-mod pace;
+pub mod pace;
 pub mod perf;
 pub mod profile;
 #[cfg(feature = "gpu")]
 mod rest;
+pub mod saved;
 pub mod settings;
 
 pub use crate::governor::{Mode, Step};
@@ -157,6 +158,17 @@ pub fn hue_of(c: [f32; 3]) -> Option<f32> {
         (c[0] - c[1]) / d + 4.0
     };
     Some(h / 6.0)
+}
+
+/// A skin glow's strength and its shell, px, in a shape `half` px thick either way, as the look takes
+/// them: none for no glow, and never thinner than shows.
+fn skin_of(fx: &glow::InnerFx, half: f32) -> (f32, f32) {
+    if fx.strength <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let shell = fx.thickness.max(glow::MIN_SHELL);
+    let px = (shell * half).max(0.25 * (shell / 0.01).min(1.0));
+    (fx.strength, px)
 }
 
 /// A bright colour of hue `h` (0..1) and saturation `s` (0..1), as HSV with value 1.
@@ -308,6 +320,8 @@ pub struct Host {
     outline_domain: Option<([f32; 2], Arc<Domain>)>,
     /// How far the shape's middle moved through the liquid since the last step, CSS px.
     shift: (f32, f32),
+    /// The last pour's hue that had none of its own ([`Host::next_hue`]).
+    hue: f32,
     /// Where the finger was last step and where ink poured, which and in what colour (px from the shape's
     /// middle); none if none did.
     finger_was: Option<(f32, f32)>,
@@ -321,10 +335,7 @@ pub struct Host {
     #[cfg(feature = "gpu")]
     reads_back: bool,
     /// The frame-rate governor ([`Host::set_power`], [`Host::frame_time`]).
-    pace: crate::governor::Governor,
-    /// The system's power mode and the screen's rate, as the app last handed them in
-    /// ([`Host::set_power`]), and the budget the governor was last set to.
-    power: (crate::governor::Mode, i32, Option<perf::Budget>),
+    pace: pace::Pace,
     /// The icons lying on the liquid and the dip they make ([`Host::set_icons`]).
     icons: icons::Icons,
     /// How far the shallows have come in since the liquid started, 0..1 (Shallows › Rise time:
@@ -369,14 +380,14 @@ impl Default for Host {
             outline_domain: None,
             stir: 0.0,
             shift: (0.0, 0.0),
+            hue: 0.12,
             finger_was: None,
             pour_was: None,
             #[cfg(feature = "gpu")]
             chip: None,
             #[cfg(feature = "gpu")]
             reads_back: false,
-            pace: pace::new_governor(),
-            power: (crate::governor::Mode::Normal, 60, None),
+            pace: pace::Pace::default(),
             icons: icons::Icons::default(),
             risen: 0.0,
         };
@@ -407,7 +418,7 @@ impl Host {
     pub fn reset(&mut self) {
         let vals = std::mem::take(&mut self.vals);
         let (dpr, back, text, gpu) = (self.dpr, self.back, self.text, self.gpu);
-        let (pace, power) = (self.pace.clone(), self.power);
+        let pace = self.pace.clone();
         #[cfg(feature = "gpu")]
         let reads_back = self.reads_back;
         let mask = std::mem::take(&mut self.maps[4]);
@@ -435,7 +446,6 @@ impl Host {
         };
         self.maps[4] = mask;
         self.pace = pace;
-        self.power = power;
         #[cfg(feature = "gpu")]
         self.read_back(reads_back);
     }
@@ -447,8 +457,7 @@ impl Host {
         let icons = std::mem::take(&mut self.icons);
         self.reset();
         self.icons = icons;
-        self.pace = pace::new_governor();
-        self.set_power(self.power.0, self.power.1);
+        self.pace.restart(&self.vals);
     }
 
     /// A character typed (`added`) or taken away at `at` (the caret, from the shape's middle): it
@@ -522,6 +531,22 @@ impl Host {
         self.input.pour_y = at.1 / r;
         self.input.ink_color = argb;
         self.input.pour_from = 0;
+    }
+
+    /// Pours the liquid in at `at` with no colour asked for: a new one each time, as vivid as the
+    /// liquid and as far from the last as can be ([`Host::next_hue`]).
+    pub fn pour_new(&mut self, shape: &Shape, at: (f32, f32)) {
+        let hue = self.next_hue();
+        let rgb = hsv(hue, self.get(S::LIQUID_SATURATION));
+        self.pour(shape, at, argb(rgb, 1.0));
+    }
+
+    /// The hue (0..1) of the next pour that has none of its own: the golden angle on round the
+    /// colour wheel, so no two after each other are alike.
+    pub fn next_hue(&mut self) -> f32 {
+        const GOLDEN: f32 = 0.381_966;
+        self.hue = (self.hue + GOLDEN) % 1.0;
+        self.hue
     }
 
     /// Where the pour's stream falls now, if anything pours, in the picture (CSS px, as
@@ -784,7 +809,7 @@ impl Host {
     }
 
     /// The engine's cells across its dot (5.2 radii) for so many cells a radius.
-    pub(super) fn dot_cells_of(cells_a_ripple: f32) -> i32 {
+    pub(crate) fn dot_cells_of(cells_a_ripple: f32) -> i32 {
         (cells_a_ripple * 2.0 * FluidCore::MIN_R)
             .round()
             .clamp(FluidCore::MIN_N as f32, FluidCore::MAX_N_SHAPE as f32) as i32
@@ -830,7 +855,7 @@ impl Host {
     /// governor's brake, when even 24 frames a second can't be held. (The cost limit may coarsen it: the cell in use is
     /// [`Host::cell_in_use`] on the processor, `engine::gpu::liquid::Liquid::cell` on the chip.)
     pub fn cell(&self, _b: &Shape) -> f32 {
-        self.budget().detail * self.brake_ratio()
+        self.budget().detail * self.pace.brake_ratio()
     }
 
     /// One grid cell in shape `b`, CSS px, with the cost limit counted, as the grid is fitted
@@ -1514,20 +1539,7 @@ impl Host {
         let fx = self.skin_glow();
         let look = &self.input.look;
         let half = b.half() * s;
-        // The skin glow, as `innerGlow` and `put` set it.
-        let inner = if fx.strength > 0.0 {
-            fx.thickness.max(glow::MIN_SHELL)
-        } else {
-            0.0
-        };
-        let (sa, ia) = if inner > 0.0 {
-            (
-                fx.strength,
-                (inner * half).max(0.25 * (inner / 0.01).min(1.0)),
-            )
-        } else {
-            (0.0, 0.0)
-        };
+        let (sa, ia) = skin_of(&fx, half);
         let shallow = self.shallow_now();
         let skin = v(S::SKIN_TIGHT).clamp(0.0, 1.0);
         // Swipely's surface pattern: none when its strength is 0; rings where the stream presses.
@@ -1543,7 +1555,7 @@ impl Host {
             cy: at.y,
             r: self.ripple(b),
             lamp: self.lamp(),
-            tau: if inner > 0.0 { fx.tau() } else { 0.0 },
+            tau: if sa > 0.0 { fx.tau() } else { 0.0 },
             fx,
             look,
             st: &self.slosh,
@@ -1684,10 +1696,33 @@ impl Host {
 
     /// The dot's own block of uniforms (host.wgsl's `Dot`): where it is, its grids, its body's
     /// colour, its skin glow (`glow`: strength and reach), and the page.
+    /// What draws the liquid in `b` besides the look's uniforms ([`Host::uniforms`]), as
+    /// look/liquid.wgsl's `LIQUID` has it: the skin's glow (its strength, its shell in px, how opaque
+    /// it is, how far shapes melt in px), the liquid's colour and dye, the glow's colour, and whether
+    /// there are maps to read and how stirred it is.
+    pub fn liquid_block(&self, b: &Shape) -> [f32; crate::look::LIQUID_FLOATS] {
+        let s = self.dpr;
+        let (sa, ia) = skin_of(&self.skin_glow(), b.half() * s);
+        let on = f32::from(u8::from(self.steps > 0));
+        let stir = crate::look::stir(self.out.shear, self.out.top);
+        let rows = [
+            [sa, ia, 1.0, 10.0 * s],
+            self.water(),
+            [EMISSION, EMISSION, EMISSION, 1.0],
+            [on, stir, 0.0, 0.0],
+        ];
+        std::array::from_fn(|k| rows[k / 4][k % 4])
+    }
+
+    /// The liquid's colour (sRGB) and dye, as its shapes are filled.
+    fn water(&self) -> [f32; 4] {
+        let [r, g, b] = self.body();
+        [r, g, b, self.dye()]
+    }
+
     fn dot_block(&self, b: &Shape, k: &Ready, half: f32, glow: (f32, f32)) -> [[f32; 4]; 8] {
         let (s, cx, cy) = (k.s, k.cx, k.cy);
         let (sa, ia) = glow;
-        let body = self.body();
         let o = &self.out;
         let reach = if o.reach_x > 0.0 {
             (o.reach_x, o.reach_y)
@@ -1718,7 +1753,7 @@ impl Host {
             [cx * s, cy * s, b.rc * s, 0.0],
             grid,
             glints,
-            [body[0], body[1], body[2], self.dye()],
+            self.water(),
             [sa, ia, 1.0, 10.0 * s],
             [EMISSION, EMISSION, EMISSION, 1.0],
             [self.back[0], self.back[1], self.back[2], 0.0],

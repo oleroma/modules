@@ -1055,6 +1055,11 @@ pub fn json() -> String {
 /// [`json`] with `defaults` (one a setting, in [`SETTINGS`]' order) as each one's default: an
 /// app's profile (`profile::values`), so a slider put back goes to the app's own value.
 pub fn json_with(defaults: &[f32]) -> String {
+    json_for(defaults, &[])
+}
+
+/// [`json_with`], the settings named in `idle` marked `lab` too: an app's page leaves them out.
+pub fn json_for(defaults: &[f32], idle: &[&str]) -> String {
     let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
     let parts = parts();
     let items: Vec<String> = SETTINGS
@@ -1074,7 +1079,7 @@ pub fn json_with(defaults: &[f32]) -> String {
                 s.step,
                 esc(s.about),
                 log_scale(s.name),
-                lab_only(s.name),
+                lab_only(s.name) || idle.contains(&s.name),
                 options(s.name).map_or(String::new(), |o| format!(
                     ",\"options\":[{}]",
                     o.iter().map(|x| format!("\"{}\"", esc(x))).collect::<Vec<_>>().join(",")

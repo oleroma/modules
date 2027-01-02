@@ -13,10 +13,14 @@ use crate::io::{free, new, obj, shared};
 use crate::out::{self, now_ns};
 use crate::sound::{Cmd, GelMixer};
 use engine::click::{ClickAt, ClickMoment, Goo, GooAt};
-use engine::feedback::signal;
+use engine::feedback::{signal, Event};
+use engine::play::felt::{self, Felt};
 use engine::play::{json, Do, Player, NO_LOOK};
-use jni::objects::{JByteBuffer, JClass, JString};
-use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong, jshortArray};
+use engine::taps::BounceTaps;
+use jni::objects::{JByteBuffer, JClass, JFloatArray, JObject, JString};
+use jni::sys::{
+    jboolean, jfloat, jfloatArray, jint, jintArray, jlong, jobjectArray, jshortArray, jstring,
+};
 use jni::JNIEnv;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
@@ -166,6 +170,13 @@ impl GelSound {
     fn send(&self, c: Cmd) {
         if self.mixer.send(c) {
             self.wake();
+        }
+    }
+
+    /// The goo no longer heard ([`Player::hears`]), its sounds let go.
+    fn calm_unheard(&self) {
+        if !lock(&self.player).hears() && !self.calm.swap(true, Ordering::Relaxed) {
+            self.send(Cmd::Follow([0.0; signal::N], 0.0));
         }
     }
 
@@ -344,6 +355,8 @@ pub fn sound_click(h: jlong, kind: jint, look: jint) {
         &mut todo,
     );
     t.apply(&mut todo);
+    drop(todo);
+    t.calm_unheard();
 }
 
 /// The frame's signals (in the buffer), the frame `age_s` seconds old.
@@ -358,11 +371,51 @@ pub fn sound_follow(h: jlong, age_s: jfloat) {
     s.copy_from_slice(i);
     t.last_frame.store(now_ms(), Ordering::Relaxed);
     t.calm.store(false, Ordering::Relaxed);
-    t.send(Cmd::Follow(s, age_s));
+    t.send(Cmd::Follow(s, engine::play::age(age_s)));
 }
 
-/// One of the engine's events, due in `delay_ms`.
+/// A frame of the goo dot ([`crate::dot`]) at `frame_ms`: its signals and its events, each with the
+/// time it is due. Nothing while none is heard ([`Player::hears`]).
+pub fn sound_goo(h: jlong, signals: &[f32; signal::N], frame_ms: i64, events: &[Event]) {
+    let Some(t) = shared::<GelSound>(h) else {
+        return;
+    };
+    if !lock(&t.player).hears() {
+        return;
+    }
+    let now = now_ms();
+    t.last_frame.store(now, Ordering::Relaxed);
+    t.calm.store(false, Ordering::Relaxed);
+    let age = engine::play::age((now - frame_ms) as f32 / 1000.0);
+    t.send(Cmd::Follow(*signals, age));
+    for e in events {
+        if let Some(delay) = engine::play::due(e.kind, (e.time_ms - now) as f32) {
+            t.send(Cmd::Event(e.kind, delay, e.size, e.way));
+        }
+    }
+}
+
+/// The goo is gone, and the finger off it.
+pub fn sound_gone(h: jlong) {
+    if let Some(t) = shared::<GelSound>(h) {
+        lock(&t.player).leave();
+    }
+    sound_calm(h);
+}
+
+/// The goo is left: a last calm frame, so its sounds let go.
+pub fn sound_calm(h: jlong) {
+    if let Some(t) = shared::<GelSound>(h) {
+        t.send(Cmd::Follow([0.0; signal::N], 0.0));
+        t.calm.store(true, Ordering::Relaxed);
+    }
+}
+
+/// One of the engine's events, due in `delay_ms`; negative: it was, that long ago.
 pub fn sound_event(h: jlong, kind: jint, delay_ms: jfloat, size: jfloat, way: jfloat) {
+    let Some(delay_ms) = engine::play::due(kind, delay_ms) else {
+        return;
+    };
     if let Some(t) = shared::<GelSound>(h) {
         t.send(Cmd::Event(kind, delay_ms, size, way));
     }
@@ -471,7 +524,7 @@ fn text(env: &mut JNIEnv, s: &JString) -> Option<String> {
 }
 
 /// New global settings, as JSON (`spec/sound/SETUP.md`); false when it isn't JSON. Every item's
-/// own settings are dropped: the app hands them again.
+/// own settings stay, over the new ones.
 pub extern "system" fn sound_setup(
     mut env: JNIEnv,
     _c: JClass,
@@ -608,6 +661,101 @@ pub extern "system" fn sound_audition(
     };
     t.send(Cmd::Start(p, now_ns()));
     1
+}
+
+/// `kind`'s click with item settings `look` as a vibration ([`felt::vibration`]), `n` taps of the
+/// bounce after it; null when nothing of it is felt.
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn sound_vibration<'a>(
+    env: JNIEnv<'a>,
+    _c: JClass,
+    h: jlong,
+    kind: jint,
+    look: jint,
+    strength: jfloat,
+    length_ms: jint,
+    repeats: jboolean,
+    n: jint,
+    tap_ms: JFloatArray,
+    tap_level: JFloatArray,
+    bounce: jfloat,
+) -> jintArray {
+    let none = std::ptr::null_mut();
+    let Some(t) = shared::<GelSound>(h) else {
+        return none;
+    };
+    let p = lock(&t.player).pulses(kind, look);
+    let mut taps = [[0f32; BounceTaps::MAX]; 2];
+    let n = (n.max(0) as usize).min(BounceTaps::MAX);
+    if n > 0 {
+        for (out, from) in taps.iter_mut().zip([&tap_ms, &tap_level]) {
+            if from.is_null() || env.get_float_array_region(from, 0, &mut out[..n]).is_err() {
+                return none;
+            }
+        }
+    }
+    let felt = Felt {
+        strength,
+        length_ms,
+        repeats: repeats != 0,
+        bounce,
+    };
+    let v = felt::vibration(&p, &felt, (&taps[0][..n], &taps[1][..n]));
+    if v.is_empty() {
+        return none;
+    }
+    env.new_int_array(v.len() as i32)
+        .and_then(|a| env.set_int_array_region(&a, 0, &v).map(|()| a))
+        .map_or(none, |a| a.into_raw())
+}
+
+/// The note item `index` of `count` gets from the scale or tune, cents from the plain pitch, the
+/// items listed down the screen (`down`) or up it; NaN when it has none of its own.
+pub extern "system" fn sound_note(
+    _env: JNIEnv,
+    _c: JClass,
+    h: jlong,
+    index: jint,
+    count: jint,
+    down: jboolean,
+) -> jfloat {
+    shared::<GelSound>(h)
+        .and_then(|t| {
+            let p = lock(&t.player);
+            p.setup().click.fx.note_of(index, count, down != 0)
+        })
+        .unwrap_or(f32::NAN)
+}
+
+/// `cents` from middle C as a note's name.
+pub extern "system" fn sound_note_name(env: JNIEnv, _c: JClass, cents: jfloat) -> jstring {
+    crate::chip::string(&env, &engine::click::note_name(cents))
+}
+
+/// The scales (`tunes`: the tunes) a click can follow: each one's id, then its label.
+pub extern "system" fn sound_scales(mut env: JNIEnv, _c: JClass, tunes: jboolean) -> jobjectArray {
+    use engine::click::{melodies::TUNES, SCALES};
+    let words: Vec<&str> = if tunes != 0 {
+        TUNES.iter().flat_map(|t| [t.0, t.1]).collect()
+    } else {
+        SCALES.iter().flat_map(|s| [s.0, s.1]).collect()
+    };
+    let fill = |env: &mut JNIEnv| -> jni::errors::Result<jobjectArray> {
+        let none = JObject::null();
+        let a = env.new_object_array(words.len() as i32, "java/lang/String", none)?;
+        for (k, w) in words.iter().enumerate() {
+            let s = env.new_string(w)?;
+            env.set_object_array_element(&a, k as i32, &s)?;
+            env.delete_local_ref(s)?;
+        }
+        Ok(a.into_raw())
+    };
+    fill(&mut env).unwrap_or(std::ptr::null_mut())
+}
+
+/// How far a full Pitch effect bends by a signal that shifts it, cents.
+pub extern "system" fn sound_shift_cents(_env: JNIEnv, _c: JClass) -> jfloat {
+    engine::sound::fx::SHIFT_CENTS
 }
 
 #[cfg(test)]

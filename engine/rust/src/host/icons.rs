@@ -350,7 +350,38 @@ pub struct Mask {
     pub alpha: Vec<f32>,
 }
 
+/// The spots each way of a [`Mask::of_picture`].
+const PICTURE_SPOTS: usize = 32;
+
 impl Mask {
+    /// The outline of a picture, `w` by `h` px of RGBA: its alpha in a square round its middle, as
+    /// against its most, so that a faint picture is as solid as a strong one. None: nothing in it.
+    pub fn of_picture(w: usize, h: usize, rgba: &[u8]) -> Option<Mask> {
+        let (n, side) = (PICTURE_SPOTS, w.max(h));
+        if side == 0 || rgba.len() < 4 * w * h {
+            return None;
+        }
+        // (Every spot holds a pixel at least, of a picture smaller than that too.)
+        let cut = |k: usize| k * side / n..((k + 1) * side).div_ceil(n);
+        let (left, top) = ((side - w) / 2, (side - h) / 2);
+        let spot = |k: usize| {
+            let (mut sum, mut count) = (0.0, 0.0);
+            for y in cut(k / n) {
+                for x in cut(k % n) {
+                    count += 1.0;
+                    if (left..left + w).contains(&x) && (top..top + h).contains(&y) {
+                        sum += f32::from(rgba[4 * ((y - top) * w + x - left) + 3]);
+                    }
+                }
+            }
+            sum / count
+        };
+        let mut alpha: Vec<f32> = (0..n * n).map(spot).collect();
+        let most = alpha.iter().fold(0.0, |a: f32, b| a.max(*b));
+        alpha.iter_mut().for_each(|a| *a /= most.max(1.0));
+        (most > 0.0).then_some(Mask { size: n, alpha })
+    }
+
     /// Its alpha at (`u`, `v`), 0 to 1 across and down its square, straight-line between spots
     /// (0 outside).
     fn at(&self, u: f32, v: f32) -> f32 {
@@ -377,6 +408,11 @@ impl Host {
         if id != 0 && size > 1 && alpha.len() == size * size {
             self.icons.masks.insert(id, Mask { size, alpha });
         }
+    }
+
+    /// Outline `id` isn't needed any more.
+    pub fn drop_icon_mask(&mut self, id: i32) {
+        self.icons.masks.remove(&id);
     }
 
     /// The icons lying on the liquid now (device px of the app's input), at most
@@ -444,6 +480,19 @@ pub const ICONS_MOST: usize = 12;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pictures_outline_is_its_alpha_in_a_square_round_its_middle() {
+        // A faint bar, 64 by 16 px: across the whole square, as tall as a quarter of it.
+        let bar = [0, 0, 0, 100].repeat(64 * 16);
+        let m = Mask::of_picture(64, 16, &bar).expect("something in it");
+        assert_eq!(m.alpha.len(), m.size * m.size);
+        assert_eq!(m.at(0.5, 0.5), 1.0, "as solid as a strong one");
+        assert_eq!((m.at(0.5, 0.2), m.at(0.5, 0.8)), (0.0, 0.0));
+        assert!(Mask::of_picture(3, 3, &[255; 36]).is_some(), "a small one");
+        assert!(Mask::of_picture(8, 8, &[0; 256]).is_none(), "an empty one");
+        assert!(Mask::of_picture(8, 8, &[9; 10]).is_none(), "one cut short");
+    }
 
     #[test]
     fn a_round_icons_dip_is_as_round_as_it_with_no_grid_in_it() {

@@ -8,7 +8,7 @@
 //! before. The device is made on a thread of its own, and anew when the phone takes it away; until
 //! it is ready a step gives an empty liquid and waits for nothing.
 
-use crate::io::{free, new, obj, shared};
+use crate::io::{free, new, shared};
 use crate::menu::{look_from, Card, Desk, Stepped};
 use engine::fluid::Bucket;
 use engine::fluid::{FluidCore, FluidInput, FluidOutput};
@@ -45,6 +45,8 @@ pub const ICONS_MAX: usize = engine::host::ICONS_MOST;
 /// frame's last step's are: [`fluid_maps`]); 0 shows them.
 const MAPS_LATER: usize = ICONS + 4 * ICONS_MAX;
 pub const IN: usize = MAPS_LATER + 1;
+/// The dot's shape that is the icons' mask.
+const ICON_SHAPE: i32 = 3;
 // Output slots, after the input.
 const OUT: usize = IN;
 /// The surface liquid after the step (the engine's, as it pushed the liquid): its clock, offset
@@ -102,11 +104,23 @@ pub struct Fluid {
     desk: Arc<Desk>,
     /// The icons' dip as the menu takes it, made anew when the host's is.
     dip: Arc<Dip>,
+    /// The outlines of the menu's pictures the host has now.
+    outlines: Vec<i32>,
+    /// The app gave its icon mask as cells ([`fluid_region`]); else the menu's outline walls an
+    /// icon-shaped dot in.
+    own_region: bool,
 }
 
-/// The desk of the liquid behind `h`. (It is as old as the liquid, so another thread may be stepping it.)
+/// Runs `f` on the liquid behind `h`, no other thread at it meanwhile: the dot's steps it
+/// ([`crate::dot`]) while the app's calls come in.
+pub fn with<R>(h: jlong, f: impl FnOnce(&mut Fluid) -> R) -> Option<R> {
+    let t = shared::<Mutex<Fluid>>(h)?;
+    Some(f(&mut t.lock().unwrap_or_else(|e| e.into_inner())))
+}
+
+/// The desk of the liquid behind `h`.
 pub fn desk_of(h: jlong) -> Option<Arc<Desk>> {
-    shared::<Fluid>(h).map(|t| t.desk.clone())
+    with(h, |t| t.desk())
 }
 
 /// The graphics chip: being made, made, or why it couldn't be.
@@ -232,6 +246,8 @@ impl Fluid {
             grid: (0, 0),
             desk: Arc::default(),
             dip: Arc::default(),
+            outlines: Vec::new(),
+            own_region: false,
         }
     }
 
@@ -285,7 +301,7 @@ impl Fluid {
 
     /// The app's settings `vals` (the engine's, in their order): the host's from now on (a
     /// bucket taken away turns its liquid in the water back into base liquid, as in every app).
-    fn give(&mut self, vals: Vec<f32>) {
+    pub fn give(&mut self, vals: Vec<f32>) {
         if self.given && vals.len() == self.host.vals.len() {
             self.host.set_vals(&vals);
         } else {
@@ -378,9 +394,33 @@ impl Fluid {
         unsafe { (self.buf.add(4 * i) as *mut i32).write_unaligned(v) }
     }
 
-    /// The icons lying on the liquid.
-    fn icons(&self) -> Vec<Icon> {
+    /// The menu's pictures lying on the dot, by the outlines the menu made of them.
+    fn pictures_lying(&mut self) -> Vec<Icon> {
+        let lying = self
+            .desk
+            .lying([self.input.cx, self.input.cy, self.input.r]);
+        for old in &self.outlines {
+            if !lying.iter().any(|(icon, _)| icon.mask == *old) {
+                self.host.drop_icon_mask(*old);
+            }
+        }
+        let had = std::mem::take(&mut self.outlines);
+        for (icon, outline) in &lying {
+            let Some(o) = outline else { continue };
+            if !had.contains(&icon.mask) {
+                self.host.set_icon_mask(icon.mask, o.size, o.alpha.clone());
+            }
+            self.outlines.push(icon.mask);
+        }
+        lying.into_iter().map(|(icon, _)| icon).collect()
+    }
+
+    /// The icons lying on the liquid: the app's own, else the menu's.
+    fn icons(&mut self) -> Vec<Icon> {
         let n = (self.i(ICON_N).max(0) as usize).min(ICONS_MAX);
+        if n == 0 {
+            return self.pictures_lying();
+        }
         (0..n)
             .map(|k| Icon {
                 x: self.f(ICONS + 4 * k),
@@ -435,8 +475,8 @@ impl Fluid {
         m.drive = mf(7);
         m.squash = mf(8);
         p.part_n = (self.i(PART_N).max(0) as usize).min(FluidCore::PARTS);
-        for k in 0..FluidCore::PARTS * 6 {
-            p.parts[k] = self.f(PARTS + k);
+        for (k, v) in p.parts.iter_mut().enumerate() {
+            *v = self.f(PARTS + k);
         }
         p.base_color = self.i(BASE);
         p.ink_color = self.i(BASE + 1);
@@ -460,8 +500,8 @@ impl Fluid {
         p.cells = self.i(TICK_N + 6);
         p.fresh = self.i(TICK_N + 7) != 0;
         p.forget = self.i(TICK_N + 8) != 0;
-        for k in 0..4 {
-            p.rim[k] = self.f(RIM + k);
+        for (k, v) in p.rim.iter_mut().enumerate() {
+            *v = self.f(RIM + k);
         }
         p.want_push = self.i(RIM + 4) != 0;
         self.input = p;
@@ -520,8 +560,8 @@ impl Fluid {
             self.put_f(MOTION + k, *v);
         }
         self.put_i(PART_N, p.part_n as i32);
-        for k in 0..FluidCore::PARTS * 6 {
-            self.put_f(PARTS + k, p.parts[k]);
+        for (k, v) in p.parts.iter().enumerate() {
+            self.put_f(PARTS + k, *v);
         }
         self.put_i(BASE, p.base_color);
         self.put_i(BASE + 1, p.ink_color);
@@ -549,8 +589,8 @@ impl Fluid {
         self.put_i(TICK_N + 6, p.cells);
         self.put_i(TICK_N + 7, p.fresh as i32);
         self.put_i(TICK_N + 8, p.forget as i32);
-        for k in 0..4 {
-            self.put_f(RIM + k, p.rim[k]);
+        for (k, v) in p.rim.iter().enumerate() {
+            self.put_f(RIM + k, *v);
         }
         self.put_i(RIM + 4, p.want_push as i32);
         self.put_f(DENSITY, 1.0);
@@ -574,8 +614,8 @@ impl Fluid {
         for (k, v) in s.iter().enumerate() {
             self.put_f(OUT + k, *v);
         }
-        for k in 0..6 {
-            self.put_f(OUT + 11 + k, o.push[k]);
+        for (k, v) in o.push.iter().enumerate() {
+            self.put_f(OUT + 11 + k, *v);
         }
         self.put_i(OUT + 17, o.cells);
         let drawn = (o.glints_drawn as i32)
@@ -715,7 +755,8 @@ impl Fluid {
 
     /// The step's maps into the next of the app's pictures for them, if it gave any.
     fn show_maps(&mut self) {
-        let later = self.i(MAPS_LATER) != 0;
+        // (The dot's own thread has no buffer, and no maps to hold back.)
+        let later = !self.buf.is_null() && self.i(MAPS_LATER) != 0;
         let Some(Chip::Ready(c)) = &mut self.chip else {
             return;
         };
@@ -800,51 +841,57 @@ impl Drop for Buffers {
 /// next of them on the graphics chip, and the step's output says which is the newest finished
 /// ([`PIC`]). Null: none any more.
 pub extern "system" fn fluid_maps(mut env: JNIEnv, _c: JClass, h: jlong, buffers: JObjectArray) {
-    let Some(t) = obj::<Fluid>(h) else { return };
-    if let Some(Chip::Ready(c)) = &mut t.chip {
-        c.maps = None;
-    }
-    t.maps_trouble = None;
-    #[cfg(target_os = "android")]
-    {
-        t.maps_buffers = None;
-    }
-    if buffers.is_null() {
-        return;
-    }
-    #[cfg(target_os = "android")]
-    {
-        let n = env.get_array_length(&buffers).unwrap_or(0).max(0) as usize;
-        let mut held = Buffers(Vec::with_capacity(n));
-        for k in 0..n.min(crate::maps_out::RING) {
-            let Ok(o) = env.get_object_array_element(&buffers, k as i32) else {
-                break;
-            };
-            // SAFETY: a live env and a live android.hardware.HardwareBuffer for the call; the
-            // native buffer is acquired so it outlives the Java object.
-            let b = unsafe {
-                let b = ndk_sys::AHardwareBuffer_fromHardwareBuffer(
-                    env.get_raw().cast(),
-                    o.as_raw().cast(),
-                );
-                if !b.is_null() {
-                    ndk_sys::AHardwareBuffer_acquire(b);
-                }
-                b
-            };
-            let _ = env.delete_local_ref(o);
-            if b.is_null() {
-                t.maps_trouble = Some("no native buffer for a maps' picture".into());
-                return;
-            }
-            held.0.push(b);
+    with(h, |t| t.take_maps(&mut env, buffers));
+}
+
+impl Fluid {
+    fn take_maps(&mut self, env: &mut JNIEnv, buffers: JObjectArray) {
+        let t = self;
+        if let Some(Chip::Ready(c)) = &mut t.chip {
+            c.maps = None;
         }
-        t.maps_buffers = Some(held);
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = &mut env;
-        t.maps_trouble = Some("hardware buffers are Android's only".into());
+        t.maps_trouble = None;
+        #[cfg(target_os = "android")]
+        {
+            t.maps_buffers = None;
+        }
+        if buffers.is_null() {
+            return;
+        }
+        #[cfg(target_os = "android")]
+        {
+            let n = env.get_array_length(&buffers).unwrap_or(0).max(0) as usize;
+            let mut held = Buffers(Vec::with_capacity(n));
+            for k in 0..n.min(crate::maps_out::RING) {
+                let Ok(o) = env.get_object_array_element(&buffers, k as i32) else {
+                    break;
+                };
+                // SAFETY: a live env and a live android.hardware.HardwareBuffer for the call; the
+                // native buffer is acquired so it outlives the Java object.
+                let b = unsafe {
+                    let b = ndk_sys::AHardwareBuffer_fromHardwareBuffer(
+                        env.get_raw().cast(),
+                        o.as_raw().cast(),
+                    );
+                    if !b.is_null() {
+                        ndk_sys::AHardwareBuffer_acquire(b);
+                    }
+                    b
+                };
+                let _ = env.delete_local_ref(o);
+                if b.is_null() {
+                    t.maps_trouble = Some("no native buffer for a maps' picture".into());
+                    return;
+                }
+                held.0.push(b);
+            }
+            t.maps_buffers = Some(held);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = env;
+            t.maps_trouble = Some("hardware buffers are Android's only".into());
+        }
     }
 }
 
@@ -852,23 +899,17 @@ pub extern "system" fn fluid_maps(mut env: JNIEnv, _c: JClass, h: jlong, buffers
 /// liquid's first picture ([`crate::maps_out::FIRST_WAIT`]), which a `@CriticalNative` call may
 /// not (the app's garbage collector would wait with it).
 pub extern "system" fn fluid_step(_env: JNIEnv, _c: JClass, h: jlong) {
-    if let Some(t) = obj::<Fluid>(h) {
-        t.step();
-    }
+    with(h, Fluid::step);
 }
 
 /// The liquid moved on the graphics chip from now on: its device made on a thread of its own
 /// (until it is ready the steps give an empty liquid). Once is enough.
 pub extern "system" fn fluid_chip(_env: JNIEnv, _c: JClass, h: jlong) {
-    if let Some(t) = obj::<Fluid>(h) {
-        t.start_chip();
-    }
+    with(h, Fluid::start_chip);
 }
 
 pub fn fluid_restart(h: jlong) {
-    if let Some(t) = obj::<Fluid>(h) {
-        t.restart();
-    }
+    with(h, Fluid::restart);
 }
 
 impl Fluid {
@@ -942,9 +983,50 @@ impl Fluid {
             return;
         }
         self.read_input();
-        self.input.fresh |= std::mem::take(&mut self.anew);
-        let px_per_dp = self.f(DENSITY);
         let icons = self.icons();
+        self.run(self.f(DENSITY), &icons);
+        self.write_output();
+    }
+
+    /// One step of the dot's own thread ([`crate::dot`]): the dot and what moves it as `i` says, px a
+    /// dp. What it did is the host's ([`Fluid::did`]).
+    pub fn flow(&mut self, i: &FluidInput, px_per_dp: f32) {
+        let region = self.input.region.take();
+        self.input.clone_from(i);
+        self.input.region = region;
+        let icons = self.pictures_lying();
+        self.run(px_per_dp, &icons);
+    }
+
+    /// What the last step did, and the surface liquid after it.
+    pub fn did(&self) -> (&FluidOutput, &engine::slosh::Slosh) {
+        (self.output(), self.host.slosh())
+    }
+
+    pub fn desk(&self) -> Arc<Desk> {
+        self.desk.clone()
+    }
+
+    /// The settings it runs on, the app's from now on if it gave none yet.
+    pub fn values(&mut self) -> Vec<f32> {
+        if !self.given {
+            self.give(self.host.vals.clone());
+        }
+        self.host.vals.clone()
+    }
+
+    /// Whether its steps move a liquid, or never will: false while its graphics chip is being made.
+    pub fn ready(&self) -> bool {
+        !matches!(self.chip, Some(Chip::Coming(_)))
+    }
+
+    /// A step of the input as it stands, `icons` lying on the liquid.
+    fn run(&mut self, px_per_dp: f32, icons: &[Icon]) {
+        self.input.fresh |= std::mem::take(&mut self.anew);
+        if !self.own_region {
+            let masked = self.input.shape == ICON_SHAPE;
+            self.input.region = masked.then(|| self.desk.walls()).flatten();
+        }
         self.push(px_per_dp);
         self.settle(px_per_dp);
         if self.input.fresh {
@@ -954,7 +1036,7 @@ impl Fluid {
             let mut i = self.input.clone();
             chip_input(&mut i, self.given.then_some(&mut *self.host));
             // The icons' dip: the floor under the liquid (and the look's, [`DIP`]).
-            self.host.set_icons(&icons);
+            self.host.set_icons(icons);
             self.host.lay_icons(&mut i, px_per_dp);
             // The liquid on the chip, what it did read back into the host (the surface liquid
             // following it).
@@ -983,7 +1065,6 @@ impl Fluid {
                 self.host.measured(&self.out);
             }
         }
-        self.write_output();
     }
 
     /// What moves the liquid, as the engine pushes every app's ([`engine::host::Host::push`], as
@@ -1036,17 +1117,17 @@ pub extern "system" fn fluid_values(
     h: jlong,
     vals: JFloatArray,
 ) -> jboolean {
-    let Some(t) = obj::<Fluid>(h) else { return 0 };
-    let n = env.get_array_length(&vals).unwrap_or(0) as usize;
-    if n != t.host.vals.len() {
+    let Some(v) = values_of(&env, &vals) else {
         return 0;
-    }
-    let mut v = vec![0f32; n];
-    if env.get_float_array_region(&vals, 0, &mut v).is_err() {
-        return 0;
-    }
-    t.give(v);
-    1
+    };
+    with(h, |t| t.give(v)).is_some() as jboolean
+}
+
+/// The engine's settings `vals`, in their order; None: not those.
+pub fn values_of(env: &JNIEnv, vals: &JFloatArray) -> Option<Vec<f32>> {
+    let mut v = vec![0f32; engine::host::settings::SETTINGS.len()];
+    let n = env.get_array_length(vals).unwrap_or(0) as usize;
+    (n == v.len() && env.get_float_array_region(vals, 0, &mut v).is_ok()).then_some(v)
 }
 
 /// The look's uniforms as the settings `vals` (the engine's, in their order) make them
@@ -1147,7 +1228,6 @@ pub extern "system" fn fluid_icon_mask(
     size: jint,
     alpha: JByteArray,
 ) {
-    let Some(t) = obj::<Fluid>(h) else { return };
     let size = size.max(0) as usize;
     let mut a = vec![0i8; size * size];
     let n = env.get_array_length(&alpha).unwrap_or(0) as usize;
@@ -1156,17 +1236,24 @@ pub extern "system" fn fluid_icon_mask(
         return;
     }
     let alpha = a.iter().map(|&v| f32::from(v as u8) / 255.0).collect();
-    t.host.set_icon_mask(id, size, alpha);
+    with(h, |t| t.host.set_icon_mask(id, size, alpha));
 }
 
 /// Where the liquid runs and how it does, for the app's recorder.
 pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstring {
-    let text = match obj::<Fluid>(h).map(|t| (&t.chip, t.host.chip())) {
-        None | Some((None, _)) => "processor".to_string(),
-        Some((Some(Chip::Coming(_)), _)) => "graphics chip being made ready".to_string(),
-        Some((Some(Chip::Failed(e)), _)) => format!("graphics chip failed: {e}"),
-        Some((Some(Chip::Ready(_)), None)) => "graphics chip lost".to_string(),
-        Some((Some(Chip::Ready(c)), Some(on))) => {
+    let text = with(h, |t| status_of(t)).unwrap_or_default();
+    env.new_string(text)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn status_of(t: &Fluid) -> String {
+    match (&t.chip, t.host.chip()) {
+        (None, _) => "processor".to_string(),
+        (Some(Chip::Coming(_)), _) => "graphics chip being made ready".to_string(),
+        (Some(Chip::Failed(e)), _) => format!("graphics chip failed: {e}"),
+        (Some(Chip::Ready(_)), None) => "graphics chip lost".to_string(),
+        (Some(Chip::Ready(c)), Some(on)) => {
             let l = on.liquid();
             let g = l.grid();
             let mut s = format!(
@@ -1194,22 +1281,20 @@ pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstrin
                 }
                 None => s += ", maps not given",
             }
-            if let Some(t) = obj::<Fluid>(h) {
-                if t.lost.0 > 0 {
-                    s += &format!(", made anew {} times ({})", t.lost.0, t.lost.1);
-                }
-                if let Some(e) = &t.maps_trouble {
-                    s += &format!(", maps: {e}");
-                }
-                let n = t.spent[2].max(1);
-                s += &format!(
-                    ", mean step {} us (cpu {} us), maps {} us (cpu {} us)",
-                    t.spent[0] / n / 1000,
-                    t.spent[3] / n / 1000,
-                    t.spent[1] / n / 1000,
-                    t.spent[4] / n / 1000
-                );
+            if t.lost.0 > 0 {
+                s += &format!(", made anew {} times ({})", t.lost.0, t.lost.1);
             }
+            if let Some(e) = &t.maps_trouble {
+                s += &format!(", maps: {e}");
+            }
+            let n = t.spent[2].max(1);
+            s += &format!(
+                ", mean step {} us (cpu {} us), maps {} us (cpu {} us)",
+                t.spent[0] / n / 1000,
+                t.spent[3] / n / 1000,
+                t.spent[1] / n / 1000,
+                t.spent[4] / n / 1000
+            );
             if let Ok(r) = c.refused.lock() {
                 for e in r.iter() {
                     s += &format!(", refused: {}", e.replace('\n', " "));
@@ -1217,29 +1302,26 @@ pub extern "system" fn fluid_status(env: JNIEnv, _c: JClass, h: jlong) -> jstrin
             }
             s
         }
-    };
-    env.new_string(text)
-        .map(|s| s.into_raw())
-        .unwrap_or(std::ptr::null_mut())
+    }
 }
 
 pub fn fluid_sparkles(h: jlong) -> jint {
-    obj::<Fluid>(h).map_or(0, |t| match (&t.chip, t.host.chip()) {
+    with(h, |t| match (&t.chip, t.host.chip()) {
         (Some(Chip::Ready(_)), Some(c)) => c.liquid().sparkle_count() as jint,
         _ => t.core.sparkle_count() as jint,
     })
+    .unwrap_or(0)
 }
 
 pub extern "system" fn fluid_new(_env: JNIEnv, _c: JClass) -> jlong {
-    new(Fluid::new())
+    new(Mutex::new(Fluid::new()))
 }
 
 pub extern "system" fn fluid_free(_env: JNIEnv, _c: JClass, h: jlong) {
-    free::<Fluid>(h)
+    free::<Mutex<Fluid>>(h)
 }
 
 pub extern "system" fn fluid_bind(env: JNIEnv, _c: JClass, h: jlong, buf: JByteBuffer) -> jboolean {
-    let Some(t) = obj::<Fluid>(h) else { return 0 };
     let (Ok(ptr), Ok(cap)) = (
         env.get_direct_buffer_address(&buf),
         env.get_direct_buffer_capacity(&buf),
@@ -1249,29 +1331,24 @@ pub extern "system" fn fluid_bind(env: JNIEnv, _c: JClass, h: jlong, buf: JByteB
     if cap < SIZE * 4 {
         return 0;
     }
-    t.buf = ptr;
-    t.write_input();
-    1
+    with(h, |t| {
+        t.buf = ptr;
+        t.write_input();
+    })
+    .is_some() as jboolean
 }
 
 /// The icon mask ([`FluidCore::MASK_N`] square), or none (null).
 pub extern "system" fn fluid_region(env: JNIEnv, _c: JClass, h: jlong, mask: JBooleanArray) {
-    let Some(t) = obj::<Fluid>(h) else { return };
-    if mask.is_null() {
-        t.input.region = None;
-        return;
-    }
-    let n = FluidCore::MASK_N * FluidCore::MASK_N;
-    let mut v = vec![0u8; n];
-    if env
-        .get_array_length(&mask)
-        .map_or(true, |l| l as usize != n)
-        || env.get_boolean_array_region(&mask, 0, &mut v).is_err()
-    {
-        t.input.region = None;
-        return;
-    }
-    t.input.region = Some(Arc::new(v.into_iter().map(|b| b != 0).collect()));
+    let own = !mask.is_null();
+    let mut v = vec![0u8; FluidCore::MASK_N * FluidCore::MASK_N];
+    let read = own
+        && env
+            .get_array_length(&mask)
+            .is_ok_and(|l| l as usize == v.len())
+        && env.get_boolean_array_region(&mask, 0, &mut v).is_ok();
+    let region = read.then(|| Arc::new(v.into_iter().map(|b| b != 0).collect()));
+    with(h, |t| (t.own_region, t.input.region) = (own, region));
 }
 
 /// The processor time this thread has used, ns (0 where it can't be read): what a step costs
@@ -1422,6 +1499,55 @@ mod tests {
         t.input.base_color = 0xCC_20_80_F0u32 as i32;
         t.write_input();
         t
+    }
+
+    #[test]
+    fn with_the_apps_settings_given_the_look_it_writes_itself_changes_nothing() {
+        let mut words = vec![0u32; SIZE];
+        let mut t = small_dot(&mut words);
+        t.values();
+        let mut made = |shift: f32| {
+            // (Every slot of the look, the motion, the body's colour and the surface's drift.)
+            for k in (LOOK..LOOK + 17).chain(MOTION..MOTION + 9) {
+                t.put_f(k, 0.1 + shift);
+            }
+            t.put_i(BASE, shift as i32);
+            for k in 1..4 {
+                t.put_f(TICK_N + k, shift);
+            }
+            t.read_input();
+            t.push(1.0);
+            t.settle(1.0);
+            let mut i = t.input.clone();
+            chip_input(&mut i, Some(&mut *t.host));
+            i.base_color = 0;
+            format!("{i:?}")
+        };
+        made(0.0);
+        let one = made(0.0);
+        assert_eq!(one, made(0.7));
+    }
+
+    #[test]
+    fn the_dots_own_thread_moves_the_liquid_with_no_buffer() {
+        let mut t = Fluid::new();
+        assert_eq!(t.values().len(), t.host.vals.len());
+        ready_chip(&mut t);
+        let i = FluidInput {
+            cx: 100.0,
+            cy: 100.0,
+            r: 30.0,
+            cells: 24,
+            body_vx: 400.0,
+            fresh: true,
+            ..Default::default()
+        };
+        for _ in 0..8 {
+            t.flow(&i, 1.0);
+        }
+        assert!(t.ready());
+        assert!(t.did().1.energy > 0.0, "its surface stirred");
+        assert!(t.host.chip().and_then(|c| c.liquid().maps()).is_some());
     }
 
     #[test]

@@ -21,6 +21,7 @@
 
 mod body;
 mod chip;
+mod dot;
 mod feedback;
 mod fluid;
 mod frame;
@@ -91,6 +92,7 @@ fast_calls! {
         }
         fn nReleaseHeld(h: jlong), "(J)V" => { play::sound_release_held(h) }
         fn nWake(h: jlong), "(J)V" => { play::sound_wake(h) }
+        fn nCalm(h: jlong), "(J)V" => { play::sound_calm(h) }
         fn nOutput(h: jlong, output: jint), "(JI)V" => { play::sound_output(h, output) }
         fn nStatus(h: jlong), "(J)V" => { play::sound_status(h) }
     }
@@ -132,6 +134,17 @@ fast_calls! {
             trail::trail_liquid_push(h, flow_along, per_item, has_push, angle, dt_s, lobes)
         }
         fn nCue(h: jlong, to: jint, now: jlong, taps: jlong), "(JIJJ)V" => { trail::trail_cue(h, to, now, taps) }
+        // Along the row Java wrote, out of a point outside it (NaN: none); or resting at one place.
+        fn nPlace(h: jlong, n: jint, scale: jfloat, from_x: jfloat, from_y: jfloat, from_r: jfloat), "(JIFFFF)V" => {
+            trail::trail_place(h, n, scale, from_x, from_y, from_r)
+        }
+        fn nRest(h: jlong, x: jfloat, y: jfloat, r: jfloat), "(JFFF)V" => { trail::trail_rest(h, x, y, r) }
+        // The same over items in two directions.
+        fn nStepOver(h: jlong, to: jint, x: jfloat, y: jfloat, pitch: jfloat, now: jlong, vx: jfloat, vy: jfloat, rim_lobes: jint) -> jboolean, "(JIFFFJFFI)Z" => {
+            trail::trail_step_over(h, to, x, y, pitch, now, vx, vy, rim_lobes)
+        }
+        fn nPlaceOver(h: jlong, r: jfloat, scale: jfloat), "(JFF)V" => { trail::trail_place_over(h, r, scale) }
+        fn nCueOver(h: jlong, to: jint, now: jlong, taps: jlong), "(JIJJ)V" => { trail::trail_cue_over(h, to, now, taps) }
         fn nReset(h: jlong), "(J)V" => { trail::trail_reset(h) }
         fn nTailR(h: jlong, r: jfloat) -> jfloat, "(JF)F" => { trail::trail_tail_r(h, r) }
     }
@@ -190,6 +203,14 @@ fast_calls! {
     }
     "oleroma/engine/GelFluid" as gel_fluid {
         fn nSparkles(h: jlong) -> jint, "(J)I" => { fluid::fluid_sparkles(h) }
+    }
+    "oleroma/engine/GelDot" as gel_dot {
+        fn nPower(h: jlong, mode: jint, screen_hz: jint), "(JII)V" => { dot::dot_power(h, mode, screen_hz) }
+        fn nWork(h: jlong, work_ms: jfloat, interval_ms: jfloat), "(JFF)V" => { dot::dot_work(h, work_ms, interval_ms) }
+        fn nFinger(h: jlong, t: jlong, x: jfloat, y: jfloat), "(JJFF)V" => { dot::dot_finger(h, t, x, y) }
+        fn nLift(h: jlong), "(J)V" => { dot::dot_lift(h) }
+        fn nRow(h: jlong, dx: jfloat, dy: jfloat), "(JFF)V" => { dot::dot_row(h, dx, dy) }
+        fn nNext(h: jlong, moving: jboolean) -> jfloat, "(JZ)F" => { dot::dot_next(h, moving) }
     }
     "oleroma/engine/GelSlosh" as gel_slosh {
         // Reads the frame's input from the buffer, writes the liquid's state after it.
@@ -269,6 +290,8 @@ fn slow_table() -> Vec<(&'static str, Vec<Native>)> {
         engine_calls(),
         gel_calls(),
         fluid_calls(),
+        vec![("oleroma/engine/GelDot", dot_calls())],
+        vec![("oleroma/engine/GelMenu", menu_calls())],
         chip_calls(),
         play_calls(),
         frame_calls(),
@@ -290,7 +313,31 @@ fn optional_table() -> Vec<(&'static str, Vec<Native>)> {
             "oleroma/engine/Restart",
             vec![("nRestart", "(IJ)V", f(restart::restart as *const ()))],
         ),
-        ("oleroma/engine/GelMenu", menu_calls()),
+    ]
+}
+
+/// The goo dot whole. Plain natives where a call meets the liquid's thread.
+fn dot_calls() -> Vec<Native> {
+    let f = |p: *const ()| p as *mut c_void;
+    vec![
+        ("nNew", "(J)J", f(dot::dot_new as *const ())),
+        ("nFree", "(J)V", f(dot::dot_free as *const ())),
+        (
+            "nBind",
+            "(JLjava/nio/ByteBuffer;)Z",
+            f(dot::dot_bind as *const ()),
+        ),
+        ("nValues", "(JJ[F)Z", f(dot::dot_values as *const ())),
+        ("nBegin", "(JJ)V", f(dot::dot_begin as *const ())),
+        ("nShow", "(JJIFFFFIF)I", f(dot::dot_show as *const ())),
+        ("nEnd", "(JJ)V", f(dot::dot_end as *const ())),
+        ("nGone", "(JJ)V", f(dot::dot_gone as *const ())),
+        ("nSignals", "(J[F)V", f(dot::dot_signals as *const ())),
+        (
+            "nSnapCurve",
+            "([FIF)[F",
+            f(dot::dot_snap_curve as *const ()),
+        ),
     ]
 }
 
@@ -543,6 +590,11 @@ fn chip_calls() -> Vec<(&'static str, Vec<Native>)> {
                 "(Ljava/lang/String;)Ljava/lang/String;",
                 f(chip::chip_settings as *const ()),
             ),
+            (
+                "nRestore",
+                "(Ljava/lang/String;[Ljava/lang/String;[F)Ljava/lang/String;",
+                f(chip::chip_restore as *const ()),
+            ),
             ("nShown", "([F)[Z", f(chip::chip_shown as *const ())),
             ("nValues", "(J[F)Z", f(chip::chip_values as *const ())),
             ("nPrepare", "(J)V", f(chip::chip_prepare as *const ())),
@@ -592,6 +644,27 @@ fn play_calls() -> Vec<(&'static str, Vec<Native>)> {
             ("nPulses", "(JII)[F", f(play::sound_pulses as *const ())),
             ("nWave", "(JII)[S", f(play::sound_wave as *const ())),
             ("nPitch", "(JII)F", f(play::sound_pitch as *const ())),
+            (
+                "nVibration",
+                "(JIIFIZI[F[FF)[I",
+                f(play::sound_vibration as *const ()),
+            ),
+            ("nNote", "(JIIZ)F", f(play::sound_note as *const ())),
+            (
+                "nNoteName",
+                "(F)Ljava/lang/String;",
+                f(play::sound_note_name as *const ()),
+            ),
+            (
+                "nScales",
+                "(Z)[Ljava/lang/String;",
+                f(play::sound_scales as *const ()),
+            ),
+            (
+                "nShiftCents",
+                "()F",
+                f(play::sound_shift_cents as *const ()),
+            ),
             ("nPreview", "(JII)V", f(play::sound_preview as *const ())),
             (
                 "nAudition",

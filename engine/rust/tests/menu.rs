@@ -7,6 +7,7 @@ mod png;
 
 use engine::look::golden::{self, Map};
 use engine::menu::draw::{Dip, Menu, Water};
+use engine::menu::goo::Skin;
 use engine::menu::list::{op, Frame};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -180,7 +181,12 @@ impl Card {
 
     fn draw(&mut self, scene: &Scene) -> Vec<u8> {
         let mut frame = Frame::default();
-        frame.read(&scene.words, [SIZE as f32; 2], scene.bloom());
+        frame.read(
+            &scene.words,
+            [SIZE as f32; 2],
+            scene.bloom(),
+            &Skin::default(),
+        );
         self.show(&frame, scene)
     }
 
@@ -334,7 +340,12 @@ fn a_tile_leaves_out_only_what_it_cannot_show() {
     let mut card = Card::new();
     for scene in scenes() {
         let mut frame = Frame::default();
-        frame.read(&scene.words, [SIZE as f32; 2], scene.bloom());
+        frame.read(
+            &scene.words,
+            [SIZE as f32; 2],
+            scene.bloom(),
+            &Skin::default(),
+        );
         if frame.tiles.is_empty() {
             continue;
         }
@@ -360,12 +371,99 @@ fn a_broken_list_draws_what_came_before() {
     let scene = scenes().into_iter().find(|s| s.name == "menu").unwrap();
     let mut frame = Frame::default();
     for n in 0..scene.words.len() {
-        frame.read(&scene.words[..n], [SIZE as f32; 2], true);
+        frame.read(&scene.words[..n], [SIZE as f32; 2], true, &Skin::default());
     }
     frame.read(
         &[op::SHAPE as u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 999],
         [SIZE as f32; 2],
         false,
+        &Skin::default(),
     );
     assert!(frame.steps.len() <= 1);
+}
+
+fn words(op: i32, colour: Option<u32>, numbers: &[f32]) -> Vec<u32> {
+    let mut w = vec![op as u32];
+    w.extend(colour);
+    w.extend(numbers.iter().map(|v| v.to_bits()));
+    w
+}
+
+const FINGER: [f32; 2] = [150.0, 190.0];
+
+/// A strip down the middle that swells at the finger, under a pass's numbers.
+fn strip() -> Vec<u32> {
+    let mut list = words(op::MELT, None, &[12.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let swell = [1.0, FINGER[0], FINGER[1], 1.8, 90.0, 24.0];
+    let mut n = vec![120.0, 60.0, 120.0, 300.0, 20.0];
+    n.extend(swell);
+    n.extend([50.0, 0.0]);
+    list.extend(words(op::STRIP, Some(0xFF40_80C0), &n));
+    list.extend(words(op::GOO, None, &[0.0, 0.0]));
+    list
+}
+
+/// The same as Swipely made it: round cones between many points of it, each grown by itself.
+fn strip_of_cones() -> Vec<u32> {
+    let at = |k: usize| {
+        let y = 60.0 + 240.0 * k as f32 / 60.0;
+        let t = ((y - FINGER[1]).abs() / 90.0).min(1.0);
+        let grow = 0.8 * (1.0 + (std::f32::consts::PI * t).cos()) / 2.0;
+        [120.0 + 50.0 * grow, y, 20.0 + 24.0 * grow]
+    };
+    let mut head = [0.0; 19];
+    head[0] = 12.0;
+    let mut list = words(op::PASS, None, &head);
+    list.push(60);
+    for k in 0..60 {
+        let ([ax, ay, ar], [bx, by, br]) = (at(k), at(k + 1));
+        let mut s = [0.0f32; 20];
+        s[..6].copy_from_slice(&[ax, ay, ar, br, bx, by]);
+        (s[8], s[9], s[11]) = (7.0, 4.0 + ar.max(br) + (bx - ax).abs(), 1.0);
+        s[12..16].copy_from_slice(&[64.0 / 255.0, 128.0 / 255.0, 192.0 / 255.0, 1.0]);
+        list.extend(s.map(f32::to_bits));
+    }
+    list.extend(words(op::GOO, None, &[0.0, 0.0]));
+    list
+}
+
+/// Swipely made a panel's swelling strip out of up to 20 cones, and ran out of shapes.
+#[test]
+fn a_strip_swells_as_a_chain_of_cones_did() {
+    let mut card = Card::new();
+    let mut scene = scenes().remove(0);
+    scene.words = strip();
+    let one = card.draw(&scene);
+    scene.words = strip_of_cones();
+    let chain = card.draw(&scene);
+    let at = |px: &[u8], x: usize, y: usize| px[(y * SIZE + x) * 4 + 3];
+    assert_eq!(at(&one, 160, 190), 255, "moved out at the finger");
+    assert_eq!(at(&one, 104, 190), 0, "and off where it was");
+    let far = one.iter().zip(&chain).filter(|(a, b)| a.abs_diff(**b) > 40);
+    let far = far.count();
+    assert!(far < 60, "{far} bytes differ");
+}
+
+/// Its tiles are only those it shows in, and miss none.
+#[test]
+fn a_strips_tiles_hold_all_of_it() {
+    let mut card = Card::new();
+    let mut scene = scenes().remove(0);
+    scene.words = strip();
+    let mut frame = Frame::default();
+    frame.read(&scene.words, [SIZE as f32; 2], false, &Skin::default());
+    let some = card.show(&frame, &scene);
+    let mut whole = frame.tiles[0];
+    whole.rect = [0.0, 0.0, SIZE as f32, SIZE as f32];
+    frame.tiles = vec![whole];
+    let n = frame.steps.len();
+    if let engine::menu::list::Step::Goo { from, to, .. } = &mut frame.steps[n - 1] {
+        (*from, *to) = (0, 1);
+    }
+    let most = some
+        .iter()
+        .zip(card.show(&frame, &scene))
+        .map(|(a, b)| a.abs_diff(b))
+        .max();
+    assert!(most <= Some(2), "{most:?} of 255 off");
 }

@@ -28,7 +28,7 @@ fn join_at(d: f32, e: f32, h: f32, r: f32) -> f32 {
 fn smin(d: f32, e: f32, r: f32) -> f32 { return join_at(d, e, join_share(d, e, r), r); }
 
 // Whether a shape of type t is a disc: what a squash and a lobed rim bend.
-fn is_disc(t: f32) -> bool { return t < 2.5 || t > 8.5; }
+fn is_disc(t: f32) -> bool { return t < 2.5 || (t > 8.5 && t < 9.5); }
 
 // How much a squash `s` (drawn out past 0, flattened below) stretches a disc.
 fn squash_by(s: f32) -> f32 { return select(1.0 / (1.0 - s), 1.0 + s, s > 0.0); }

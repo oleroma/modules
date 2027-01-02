@@ -39,6 +39,10 @@ public final class MenuReference {
             menu.show();
             menu.detach();
             menu.forget(1);
+            try (GelMenu second = GelMenu.of(liquid)) {
+                check(second.start() == menu.start(), "a second menu of the liquid's, ready with the first");
+                frame(second);
+            }
         }
         System.out.println("menu: gets ready, takes pictures and frames, and closes");
     }
@@ -60,6 +64,18 @@ public final class MenuReference {
         dot[10] = 2f;
         menu.pass(10f, 0f, 0f, 1f, false, new float[] {50f, 50f, 20f}, Float.NaN, Float.NaN, new float[] {50f, 50f, 20f}, new float[4], dot, 1);
         menu.goo(GelMenu.ALL, false);
+        menu.melt(10f, 4f, 1f, 1f, false, Float.NaN, Float.NaN);
+        menu.level(.5f, 0x80000000);
+        menu.rectangle(0xFF202020, 5f, 5f, 95f, 30f, 8f);
+        menu.swell(50f, 50f, 1.5f, 40f, 4f);
+        menu.strip(0xFF202020, 20f, 50f, 80f, 50f, 15f, 0f, -6f);
+        menu.band(0xFF202020, 50f, 50f, 40f, 8f, 0f, 3f, true, 2f);
+        menu.still();
+        menu.background(0xFF303030, GelMenu.ICON, 30f, 50f, 10f, true);
+        menu.dot(GelMenu.CIRCLE, 50f, 50f, 20f, .1f, 0f, new float[] {.1f, 0f, 0f, 0f}, new float[] {30f, 50f, 12f}, 90f, 50f, .5f, 2f);
+        menu.goo(GelMenu.ALL, false);
+        menu.glowOnDot(GelMenu.ICON, 50f, 50f, 18f, 0x80FFFFFF);
+        menu.onGoo(1, 40f, 40f, 60f, 60f);
         menu.show();
     }
 

@@ -72,6 +72,13 @@ impl<const IN: usize, const OUT: usize> Io<IN, OUT> {
         Some(a)
     }
 
+    /// The `n` floats Java wrote from `at` on; None until bound, or past what it writes.
+    pub fn words(&self, at: usize, n: usize) -> Option<&[f32]> {
+        let fits = !self.ptr.is_null() && at + n <= IN;
+        // SAFETY: as in `input`.
+        fits.then(|| unsafe { std::slice::from_raw_parts(self.ptr.add(at), n) })
+    }
+
     /// Where the state goes; None until bound.
     pub fn out(&mut self) -> Option<&mut [f32]> {
         // SAFETY: as in `input`.

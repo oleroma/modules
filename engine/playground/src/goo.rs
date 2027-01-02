@@ -11,9 +11,6 @@ use engine::pushes::Finger;
 const JET: f32 = 25.0;
 /// The pointer's speed (CSS px a second) from which the stream points the way it moves.
 const AIMED: f32 = 30.0;
-/// The golden angle round the colour wheel, turns: each new colour unlike the last.
-const GOLDEN: f32 = 0.381_966;
-
 /// The right button's stream: where it is on the page (CSS px) and how fast it moves (px a second).
 #[derive(Clone, Copy, Default)]
 pub struct Stream {
@@ -38,6 +35,7 @@ pub struct Goo {
     /// The way the stream points (a unit vector): out from the shape's middle where it was
     /// pressed, then the way the pointer last moved.
     jet: (f32, f32),
+    /// This pour's hue, with Random colours ([`Host::next_hue`]).
     hue: f32,
 }
 
@@ -51,7 +49,7 @@ impl Default for Goo {
             off_v: (0.0, 0.0),
             held: false,
             jet: (1.0, 0.0),
-            hue: 0.12,
+            hue: 0.0,
         }
     }
 }
@@ -188,7 +186,7 @@ impl Goo {
             } else {
                 (1.0, 0.0)
             };
-            self.next_hue();
+            self.hue = self.host.next_hue();
         }
         // Let go: the pour stops there and then (Olex 2026-12-14: "it should stop pouring as
         // soon as we release it").
@@ -242,7 +240,7 @@ impl Goo {
     pub fn pour(&mut self, x: f32, y: f32) {
         let b = self.shape();
         let (x, y) = self.local(x, y);
-        self.next_hue();
+        self.hue = self.host.next_hue();
         self.host
             .pour_from(&b, (x - b.cx, y - b.cy), self.bucket(), self.random_hue());
     }
@@ -256,12 +254,6 @@ impl Goo {
     /// colours on.
     fn random_hue(&self) -> Option<f32> {
         self.host.random_colours(self.bucket()).then_some(self.hue)
-    }
-
-    /// The next pour's hue, with Random colours: a new one each time, as far from the last as can
-    /// be (the golden angle round the wheel).
-    fn next_hue(&mut self) {
-        self.hue = (self.hue + GOLDEN) % 1.0;
     }
 
     /// A tab switch, as Oryx's: the liquid thrown sideways and landing, and the new tab's icon

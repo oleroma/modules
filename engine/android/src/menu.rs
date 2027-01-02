@@ -4,17 +4,20 @@
 //! Three threads meet at the [`Desk`]: the liquid's leaves the graphics chip and what each step made,
 //! the app's leaves its pictures and each frame's list, and a thread of the menu's own takes them,
 //! draws and waits for the screen, so the app never does. A list the menu hadn't got to yet gives
-//! way to a newer one.
+//! way to a newer one. An app may have several menus with one liquid, each on a surface of its own
+//! ([`Seat`]): one thread draws them all, and they share their pictures.
 
 use crate::chip::{self, Window};
 use crate::io::{free, new, obj};
-use engine::host::Host;
+use engine::host::{Host, Icon, Mask};
 use engine::menu::draw::{Dip, Menu, Surface, Water};
+use engine::menu::goo::Skin;
 use engine::menu::list::Frame;
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JObject};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -47,10 +50,41 @@ pub struct Stepped {
 
 /// What the app asks for between frames, in its order.
 enum Job {
-    Attach(Window, [u32; 2]),
     Outline(Vec<[f32; 2]>),
     Picture { id: i32, w: u32, rgba: Vec<u8> },
     Forget(i32),
+}
+
+/// One menu of the liquid's, as the app leaves it for the menus' thread.
+#[derive(Default)]
+struct Seat {
+    id: u32,
+    /// The surface to draw on from now on.
+    window: Option<(Window, [u32; 2])>,
+    /// The newest list, and whether it is still to be drawn.
+    list: Vec<u32>,
+    fresh: bool,
+    /// The menus' thread is on its surface; the app wants it to leave, or the menu is closed.
+    held: bool,
+    leave: bool,
+    closed: bool,
+}
+
+impl Seat {
+    fn waits(&self) -> bool {
+        self.window.is_some() || self.fresh || self.leave || self.closed
+    }
+}
+
+/// A picture's outline, under a number of its own: a picture given anew gets another.
+type Outline = (i32, Arc<Mask>);
+
+/// What lies on the goo, as a menu last showed it.
+#[derive(Clone, Default)]
+pub struct OnGoo {
+    seat: u32,
+    /// Pictures by id, and their edges.
+    lying: Vec<(i32, [f32; 4])>,
 }
 
 #[derive(Default)]
@@ -59,22 +93,33 @@ struct Inbox {
     /// Goes up with each card: the pictures were on the one before.
     cards: i32,
     water: Option<Stepped>,
-    /// The look's uniforms as the settings make them.
+    /// The look's uniforms as the settings make them, then [`crate::fluid::look_of`]'s own.
     look: Arc<Vec<f32>>,
     jobs: Vec<Job>,
-    /// The newest list, and whether it is still to be drawn.
-    list: Vec<u32>,
-    fresh: bool,
-    /// The menu's thread is on a surface; the app wants it to leave.
-    held: bool,
-    leave: bool,
+    seats: Vec<Seat>,
+    seats_made: u32,
+    /// No menu is left: the thread ends.
     closed: bool,
     status: String,
     /// Why the liquid's graphics chip couldn't be made; empty while it may still come.
     failed: String,
+    /// The pictures' outlines, for those that lie on the goo.
+    outlines: HashMap<i32, Outline>,
+    outlines_made: i32,
+    on_goo: OnGoo,
+    /// The icons' mask, as the liquid's walls take it.
+    walls: Option<Arc<Vec<bool>>>,
+    /// The thread of the liquid's menus, while there is one.
+    hand: Weak<Hand>,
 }
 
-/// Where the liquid's thread, the app's and the menu's meet.
+impl Inbox {
+    fn seat(&mut self, id: u32) -> Option<&mut Seat> {
+        self.seats.iter_mut().find(|s| s.id == id)
+    }
+}
+
+/// Where the liquid's thread, the app's and the menus' meet.
 #[derive(Default)]
 pub struct Desk {
     inbox: Mutex<Inbox>,
@@ -116,30 +161,80 @@ impl Desk {
         self.open().look = Arc::new(look);
     }
 
-    /// The surface is going away: once this returns the menu's thread is off it.
-    fn let_go(&self) {
+    /// The icons' mask the app gave its menus, as the liquid's walls take it.
+    pub fn walls(&self) -> Option<Arc<Vec<bool>>> {
+        self.open().walls.clone()
+    }
+
+    /// The pictures lying on a goo dot at (`x`, `y`), `r` round, each with its outline.
+    pub fn lying(&self, [x, y, r]: [f32; 3]) -> Vec<(Icon, Option<Arc<Mask>>)> {
+        let b = self.open();
+        let icon = |(id, [l, t, right, low]): &(i32, [f32; 4])| {
+            let (mask, outline) = match b.outlines.get(id) {
+                Some((mask, outline)) => (*mask, Some(outline.clone())),
+                None => (0, None),
+            };
+            let at = Icon {
+                x: (l + right) / 2.0,
+                y: (t + low) / 2.0,
+                r: (right - l).max(low - t) / 2.0,
+                mask,
+            };
+            ((at.x - x).hypot(at.y - y) < r + at.r).then_some((at, outline))
+        };
+        b.on_goo.lying.iter().filter_map(icon).collect()
+    }
+
+    /// What menu `seat` just showed on the goo; one with nothing there leaves another's.
+    fn shown(&self, seat: u32, frame: &Frame) {
         let mut b = self.open();
-        b.jobs.retain(|j| !matches!(j, Job::Attach(..)));
-        (b.leave, b.fresh) = (true, false);
+        let none = frame.dots.is_empty() && frame.lying.is_empty();
+        if none && b.on_goo.seat != seat {
+            return;
+        }
+        b.on_goo.seat = seat;
+        b.on_goo.lying.clone_from(&frame.lying);
+    }
+
+    /// Menu `seat`'s surface is going away: once this returns the thread is off it.
+    fn let_go(&self, seat: u32) {
+        let mut b = self.open();
+        let Some(s) = b.seat(seat) else { return };
+        s.window = None;
+        (s.leave, s.fresh) = (true, false);
         self.bell.notify_all();
-        let on_it = |b: &mut Inbox| b.held && !b.closed;
+        let on_it = |b: &mut Inbox| !b.closed && b.seat(seat).is_some_and(|s| s.held);
         let _left = self.bell.wait_timeout_while(b, LEAVE, on_it);
     }
 
-    /// The menu's thread takes a surface on, unless the app wants it off.
-    fn hold(&self) -> bool {
-        let mut b = self.open();
-        b.held = !b.leave;
-        b.held
+    /// The thread takes menu `seat`'s surface on, unless the app wants it off.
+    fn hold(&self, seat: u32) -> bool {
+        self.open().seat(seat).is_some_and(|s| {
+            s.held = !s.leave;
+            s.held
+        })
     }
 }
 
-/// The uniforms the menu's look takes, from `host`'s settings.
+/// The uniforms the menu's look takes, from `host`'s settings, then the dot's own ([`skin`]).
 pub fn look_from(host: Host) -> Vec<f32> {
-    let names = engine::look::wgsl_uniforms();
-    let mut v = crate::fluid::look_of(host, &names);
-    v.truncate(4 * names.len());
-    v
+    crate::fluid::look_of(host, &engine::look::wgsl_uniforms())
+}
+
+/// What the settings make of the goo dot itself: the numbers after the look's uniforms.
+fn skin(look: &[f32]) -> Skin {
+    let own = look.get(4 * engine::look::wgsl_uniforms().len()..);
+    let row = |k: usize| own.and_then(|o| o.as_chunks::<4>().0.get(k).copied());
+    let (Some(water), Some([strength, thickness, ..]), Some(glow)) = (row(0), row(1), row(2))
+    else {
+        return Skin::default();
+    };
+    Skin {
+        water,
+        strength,
+        thickness,
+        glow,
+    }
 }
 
 /// The settings let a skin's glow out past its edge (the look's `fxA`'s second).
@@ -151,14 +246,13 @@ fn blooms(look: &[f32]) -> bool {
         .is_some_and(|b| *b > 0.0)
 }
 
-/// What the menu's thread took from the desk.
+/// What the menus' thread took from the desk.
 struct Taken {
     card: Option<Card>,
     cards: i32,
     water: Option<Stepped>,
     look: Arc<Vec<f32>>,
     jobs: Vec<Job>,
-    fresh: bool,
 }
 
 /// A surface being drawn on; the surface goes before its window.
@@ -176,110 +270,134 @@ struct Pace {
     waiting: f32,
 }
 
-/// What the menu's thread keeps.
-struct Stage {
+/// One menu as its thread keeps it: its surface, its list and the frame made of it.
+#[derive(Default)]
+struct View {
+    seat: u32,
     window: Option<(Window, [u32; 2])>,
     on: Option<On>,
+    frame: Frame,
+    list: Vec<u32>,
+    fresh: bool,
+    /// Its window is new, or the graphics chip is: its surface is still to be made.
+    bare: bool,
+}
+
+/// What the menus' thread keeps.
+#[derive(Default)]
+struct Stage {
+    views: Vec<View>,
     menu: Option<Menu>,
     /// Which card the menu is on.
     cards: i32,
     outline: Vec<[f32; 2]>,
-    frame: Frame,
-    list: Vec<u32>,
     pace: Pace,
     error: String,
 }
 
 impl Stage {
-    fn new() -> Stage {
-        Stage {
-            window: None,
-            on: None,
-            menu: None,
-            cards: 0,
-            outline: Vec::new(),
-            frame: Frame::default(),
-            list: Vec::new(),
-            pace: Pace::default(),
-            error: String::new(),
-        }
-    }
-
-    /// The menu's thread, until the app closes it.
+    /// The menus' thread, until the app closes them all.
     fn run(mut self, desk: &Desk) {
         while let Some(t) = self.take(desk) {
-            let had = self.menu.is_some();
-            self.follow(&t, desk);
+            self.follow(&t);
             for job in t.jobs {
-                self.job(job, t.card.as_ref(), desk);
+                self.job(job, desk);
             }
-            // A list from before the menu was ready is drawn as soon as it is.
-            if t.fresh || !had && self.menu.is_some() && !self.list.is_empty() {
-                if let Some(card) = &t.card {
-                    self.draw(card, &t.look, t.water.as_ref());
+            if let Some(card) = &t.card {
+                let look = (&t.look[..], t.water.as_ref());
+                for k in 0..self.views.len() {
+                    self.attach(k, card, desk);
+                    self.draw(k, card, look, desk);
                 }
             }
             desk.open().status = self.status();
         }
     }
 
-    /// Waits for something to do; None once the menu is closed.
+    /// Waits for something to do; None once the menus are closed.
     fn take(&mut self, desk: &Desk) -> Option<Taken> {
         let idle = |b: &mut Inbox| {
             let gone = b.card.is_none() && self.menu.is_some();
             let new = b.card.is_some() && b.cards != self.cards;
-            !(b.closed || b.fresh || b.leave || gone || new || !b.jobs.is_empty())
+            let asked = !b.jobs.is_empty() || b.seats.iter().any(Seat::waits);
+            !(b.closed || gone || new || asked)
         };
         let waited = desk.bell.wait_while(desk.open(), idle);
         let mut b = waited.unwrap_or_else(|e| e.into_inner());
         if b.closed {
             return None;
         }
-        if std::mem::take(&mut b.leave) {
-            (self.on, self.window) = (None, None);
-            b.held = false;
-            desk.bell.notify_all();
+        for s in &mut b.seats {
+            self.sit(s, desk);
         }
-        if b.fresh {
-            std::mem::swap(&mut b.list, &mut self.list);
-        }
+        b.seats.retain(|s| !s.closed);
         Some(Taken {
             card: b.card.clone(),
             cards: b.cards,
             water: b.water.clone(),
             look: b.look.clone(),
             jobs: std::mem::take(&mut b.jobs),
-            fresh: std::mem::take(&mut b.fresh),
         })
     }
 
+    /// Takes over what the app left at seat `s`.
+    fn sit(&mut self, s: &mut Seat, desk: &Desk) {
+        let at = self.views.iter().position(|v| v.seat == s.id);
+        let at = at.unwrap_or_else(|| {
+            self.views.push(View {
+                seat: s.id,
+                ..Default::default()
+            });
+            self.views.len() - 1
+        });
+        let v = &mut self.views[at];
+        if std::mem::take(&mut s.leave) || s.closed {
+            (v.on, v.window) = (None, None);
+            s.held = false;
+            desk.bell.notify_all();
+        }
+        if s.closed {
+            self.views.remove(at);
+            return;
+        }
+        if let Some(window) = s.window.take() {
+            v.on = None;
+            (v.window, v.bare) = (Some(window), true);
+        }
+        if std::mem::take(&mut s.fresh) {
+            std::mem::swap(&mut s.list, &mut v.list);
+            v.fresh = true;
+        }
+    }
+
     /// The menu made anew on the liquid's card when that is another.
-    fn follow(&mut self, t: &Taken, desk: &Desk) {
+    fn follow(&mut self, t: &Taken) {
         if t.card.is_some() && t.cards == self.cards {
             return;
         }
-        (self.on, self.menu) = (None, None);
+        for v in &mut self.views {
+            (v.on, v.bare) = (None, true);
+        }
+        self.menu = None;
         let Some(card) = &t.card else { return };
         self.cards = t.cards;
         let mut menu = Menu::new(&card.device, &card.queue, wgpu::TextureFormat::Rgba8Unorm);
         menu.outline(&self.outline);
         self.menu = Some(menu);
-        self.attach(card, desk);
+        // A list from before the menu was ready is drawn as soon as it is.
+        for v in &mut self.views {
+            v.fresh |= !v.list.is_empty();
+        }
     }
 
-    fn job(&mut self, job: Job, card: Option<&Card>, desk: &Desk) {
+    fn job(&mut self, job: Job, desk: &Desk) {
         match (job, &mut self.menu) {
-            (Job::Attach(window, px), _) => {
-                self.on = None;
-                self.window = Some((window, px));
-                if let (Some(card), Some(_)) = (card, &self.menu) {
-                    self.attach(card, desk);
-                }
-            }
             (Job::Outline(o), menu) => {
                 if let Some(menu) = menu {
                     menu.outline(&o);
                 }
+                let walls = (o.len() > 2).then(|| Arc::new(engine::menu::outlines::region(&o)));
+                desk.open().walls = walls;
                 self.outline = o;
             }
             (Job::Picture { id, w, rgba }, Some(menu)) => menu.picture(id, w, &rgba),
@@ -289,26 +407,33 @@ impl Stage {
         }
     }
 
-    /// Draws on the app's window from now on.
-    fn attach(&mut self, card: &Card, desk: &Desk) {
-        let Some((window, px)) = &self.window else {
+    /// View `k` draws on its window from now on, if it is new.
+    fn attach(&mut self, k: usize, card: &Card, desk: &Desk) {
+        let v = &mut self.views[k];
+        let Some((window, px)) = v.window.as_ref().filter(|_| v.bare) else {
             return;
         };
-        if !desk.hold() {
+        if !desk.hold(v.seat) {
             return;
         }
         let made = chip::surface_on(&card.instance, window).and_then(|surface| {
             let config = chip::configured(&surface, &card.adapter, &card.device, *px)?;
             Ok(On { surface, config })
         });
+        v.bare = false;
         match made {
-            Ok(on) => self.on = Some(on),
+            Ok(on) => v.on = Some(on),
             Err(e) => self.error = e,
         }
     }
 
-    fn draw(&mut self, card: &Card, look: &[f32], water: Option<&Stepped>) {
-        let (Some(on), Some(menu)) = (&self.on, &mut self.menu) else {
+    /// View `k`'s list, if it is new, onto its surface.
+    fn draw(&mut self, k: usize, card: &Card, look: (&[f32], Option<&Stepped>), desk: &Desk) {
+        let v = &mut self.views[k];
+        if !std::mem::take(&mut v.fresh) {
+            return;
+        }
+        let (Some(on), Some(menu)) = (&v.on, &mut self.menu) else {
             return;
         };
         let asked = Instant::now();
@@ -331,9 +456,10 @@ impl Stage {
             size: [on.config.width, on.config.height],
             format: on.config.format,
         };
-        let drawn = render(menu, &mut self.frame, &self.list, &to, look, water);
+        let drawn = render(menu, &mut v.frame, &v.list, &to, look.0, look.1);
         card.queue.submit([drawn]);
         card.queue.present(shown);
+        desk.shown(v.seat, &v.frame);
         self.pace.frames += 1;
         self.pace.waiting += (start - asked).as_secs_f32();
         self.pace.drawing += start.elapsed().as_secs_f32();
@@ -342,7 +468,8 @@ impl Stage {
     fn status(&self) -> String {
         let n = self.pace.frames.max(1) as f32;
         let (pictures, bytes) = self.menu.as_ref().map_or((0, 0), Menu::held);
-        let on = match (&self.menu, &self.on) {
+        let on = self.views.iter().find_map(|v| v.on.as_ref());
+        let on = match (&self.menu, on) {
             (None, _) => "no graphics chip yet".into(),
             (_, None) => "no surface".into(),
             (_, Some(on)) => format!("{:?} {:?}", on.config.format, on.config.alpha_mode),
@@ -375,7 +502,7 @@ fn render(
     look: &[f32],
     water: Option<&Stepped>,
 ) -> wgpu::CommandBuffer {
-    frame.read(list, to.size.map(|v| v as f32), blooms(look));
+    frame.read(list, to.size.map(|v| v as f32), blooms(look), &skin(look));
     let water = water.map(|w| Water {
         maps: w.maps.each_ref(),
         made: w.made,
@@ -389,10 +516,17 @@ fn render(
     menu.draw(to.view, to.size, to.format, frame, look, water.as_ref())
 }
 
-/// The app's end of it.
-pub struct GelMenu {
+/// The thread of a liquid's menus, ended and waited for when the last of them goes.
+struct Hand {
     desk: Arc<Desk>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// The app's end of a menu.
+pub struct GelMenu {
+    desk: Arc<Desk>,
+    seat: u32,
+    _hand: Arc<Hand>,
     /// The Java object's buffer ([`WORDS`]), which holds a frame's list.
     list: *const u32,
 }
@@ -411,10 +545,14 @@ fn press_on() {
 #[cfg(not(target_os = "android"))]
 fn press_on() {}
 
-impl GelMenu {
-    fn new(desk: Arc<Desk>) -> std::io::Result<GelMenu> {
+impl Hand {
+    /// The thread of `desk`'s menus: the one there is, or a new one.
+    fn of(desk: &Arc<Desk>) -> std::io::Result<Arc<Hand>> {
         {
             let mut b = desk.open();
+            if let Some(hand) = b.hand.upgrade() {
+                return Ok(hand);
+            }
             b.closed = false;
             if b.look.is_empty() {
                 b.look = Arc::new(look_from(crate::fluid::swipely()));
@@ -425,13 +563,57 @@ impl GelMenu {
             .name("gel-menu".into())
             .spawn(move || {
                 press_on();
-                Stage::new().run(&its);
+                Stage::default().run(&its);
             })?;
+        let hand = Arc::new(Hand {
+            desk: desk.clone(),
+            thread: Some(thread),
+        });
+        desk.open().hand = Arc::downgrade(&hand);
+        Ok(hand)
+    }
+}
+
+impl Drop for Hand {
+    fn drop(&mut self) {
+        self.desk.open().closed = true;
+        self.desk.bell.notify_all();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        let mut b = self.desk.open();
+        b.jobs.clear();
+        b.seats.clear();
+    }
+}
+
+impl GelMenu {
+    fn new(desk: Arc<Desk>) -> std::io::Result<GelMenu> {
+        let hand = Hand::of(&desk)?;
+        let seat = {
+            let mut b = desk.open();
+            b.seats_made += 1;
+            let id = b.seats_made;
+            b.seats.push(Seat {
+                id,
+                ..Default::default()
+            });
+            id
+        };
         Ok(GelMenu {
             desk,
-            thread: Some(thread),
+            seat,
+            _hand: hand,
             list: std::ptr::null(),
         })
+    }
+
+    /// What `change` leaves at its seat, for the thread to take.
+    fn say(&self, change: impl FnOnce(&mut Seat)) {
+        if let Some(s) = self.desk.open().seat(self.seat) {
+            change(s);
+        }
+        self.desk.bell.notify_all();
     }
 
     fn draw(&self, n: usize) {
@@ -441,24 +623,40 @@ impl GelMenu {
         // SAFETY: the buffer holds WORDS words (checked by `menu_bind`), kept by the Java object,
         // which writes it only between these calls.
         let words = unsafe { std::slice::from_raw_parts(self.list, n.min(WORDS)) };
-        let mut b = self.desk.open();
-        b.list.clear();
-        b.list.extend_from_slice(words);
-        b.fresh = true;
-        self.desk.bell.notify_all();
+        self.say(|s| {
+            s.list.clear();
+            s.list.extend_from_slice(words);
+            s.fresh = true;
+        });
+    }
+
+    /// Picture `id`, `w` px across: on the graphics chip, and its outline for when it lies on the goo.
+    fn picture(&self, id: i32, w: usize, h: usize, rgba: Vec<u8>) {
+        let outline = Mask::of_picture(w, h, &rgba);
+        {
+            let mut b = self.desk.open();
+            b.outlines.remove(&id);
+            if let Some(outline) = outline {
+                // (From the other end than the numbers an app gives outlines itself.)
+                b.outlines_made -= 1;
+                let own = b.outlines_made;
+                b.outlines.insert(id, (own, Arc::new(outline)));
+            }
+        }
+        let w = w as u32;
+        self.desk.ask(Job::Picture { id, w, rgba });
+    }
+
+    fn forget(&self, id: i32) {
+        self.desk.open().outlines.remove(&id);
+        self.desk.ask(Job::Forget(id));
     }
 }
 
 impl Drop for GelMenu {
     fn drop(&mut self) {
-        self.desk.open().closed = true;
-        self.desk.bell.notify_all();
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-        let mut b = self.desk.open();
-        b.jobs.clear();
-        b.held = false;
+        self.desk.let_go(self.seat);
+        self.say(|s| s.closed = true);
     }
 }
 
@@ -500,8 +698,8 @@ pub extern "system" fn menu_attach(
 ) -> jstring {
     let made = obj::<GelMenu>(h).ok_or("no menu".to_owned()).and_then(|t| {
         let window = Window::of(&env, &surface)?;
-        t.desk
-            .ask(Job::Attach(window, [w.max(1) as u32, ht.max(1) as u32]));
+        let px = [w.max(1) as u32, ht.max(1) as u32];
+        t.say(|s| (s.window, s.leave) = (Some((window, px)), false));
         Ok(())
     });
     chip::string(&env, made.err().as_deref().unwrap_or(""))
@@ -509,7 +707,7 @@ pub extern "system" fn menu_attach(
 
 pub extern "system" fn menu_detach(_env: JNIEnv, _c: JClass, h: jlong) {
     if let Some(t) = obj::<GelMenu>(h) {
-        t.desk.let_go();
+        t.desk.let_go(t.seat);
     }
 }
 
@@ -544,17 +742,13 @@ pub extern "system" fn menu_picture(
     }
     // SAFETY: a direct buffer of `room` bytes, live for the call.
     let rgba = unsafe { std::slice::from_raw_parts(at, bytes) }.to_vec();
-    t.desk.ask(Job::Picture {
-        id,
-        w: w as u32,
-        rgba,
-    });
+    t.picture(id, w as usize, ht as usize, rgba);
     1
 }
 
 pub extern "system" fn menu_forget(_env: JNIEnv, _c: JClass, h: jlong, id: jint) {
     if let Some(t) = obj::<GelMenu>(h) {
-        t.desk.ask(Job::Forget(id));
+        t.forget(id);
     }
 }
 
@@ -659,8 +853,8 @@ mod tests {
     #[test]
     fn a_menus_dot_shows_the_liquid_of_its_last_step() {
         let mut dot_words = vec![0u32; crate::fluid::SIZE];
-        let mut liquid = crate::fluid::stirred(&mut dot_words, 8);
-        let desk = crate::fluid::desk_of(&raw mut liquid as jlong).unwrap();
+        let liquid = crate::fluid::stirred(&mut dot_words, 8);
+        let desk = liquid.desk();
         let (card, look, water) = {
             let b = desk.open();
             (
@@ -699,19 +893,22 @@ mod tests {
     fn a_menu_gets_ready_by_itself_and_leaves_its_surface_when_told() {
         let mut dot_words = vec![0u32; crate::fluid::SIZE];
         let mut liquid = crate::fluid::stirred(&mut dot_words, 1);
-        let desk = crate::fluid::desk_of(&raw mut liquid as jlong).unwrap();
+        let desk = liquid.desk();
         let mut list = vec![0u32; WORDS];
         let words = dot();
         list[..words.len()].copy_from_slice(&words);
         let mut menu = GelMenu::new(desk.clone()).unwrap();
         menu.list = list.as_ptr();
-        desk.ask(Job::Picture {
-            id: 7,
-            w: 1,
-            rgba: vec![255; 4],
-        });
+        menu.picture(7, 1, 1, vec![255; 4]);
         menu.draw(words.len());
         said(&desk, "1 pictures");
+        // A second menu, as the settings' preview: on the same thread, with the same pictures.
+        let second = GelMenu::new(desk.clone()).unwrap();
+        second.picture(8, 1, 1, vec![255; 4]);
+        said(&desk, "2 pictures");
+        drop(second);
+        menu.picture(9, 1, 1, vec![255; 4]);
+        said(&desk, "3 pictures");
         // The graphics chip goes, and with it all the menu had there; another one starts anew.
         let before = desk.open().cards;
         desk.card(None);
@@ -721,7 +918,7 @@ mod tests {
         assert_eq!(desk.open().cards, before + 1);
         // No surface to leave: nothing to wait for.
         let asked = Instant::now();
-        desk.let_go();
+        desk.let_go(menu.seat);
         assert!(asked.elapsed() < LEAVE);
     }
 }

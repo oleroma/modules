@@ -149,6 +149,12 @@ const BACK_BEFORE: [(&str, f32); 31] = [
     ("back_random_width", 70.0),
     ("back_random_place", 100.0),
 ];
+
+/// Whether `name` is one of the light behind's ([`BACK_BEFORE`]).
+pub(super) fn was(name: &str) -> bool {
+    BACK_BEFORE.iter().any(|(n, _)| *n == name)
+}
+
 /// How bright a beam was over its life, its swelling and dying away counted, a share of its most.
 const BEAM_MEAN: f32 = 0.6;
 /// Half the way round Vinyl's record, mm: what Bright zones, a number to a turn, shared.

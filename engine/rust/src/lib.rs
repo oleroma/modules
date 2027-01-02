@@ -5,6 +5,7 @@ pub mod bank;
 pub mod blocks;
 pub mod body;
 pub mod click;
+pub mod dot;
 pub mod feedback;
 pub mod fluid;
 pub mod frame;

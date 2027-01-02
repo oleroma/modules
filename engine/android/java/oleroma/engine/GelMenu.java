@@ -30,7 +30,11 @@ public final class GelMenu implements AutoCloseable {
     private static final int WORDS = 1 << 15;
 
     // The list's entries (engine/rust menu::list).
-    private static final int SHAPE = 1, SHADOW = 2, LINE = 3, GLOWS = 4, INNER = 5, PICTURE = 6, GROUP = 7, END = 8, PASS = 9, GOO = 10;
+    private static final int SHAPE = 1, SHADOW = 2, LINE = 3, GLOWS = 4, INNER = 5, PICTURE = 6, GROUP = 7, END = 8, PASS = 9, GOO = 10,
+        MELT = 11, LEVEL = 12, RECTANGLE = 13, BAND = 14, STRIP = 15, BACKGROUND = 16, DOTS = 17, GLOW_ON_DOT = 18, ON_GOO = 19;
+
+    /** The finger the next shapes swell at ({@link #swell}). */
+    private float swellX, swellY, swellMost = 1f, swellReach, swellWiden;
 
     private final FloatBuffer floats;
     private final IntBuffer ints;
@@ -58,17 +62,14 @@ public final class GelMenu implements AutoCloseable {
 
     /**
      * A menu with {@code liquid} in its dot, on the graphics chip that runs it ({@link GelFluid#chip},
-     * asked for by the app); null when the engine isn't loaded, or is a file too old to draw a menu.
-     * One menu a liquid.
+     * asked for by the app); null when the engine isn't loaded. A liquid may have several, each with
+     * a surface of its own (a swipe's and the settings' preview): they share their pictures and the
+     * icons' mask, given to either.
      */
     public static GelMenu of(GelFluid liquid) {
         if (!Engine.available()) return null;
-        try {
-            long h = J.nNew(liquid.handle());
-            return h == 0 ? null : new GelMenu(liquid, h);
-        } catch (UnsatisfiedLinkError old) {
-            return null;
-        }
+        long h = J.nNew(liquid.handle());
+        return h == 0 ? null : new GelMenu(liquid, h);
     }
 
     /**
@@ -83,7 +84,11 @@ public final class GelMenu implements AutoCloseable {
     /** Which start of the graphics chip the menu is on, 0 while there is none. */
     public int start() { return J.nStart(handle.now()); }
 
-    /** The icons' mask ({@link #ICON}): the x and y of each corner of its outline, in radii round its middle. */
+    /**
+     * The icons' mask ({@link #ICON}): the x and y of each corner of its outline, in radii round its
+     * middle. An icon-shaped dot's liquid is walled in by it too, unless the app gave
+     * {@link GelFluid#region} cells of its own.
+     */
     public void outline(float[] xy) { J.nOutline(handle.now(), xy); }
 
     /**
@@ -100,6 +105,7 @@ public final class GelMenu implements AutoCloseable {
     public void begin() {
         n = 0;
         over = false;
+        still();
     }
 
     /** The frame as it was said since {@link #begin}, on the screen as soon as it takes it; an empty one clears it. */
@@ -200,6 +206,142 @@ public final class GelMenu implements AutoCloseable {
     public void end() {
         if (full(1)) return;
         put(END);
+    }
+
+    /**
+     * A pass of goo shapes said by name: those after it, up to the next pass, melt together over
+     * {@code merge} px, the dot into the panels over {@code blend} (0 not), edges {@code edgeSoft}
+     * (panels) and {@code dotSoft} (the rest) px soft; {@code glowOver}: the dot's inner glow is left
+     * for a {@link #GLOW}. ({@code fx}, {@code fy}): the finger, NaN when up. At most
+     * {@link #SHAPES_MAX} shapes a pass; each call below is one, a dot two or three.
+     */
+    public void melt(float merge, float blend, float edgeSoft, float dotSoft, boolean glowOver, float fx, float fy) {
+        if (full(9)) return;
+        put(MELT);
+        put(merge); put(blend); put(edgeSoft); put(dotSoft); put(glowOver ? 1f : 0f);
+        finger(fx, fy);
+    }
+
+    private void finger(float x, float y) {
+        boolean down = !Float.isNaN(x) && !Float.isNaN(y);
+        put(down ? 1f : 0f); put(down ? x : 0f); put(down ? y : 0f);
+    }
+
+    /** The pass's shapes after this are {@code opacity} (0 to 1) of themselves, those of a dimmed level tinted with {@code tint}. */
+    public void level(float opacity, int tint) {
+        if (full(3)) return;
+        put(LEVEL);
+        put(opacity);
+        put(tint);
+    }
+
+    /**
+     * The bands and strips after this swell as their items do near the finger at ({@code x},
+     * {@code y}) (NaN: none): {@code most} times as big right there, fading out {@code reach} px off,
+     * wider each way by {@code widen} px per unit of growth. Up to the next swell or {@link #still}.
+     */
+    public void swell(float x, float y, float most, float reach, float widen) {
+        swellX = x; swellY = y; swellMost = most; swellReach = reach; swellWiden = widen;
+    }
+
+    /** The bands and strips after this don't swell. */
+    public void still() { swell(Float.NaN, Float.NaN, 1f, 0f, 0f); }
+
+    private void swell() {
+        finger(swellX, swellY);
+        put(swellMost); put(swellReach); put(swellWiden);
+    }
+
+    /** A panel: that rectangle, its corners {@code corner} px round. */
+    public void rectangle(int color, float left, float top, float right, float bottom, float corner) {
+        if (full(7)) return;
+        put(RECTANGLE);
+        put(color);
+        put(left); put(top); put(right); put(bottom); put(corner);
+    }
+
+    /**
+     * A fan's band round ({@code x}, {@code y}): {@code radius} px out, {@code half} px thick each
+     * way, from one angle to the other (radians, 0 to the right, clockwise); a whole turn is a ring.
+     * {@code round}: its ends are round, past the angles; else flat, at them. {@code out}: how far out
+     * a point moves per unit of growth ({@link #swell}).
+     */
+    public void band(int color, float x, float y, float radius, float half, float from, float to, boolean round, float out) {
+        if (full(10 + 6)) return;
+        put(BAND);
+        put(color);
+        put(x); put(y); put(radius); put(half); put(from); put(to); put(round ? 1f : 0f);
+        swell();
+        put(out);
+    }
+
+    /**
+     * A straight panel's strip with round ends, {@code half} px thick each way, from one end circle's
+     * middle to the other's. ({@code outX}, {@code outY}): how far a point moves per unit of growth
+     * ({@link #swell}); only across the strip.
+     */
+    public void strip(int color, float x0, float y0, float x1, float y1, float half, float outX, float outY) {
+        if (full(9 + 6)) return;
+        put(STRIP);
+        put(color);
+        put(x0); put(y0); put(x1); put(y1); put(half);
+        swell();
+        put(outX); put(outY);
+    }
+
+    /** An icon's background, of {@link #shape}'s {@code type}, {@code r} round; {@code seated}: on its panel, which it doesn't swell. */
+    public void background(int color, int type, float x, float y, float r, boolean seated) {
+        if (full(7)) return;
+        put(BACKGROUND);
+        put(color);
+        put((float) type); put(x); put(y); put(r); put(seated ? 1f : 0f);
+    }
+
+    /**
+     * The goo dot, with the liquid in it: coloured and glowing as the settings say. Its head (x, y,
+     * r), its squash along {@code angle} and its rim's lobes round its path (4; null: none), its tail
+     * (x, y, r; null: none). ({@code pullX}, {@code pullY}): the finger that pulls a drop out of it
+     * (NaN: none), {@code share} (0 to 1) of the way there, at most {@code limit} radii (0: any).
+     */
+    public void dot(int type, float x, float y, float r, float squash, float angle, float[] rim, float[] tail, float pullX, float pullY, float share, float limit) {
+        if (full(19)) return;
+        put(DOTS);
+        put((float) type); put(x); put(y); put(r); put(squash); put(angle);
+        for (int q = 0; q < 4; q++) put(rim == null ? 0f : rim[q]);
+        for (int q = 0; q < 3; q++) put(tail == null ? 0f : tail[q]);
+        finger(pullX, pullY);
+        put(share); put(limit);
+    }
+
+    /** The goo dot where {@code trail} has it ({@link GelTrail#place}), the finger pulling at it as above. */
+    public void dot(int type, GelTrail trail, float pullX, float pullY, float share, float limit) {
+        if (full(19)) return;
+        put(DOTS);
+        put((float) type); put(trail.getX()); put(trail.getY()); put(trail.getR()); put(trail.bent(0)); put(trail.getAngle());
+        for (int q = 1; q <= 4; q++) put(trail.bent(q));
+        put(trail.getTailX()); put(trail.getTailY()); put(trail.getTailR());
+        finger(pullX, pullY);
+        put(share); put(limit);
+    }
+
+    /** A {@link #glow} behind an icon, that bends with the frame's {@link #dot} as it passes, wherever in the order that is. */
+    public void glowOnDot(int type, float x, float y, float r, int color) {
+        if (full(6)) return;
+        put(GLOW_ON_DOT);
+        put((float) type); put(x); put(y); put(r);
+        put(color);
+    }
+
+    /**
+     * Picture {@code id} lies on the goo in that rectangle: the liquid is shallow under what it shows,
+     * as the settings say. It draws nothing itself. Say every one; the engine takes those the dot
+     * touches. The app's own {@link GelFluid} icons, when it gives any, go before these.
+     */
+    public void onGoo(int id, float left, float top, float right, float bottom) {
+        if (full(6)) return;
+        put(ON_GOO);
+        put(id);
+        put(left); put(top); put(right); put(bottom);
     }
 
     /**

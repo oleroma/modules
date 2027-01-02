@@ -14,6 +14,9 @@ use engine::link::tools::{self, Values};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+#[path = "handoff/goo_draw.rs"]
+mod goo_draw;
+
 const APP: &str = "oryx-win";
 const DT: f32 = 1.0 / 60.0;
 

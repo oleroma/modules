@@ -133,6 +133,12 @@ const MUSIC_BEFORE: [(&str, f32); 13] = [
     ("music_quietest", -24.0),
 ];
 
+/// Whether `name` is a setting an older engine's gas had and [`carried`] turns into today's: of the
+/// music's jets before 0.72.0, or of the light behind before 0.78.0.
+pub fn was(name: &str) -> bool {
+    MUSIC_BEFORE.iter().any(|(n, _)| *n == name) || lights::was(name)
+}
+
 /// The music's jets as they were saved before 0.72.0, when they had sliders of their own, as today's
 /// settings: what to set so that they blow as they did. `saved` gives a setting's value by its name, the
 /// old ones' where saved and today's as they are now. Empty when nothing old is saved.

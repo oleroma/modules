@@ -16,7 +16,10 @@
 // cone, from a circle of radius a round the centre to one of radius b round (c, d); 8 magnified
 // band, panels only (`mband`): a radius, b half thickness, c d the angle of its middle and half its
 // sweep, e f the finger, [4] the magnification, its reach, how far a grown point moves out, and 1
-// for round ends plus twice how many px it widens per unit of growth; 9 the icon mask (a radius).
+// for round ends plus twice how many px it widens per unit of growth; 9 the icon mask (a radius);
+// 10 magnified strip, panels only (`mstrip`): a half the length between its round ends' middles, b half
+// thickness, c d the way it runs, e the finger's place along it from its middle, f how many px it widens
+// per unit of growth, [4] the magnification, its reach, and how far a grown point moves across it.
 // Groups: 0 panel (extra 1: a link of a chain, joined to the others with no melting), 1 icon
 // background ([4].x 1: seated on its panel), 2 accent (2.25: the liquid's own; extra its level's
 // opacity; [4] its skin glow's strength, thickness in px, and colour packed 8 bits a channel),
@@ -99,6 +102,13 @@ fn melt(dp: f32, dd: f32, r: f32) -> f32 {
     return mix(min(dp, dd), smin(dp, dd, r), w);
 }
 
+// How many times as big an item `d` from the finger is: `mag` right under it, easing to 1 at `reach`.
+fn swell(d: f32, reach: f32, mag: f32) -> f32 {
+    let t = d / max(reach, 0.001);
+    if (mag <= 1.0 || t >= 1.0) { return 1.0; }
+    return 1.0 + (mag - 1.0) * (1.0 + cos(3.14159265 * t)) * 0.5;
+}
+
 // A band magnified as its items are, point by point: at each angle a point of its middle line moves
 // out as an item there would, and is as thick there as that item's outline grows.
 struct Band { mid: vec2f, r: f32, half: f32, a: f32, ap: f32, finger: vec2f, mag: f32, reach: f32, out: f32, wrap: f32 };
@@ -106,11 +116,7 @@ struct Band { mid: vec2f, r: f32, half: f32, a: f32, ap: f32, finger: vec2f, mag
 // The band's middle line's point at angle a (xy) and its half thickness (z).
 fn band_point(b: Band, a: f32) -> vec3f {
     let dir = vec2f(cos(a), sin(a));
-    var m = 1.0;
-    if (b.mag > 1.0) {
-        let t = length(b.mid + dir * b.r - b.finger) / max(b.reach, 0.001);
-        if (t < 1.0) { m = 1.0 + (b.mag - 1.0) * (1.0 + cos(3.14159265 * t)) * 0.5; }
-    }
+    let m = swell(length(b.mid + dir * b.r - b.finger), b.reach, b.mag);
     return vec3f(b.mid + dir * (b.r + (m - 1.0) * b.out), b.half + (m - 1.0) * b.wrap);
 }
 
@@ -175,6 +181,49 @@ fn mband(i: i32, p: vec2f) -> f32 {
         return length(p - cn) - b.half;
     }
     return band_search(b, lo, hi, p);
+}
+
+// How far q is from strip i's circle at `t` along it, q along and across it from its middle.
+fn strip_gap(s1: vec4f, s4: vec4f, half: f32, t: f32, q: vec2f) -> f32 {
+    let g = swell(abs(t - s1.z), s4.y, s4.x) - 1.0;
+    return length(q - vec2f(t, g * s4.z)) - half - g * s1.w;
+}
+
+// A straight strip magnified as its items are: a circle at every point of it, moved across and grown as
+// an item there would be.
+fn mstrip(i: i32, p: vec2f) -> f32 {
+    let s0 = shape(i, 0);
+    let s1 = shape(i, 1);
+    let s4 = shape(i, 4);
+    let w = p - s0.xy;
+    let q = vec2f(dot(w, s1.xy), dot(w, vec2f(-s1.y, s1.x)));
+    let grow = max(s4.x - 1.0, 0.0);
+    let at = clamp(q.x, -s0.z, s0.z);
+    // Far from all it can bend through, a lower bound is enough: nothing melts there.
+    let across = q.y - clamp(q.y, min(grow * s4.z, 0.0), max(grow * s4.z, 0.0));
+    let bound = length(vec2f(q.x - at, across)) - s0.w - grow * s1.w;
+    if (bound > P.melt.x + 2.0) { return bound; }
+    // The nearest circle lies no further along than it can have moved and grown.
+    let span = s0.w + grow * (s1.w + abs(s4.z)) + 1.0;
+    if (grow <= 0.0 || abs(at - s1.z) >= s4.y + span) { return length(vec2f(q.x - at, q.y)) - s0.w; }
+    let lo = max(at - span, -s0.z);
+    var da = (min(at + span, s0.z) - lo) / 8.0;
+    var best = at;
+    var d = strip_gap(s1, s4, s0.w, at, q);
+    for (var j = 0; j < 9; j++) {
+        let t = lo + da * f32(j);
+        let g = strip_gap(s1, s4, s0.w, t, q);
+        if (g < d) { d = g; best = t; }
+    }
+    for (var j = 0; j < 5; j++) {
+        da *= 0.5;
+        let t0 = max(best - da, -s0.z);
+        let t1 = min(best + da, s0.z);
+        let g0 = strip_gap(s1, s4, s0.w, t0, q);
+        let g1 = strip_gap(s1, s4, s0.w, t1, q);
+        if (g0 < d && g0 <= g1) { d = g0; best = t0; } else if (g1 < d) { d = g1; best = t1; }
+    }
+    return d;
 }
 
 // p from the middle of the shape, on the plain shape: its squash and its rim's lobes undone (xy),
@@ -258,7 +307,7 @@ fn add_panel(f: ptr<function, Fields>, i: i32, p: vec2f, lb: f32, r: f32) {
     }
     if (lb >= (*f).dp + r) { return; }
     var d = 0.0;
-    if (s2.x > 7.5 && s2.x < 8.5) { d = mband(i, p); } else { d = dist(i, p); }
+    if (s2.x > 9.5) { d = mstrip(i, p); } else if (s2.x > 7.5 && s2.x < 8.5) { d = mband(i, p); } else { d = dist(i, p); }
     let h = join_share((*f).dp, d, r);
     (*f).dp = join_at((*f).dp, d, h, r);
     (*f).cp = mix(shape(i, 3), (*f).cp, h);

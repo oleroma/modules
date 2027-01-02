@@ -38,11 +38,16 @@ public final class GelTrail implements AutoCloseable {
     public static final float RIM_RATE = 10f;
 
     // The shared buffer (engine/android/src/trail.rs): the physics (13) and a liquid push (6) Java
-    // writes, then the state the engine writes.
-    private static final int PUSH = 13, IN = 19;
+    // writes, or a row's items (xs, ys, radii), then the state the engine writes.
+    private static final int PUSH = 13, ROW = 19;
+    /** The most items {@link #place} takes. */
+    public static final int ROW_MAX = 256;
+    private static final int IN = ROW + 3 * ROW_MAX;
     private static final int HEAD = IN, TAIL = IN + 1, SIZE_ = IN + 2, BOUNCE = IN + 3, SQUASH = IN + 4,
             RIM3X = IN + 5, RIM3Y = IN + 6, RIM4X = IN + 7, RIM4Y = IN + 8, RIMMED = IN + 9, RIM_SIZE = IN + 10,
-            DIRECTION = IN + 11, HEAD_BEFORE = IN + 12, STEP_MS = IN + 13, FINGER_SPEED = IN + 14, SIZE = IN + 15;
+            DIRECTION = IN + 11, HEAD_BEFORE = IN + 12, STEP_MS = IN + 13, FINGER_SPEED = IN + 14,
+            X = IN + 15, Y = IN + 16, R = IN + 17, TAIL_X = IN + 18, TAIL_Y = IN + 19, TAIL_R = IN + 20, ANGLE = IN + 21,
+            PER_ITEM = IN + 22, ARRIVING = IN + 23, BENT = IN + 24, SIZE = IN + 29;
 
     private static final boolean FAST = Engine.fastCalls();
 
@@ -69,7 +74,7 @@ public final class GelTrail implements AutoCloseable {
         handle.freeWith(body.handle);
     }
 
-    private long h() {
+    long h() {
         return handle.now();
     }
 
@@ -113,6 +118,53 @@ public final class GelTrail implements AutoCloseable {
         if (FAST) C.nCue(h(), to, now, taps.h()); else J.nCue(h(), to, now, taps.h());
     }
 
+    /**
+     * Where the dot is on the screen after {@link #step}, its row's first {@code n} items ({@link #ROW_MAX}
+     * at most) now at ({@code xs}, {@code ys}), the dot {@code rs} round on them times {@code scale}, px:
+     * {@link #getX} to {@link #getArriving}. ({@code fromX}, {@code fromY}), {@code fromR} round: a point
+     * outside the row it comes out of when it lights up, as a fan's hub (NaN: none).
+     */
+    public void place(float[] xs, float[] ys, float[] rs, int n, float scale, float fromX, float fromY, float fromR) {
+        int k = Math.max(0, Math.min(n, ROW_MAX));
+        put(ROW, xs, k);
+        put(ROW + ROW_MAX, ys, k);
+        put(ROW + 2 * ROW_MAX, rs, k);
+        if (FAST) C.nPlace(h(), k, scale, fromX, fromY, fromR); else J.nPlace(h(), k, scale, fromX, fromY, fromR);
+    }
+
+    private void put(int at, float[] from, int n) {
+        s.position(at);
+        s.put(from, 0, n);
+    }
+
+    /** The dot rests at ({@code x}, {@code y}), {@code r} px round, on none of its items: on the item its level grew out of. Up to the next {@link #place}. */
+    public void rest(float x, float y, float r) {
+        if (FAST) C.nRest(h(), x, y, r); else J.nRest(h(), x, y, r);
+    }
+
+    /**
+     * {@link #step} over items in two directions, as a grid's: toward item {@code to} (any number of
+     * it; -1: none) at ({@code x}, {@code y}), its items {@code pitch} px apart, its body thrown the way
+     * it goes. ({@code fingerVx}, {@code fingerVy}): the finger's speed, px a second (NaN unknown).
+     * True while it still moves.
+     */
+    public boolean stepOver(int to, float x, float y, float pitch, long now, GelPhysics physics, float fingerVx, float fingerVy, int rimLobes) {
+        use(physics);
+        return FAST ? C.nStepOver(h(), to, x, y, pitch, now, fingerVx, fingerVy, rimLobes)
+            : J.nStepOver(h(), to, x, y, pitch, now, fingerVx, fingerVy, rimLobes);
+    }
+
+    /** {@link #place} after {@link #stepOver}: the dot {@code r} px round on its items, times {@code scale}. */
+    public void placeOver(float r, float scale) {
+        if (FAST) C.nPlaceOver(h(), r, scale); else J.nPlaceOver(h(), r, scale);
+    }
+
+    /** {@link #cue} before {@link #stepOver}. */
+    public void cueOver(int to, GelPhysics physics, long now, GelTaps taps) {
+        use(physics);
+        if (FAST) C.nCueOver(h(), to, now, taps.h()); else J.nCueOver(h(), to, now, taps.h());
+    }
+
     /** Forgets the motion: the next step puts the accent straight where it belongs. */
     public void reset() {
         if (FAST) C.nReset(h()); else J.nReset(h());
@@ -140,6 +192,21 @@ public final class GelTrail implements AutoCloseable {
     /** How fast the finger moved along the row at the last step, items a second (NaN unknown). */
     public float getFingerSpeed() { return s.get(FINGER_SPEED); }
 
+    /** Where its head and the blob that follows it are, px, as its body throws it and breathes, as of the last {@link #place} (a radius of 0: none). */
+    public float getX() { return s.get(X); }
+    public float getY() { return s.get(Y); }
+    public float getR() { return s.get(R); }
+    public float getTailX() { return s.get(TAIL_X); }
+    public float getTailY() { return s.get(TAIL_Y); }
+    public float getTailR() { return s.get(TAIL_R); }
+    /** As placed: its squash, then its rim's lobes round its path (4); none with nowhere to go. */
+    float bent(int k) { return s.get(BENT + k); }
+    /** The way its squash lies, radians, and how many of its radii the next item is off. */
+    public float getAngle() { return s.get(ANGLE); }
+    public float getPerItem() { return s.get(PER_ITEM); }
+    /** Whether it is still on its way from outside the row: another frame is due. */
+    public boolean getArriving() { return s.get(ARRIVING) != 0f; }
+
     /** Its gel body: read it, or drive it, as swipely's {@code trail.body}. Freed with the trail. */
     public GelBody getBody() { return body; }
 
@@ -163,6 +230,11 @@ public final class GelTrail implements AutoCloseable {
         @CriticalNative static native void nCue(long h, int to, long now, long taps);
         @CriticalNative static native void nReset(long h);
         @CriticalNative static native float nTailR(long h, float r);
+        @CriticalNative static native void nPlace(long h, int n, float scale, float fromX, float fromY, float fromR);
+        @CriticalNative static native void nRest(long h, float x, float y, float r);
+        @CriticalNative static native boolean nStepOver(long h, int to, float x, float y, float pitch, long now, float vx, float vy, int rimLobes);
+        @CriticalNative static native void nPlaceOver(long h, float r, float scale);
+        @CriticalNative static native void nCueOver(long h, int to, long now, long taps);
     }
 
     static final class J {
@@ -177,5 +249,10 @@ public final class GelTrail implements AutoCloseable {
         static native void nCue(long h, int to, long now, long taps);
         static native void nReset(long h);
         static native float nTailR(long h, float r);
+        static native void nPlace(long h, int n, float scale, float fromX, float fromY, float fromR);
+        static native void nRest(long h, float x, float y, float r);
+        static native boolean nStepOver(long h, int to, float x, float y, float pitch, long now, float vx, float vy, int rimLobes);
+        static native void nPlaceOver(long h, float r, float scale);
+        static native void nCueOver(long h, int to, long now, long taps);
     }
 }
