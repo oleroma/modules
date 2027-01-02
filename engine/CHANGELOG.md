@@ -24,6 +24,9 @@ was there; the bridge's API number is 29.
 - **The phone's power mode and screen rate** (`Device.read`), battery saver and OnePlus' and Oppo's own modes counted in.
 - **Speaker or headphones** (`GelSound.follow`): `output` is kept right as headphones come and go.
 - The shadow's direction and length from the lamp were the engine's already: `GelFrame.lamp`'s `out[6]` and `out[7]`.
+- **What Swipely found taking 0.82.0 in**: rings that spread under a still finger keep the goo dot awake (`GelDot.next` counts
+  them). `goo(GLOW, add)` goes by the settings: an all-clear skin's glow is light only added, whatever `add` says.
+  `vibration` is never longer than set. `restore` leaves out of `became` what does nothing in the app.
 - What an app must change: nothing to stay as it is, but Swipely must be built with this engine's classes (API 29). Each app
   takes the calls above and drops its own code for them. Oryx turns the feature `update` on in its engine dependency.
 

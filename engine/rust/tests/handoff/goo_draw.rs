@@ -374,89 +374,58 @@ fn which() {
             start.elapsed().as_secs_f32()
         );
     };
-    let edge = ("fn edgeAt(p: vec2f) -> f32 {", "fn edgeAt(p: vec2f) -> f32 {\n if (true) { let c = clamp(p, vec2f(20.0), max(SHAPE.xy - 20.0, vec2f(20.0))); return 20.0 - distance(p, c); }\n return 0.0;\n}\nfn edgeOld(p: vec2f) -> f32 {");
     let whole = "return liquidAt(p);";
-    try_it(
-        "edge+stir",
-        "return vec4f(edgeAt(p), stirAt(p), 0.0, 0.0);",
-        &[],
+    let deep = "return vec4f(depthAt(p, 4.0), stirAt(p), 0.0, 0.0);";
+    let size = "let size = vec2f(textureDimensions(edgeMap));";
+    let loads = ("    let a = mix(textureLoad(edgeMap, i, 0).r, textureLoad(edgeMap, vec2i(j.x, i.y), 0).r, t.x);\n    let b = mix(textureLoad(edgeMap, vec2i(i.x, j.y), 0).r, textureLoad(edgeMap, j, 0).r, t.x);\n    return mix(a, b, t.y)",
+        "    return textureLoad(edgeMap, i, 0).r");
+    let maps = (
+        "    let s = vec2f(textureDimensions(m));\n    return textureSampleLevel(m,",
+        "    let s = flowN2() + 2.0;\n    return textureSampleLevel(m,",
     );
-    try_it(
-        "edge+depth4",
-        "return vec4f(edgeAt(p), depthAt(p, 4.0), 0.0, 0.0);",
-        &[],
+    let noclamp = ("let j = min(i + 1, vec2i(size) - 1);", "let j = i + 1;");
+    let uints = (
+        "let i = vec2i(f);\n    let j = min(i + 1, vec2i(size) - 1);",
+        "let i = vec2u(f);\n    let j = min(i + 1, vec2u(size) - 1);",
     );
-    try_it(
-        "depth4+stir",
-        "return vec4f(depthAt(p, 4.0), stirAt(p), 0.0, 0.0);",
-        &[],
-    );
-    try_it(
-        "depth0+depth4",
-        "return vec4f(depthAt(p, 0.0), depthAt(p, 4.0), 0.0, 0.0);",
-        &[],
-    );
-    try_it(
-        "edge+shoal",
-        "return vec4f(edgeAt(p), shoalAt(p), 0.0, 0.0);",
-        &[],
-    );
-    try_it(
-        "stir+shoal",
-        "return vec4f(stirAt(p), shoalAt(p), 0.0, 0.0);",
-        &[],
-    );
-    try_it("edge+glint", "return vec4f(edgeAt(p)) + glintAt(p);", &[]);
-    try_it("edge+height", "return vec4f(edgeAt(p)) + hgtAt(p);", &[]);
-    try_it("shoal+height", "return vec4f(shoalAt(p)) + hgtAt(p);", &[]);
-    try_it("liquid, edge by sums", whole, &[edge]);
-    try_it(
-        "liquid, edge by sums, no shoal",
-        whole,
-        &[
-            edge,
-            (
-                "    return mix(a, b, t.y);\n}\n\n// How stirred",
-                "    return 0.0;\n}\n\n// How stirred",
-            ),
-        ],
-    );
-    try_it(
-        "liquid, edge by sums, no maps",
-        whole,
-        &[edge, ("return LIQUID.on.x > 0.5;", "return false;")],
-    );
-    try_it(
-        "liquid, no maps",
-        whole,
-        &[("return LIQUID.on.x > 0.5;", "return false;")],
-    );
-    try_it("liquid, edge sampled", whole, &[
-        ("@group(2) @binding(3) var edgeMap: texture_2d<f32>;", "@group(2) @binding(3) var edgeMap: texture_2d<f32>;\nfn edgeTexel(i: vec2i) -> f32 { return textureLoad(edgeMap, i, 0).r; }"),
-        ("textureLoad(edgeMap, i, 0).r, textureLoad(edgeMap, vec2i(j.x, i.y), 0).r", "edgeTexel(i), edgeTexel(vec2i(j.x, i.y))"),
-        ("textureLoad(edgeMap, vec2i(i.x, j.y), 0).r, textureLoad(edgeMap, j, 0).r", "edgeTexel(vec2i(i.x, j.y)), edgeTexel(j)"),
-    ]);
-    try_it(
-        "liquid, skin as numbers",
-        whole,
-        &[(
-            "LIQUID.water, LIQUID.skin.z, 1.0, LIQUID.skin.y, LIQUID.skin.x, LIQUID.glow,",
-            "vec4f(0.1, 0.5, 0.9, 0.5), 1.0, 1.0, 4.0, 0.5, vec4f(1.0),",
-        )],
-    );
-    try_it(
-        "liquid, middle as numbers",
-        whole,
-        &[(
-            "let wide = SHAPE.z;\n    let mid = 0.5 * SHAPE.xy;",
-            "let wide = 20.0;\n    let mid = vec2f(80.0, 20.0);",
-        )],
-    );
-    try_it(
-        "liquid, no glow",
-        whole,
-        &[("LIQUID.skin.x, LIQUID.glow", "0.0, vec4f(0.0)")],
-    );
+    for (name, body) in [("whole", whole), ("deep", deep)] {
+        try_it(
+            &format!("{name}, size by sums"),
+            body,
+            &[(size, "let size = ceil(SHAPE.xy) + 48.0;")],
+        );
+        try_it(&format!("{name}, maps' size by sums"), body, &[maps]);
+        try_it(
+            &format!("{name}, both sizes by sums"),
+            body,
+            &[(size, "let size = ceil(SHAPE.xy) + 48.0;"), maps],
+        );
+        try_it(&format!("{name}, one load"), body, &[loads]);
+        try_it(&format!("{name}, no clamp"), body, &[noclamp]);
+        try_it(
+            &format!("{name}, whole numbers unsigned"),
+            body,
+            &[
+                uints,
+                ("vec2i(j.x, i.y)", "vec2u(j.x, i.y)"),
+                ("vec2i(i.x, j.y)", "vec2u(i.x, j.y)"),
+            ],
+        );
+        try_it(
+            &format!("{name}, outside by max"),
+            body,
+            &[(
+                "- distance(at, c);",
+                "- max(abs(at.x - c.x), abs(at.y - c.y));",
+            )],
+        );
+        try_it(
+            &format!("{name}, one load, size by sums"),
+            body,
+            &[loads, (size, "let size = ceil(SHAPE.xy) + 48.0;")],
+        );
+        try_it(&format!("{name}, edge has a bound group of maps"), body, &[("var edgeMap: texture_2d<f32>;", "var edgeMap: texture_2d<f32>;\nvar<private> EDGE_KEPT: vec2f = vec2f(0.0);"), (size, "if (EDGE_KEPT.x == 0.0) { EDGE_KEPT = vec2f(textureDimensions(edgeMap)); }\n    let size = EDGE_KEPT;")]);
+    }
     let start = std::time::Instant::now();
     let hand = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| by_hand(on, &look, &l)));
     println!(
