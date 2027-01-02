@@ -95,7 +95,7 @@ impl Place {
 #[derive(Clone, Copy)]
 pub(super) enum Carried {
     Flow,
-    Aux,
+    Spun,
     Push,
     Height,
     Mass,
@@ -130,15 +130,15 @@ impl Regrid {
         };
         let entries = [
             "cs_flow",
-            "cs_aux",
+            "cs_spun",
             "cs_push",
             "cs_height",
             "cs_mass",
             "cs_fields",
         ];
-        let [flow, aux, push, height, mass, fields] = super::all_of(entries, pipeline);
+        let [flow, spun, push, height, mass, fields] = super::all_of(entries, pipeline);
         Regrid {
-            passes: [flow, aux, push, height, mass],
+            passes: [flow, spun, push, height, mass],
             fields,
             uniforms: uniform_buffer(device, "liquid regrid", UNIFORM_BYTES),
         }
@@ -169,8 +169,8 @@ impl Regrid {
         [from, fed, to]: [&wgpu::Texture; 3],
     ) {
         let (read, write) = match what {
-            Carried::Flow | Carried::Aux | Carried::Height => (1, 3),
-            Carried::Push => (1, 5),
+            Carried::Flow | Carried::Height => (1, 3),
+            Carried::Push | Carried::Spun => (1, 5),
             Carried::Mass => (1, 4),
         };
         let pipeline = &self.passes[what as usize];
