@@ -7,8 +7,6 @@
 //! Units: CSS px (DIPs), `dpr` device px each. A point is given from the shape's middle.
 
 #[cfg(feature = "gpu")]
-pub mod backlight;
-#[cfg(feature = "gpu")]
 mod chip;
 pub mod follow;
 #[cfg(feature = "gpu")]
@@ -18,6 +16,8 @@ pub mod gas;
 pub mod gel;
 mod icons;
 pub mod jets;
+#[cfg(feature = "gpu")]
+pub mod lights;
 pub mod music;
 mod pace;
 pub mod perf;

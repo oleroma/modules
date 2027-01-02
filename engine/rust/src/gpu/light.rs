@@ -1,10 +1,13 @@
-//! The light behind a gas's solid ([`Lamp`], light.wgsl): beams from its rim that show only where
-//! there is gas, dimmed by the gas they went through, and scattered on inside it, so a thick cloud
-//! glows from within and throws a shadow behind it.
+//! The light of a gas ([`Lights`], light.wgsl): a [`Lamp`]'s behind the solid in it, which leaves the
+//! solid's rim and shows only where there is gas, dimmed by the gas it went through and scattered on
+//! inside it, so a thick cloud is lit from within and throws a shadow behind it; and the gas's own
+//! [`Glow`].
 //!
-//! It is made to cost little beside the gas: the beams are [`RAYS`] rays, whatever the gas's grid;
-//! what scatters is soft, so it is solved on a grid of at most [`CELLS_MOST`] cells; and only the
-//! picture it makes ([`Light::shown`]) is as fine as the gas.
+//! It is made to cost little beside the gas: the straight light is [`RAYS`] rays, whatever the gas's
+//! grid; what scatters is soft, so it is solved on a grid of at most [`CELLS_MOST`] cells, and not at all
+//! with no scattering; and only the picture ([`Light::shown`]) is as fine as the gas. It is all that is
+//! made for the glow alone. The glare round it ([`Bloom`]) is a second, coarse picture, as an app shows it
+//! over what stands in front of the gas too.
 
 use super::{f32_bytes, grid, READ_FORMAT};
 use std::collections::HashMap;
@@ -12,8 +15,8 @@ use std::collections::HashMap;
 /// Rays round the lamp and places along each (written into light.wgsl).
 pub const RAYS: usize = 1024;
 const PLACES: usize = 256;
-/// After how many changes the rim light's bumps come again (written into light.wgsl).
-pub const BUMPS_AGAIN: u32 = 256;
+/// After how many changes the lamp's patches come again (written into light.wgsl).
+pub const PATCHES_AGAIN: u32 = 256;
 /// The most cells the scattered light is solved on: six times as many looked the same, to 4 steps of
 /// 8-bit colour, and cost several times as much.
 const CELLS_MOST: f32 = 5_000.0;
@@ -29,42 +32,82 @@ const RAYS_GROUP: u32 = 32;
 /// Bytes a ray takes: four half floats.
 const RAY_BYTES: u64 = 8;
 
-/// The light now, and the gas it goes through. Lengths are design units.
+/// A gas's light now. Lengths are design units.
 #[derive(Clone, Debug)]
-pub struct Lamp {
-    /// The light that leaves the rim round it, [`RAYS`] places clockwise from the left, 1 as bright
-    /// as white is: the beams' and the rim light's.
-    pub rim: Vec<[f32; 2]>,
-    /// Its colour, linear.
-    pub colour: [f32; 3],
-    /// The gas's own colour, linear, where it carries none.
-    pub gas: [f32; 3],
-    /// How far from the rim the light has faded to half; endless: it only spreads.
-    pub falloff: f32,
-    /// How far the rim light's edge bulges out and dents in, a share of that, 0..1.
-    pub bulge: f32,
-    /// How big a bulge is, how much finer ones ride on it (0..1), and how many times each has turned
-    /// into another (the bumps come again after [`BUMPS_AGAIN`]).
-    pub bump: f32,
-    pub detail: f32,
-    pub bumps: f32,
-    /// Which bumps they are.
-    pub seed: u32,
-    /// How far light gets through gas as thick as 1 before a third of it is left (1 / e).
-    pub reach: f32,
-    /// How much of the light the gas stops goes on inside it, 0..1; the rest leaves it.
-    pub inside: f32,
-    /// How far off the screen the thickest gas stands, for the light to shade it round; 0 flat.
-    pub relief: f32,
-    /// How thick the dust in the air is, everywhere: beams show in it where there is no gas.
-    pub dust: f32,
-    /// The gas's grid (left, top, width, height), and the solid (centre and radius) the lamp is
-    /// behind.
+pub struct Lights {
+    pub lamp: Option<Lamp>,
+    pub glow: Option<Glow>,
+    /// The gas's own colours where it carries none.
+    pub colours: Colours,
+    pub bloom: Option<Bloom>,
+    /// The gas's grid (left, top, width, height), and the solid in it (centre and radius).
     pub rect: [f32; 4],
-    pub body: [f32; 3],
+    pub body: Option<[f32; 3]>,
 }
 
-impl Lamp {
+/// The most colours a gas has of its own.
+pub const COLOURS_MOST: usize = 4;
+
+/// A gas's own colours, linear, the first the main one, and how they lie in it.
+#[derive(Clone, Debug)]
+pub struct Colours {
+    /// One to [`COLOURS_MOST`].
+    pub all: Vec<[f32; 3]>,
+    /// How far the gas goes from the main one to patches of all of them, 0..1; how big a patch is, and how
+    /// many times each has turned into another.
+    pub variety: f32,
+    pub patch: f32,
+    pub turned: f32,
+}
+
+/// The glare of the gas's light.
+#[derive(Clone, Debug)]
+pub struct Bloom {
+    /// The share of the light that is spread, and how far.
+    pub strength: f32,
+    pub size: f32,
+}
+
+/// The lamp behind the solid.
+#[derive(Clone, Debug)]
+pub struct Lamp {
+    /// Its light, linear, 1 as bright as white is.
+    pub colour: [f32; 3],
+    /// How wide it shows itself past the solid's edge.
+    pub edge: f32,
+    /// How far from the rim the light has faded to half; endless: it only spreads.
+    pub reach: f32,
+    /// How far light gets through gas as thick as 1 before a third of it is left (1 / e).
+    pub through: f32,
+    /// How much of the light the gas stops goes on inside it, 0..1; the rest leaves it.
+    pub scatter: f32,
+    /// How far off the screen the thickest gas stands, for the light to shade it round; 0 flat.
+    pub relief: f32,
+    /// How thick the dust in the air is, everywhere: the light shows in it where there is no gas.
+    pub dust: f32,
+    /// How unlike the light is round the rim, in brightness and reach, 0..1; how big a patch of it is;
+    /// and how many times each has turned into another (they come again after [`PATCHES_AGAIN`]).
+    pub uneven: f32,
+    pub patch: f32,
+    pub turned: f32,
+}
+
+/// The gas's own glow.
+#[derive(Clone, Debug)]
+pub struct Glow {
+    /// 1: as bright as white where the gas is thick.
+    pub strength: f32,
+    /// How much more the thicker gas glows than there is more of it, 0..1.
+    pub depth: f32,
+    /// How many times brighter the fastest gas glows, less one, and what is fast (a second).
+    pub speed: f32,
+    pub fast: f32,
+}
+
+/// The numbers of light.wgsl's `Lamp`.
+const BLOCK: usize = 52;
+
+impl Lights {
     /// The coarse grid's cells each way: square ones, at most [`CELLS_MOST`].
     fn cells(&self) -> [u32; 2] {
         let [w, h] = [self.rect[2].max(1e-3), self.rect[3].max(1e-3)];
@@ -72,26 +115,60 @@ impl Lamp {
         [w, h].map(|x| (x / cell).floor().max(CELLS_LEAST) as u32)
     }
 
-    fn block(&self, cells: [u32; 2]) -> [f32; 28] {
+    fn block(&self, cells: [u32; 2]) -> [f32; BLOCK] {
         let [x, y, w, h] = self.rect;
-        let [cx, cy, r] = self.body;
+        let [cx, cy, r] = self.body.unwrap_or([x + w / 2.0, y + h / 2.0, 0.0]);
         // As far as the grid's furthest corner.
         let far = (cx - x).max(x + w - cx).hypot((cy - y).max(y + h - cy));
         let [across, down] = cells.map(|n| n as f32);
-        let ([lr, lg, lb], [gr, gg, gb]) = (self.colour, self.gas);
-        #[rustfmt::skip]
-        let block = [
-            x, y, w, h,
-            cx, cy, r, far.max(r * 1.01),
-            lr, lg, lb, self.inside,
-            gr, gg, gb, 1.0 / self.reach.max(1e-3),
-            across, down, w / across, h / down,
-            self.dust, 1.0 / self.falloff.max(1e-3), self.detail, self.seed as f32,
-            self.bulge, 1.0 / self.bump.max(1e-3), self.bumps, self.relief,
-        ];
+        let over = |x: f32| 1.0 / x.max(1e-3);
+        let mut block = [0.0; BLOCK];
+        block[..8].copy_from_slice(&[x, y, w, h, cx, cy, r, far.max(r * 1.01)]);
+        let c = &self.colours;
+        for (k, rgb) in c.all.iter().take(COLOURS_MOST).enumerate() {
+            block[12 + 4 * k..15 + 4 * k].copy_from_slice(rgb);
+        }
+        let count = c.all.len().min(COLOURS_MOST) as f32;
+        block[28..32].copy_from_slice(&[c.variety, over(c.patch), c.turned, count]);
+        block[32..36].copy_from_slice(&[across, down, w / across, h / down]);
+        if let Some(l) = &self.lamp {
+            let [lr, lg, lb] = l.colour;
+            block[8..12].copy_from_slice(&[lr, lg, lb, l.scatter]);
+            block[15] = over(l.through);
+            block[36..40].copy_from_slice(&[l.dust, over(l.reach), l.edge, l.relief]);
+            block[40..43].copy_from_slice(&[l.uneven, over(l.patch), l.turned]);
+        }
+        if let Some(g) = &self.glow {
+            block[44..48].copy_from_slice(&[g.strength, g.depth, g.speed, over(g.fast)]);
+        }
+        if let Some(b) = &self.bloom {
+            block[48..50].copy_from_slice(&[b.strength, b.size / (w / across)]);
+        }
         block
     }
+
+    /// Whether pass `w` has anything to do for this light.
+    fn needs(&self, w: Work) -> bool {
+        match (w, &self.lamp) {
+            (Work::Shown, _) => true,
+            (Work::Bloom, _) => self.bloom.is_some(),
+            (Work::Straight, lamp) => lamp.is_some(),
+            (Work::Scattered, lamp) => lamp.as_ref().is_some_and(|l| l.scatter > 0.0),
+        }
+    }
 }
+
+/// What a pass is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Work {
+    Straight,
+    Scattered,
+    Shown,
+    Bloom,
+}
+
+/// How an app reads a gas's light: its shader's functions.
+pub const READ_WGSL: &str = include_str!("gas_read.wgsl");
 
 /// What a pass binds: the numbers are light.wgsl's.
 type Bound<'a> = (u32, wgpu::BindingResource<'a>);
@@ -106,10 +183,14 @@ struct Passes {
     gather: wgpu::ComputePipeline,
     glow: wgpu::ComputePipeline,
     shown: wgpu::ComputePipeline,
+    seen: wgpu::ComputePipeline,
+    across: wgpu::ComputePipeline,
+    down: wgpu::ComputePipeline,
 }
 
 /// A pass ready to run.
 struct Ready {
+    work: Work,
     pipeline: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
     groups: [u32; 2],
@@ -120,9 +201,10 @@ struct Lit {
     /// The gas's grid and its colour these passes read.
     of: (wgpu::Texture, Option<wgpu::Texture>),
     cells: [u32; 2],
-    lamp: wgpu::Buffer,
-    rim: wgpu::Buffer,
+    lights: wgpu::Buffer,
     shown: wgpu::Texture,
+    bloom: wgpu::Texture,
+    blooms: bool,
     passes: Vec<Ready>,
 }
 
@@ -141,10 +223,15 @@ impl Light {
         }
     }
 
-    /// The light gas `key` sends to the eye ([`READ_FORMAT`], linear, a texel a cell of its grid), to
-    /// add to its picture; none with no lamp.
+    /// The light gas `key` sends to the eye ([`READ_FORMAT`], linear, a texel a cell of its grid), for
+    /// the app to show; none with no light.
     pub fn shown(&self, key: &str) -> Option<&wgpu::Texture> {
         self.lit.get(key).map(|l| &l.shown)
+    }
+
+    /// The glare of that light ([`Bloom`]), on a coarse grid over the same place, while there is any.
+    pub fn bloom(&self, key: &str) -> Option<&wgpu::Texture> {
+        self.lit.get(key).filter(|l| l.blooms).map(|l| &l.bloom)
     }
 
     /// Puts gas `key`'s light out.
@@ -159,28 +246,28 @@ impl Light {
         queue: &wgpu::Queue,
         key: &str,
         (gas, colour): (&wgpu::Texture, Option<&wgpu::Texture>),
-        lamp: &Lamp,
+        lights: &Lights,
         times: Option<wgpu::ComputePassTimestampWrites>,
     ) {
-        let cells = lamp.cells();
+        let cells = lights.cells();
         let fits = |l: &Lit| l.of.0 == *gas && l.of.1.as_ref() == colour && l.cells == cells;
         if !self.lit.get(key).is_some_and(fits) {
             let passes = self.passes.get_or_insert_with(|| Passes::new(device));
-            let made = Lit::new(device, queue, passes, (gas, colour), cells, lamp);
+            let made = Lit::new(device, queue, passes, (gas, colour), cells, lights);
             self.lit.insert(key.to_owned(), made);
         }
-        let Some(lit) = self.lit.get(key) else { return };
-        queue.write_buffer(&lit.lamp, 0, &f32_bytes(&lamp.block(cells)));
-        let mut rim = lamp.rim.clone();
-        rim.resize(RAYS, [0.0; 2]);
-        queue.write_buffer(&lit.rim, 0, &f32_bytes(rim.as_flattened()));
+        let Some(lit) = self.lit.get_mut(key) else {
+            return;
+        };
+        lit.blooms = lights.bloom.is_some();
+        queue.write_buffer(&lit.lights, 0, &f32_bytes(&lights.block(cells)));
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("gas light"),
                 timestamp_writes: times,
             });
-            for r in &lit.passes {
+            for r in lit.passes.iter().filter(|r| lights.needs(r.work)) {
                 pass.set_pipeline(&r.pipeline);
                 pass.set_bind_group(0, &r.group, &[]);
                 pass.dispatch_workgroups(r.groups[0], r.groups[1], 1);
@@ -200,7 +287,7 @@ impl Passes {
     fn new(device: &wgpu::Device) -> Passes {
         let source = format!(
             "const RAYS: i32 = {RAYS};\nconst PLACES: i32 = {PLACES};\n\
-             const AGAIN: i32 = {BUMPS_AGAIN};\n{}",
+             const AGAIN: i32 = {PATCHES_AGAIN};\n{}{READ_WGSL}",
             include_str!("light.wgsl")
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -227,6 +314,9 @@ impl Passes {
             gather: pipeline("cs_gather"),
             glow: pipeline("cs_glow"),
             shown: pipeline("cs_shown"),
+            seen: pipeline("cs_seen"),
+            across: pipeline("cs_across"),
+            down: pipeline("cs_down"),
         }
     }
 }
@@ -247,6 +337,7 @@ fn buffer(
 
 fn ready(
     device: &wgpu::Device,
+    work: Work,
     pipeline: &wgpu::ComputePipeline,
     bound: &[Bound],
     size: [u32; 2],
@@ -260,6 +351,7 @@ fn ready(
         })
         .collect();
     Ready {
+        work,
         pipeline: pipeline.clone(),
         group: device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gas light"),
@@ -345,7 +437,14 @@ impl Cascades {
         let rays = |n: u32| self.rays[n as usize].as_entire_binding();
         let cones = |n: u32| self.cones[(n & 1) as usize].as_entire_binding();
         let pass = |pipeline, bound: &[Bound], wide| {
-            ready(device, pipeline, bound, [wide, across], [GROUP; 2])
+            ready(
+                device,
+                Work::Scattered,
+                pipeline,
+                bound,
+                [wide, across],
+                [GROUP; 2],
+            )
         };
         let mut all = Vec::new();
         for n in 0..=TRACED.min(top) {
@@ -384,7 +483,7 @@ impl Lit {
         passes: &Passes,
         (gas, colour): (&wgpu::Texture, Option<&wgpu::Texture>),
         cells: [u32; 2],
-        lamp: &Lamp,
+        lights: &Lights,
     ) -> Lit {
         use wgpu::BindingResource::{Sampler, TextureView};
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -392,13 +491,12 @@ impl Lit {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let block = lamp.block(cells);
-        let cell = block[18];
+        let block = lights.block(cells);
+        let cell = block[34];
         let size = [gas.width(), gas.height()];
         let uniform = wgpu::BufferUsages::UNIFORM;
         let storage = wgpu::BufferUsages::STORAGE;
-        let numbers = buffer(device, "lamp", size_of_val(&block) as u64, uniform);
-        let rim = buffer(device, "lamp rim", (RAYS * 8) as u64, storage);
+        let numbers = buffer(device, "gas lights", size_of_val(&block) as u64, uniform);
         let beams = buffer(device, "beams", (RAYS * PLACES * 4) as u64, storage);
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let shown = grid(device, size, READ_FORMAT);
@@ -415,15 +513,10 @@ impl Lit {
         let beams_in = || (8, beams.as_entire_binding());
         let square = [GROUP; 2];
 
-        let bound = [
-            u(),
-            smooth(),
-            gas_in(),
-            (7, rim.as_entire_binding()),
-            (9, beams.as_entire_binding()),
-        ];
+        let bound = [u(), smooth(), gas_in(), (9, beams.as_entire_binding())];
         let mut all = vec![ready(
             device,
+            Work::Straight,
             &passes.beams,
             &bound,
             [RAYS as u32, 1],
@@ -438,7 +531,14 @@ impl Lit {
             beams_in(),
             (16, TextureView(&medium)),
         ];
-        all.push(ready(device, &passes.fill, &bound, cells, square));
+        all.push(ready(
+            device,
+            Work::Scattered,
+            &passes.fill,
+            &bound,
+            cells,
+            square,
+        ));
         let cascades = Cascades::new(device, cells);
         for turn in 0..TURNS {
             let through = (&medium, &sampler);
@@ -456,7 +556,14 @@ impl Lit {
             (15, cascades.sum.as_entire_binding()),
             (16, TextureView(&glow)),
         ];
-        all.push(ready(device, &passes.glow, &bound, cells, square));
+        all.push(ready(
+            device,
+            Work::Scattered,
+            &passes.glow,
+            &bound,
+            cells,
+            square,
+        ));
         let bound = [
             u(),
             smooth(),
@@ -466,13 +573,37 @@ impl Lit {
             beams_in(),
             (16, TextureView(&out)),
         ];
-        all.push(ready(device, &passes.shown, &bound, size, square));
+        all.push(ready(
+            device,
+            Work::Shown,
+            &passes.shown,
+            &bound,
+            size,
+            square,
+        ));
+        // (The light as shown, on the coarse grid, and spread across and down it.)
+        let seen = view(&grid(device, cells, READ_FORMAT));
+        let across = view(&grid(device, cells, READ_FORMAT));
+        let bloom = grid(device, cells, READ_FORMAT);
+        let spread = [
+            (&passes.seen, &out, &seen),
+            (&passes.across, &seen, &across),
+            (&passes.down, &across, &view(&bloom)),
+        ];
+        for (k, (pass, from, to)) in spread.into_iter().enumerate() {
+            let mut bound = vec![u(), (5, TextureView(from)), (16, TextureView(to))];
+            if k == 0 {
+                bound.push(smooth());
+            }
+            all.push(ready(device, Work::Bloom, pass, &bound, cells, square));
+        }
         Lit {
             of: (gas.clone(), colour.cloned()),
             cells,
-            lamp: numbers,
-            rim,
+            lights: numbers,
             shown,
+            bloom,
+            blooms: false,
             passes: all,
         }
     }
@@ -490,24 +621,20 @@ mod tests {
             (2560.0, 1440.0),
             (900.0, 30.0),
         ] {
-            let lamp = Lamp {
-                rim: Vec::new(),
-                colour: [1.0; 3],
-                gas: [1.0; 3],
-                falloff: f32::INFINITY,
-                bulge: 0.0,
-                bump: 1.0,
-                detail: 0.0,
-                bumps: 0.0,
-                seed: 1,
-                reach: 100.0,
-                inside: 0.5,
-                relief: 0.0,
-                dust: 0.0,
+            let lights = Lights {
+                lamp: None,
+                glow: None,
+                colours: Colours {
+                    all: vec![[1.0; 3]],
+                    variety: 0.0,
+                    patch: 1.0,
+                    turned: 0.0,
+                },
+                bloom: None,
                 rect: [0.0, 0.0, w, h],
-                body: [w / 2.0, h / 2.0, 100.0],
+                body: None,
             };
-            let [across, down] = lamp.cells();
+            let [across, down] = lights.cells();
             assert!((across * down) as f32 <= CELLS_MOST, "{across} × {down}");
             let square = (w / across as f32) / (h / down as f32);
             assert!((square - 1.0).abs() < 0.1, "{w} × {h}: {square}");

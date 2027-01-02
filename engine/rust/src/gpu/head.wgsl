@@ -130,7 +130,9 @@ fn sim_rim(p: vec2<f32>) -> vec3<f32> {
     let i = i32(floor(at));
     let left = textureLoad(t_rim, vec2<i32>(((i % n) + n) % n, 0), 0);
     let right = textureLoad(t_rim, vec2<i32>((((i + 1) % n) + n) % n, 0), 0);
-    let band = exp(-max(r - 1.0, 0.0) / SIM_RIM_DEEP) * smoothstep(0.985, 1.0, r);
+    // (Nothing is left of it at the end of its reach: cut off there, it drew faint steps in thin gas.)
+    let last = exp(-(SIM_RIM_REACH - 1.0) / SIM_RIM_DEEP);
+    let band = (exp(-max(r - 1.0, 0.0) / SIM_RIM_DEEP) - last) / (1.0 - last) * smoothstep(0.985, 1.0, r);
     let leaves = mix(left, right, fract(at)) * band;
     let push = out * leaves.y + vec2<f32>(-out.y, out.x) * leaves.z;
     return vec3<f32>(leaves.x * SIM_RIM_GAS, push * radius * SIM_RIM_PUSH);

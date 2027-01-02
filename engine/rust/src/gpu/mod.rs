@@ -1148,7 +1148,7 @@ pub struct Fluid {
     clock: Clocked,
     /// Reads how fast a gas flows ([`Fluid::frame_with`]), made with the first that asks.
     speed: Option<fastest::OfAGas>,
-    /// The light behind each gas's body.
+    /// Each gas's light.
     light: light::Light,
 }
 
@@ -1497,27 +1497,32 @@ impl Fluid {
         sim.last.map(|_| &sim.grids[READ])
     }
 
-    /// Lights fluid `key` as it is now with `lamp` behind its body; none puts it out.
+    /// Works out fluid `key`'s light as it is now; none puts it out.
     pub(crate) fn light(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         key: &str,
-        lamp: Option<&light::Lamp>,
+        lights: Option<&light::Lights>,
     ) {
         let sim = self.sims.get(key).and_then(|s| s.as_ref().ok());
-        let (Some(lamp), Some(sim)) = (lamp, sim.filter(|s| s.last.is_some())) else {
+        let (Some(lights), Some(sim)) = (lights, sim.filter(|s| s.last.is_some())) else {
             self.light.out(key);
             return;
         };
         let grids = (&sim.grids[READ], sim.coloured.then(|| &sim.grids[HUE]));
         self.light
-            .step(device, queue, key, grids, lamp, self.clock.pass());
+            .step(device, queue, key, grids, lights, self.clock.pass());
     }
 
     /// The light fluid `key` sends to the eye ([`Fluid::light`]), while it is lit.
     pub(crate) fn lit(&self, key: &str) -> Option<&wgpu::Texture> {
         self.light.shown(key)
+    }
+
+    /// The glare of that light, while there is any.
+    pub(crate) fn bloom(&self, key: &str) -> Option<&wgpu::Texture> {
+        self.light.bloom(key)
     }
 
     /// The mass each cell of fluid `key` holds past its rest, ρ − 1 (R32Float; a wall holds its
