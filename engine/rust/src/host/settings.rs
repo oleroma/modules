@@ -195,9 +195,9 @@ settings! {
     NOTE_LOUD_WIDTH = "Track volume" "note_loud_width" "Louder is wider" 0.0, 0.0, 200.0, 5.0,
         "How much wider a loud note's jet is than a quiet one's, %: 0 all alike; 100 as much as it is louder. The loudest have the widths of Jets from notes, the others less.";
     DEVICE_VOLUME = "Device volume" "device_volume" "Device volume drives" 0.0, 0.0, 1.0, 1.0,
-        "Whether how far up the phone's or computer's volume is moves the jets, all of them, as the sliders below say. Off, the jets are the same at any volume.";
+        "Whether how far up the phone's or computer's volume is moves the jets, all of them, as the sliders below say. Off, it moves none of them. At volume 0 an app on a phone hears no music, so no note blows a jet either way.";
     DEVICE_POWER = "Device volume" "device_power" "Stronger" 100.0, 0.0, 300.0, 5.0,
-        "How much harder the jets blow with the volume all the way up, %: 100 twice as hard. With the volume at 0 they blow as they are set; halfway up, by half of this.";
+        "How much harder the jets blow with the volume all the way up, %: 100 twice as hard; halfway up, by half of this.";
     DEVICE_GAS = "Device volume" "device_gas" "More gas" 100.0, 0.0, 300.0, 5.0,
         "How much more gas the jets carry with the volume all the way up, %.";
     DEVICE_WIDTH = "Device volume" "device_width" "Wider" 0.0, 0.0, 300.0, 5.0,

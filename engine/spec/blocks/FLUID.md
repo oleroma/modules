@@ -545,8 +545,8 @@ of when and where a jet starts and how long it lives, which the note says.
 | Track volume | Louder is stronger (`note_loud`) | % | 0–200 | 100 |  | How much harder the jet of a note that is loud in the track blows than a quiet one's, %: 100 as much as it is louder, by the loudest of its kind lately; 0 all alike; more, and the quiet ones blow hardly at all. How loud the phone or computer plays doesn't matter here. |
 | Track volume | Louder has more gas (`note_loud_gas`) | % | 0–200 | 100 |  | How much more gas a loud note's jet carries than a quiet one's, %: 0 all alike; 100 as much as it is louder. |
 | Track volume | Louder is wider (`note_loud_width`) | % | 0–200 | 0 |  | How much wider a loud note's jet is than a quiet one's, %: 0 all alike; 100 as much as it is louder. The loudest have the widths of Jets from notes, the others less. |
-| Device volume | Device volume drives (`device_volume`) | – | 0–1 | 0 |  | Whether how far up the phone's or computer's volume is moves the jets, all of them, as the sliders below say. Off, the jets are the same at any volume. |
-| Device volume | Stronger (`device_power`) | % | 0–300 | 100 |  | How much harder the jets blow with the volume all the way up, %: 100 twice as hard. With the volume at 0 they blow as they are set; halfway up, by half of this. |
+| Device volume | Device volume drives (`device_volume`) | – | 0–1 | 0 |  | Whether how far up the phone's or computer's volume is moves the jets, all of them, as the sliders below say. Off, it moves none of them. At volume 0 an app on a phone hears no music, so no note blows a jet either way. |
+| Device volume | Stronger (`device_power`) | % | 0–300 | 100 |  | How much harder the jets blow with the volume all the way up, %: 100 twice as hard; halfway up, by half of this. |
 | Device volume | More gas (`device_gas`) | % | 0–300 | 100 |  | How much more gas the jets carry with the volume all the way up, %. |
 | Device volume | Wider (`device_width`) | % | 0–300 | 0 |  | How much wider the jets are with the volume all the way up, %. |
 | Listening | Lows up to (`lows_to`) | Hz | 60–500 | 200 |  | Sounds below this pitch are lows, Hz, for everything that follows the music. |
@@ -573,7 +573,7 @@ of when and where a jet starts and how long it lives, which the note says.
 - **Louder in the track** (0.76.0), at the loudest a sound has been: its jet's strength, gas and width each go with
   that loudness to the power of their own slider (Track volume). As the sound dies its jet dies with it at any of them.
 - **The device's volume** (`gases.volume`, 0.76.0) is another thing: with Device volume drives on, every jet's Strength,
-  Gas and Width are 1 + slider × volume times themselves. At 0 they are as set.
+  Gas and Width are 1 + slider × volume times themselves. (At volume 0 Android hands an app silence, so notes blow no jets there.)
 - **It may be several** (0.73.0). The number is thrown once, as the sound starts, and each jet has dice of its own. With
   Room in sight, a place counts only if the point that far out from the rim is inside the gas's rectangle; after 24
   throws without one the first counts. A jet keeps its place on the solid as long as it lasts.

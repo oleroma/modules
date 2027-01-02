@@ -124,7 +124,7 @@ mod tests {
     }
 
     #[test]
-    fn the_devices_volume_moves_the_jets_only_when_asked_and_never_stops_them() {
+    fn the_devices_volume_moves_the_jets_only_when_asked() {
         let at = |on: f32, volume: f32| {
             let mut v = set(&[
                 (S::DEVICE_VOLUME, on),
@@ -137,7 +137,7 @@ mod tests {
         };
         let set = at(0.0, 0.0);
         assert_eq!(at(0.0, 1.0), set, "off");
-        assert_eq!(at(1.0, 0.0), set, "silent");
+        assert_eq!(at(1.0, 0.0), set, "all the way down");
         let [power, gas, width] = set;
         assert_eq!(at(1.0, 0.5), [2.0 * power, gas, 1.25 * width]);
         assert_eq!(at(1.0, 1.0), [3.0 * power, gas, 1.5 * width]);
