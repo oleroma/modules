@@ -21,6 +21,20 @@ It only manages utility app specific stuff").
   page one and its rule for which frames step, calls `turn`, `rate` and `needs`, and carries coverColour and
   colourPick over to the new settings.
 
+## 0.79.0
+
+A gas's step does about half the reading for the same picture (Vinyl's gas took 11.7 ms of a frame's 16.7 on the
+phone, and over 20 in its worst seconds).
+
+- Passes that read the same cells are one: a step of Vinyl's gas is 33 passes, were 47. At the phone's 424 × 924 cells
+  two steps read 145 million cells, were 272 million (47 % fewer), and move about 455 MB, were 771 MB (an estimate).
+  On software graphics that is a third less time. Not measured on a phone yet.
+- The gas's colour is kept in half floats. Over a second of Vinyl's gas in eleven scenes (sealed, squeezable, swiped,
+  a ring, eddies, cling, thick, paused) a colour is at most 3 steps of 255 off 0.77.0's, and 8 in one cell of a lifted
+  gas. The amount of gas and the steps a frame takes are the same.
+- No workgroup memory is added: it made the phone slower before (PR 47).
+- What an app must change: nothing.
+
 ## 0.78.0
 
 Needs an app change: Wall

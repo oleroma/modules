@@ -317,7 +317,7 @@ fn cs_surface(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(o_hgt, c, vec4<f32>(0.0, 0.0, 0.0, 1.0));
         return;
     }
-    // The water's own, which a floor under the text doesn't push off (`sim_div`); the look draws
+    // The water's own, which a floor under the text doesn't push off (`cs_sim_begin`); the look draws
     // the text's dip at each pixel (`shoal`).
     let dt = u.grid.w;
     let h = (textureLoad(t_read, c, 0).x - 1.0) * u.k3.x;
@@ -855,7 +855,7 @@ fn cs_maps(@builtin(global_invocation_id) id: vec3<u32>) {
         tilt = vec2<f32>(128.0 / 255.0);
     }
     // The surface's height (blue): the water's. A floor under the text pushes none off
-    // (`sim_div`), so it is smooth across the text's edge whatever the cells; the look draws the
+    // (`cs_sim_begin`), so it is smooth across the text's edge whatever the cells; the look draws the
     // text's dip at each pixel from its own zone (`shoal`), its one depth there, so the water's
     // edge over the text is as sharp as the letters and never steps with the grid (Olex
     // 2026-12-17: Oryx's rough edges "of depth map", then a double ring). Over a floor the

@@ -1064,6 +1064,114 @@ fn hue_at(grid: &[Vec<[f32; 4]>], x: f32, y: f32) -> [f32; 4] {
 }
 
 #[test]
+fn a_gass_colour_stays_as_strong_as_the_gas_however_often_it_is_stepped() {
+    // The colour rides in half floats, blurred in stages: had each one cut off what a half float can't
+    // hold, the gas would have turned plain within seconds.
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    fluid.picture(&device, &queue, "colour", Some(([2, 1], &RED_BLUE)));
+    let e = Effects {
+        colour: Some(3.0),
+        spread: 2.0,
+        ..Effects::default()
+    };
+    let mut step = boxed(app(1.0, 0.0, 0.0), 0.0);
+    step.fade = 0.2;
+    for k in 0..480 {
+        fluid
+            .step_with(
+                &device,
+                &queue,
+                "colour",
+                TWO_COLOURS,
+                &step,
+                &e,
+                f64::from(k) / 240.0,
+            )
+            .expect("the shader compiles");
+    }
+    let gas = densities(&device, &queue, fluid.read("colour").unwrap());
+    let hue = cells(&device, &queue, fluid.colour("colour").unwrap());
+    let (mut all, mut tinted) = (0.0, 0.0);
+    for (g, c) in gas.iter().flatten().zip(hue.iter().flatten()) {
+        all += g;
+        tinted += g * c[3];
+    }
+    // (All the gas is poured coloured; blurred further than its gas, a little colour is past where the gas is.)
+    assert!(
+        tinted / all > 0.95,
+        "{tinted} of {all} gas is still coloured"
+    );
+}
+
+#[test]
+fn a_coloured_gass_step_stays_as_few_passes_as_it_was_made() {
+    // Each pass is a walk over the grid's memory, and that is what a phone's frame waits for. This gas
+    // took 42 before 0.79.0.
+    let (device, queue, _turn) = device();
+    let mut fluid = Fluid::new(&device);
+    fluid.picture(&device, &queue, "few", Some(([2, 1], &RED_BLUE)));
+    let e = Effects {
+        colour: Some(3.0),
+        spread: 2.0,
+        viscosity: 0.02,
+        ..Effects::default()
+    };
+    let step = Step {
+        cells: 424,
+        ..boxed(app(1.0, 0.0, 0.0), 4.0)
+    };
+    fluid
+        .step_with(&device, &queue, "few", TWO_COLOURS, &step, &e, 0.0)
+        .expect("the shader compiles");
+    let status = fluid.status();
+    assert!(status.contains(" steps of 30 passes"), "{status}");
+}
+
+#[test]
+fn a_thin_gass_friction_in_one_pass_is_what_its_sweeps_make_of_it() {
+    // A fluid as thick everywhere has its friction solved in one pass, one with a thickness of its own in
+    // five: made as thick everywhere, the second flows as the first does, round a wall too.
+    let (device, queue, _turn) = device();
+    let e = Effects {
+        viscosity: 2.0,
+        ..Effects::default()
+    };
+    let run = |wgsl: &str| {
+        let mut fluid = Fluid::new(&device);
+        for k in 0..30 {
+            let mut step = boxed(app(f32::from(u8::from(k < 15)), 1.0, 1.0), 4.0);
+            step.drag = 1.0;
+            fluid
+                .step_with(
+                    &device,
+                    &queue,
+                    "thin",
+                    wgsl,
+                    &step,
+                    &e,
+                    f64::from(k) / 60.0,
+                )
+                .expect("the shader compiles");
+        }
+        (
+            cells(&device, &queue, fluid.read("thin").unwrap()),
+            fluid.status(),
+        )
+    };
+    let (thin, passes) = run(STIR);
+    let thickness = "fn gas_thickness(c: vec2<i32>) -> f32 { return 1.0; }";
+    let (swept, more) = run(&format!("{STIR}{thickness}"));
+    assert_ne!(passes, more, "one took fewer passes");
+    let top = fastest(&swept);
+    assert!(top > 1.0, "it flows: {top}");
+    for (a, b) in thin.iter().flatten().zip(swept.iter().flatten()) {
+        let off = (a[1] - b[1]).hypot(a[2] - b[2]);
+        assert!(off < 0.005 * top, "{a:?} and {b:?}, {top} at the fastest");
+    }
+}
+
+#[test]
 fn gas_carries_the_colour_of_the_picture_where_it_was_poured() {
     let (device, queue, _turn) = device();
     let mut fluid = Fluid::new(&device);

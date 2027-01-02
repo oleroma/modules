@@ -11,7 +11,7 @@ other amounts, so smoke over water, thick smoke or thin ink need no switch.
 |---|---|---|
 | Runs in | swipely, Oryx, the playground; the reference | Wall; later Oryx if it wants bigger grids |
 | Grid | up to ~12,000 cells (`most_cells`) | tens to hundreds of thousands (Vinyl: 640 × 81) |
-| Numbers | `f32`, swipely's bit for bit (`spec/fluid`) | Full-float grids (`Rgba32Float`, `Rg32Float`, `R32Float`; read as `Rgba16Float`), compute passes, each a dispatch in one compute pass a frame |
+| Numbers | `f32`, swipely's bit for bit (`spec/fluid`) | Full-float grids (`Rgba32Float`, `Rg32Float`, `R32Float`; read as `Rgba16Float`, and a gas's colour kept in it), compute passes, each a dispatch in one compute pass a frame |
 
 Both take the same recipe and pass the same shared cases (on the graphics card within a tolerance,
 as the look's golden pictures are). Until a block exists on both, a recipe that uses it runs only
@@ -133,7 +133,9 @@ equations with different materials; the plan is the doc "Physically based fluid 
   multigrid cycles on the pressure solve's coarser grids, so honey is as thick as its number
   says at any cell size and step. (Engine 0.26 mixed each cell toward its neighbours once a
   step by min(ν dt / h², 0.24): nothing above about 1 mm²/s was any thicker.) A fluid with no
-  viscosity skips the solve and its drag acts with the forces.
+  viscosity skips the solve and its drag acts with the forces. A thin fluid as thick everywhere
+  (Vinyl's gas) needs one red and one black sweep, done in one pass (`cs_sim_thin`, 0.79.0; test
+  `a_thin_gass_friction_in_one_pass_is_what_its_sweeps_make_of_it`).
 - **A raised floor (shallows under text and icons).** The text's or an icon's zone is a floor
   under the liquid as deep as Shallows › Depth leaves the water there (Olex 2026-12-17: "where
   depth is 0, water cant pass there, so it naturally avoids that zone, and if theres some depth
@@ -336,8 +338,17 @@ Colour mixing need on this grid (`spread_stages`), usually two to six. (One step
 made most of the slider do nothing on a fine grid.) What the small eddies mix in stays held to
 0.24 of a cell's area a step. Test `gas_spreads_as_far_as_its_spread_says_on_any_grid`.
 
+**As few passes as the step needs** (0.79.0). What a step costs on a phone is the grids it reads and
+writes, not its sums, so passes that read the same cells are one: the flow's divergence, its spin and
+the pressure's first red half sweep (`cs_sim_begin`), a coarser grid's first sweep (`cs_sim_start2`),
+what a coarser grid adds with the red half sweep after it (`cs_sim_lift_red`). The pressure's grid
+holds beside each pressure how solid its cell is, so a neighbour is one read, and what is left
+unsettled is asked only where the sweep before left anything. What the app's shader reads is written
+in a frame's last step alone. It takes no workgroup memory for it: on a phone that was 2 to 4 times
+slower in an ink pass (PR 47). Test `a_coloured_gass_step_stays_as_few_passes_as_it_was_made`.
+
 **A floor under a side** (text at a Depth) lets as much through it in what the flow packs
-(`sim_div`) as in what the pressure moves (`sim_face`), and a cell with every side shut has no
+(`cs_sim_begin`) as in what the pressure moves (`sim_face`), and a cell with every side shut has no
 pressure: sealed, one asked for a pressure without end (test
 `sealed_the_liquid_goes_round_text_and_settles`).
 
@@ -748,7 +759,8 @@ never gives more energy than the carry took. Test: `swirl_never_tears_the_gas_in
 The graphics card's passes used to zero a value that was not finite or past a limit (`sim_sane`)
 and cap the flow's speed (`sim_speed`). Engine 0.20.0 fixed their three causes at the root and
 removed both: swirl is energy-safe, fast gas is traced in hops of at most a cell, and the solver's
-grids are full floats (the grid shaders read stays half floats, which every device filters).
+grids are full floats (the grid shaders read stays half floats, which every device filters; so is a
+gas's colour since 0.79.0, rounded to the nearest by `sim_half`, as some cards cut off what doesn't fit).
 `tests/gpu_fluid.rs` checks that swirl never adds energy. Vinyl's look is no longer byte-identical
 to Wall's old gas: Olex (2026-12-10) wants only the baseline shared, and Wall's look may change.
 
