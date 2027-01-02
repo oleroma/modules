@@ -71,6 +71,8 @@ final class EngineUpdateReference {
         refuses(s, "needs a newer Swipely");
         publish(7, LIBRARY, ",\"abi\":\"x86_64-windows\"");
         refuses(s, "another processor");
+        publish(7, LIBRARY, ",\"kind\":\"another\"");
+        refuses(s, "can't be read");
         publish(7, LIBRARY, ",\"size\":99999999999");
         refuses(s, "size");
         for (String bad : new String[] {",\"file\":\"../a\"", ",\"file\":\"\"", ",\"build\":-1", ",\"size\":\"x\"", ",\"version\":{}", ",\"version\":\"a\\\"\""}) {

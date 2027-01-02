@@ -1,5 +1,16 @@
 # engine changelog
 
+## 0.83.1
+
+Needs an app change: swipely, oryx-win
+
+Two faults in 0.83.0's "Update engine", found by Oryx as it took the engine's in place of its own (0.83.0 has no release of its
+own).
+
+- A signed engine whose `kind` is neither `release` nor `test` is refused, on the phone too. It was taken as a release.
+- `update::Engines`: an update that fails is told to the log given to `start` too ("engine update: …"), not only to the page.
+- What an app must change: as for 0.83.0.
+
 ## 0.83.0
 
 Needs an app change: swipely, oryx-win

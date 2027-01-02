@@ -54,6 +54,9 @@ pub enum State {
     Failed(String),
 }
 
+/// Where the app hears what happened, from either thread.
+type Says = Box<dyn Fn(&str) + Send>;
+
 /// The app's engine file, and the button that gets the newest. One an app.
 pub struct Engines {
     place: Place,
@@ -61,6 +64,8 @@ pub struct Engines {
     load: fn(&Path, &str) -> Result<Link, String>,
     state: Mutex<State>,
     version: AtomicU64,
+    /// The app's log, once started.
+    says: Mutex<Option<Says>>,
 }
 
 fn load(file: &Path, name: &str) -> Result<Link, String> {
@@ -89,17 +94,19 @@ impl Engines {
             load,
             state: Mutex::new(State::Idle),
             version: AtomicU64::new(0),
+            says: Mutex::new(None),
         })
     }
 
     /// Takes the file if there is one, and from then on looks at it twice a second on a thread of its
     /// own, going over to a new one while the app runs. `says` what happened, each time the engine
-    /// changed or a file wasn't taken, for the app's log (and to draw again). Once, as the app starts,
+    /// changed, a file wasn't taken or an update failed, for the app's log (and to draw again). Once, as the app starts,
     /// after live tuning does.
     pub fn start(self: &Arc<Self>, says: impl Fn(&str) + Send + 'static) -> std::io::Result<()> {
         self.clean_copies();
+        *self.log() = Some(Box::new(says));
         let mut seen = modified(&self.place.file);
-        says(&self.take(seen));
+        self.tell(&self.take(seen));
         let mut proving = Some(Instant::now());
         let me = self.clone();
         let looking = std::thread::Builder::new().name("engine-file".into());
@@ -113,7 +120,7 @@ impl Engines {
             if seen != now {
                 seen = now;
                 proving = Some(Instant::now());
-                says(&me.take(now));
+                me.tell(&me.take(now));
             }
         })?;
         Ok(())
@@ -204,6 +211,16 @@ impl Engines {
         }
     }
 
+    fn log(&self) -> MutexGuard<'_, Option<Says>> {
+        self.says.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn tell(&self, what: &str) {
+        if let Some(says) = &*self.log() {
+            says(what);
+        }
+    }
+
     fn now(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -245,15 +262,23 @@ impl Engines {
                 let _ = me.updated(&*get);
             });
         if let Err(e) = started {
-            self.say(State::Failed(e.to_string()));
+            self.failed(&e.to_string());
         }
     }
 
     /// Gets it here and now, and says how it ended.
     fn updated(&self, get: &Get) -> Result<String, String> {
         let ended = self.newest(get);
-        self.say(ended.clone().map_or_else(State::Failed, State::Done));
+        match &ended {
+            Ok(how) => self.say(State::Done(how.clone())),
+            Err(why) => self.failed(why),
+        }
         ended
+    }
+
+    fn failed(&self, why: &str) {
+        self.say(State::Failed(why.into()));
+        self.tell(&format!("engine update: {why}"));
     }
 
     fn newest(&self, get: &Get) -> Result<String, String> {
@@ -438,6 +463,10 @@ mod tests {
         assert_eq!(e.running(), Running::Downloaded(7));
         let again = e.updated(&publish(NEWER, LIBRARY));
         assert_eq!(again.unwrap(), "Oryx has the newest engine.");
+        // One that fails is in the app's log too.
+        e.update(Box::new(|_, _| Err("no network".into())));
+        assert_eq!(said(), "engine update: no network");
+        assert_eq!(e.state(), State::Failed("no network".into()));
     }
 
     /// Taken away it is the app's own engine again; one that isn't an engine, one that ends the app and
