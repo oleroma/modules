@@ -101,8 +101,20 @@ impl Pace {
         self.follow(vals);
     }
 
-    /// A frame ended ([`Host::frame_time`]), the settings `vals`.
+    /// A frame ended ([`Host::frame_time`]), the settings `vals`: [`Pace::record`] and [`Pace::pace`].
     pub fn frame(&mut self, vals: &[f32], work_ms: f32, interval_ms: f32) -> Step {
+        self.record(vals, work_ms, interval_ms);
+        self.pace(vals, work_ms, interval_ms)
+    }
+
+    /// For the governor: a frame that came by itself at the full rate.
+    pub fn pace(&mut self, vals: &[f32], work_ms: f32, interval_ms: f32) -> Step {
+        self.follow(vals);
+        self.gov.frame(work_ms, interval_ms)
+    }
+
+    /// For the record: any frame, `gap_ms` after the one before.
+    pub fn record(&mut self, vals: &[f32], work_ms: f32, gap_ms: f32) {
         self.follow(vals);
         let (cells, hz) = (self.dot_cells(vals), self.gov.plan().liquid_hz);
         let governor = &self.gov;
@@ -111,8 +123,7 @@ impl Pace {
             cells,
             hz,
         };
-        self.record.frame(work_ms, interval_ms, spent);
-        self.gov.frame(work_ms, interval_ms)
+        self.record.frame(work_ms, gap_ms, spent);
     }
 
     /// The governor in a line, for a readout ([`record::governor_line`]).

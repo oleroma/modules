@@ -72,7 +72,11 @@ impl Manifest {
             Some(Manifest {
                 build: count("build")?,
                 version: text("version")?,
-                test: text("kind")? == "test",
+                test: match text("kind")?.as_str() {
+                    "release" => false,
+                    "test" => true,
+                    _ => return None,
+                },
                 file: text("file").filter(|f| plain(f))?,
                 size: count("size")?,
                 sha256: text("sha256")?,
@@ -217,7 +221,12 @@ pub(crate) mod tests {
         );
         assert_eq!(why("abi", "\"arm64-v8a\""), "it is for another machine");
         assert!(why("size", "1e15").contains("size"));
-        for (name, v) in [("build", "-1"), ("size", "1.5"), ("version", "3")] {
+        for (name, v) in [
+            ("build", "-1"),
+            ("size", "1.5"),
+            ("version", "3"),
+            ("kind", "\"another\""),
+        ] {
             assert!(why(name, v).contains("read"), "{name}");
         }
         for file in ["../engine.dll", ".engine", "a/b", "a?b", ""] {

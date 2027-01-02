@@ -78,8 +78,10 @@ public final class GelDot implements AutoCloseable {
     }
 
     /**
-     * A frame that came by itself ended: the app's thread worked {@code workMs}, {@code intervalMs}
-     * after the one before. The engine lowers the frame rate when the device can't keep up.
+     * Every frame, as the one after it starts, before its {@link #begin}: the app's thread worked
+     * {@code workMs} on it, and this one came {@code intervalMs} after it. All are in the {@link #record};
+     * by those that {@link #next} asked for at the full rate, the engine lowers the frame rate when the
+     * device can't keep up.
      */
     public void work(float workMs, float intervalMs) {
         if (FAST) C.nWork(h(), workMs, intervalMs); else J.nWork(h(), workMs, intervalMs);
@@ -168,8 +170,8 @@ public final class GelDot implements AutoCloseable {
     public int steps() { return (int) s.get(STEPS); }
 
     /**
-     * The frames' record, always on: the latest run of frames that lasted 2 seconds or more, its last
-     * 6 seconds, as CSV for the app to write to a file. Null when there is nothing new: ask after
+     * The frames' record, always on: the latest swipe (to {@link #gone}) that lasted 2 seconds or more, its
+     * rests counted in, its last 6 seconds, as CSV for the app to write to a file. Null when there is nothing new: ask after
      * {@link #gone} and now and then while the menu is open.
      */
     public String record() { return J.nRecord(h()); }

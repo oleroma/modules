@@ -71,6 +71,8 @@ final class EngineUpdateReference {
         refuses(s, "needs a newer Swipely");
         publish(7, LIBRARY, ",\"abi\":\"x86_64-windows\"");
         refuses(s, "another processor");
+        publish(7, LIBRARY, ",\"kind\":\"another\"");
+        refuses(s, "can't be read");
         publish(7, LIBRARY, ",\"size\":99999999999");
         refuses(s, "size");
         for (String bad : new String[] {",\"file\":\"../a\"", ",\"file\":\"\"", ",\"build\":-1", ",\"size\":\"x\"", ",\"version\":{}", ",\"version\":\"a\\\"\""}) {
@@ -124,8 +126,21 @@ final class EngineUpdateReference {
         Files.writeString(s.library().toPath(), "an enginE");
         check(!s.start(0, 0), "changed since");
         off(s, EngineUpdate.Off.REFUSED, "It didn't pass the check.");
+        // Its library didn't load, as it turns out a while after the start: the app's log hears of it then.
+        s.switchOn(7000);
+        List<String> log = new ArrayList<>();
+        EngineUpdate.log = log::add;
+        EngineUpdate.settle(s, s.installed(), true);
+        check(log.isEmpty() && s.installed().off == null, "it loaded");
+        EngineUpdate.settle(s, s.installed(), false);
+        off(s, EngineUpdate.Off.NOT_LOADED, "Its library didn't load.");
+        check(log.equals(List.of("engine 9.0.0 is off: its library didn't load")) && EngineUpdate.note().equals(log.get(0)), "told: " + log);
+
+        // What an older app kept beside it goes too, but not the last build's number.
+        File dir = s.library().getParentFile().getParentFile();
+        Files.writeString(new File(dir, "state.json").toPath(), "{}");
         s.remove();
-        check(s.installed() == null && !s.library().exists(), "removed");
+        check(s.installed() == null && List.of(dir.list()).equals(List.of("newest-build")), "removed: " + List.of(dir.list()));
     }
 
     private static void modes() {

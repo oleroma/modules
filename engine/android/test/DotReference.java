@@ -50,11 +50,16 @@ public final class DotReference {
 
             // Its frames' record: nothing yet of a run this short, then kept once it is long enough.
             check(dot.record() == null && dot.recordLine().equals("Record –"), "no record: " + dot.recordLine());
-            for (int k = 0; k < 150; k++) dot.work(2f, 20f);
+            // (A swipe is one, the second it rested in the middle too.)
+            for (int k = 0; k < 150; k++) {
+                dot.work(2f, 20f);
+                now += k == 75 ? 1000 : 20;
+                dot.begin(now);
+            }
             check(dot.governorLine().startsWith("GovN ") && dot.frameLine().startsWith("50 fps"), dot.governorLine() + ", " + dot.frameLine());
             dot.gone(sound);
             String csv = dot.record();
-            check(csv != null && csv.startsWith("t_ms,gap_ms,") && dot.record() == null, "the record, once");
+            check(csv != null && csv.startsWith("t_ms,gap_ms,") && csv.contains(",1000.00,") && dot.record() == null, "the record, once");
             check(dot.recordSummary().startsWith("Last kept run: 150 frames"), dot.recordSummary());
 
             // A liquid started afresh and left alone rests: no frame is due and it isn't stepped.

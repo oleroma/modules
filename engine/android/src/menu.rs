@@ -225,7 +225,8 @@ pub fn look_from(host: Host) -> Vec<f32> {
 fn skin(look: &[f32]) -> Skin {
     let own = look.get(4 * engine::look::wgsl_uniforms().len()..);
     let row = |k: usize| own.and_then(|o| o.as_chunks::<4>().0.get(k).copied());
-    let (Some(water), Some([strength, thickness, clarity, _]), Some(glow)) = (row(0), row(1), row(2))
+    let (Some(water), Some([strength, thickness, clarity, _]), Some(glow)) =
+        (row(0), row(1), row(2))
     else {
         return Skin::default();
     };

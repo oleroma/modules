@@ -37,7 +37,9 @@ final class EngineManifest {
 
     private EngineManifest(Map<String, String> m) {
         String version = m.get("version"), commit = m.get("commit");
-        boolean test = m.get("kind").equals("test");
+        String kind = m.get("kind");
+        boolean test = kind.equals("test");
+        if (!test && !kind.equals("release")) throw new IllegalArgumentException();
         label = test ? version + " test (" + m.get("ref") + ", " + commit.substring(0, Math.min(SHORT_COMMIT, commit.length())) + ")" : version;
         build = Long.parseLong(m.get("build"));
         size = Long.parseLong(m.get("size"));
