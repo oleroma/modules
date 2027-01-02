@@ -90,9 +90,7 @@ impl Served {
         for (name, v) in &asked.settings {
             gases.set(&asked.key, name, *v);
         }
-        if let Some(rgb) = asked.tint {
-            gases.tint(&asked.key, rgb);
-        }
+        gases.tint(&asked.key, &asked.tint);
         gases.pause(&asked.key, asked.paused);
         gases.volume(&asked.key, asked.volume);
         if !asked.sound.is_empty() {
@@ -105,6 +103,7 @@ impl Served {
             ("read", gases.read(&asked.key)),
             ("colour", gases.colour(&asked.key)),
             ("light", gases.light(&asked.key)),
+            ("bloom", gases.bloom(&asked.key)),
         ];
         // Left as the app's `wgpu` takes them up ([`same_device::borrowed`]).
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -149,13 +148,19 @@ struct Asked<'a> {
     at: GasPlace,
     t: f64,
     settings: Vec<(&'a str, f32)>,
-    tint: Option<[f32; 3]>,
+    /// The gas's own colours, the main one first; none: as it was.
+    tint: Vec<[f32; 3]>,
     paused: bool,
     volume: f32,
     /// The music since the last step, and its samples a second.
     sound: Vec<f32>,
     rate: f32,
     freed: Vec<i64>,
+}
+
+fn colours(all: impl Iterator<Item = f32>) -> Vec<[f32; 3]> {
+    let all: Vec<f32> = all.collect();
+    all.as_chunks().0.to_vec()
 }
 
 fn array<T: Copy + Default, const N: usize>(all: impl Iterator<Item = T>) -> Option<[T; N]> {
@@ -178,7 +183,7 @@ impl<'a> Asked<'a> {
             },
             t: 0.0,
             settings: Vec::new(),
-            tint: None,
+            tint: Vec::new(),
             paused: false,
             volume: 0.0,
             sound: Vec::new(),
@@ -197,7 +202,7 @@ impl<'a> Asked<'a> {
             "mm" => a.at.mm = v.f32().unwrap_or(0.0),
             "colour" => a.at.colour = v.bool().unwrap_or(false),
             "t" => a.t = f64::from_bits(v.i64().unwrap_or(0) as u64),
-            "tint" => a.tint = array(v.f32s()),
+            "tint" | "tints" => a.tint.extend(colours(v.f32s())),
             "paused" => a.paused = v.bool().unwrap_or(false),
             "volume" => a.volume = v.f32().unwrap_or(0.0),
             "settings" => settings = v.bytes(),
@@ -301,13 +306,14 @@ struct Grid {
     texture: wgpu::Texture,
 }
 
-/// What gas `key` shows: what [`Gases::read`], [`Gases::colour`], [`Gases::light`] and [`Gases::beats`]
+/// What gas `key` shows: what [`Gases::read`], [`Gases::colour`], [`Gases::light`], [`Gases::bloom`] and [`Gases::beats`]
 /// give.
 #[derive(Default)]
 struct Grids {
     read: Option<Grid>,
     colour: Option<Grid>,
     light: Option<Grid>,
+    bloom: Option<Grid>,
     beats: Beats,
 }
 
@@ -353,13 +359,15 @@ impl Far {
                 asked.i("", "freed", id);
             }
         }
-        let (mut status, mut read, mut colour, mut light) = (String::new(), None, None, None);
+        let (mut status, mut read, mut colour) = (String::new(), None, None);
+        let (mut light, mut bloom) = (None, None);
         let mut beats = Beats::default();
         pack::read(self.call("step", &asked)?, |n, v| match n {
             "status" => status = v.text(),
             "read" => read = Some(read_grid(&v)),
             "colour" => colour = Some(read_grid(&v)),
             "light" => light = Some(read_grid(&v)),
+            "bloom" => bloom = Some(read_grid(&v)),
             "beats" => beats = array(v.f32s()).unwrap_or_default(),
             _ => {}
         })?;
@@ -369,6 +377,7 @@ impl Far {
             read: self.take(read, had.read)?,
             colour: self.take(colour, had.colour)?,
             light: self.take(light, had.light)?,
+            bloom: self.take(bloom, had.bloom)?,
             beats,
         };
         self.grids.insert(key.to_owned(), grids);
@@ -433,7 +442,7 @@ pub struct Gas {
     /// What each gas was set to and shown, for the next engine.
     settings: HashMap<String, Vec<(String, f32)>>,
     pictures: HashMap<String, Picture>,
-    tints: HashMap<String, [f32; 3]>,
+    tints: HashMap<String, Vec<[f32; 3]>>,
     /// Whether each gas's solid is paused.
     paused: HashMap<String, bool>,
     /// How far up the device's volume is, as each gas was told.
@@ -480,8 +489,8 @@ impl Gas {
     }
 
     /// As [`Gases::tint`].
-    pub fn tint(&mut self, key: &str, rgb: [f32; 3]) {
-        self.tints.insert(key.to_owned(), rgb);
+    pub fn tint(&mut self, key: &str, colours: &[[f32; 3]]) {
+        self.tints.insert(key.to_owned(), colours.to_vec());
     }
 
     /// As [`Gases::pause`]; an engine file older than freezing passes it over.
@@ -572,7 +581,7 @@ impl Gas {
     ) -> Result<(), String> {
         self.follow(device, queue);
         let set = self.settings.get(key).map_or(&[][..], Vec::as_slice);
-        let tint = self.tints.get(key).copied();
+        let tint = self.tints.get(key).cloned().unwrap_or_default();
         let paused = self.paused.get(key).copied().unwrap_or(false);
         let volume = self.volumes.get(key).copied().unwrap_or(0.0);
         let sound = self.sounds.remove(key);
@@ -581,8 +590,10 @@ impl Gas {
             put_sound(&mut asked, sound.as_ref());
             asked.b("", "paused", paused);
             asked.f("", "volume", volume);
-            if let Some(rgb) = tint {
-                asked.fs("", "tint", &rgb);
+            // (An engine file from before 0.78.0 knows the main colour alone.)
+            if let Some((main, others)) = tint.split_first() {
+                asked.fs("", "tint", main);
+                asked.fs("", "tints", others.as_flattened());
             }
             let Err(e) = f.step(key, asked) else {
                 return Ok(());
@@ -596,9 +607,7 @@ impl Gas {
                 for (name, v) in set {
                     g.set(key, name, *v);
                 }
-                if let Some(rgb) = tint {
-                    g.tint(key, rgb);
-                }
+                g.tint(key, &tint);
                 g.pause(key, paused);
                 g.volume(key, volume);
                 if let Some(s) = &sound {
@@ -632,6 +641,14 @@ impl Gas {
         match &self.runs {
             Runs::Here(g) => g.light(key),
             Runs::There(f) => Some(&f.grids.get(key)?.light.as_ref()?.texture),
+        }
+    }
+
+    /// As [`Gases::bloom`]; an engine file older than it gives none.
+    pub fn bloom(&self, key: &str) -> Option<&wgpu::Texture> {
+        match &self.runs {
+            Runs::Here(g) => g.bloom(key),
+            Runs::There(f) => Some(&f.grids.get(key)?.bloom.as_ref()?.texture),
         }
     }
 

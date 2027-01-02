@@ -401,8 +401,6 @@ pub(super) enum Die {
     Width,
     Lean,
     Sway,
-    #[cfg(feature = "gpu")]
-    Zone,
     /// (The same number with and without the one before: another would be other dice.)
     Count = 9,
 }

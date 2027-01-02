@@ -23,7 +23,7 @@ const WIND: f32 = 0.6;
 
 macro_rules! own {
     ($( $id:ident = $group:literal $name:literal $label:literal $def:expr, $lo:expr, $hi:expr, $step:expr, $about:literal; )*) => {
-        /// The scene's own settings: the record and its light.
+        /// The scene's own settings: the record and its gas's colour.
         #[allow(non_camel_case_types)]
         #[derive(Clone, Copy)]
         pub enum G { $($id),* }
@@ -37,13 +37,11 @@ macro_rules! own {
 own! {
     SIZE = "Record" "record_size" "Record size" 374.0, 60.0, 1200.0, 1.0,
         "The record's diameter, px (374: Vinyl's on the phone's second page), up to four fifths of the page. The mouse wheel changes it too.";
-    COVER = "Light" "cover_colour" "Cover colour" 0.0, 0.0, 100.0, 1.0,
+    COVER = "Gas colour" "cover_colour" "Cover colour" 0.0, 0.0, 100.0, 1.0,
         "How much of the gas takes the label's colour over the jet it comes from, % (0 off).";
-    LIGHT = "Light" "gas_brightness" "Brightness" 70.0, 0.0, 100.0, 1.0,
-        "How bright the gas glows, %.";
-    HUE = "Light" "gas_hue" "Hue" 25.0, 0.0, 360.0, 1.0,
+    HUE = "Gas colour" "gas_hue" "Hue" 25.0, 0.0, 360.0, 1.0,
         "The gas's colour, degrees round the colour wheel (Vinyl's comes from the song's cover).";
-    VIVID = "Light" "gas_vividness" "Vividness" 0.68, 0.0, 1.0, 0.01,
+    VIVID = "Gas colour" "gas_vividness" "Vividness" 0.68, 0.0, 1.0, 0.01,
         "How vivid that colour is: 0 white, 1 the pure hue.";
 }
 
@@ -160,25 +158,29 @@ impl GasScene {
     /// Engine setting `s` as the record leaves it now: at rest it neither turns nor blows.
     fn now(&self, s: S) -> f32 {
         let of = match s {
-            S::SPIN | S::JET_POWER | S::JET_GAS | S::JET_HAZE | S::BACK_LIGHT => self.live,
+            S::SPIN | S::JET_POWER | S::JET_GAS | S::JET_HAZE | S::RIM_LIGHT => self.live,
+            S::GLOW_LIQUID => 0.5 + 0.5 * self.live,
             _ => 1.0,
         };
         self.vals[s as usize] * of
     }
 
-    /// The gas's own colour, linear.
-    fn tint(&self) -> [f32; 3] {
+    /// The gas's own colours, linear: Hue, and others either way of it round the colour wheel for Colour
+    /// variety, as an app has them from a cover. They blend to Hue.
+    fn tint(&self) -> [[f32; 3]; 4] {
         let linear = |c: f32| c.powf(2.2);
-        engine::host::hsv(self.get(G::HUE) / 360.0, self.get(G::VIVID)).map(linear)
+        let hue = self.get(G::HUE) / 360.0;
+        let at = |turn: f32| {
+            engine::host::hsv((hue + turn).rem_euclid(1.0), self.get(G::VIVID)).map(linear)
+        };
+        [0.0, 0.14, -0.14, 0.0].map(at)
     }
 
     /// The picture's block (web/gas.wgsl's `Show`), `dpr` device px a CSS px.
-    pub fn show(&self, dpr: f32) -> [f32; 12] {
+    pub fn show(&self, dpr: f32) -> [f32; 8] {
         let [cx, cy, d] = self.record();
-        let [r, g, b] = self.tint();
         let (w, h) = self.size;
-        let light = self.get(G::LIGHT) / 100.0;
-        [cx, cy, d, light, w, h, dpr, self.angle, r, g, b, self.live]
+        [cx, cy, d, 0.0, w, h, dpr, self.angle]
     }
 
     /// Hands the gas the music's next samples, `rate` a second.
@@ -206,7 +208,7 @@ impl GasScene {
         for s in gas::all() {
             gases.set(KEY, SETTINGS[s as usize].name, self.now(s));
         }
-        gases.tint(KEY, self.tint());
+        gases.tint(KEY, &self.tint());
         gases.pause(KEY, !self.playing);
         let [cx, cy, d] = self.record();
         let (w, h) = self.size;
@@ -229,18 +231,17 @@ impl GasScene {
     }
 }
 
-/// What the picture is drawn from: the gas's grid (density, flow, spin), its colour when it carries
-/// any, and the light it scatters while the lamp behind the record is on.
+/// What the picture is drawn from: the gas's light and its glare, as the engine has them, and its grid.
 pub struct Grids<'a> {
     pub gas: &'a wgpu::Texture,
-    pub colour: Option<&'a wgpu::Texture>,
     pub light: Option<&'a wgpu::Texture>,
+    pub bloom: Option<&'a wgpu::Texture>,
 }
 
 pub fn grids(gases: &Gases) -> Option<Grids<'_>> {
     gases.read(KEY).map(|gas| Grids {
         gas,
-        colour: gases.colour(KEY),
         light: gases.light(KEY),
+        bloom: gases.bloom(KEY),
     })
 }
