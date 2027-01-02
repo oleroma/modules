@@ -105,6 +105,7 @@ fn one_model_every_setting_works_for_a_liquid_and_a_gas_alike() {
         let gas_only = ["cling", "colour_mix", "flow_speed"].contains(&s.name)
             || s.name.starts_with("jet_")
             || s.name.starts_with("note_")
+            || s.name.starts_with("device_")
             || ["lows_to", "highs_from", "quietest"].contains(&s.name)
             || s.name.ends_with("_follows")
             || s.name.ends_with("_by")

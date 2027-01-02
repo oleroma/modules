@@ -229,6 +229,13 @@ impl Lab {
         }
     }
 
+    /// How far up the page plays its music, 0..1: the device's volume to the gas.
+    pub fn volume(&mut self, volume: f32) {
+        if self.look == Look::Vinyl {
+            self.gas.volume(&mut self.gases, volume);
+        }
+    }
+
     /// Whether a picture is due `dt` seconds after the last call, on a screen of `hz`: as often as
     /// the running level's frame rate asks, on the screen's own frames. The time to draw it for.
     pub fn due(&mut self, dt: f32, hz: f32) -> Option<f32> {

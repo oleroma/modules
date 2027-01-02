@@ -90,8 +90,10 @@ own project builds. Nothing is tagged. A new commit is tested by sending it agai
 same PR. After the merge here, the release leaves that PR as it is: close it, or send the released engine
 to that app, which takes TEST off the title. If the engine is still the one tested, sending leaves the PR's
 commits alone, so the build that was tested is the one that gets merged
-(`tools/same-module.sh` compares them). An app holds one engine at a time: a release that waits there, or
-another branch's test, isn't replaced. To drop a test, close its PR.
+(`tools/same-module.sh` compares them). An app holds one engine at a time. A test goes on top of a
+release that waits in the app's PR, if the branch has that release in it (Olex 2027-01-02: "from now we want to be able
+to release unmerged engine into apps that depend on it"). Another branch's test isn't replaced. To drop a test, close
+its PR.
 
 The apps are listed in `engine/apps.json`, one line each: `repo`, `kind` (`source` for a Rust app,
 `aar` for an Android app) and `dest` (the folder in the app).

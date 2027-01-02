@@ -282,6 +282,8 @@ pub struct Gases {
     clocks: HashMap<String, Clock>,
     /// What hears each gas's music, once it is handed any.
     ears: HashMap<String, Ear>,
+    /// How far up the device's volume is, 0..1, as each gas was told.
+    volumes: HashMap<String, f32>,
 }
 
 /// A gas's own time, which Flow speed runs slower than ours: all of a gas is told this time, so it is
@@ -313,6 +315,7 @@ impl Gases {
             freezes: HashMap::new(),
             clocks: HashMap::new(),
             ears: HashMap::new(),
+            volumes: HashMap::new(),
         }
     }
 
@@ -375,6 +378,13 @@ impl Gases {
         }
     }
 
+    /// Tells gas `key` how far up the device's volume is, 0..1, each frame or when it changes: with Device
+    /// volume drives its jets grow with it. Never told, it is 0.
+    pub fn volume(&mut self, key: &str, volume: f32) {
+        let held = if volume.is_finite() { volume } else { 0.0 };
+        self.volumes.insert(key.to_owned(), held.clamp(0.0, 1.0));
+    }
+
     /// How hard the music gas `key` hears beats now, 0..1: all of it, its lows, mids and highs
     /// ([`follow::Source::ALL`]), for what an app moves itself.
     pub fn beats(&self, key: &str) -> Beats {
@@ -396,8 +406,9 @@ impl Gases {
         if let Some(ear) = self.ears.get_mut(key) {
             ear.keep(t, &Taste::of(&set));
         }
-        // What the music makes of the settings now.
-        let vals = follow::driven(&set, &self.beats(key));
+        // What the music and the device's volume make of the settings now.
+        let mut vals = follow::driven(&set, &self.beats(key));
+        follow::by_device(&mut vals, self.volumes.get(key).copied().unwrap_or(0.0));
         let g = |s: S| vals[s as usize];
         let mut step = Step {
             uniforms: at.uniforms.clone(),

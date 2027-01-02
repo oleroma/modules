@@ -473,13 +473,30 @@ branch feature 1.0.0 two
 refuses send --test app
 says "bump engine/VERSION"
 
-fresh "a test doesn't replace a release that waits"
+fresh "a test goes on top of a release that waits, and the release it becomes takes TEST off"
 passes release
 passes send app
 branch feature 1.1.0 two
+passes send --test app
+expect "$(cat "$root/pr")" "TEST Engine 1.1.0: don't merge"
+expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" two
+merge_branch feature
+passes release
+passes send app
+expect "$(cat "$root/pr")" "Engine 1.1.0"
+
+fresh "a test without the release that waits doesn't replace it"
+branch old 1.2.0 three
+git -C "$root/modules" checkout -q main
+fix two
+git -C "$root/modules" push -q origin main
+checked_and_built
+passes release
+passes send app
+git -C "$root/modules" checkout -q old
 refuses send --test app
-says "isn't merged yet"
-expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" one
+says "take main into the branch"
+expect "$(git -C "$root/app.git" show engine-sync:engine/src/lib.rs)" two
 
 fresh "a test doesn't replace another branch's, nor does a release"
 branch first 1.1.0 two

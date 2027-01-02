@@ -21,7 +21,8 @@
 #                     it. Without it, only a released version is sent (engine/release.sh release)
 # This repo must be on the commit to send: for a release, one of main's own, and the one its version's
 # tag is on (engine/release.sh checks both).
-# One engine at a time in an app: a PR that holds a release, or another branch's test, isn't replaced.
+# One engine at a time in an app: a test goes on top of a release that waits in the PR, when the branch
+# has that release in it. Another branch's test isn't replaced.
 # gh needs push and PR rights in the app: in CI the sync token (GH_TOKEN), on the PC Olex's login.
 # Never force-pushes: an old engine-sync with no open PR is kept as history under the new one.
 set -euo pipefail
@@ -72,10 +73,6 @@ fi
 git -C "$checkout" fetch -q origin main
 pr="$(gh api "repos/$slug/pulls?head=${slug%%/*}:engine-sync&state=open" --jq '.[0] // empty | "\(.number) \(.title)"')"
 open="${pr%% *}"
-if [ -n "$test" ] && [ -n "$open" ] && [[ "${pr#* }" != TEST* ]]; then
-  echo "$app's PR #$open (${pr#* }) isn't merged yet: merge or close it, then send the test." >&2
-  exit 1
-fi
 if [ -n "$tested" ] && [ -n "$open" ]; then
   echo "$app's PR #$open (${pr#* }) isn't merged yet: merge or close it, then send this one." >&2
   exit 1
@@ -110,7 +107,12 @@ else
 fi
 # The engine in the app now, by the commit in its ENGINE_VERSION.
 had="$(grep -oE '[0-9a-f]{40}' "$dest/ENGINE_VERSION" 2>/dev/null | head -n 1 || true)"
-if [ -n "$open" ] && [[ "${pr#* }" == TEST* ]] && ! git -C "$repo" merge-base --is-ancestor "${had:-none}" "$sha" 2>/dev/null; then
+if [ -n "$open" ] && { [ -n "$test" ] || [[ "${pr#* }" == TEST* ]]; } &&
+  ! git -C "$repo" merge-base --is-ancestor "${had:-none}" "$sha" 2>/dev/null; then
+  if [[ "${pr#* }" != TEST* ]]; then
+    echo "$app's PR #$open (${pr#* }) holds an engine this branch doesn't have: take main into the branch, then send the test." >&2
+    exit 1
+  fi
   echo "$app's PR #$open tests another branch's engine (${had:-unknown}): close that PR, then send this one." >&2
   exit 1
 fi
