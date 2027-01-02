@@ -113,7 +113,9 @@ impl Direct {
         host.set_vals(&profile::values(APP).unwrap());
         host.read_back(true);
         let mut chip = Chip::new(device);
+        let at = std::time::Instant::now();
         chip.warm(queue).unwrap();
+        eprintln!("TIMED warm {:?}", at.elapsed());
         host.attach_chip(chip);
         let shape = Shape {
             cx: 0.0,

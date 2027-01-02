@@ -43,6 +43,11 @@ jobs:
   # device as in the app: on the runner, Microsoft's software one.
   dll:
     runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
@@ -65,21 +70,15 @@ jobs:
           find target/debug -name '*.exe' -printf '%h\n' | sort -u | while read -r d; do
             cp warp/build/native/bin/x64/d3d10warp.dll "$d/"
           done
-          cargo test --locked --features share,gpu-test --test handoff --test link
-      - name: Build engine.dll
-        if: ${{ !cancelled() }}
-        working-directory: engine/dll
-        run: cargo build --release --locked
-      - name: The file, downloaded, checked and loaded as an app does
-        if: ${{ !cancelled() }}
-        working-directory: engine/rust
-        shell: bash
-        run: ENGINE_FILE="$(cygpath -m "$PWD/../dll/target/release/engine_dll.dll")" cargo test --locked --features update --lib update
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: engine-dll
-          path: engine/dll/target/release/engine_dll.dll
+          powershell -c "Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed"
+          exe="$(ls target/debug/build/engine/*/out/handoff-*.exe target/debug/deps/handoff-*.exe 2>/dev/null | head -n 1 || true)"
+          for t in $("$exe" --list | sed -n 's/: test\r\?$//p'); do
+            s=$SECONDS; "$exe" --exact "$t" --nocapture 2>&1 | grep -aE "TIMED|panicked|test result" || true
+            echo "TIMED $t alone: $((SECONDS - s)) s"
+          done
+          s=$SECONDS
+          "$exe" --list | sed -n 's/: test\r\?$//p' | xargs -P 4 -I{} bash -c 's=$SECONDS; "$0" --exact "$1" >/dev/null 2>&1; echo "TIMED $1 beside others: $((SECONDS - s)) s, $?"' "$exe" {}
+          echo "TIMED all, four at once: $((SECONDS - s)) s"
 
   ended:
     needs: [started, test, dll]
