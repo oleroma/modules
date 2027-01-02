@@ -390,15 +390,12 @@ fn left(d: &Direct, device: &wgpu::Device, queue: &wgpu::Queue) -> Left {
     Left { maps, flow }
 }
 
-/// The liquid is the same each time it runs, and on a device of the engine's own as on the app's.
-/// The card is waited for after each step: the liquid heeds what it last read back, and that comes
-/// when it comes.
-#[test]
-fn the_liquid_is_the_same_on_the_engines_own_device() {
-    let (device, queue, _turn) = app();
-    let graphics = Graphics::new(&On::of(&device)).unwrap();
-    let bytes = Graphics::new(&On::Other).unwrap();
-    let run = |device: &wgpu::Device, queue: &wgpu::Queue| {
+/// The liquid runs on `a` as it does on `b`, a device and its queue each. The card is waited for
+/// after each step: the liquid heeds what it last read back, and that comes when it comes.
+/// (A test for each two devices: making the liquid's passes takes most of its time in CI, on
+/// Microsoft's software card.)
+fn the_same_on(a: (&wgpu::Device, &wgpu::Queue), b: (&wgpu::Device, &wgpu::Queue)) {
+    let run = |(device, queue): (&wgpu::Device, &wgpu::Queue)| {
         let mut d = Direct::new(device, queue);
         d.set_shape(300.0, 40.0);
         (0..12)
@@ -412,25 +409,44 @@ fn the_liquid_is_the_same_on_the_engines_own_device() {
             })
             .collect::<Vec<_>>()
     };
-    let first = run(&device, &queue);
     let mut wrong = String::new();
-    for (way, device, queue) in [
-        ("again", &device, &queue),
-        ("shared", graphics.device(), graphics.queue()),
-        ("shared again", graphics.device(), graphics.queue()),
-        ("bytes", bytes.device(), bytes.queue()),
-    ] {
-        for (k, (a, b)) in run(device, queue).iter().zip(&first).enumerate() {
-            for (n, map) in MAPS.iter().enumerate().take(3) {
-                let off = Apart::of(&a.maps[n], &b.maps[n]);
-                if off.most > 1 {
-                    wrong += &format!("{way}: {map} at step {k}: {off:?}\n");
-                    wrong += &format!("    {}\n    not {}\n", a.flow, b.flow);
-                }
+    for (k, (a, b)) in run(a).iter().zip(&run(b)).enumerate() {
+        for (n, map) in MAPS.iter().enumerate().take(3) {
+            let off = Apart::of(&a.maps[n], &b.maps[n]);
+            if off.most > 1 {
+                wrong += &format!("{map} at step {k}: {off:?}\n");
+                wrong += &format!("    {}\n    not {}\n", a.flow, b.flow);
             }
         }
     }
     assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn the_liquid_is_the_same_each_time_on_the_apps_device() {
+    let (device, queue, _turn) = app();
+    the_same_on((&device, &queue), (&device, &queue));
+}
+
+#[test]
+fn the_liquid_is_the_same_each_time_on_the_engines_own_device() {
+    let (device, _queue, _turn) = app();
+    let own = Graphics::new(&On::of(&device)).unwrap();
+    the_same_on((own.device(), own.queue()), (own.device(), own.queue()));
+}
+
+#[test]
+fn the_liquid_is_the_same_on_the_engines_own_device() {
+    let (device, queue, _turn) = app();
+    let own = Graphics::new(&On::of(&device)).unwrap();
+    the_same_on((own.device(), own.queue()), (&device, &queue));
+}
+
+#[test]
+fn the_liquid_is_the_same_where_its_maps_cross_as_bytes() {
+    let (device, queue, _turn) = app();
+    let own = Graphics::new(&On::Other).unwrap();
+    the_same_on((own.device(), own.queue()), (&device, &queue));
 }
 
 #[test]

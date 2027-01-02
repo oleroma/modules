@@ -29,10 +29,9 @@ fn outline() -> Vec<(f32, f32)> {
         .collect()
 }
 
-fn liquid(device: &wgpu::Device, vals: &Values, text: bool) -> Liquid {
-    let mut l = Liquid::default();
+/// `l` with `vals`, its text there or not, after a pour and a push.
+fn play(l: &mut Liquid, vals: &Values, text: bool) {
     l.set(vals);
-    l.on(Some(On::of(device)));
     let from_middle: Vec<_> = outline()
         .iter()
         .map(|&(x, y)| (x - SIZE.0 / 2.0, y - SIZE.1 / 2.0))
@@ -50,7 +49,6 @@ fn liquid(device: &wgpu::Device, vals: &Values, text: bool) -> Liquid {
         l.advance(Some(1.0 / 60.0));
         assert_eq!(l.shot().error, None);
     }
-    l
 }
 
 /// An app's shader: a pass over the whole picture, each pixel `body` for p from the box's top left.
@@ -197,13 +195,24 @@ fn truly() -> Vec<f32> {
         .collect()
 }
 
+/// One liquid for all three: making its passes takes most of the time in CI, on Microsoft's
+/// software card.
 #[test]
-fn the_edge_is_where_the_outline_is() {
+fn the_liquid_is_drawn_whole_in_its_shape() {
     let (device, queue, _turn) = app_device();
+    let on = (&device, &queue);
+    let mut l = Liquid::default();
+    l.on(Some(On::of(&device)));
+    the_edge_is_where_the_outline_is(on, &mut l);
+    one_call_draws_what_the_app_drew_by_hand(on, &mut l);
+    the_liquids_colour_and_the_texts_shallows_follow_the_settings(on, &mut l);
+}
+
+fn the_edge_is_where_the_outline_is(on: (&wgpu::Device, &wgpu::Queue), l: &mut Liquid) {
     let look = tools::look();
-    let l = liquid(&device, &Values::of(APP), false);
+    play(l, &Values::of(APP), false);
     let body = "return vec4f(edgeAt(p), depthAt(p, 0.0), depthAt(p, 4.0), stirAt(p));";
-    let drawn = whole((&device, &queue), &look, &l, body);
+    let drawn = whole(on, &look, l, body);
     for (k, (px, d)) in drawn.iter().zip(truly()).enumerate() {
         assert!((px[0] - d).abs() < 0.05, "pixel {k}: {} for {d}", px[0]);
         assert_eq!(px[1], px[0].max(0.0));
@@ -292,16 +301,13 @@ fn by_hand(on: (&wgpu::Device, &wgpu::Queue), look: &Look, l: &Liquid) -> Vec<[f
     })
 }
 
-#[test]
-fn one_call_draws_what_the_app_drew_by_hand() {
-    let (device, queue, _turn) = app_device();
-    let on = (&device, &queue);
+fn one_call_draws_what_the_app_drew_by_hand(on: (&wgpu::Device, &wgpu::Queue), l: &mut Liquid) {
     let look = tools::look();
     let mut vals = Values::of(APP);
     vals.set("glow", 1.0);
-    let l = liquid(&device, &vals, false);
-    let one = whole(on, &look, &l, "return liquidAt(p);");
-    let by_hand = by_hand(on, &look, &l);
+    play(l, &vals, false);
+    let one = whole(on, &look, l, "return liquidAt(p);");
+    let by_hand = by_hand(on, &look, l);
     let off =
         |(a, b): (&[f32; 4], &[f32; 4])| (0..4).map(|k| (a[k] - b[k]).abs()).fold(0.0, f32::max);
     let worst = one.iter().zip(&by_hand).map(off).fold(0.0, f32::max);
@@ -316,21 +322,21 @@ fn one_call_draws_what_the_app_drew_by_hand() {
     }
 }
 
-#[test]
-fn the_liquids_colour_and_the_texts_shallows_follow_the_settings() {
-    let (device, queue, _turn) = app_device();
-    let on = (&device, &queue);
+fn the_liquids_colour_and_the_texts_shallows_follow_the_settings(
+    on: (&wgpu::Device, &wgpu::Queue),
+    l: &mut Liquid,
+) {
     let look = tools::look();
     let mut vals = Values::of(APP);
     vals.set("liquid_hue", 120.0);
-    let l = liquid(&device, &vals, true);
+    play(l, &vals, true);
     let own = &l.shot().liquid[4..7];
     let bright = vals.get("liquid_brightness").unwrap();
     let green = hsv(1.0 / 3.0, vals.get("liquid_saturation").unwrap()).map(|c| c * bright);
     for (a, b) in own.iter().zip(green) {
         assert!((a - b).abs() < 1e-5, "{own:?} for {green:?}");
     }
-    let drawn = whole(on, &look, &l, "return vec4f(liquidAt(p).rgb, shoalAt(p));");
+    let drawn = whole(on, &look, l, "return vec4f(liquidAt(p).rgb, shoalAt(p));");
     let at = |x: f32| drawn[((AT.1 + HALF) as u32 * PICTURE.0 + (AT.0 + x) as u32) as usize];
     assert!(at(80.0)[3] > 0.9, "shallow over the text: {:?}", at(80.0));
     assert!(at(20.0)[3] < 0.05, "and not beside it: {:?}", at(20.0));

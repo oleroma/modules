@@ -3,8 +3,8 @@
 # warnings as errors. Run once per feature right after the merge by agent-check (on the PC,
 # or the fallback with checks).
 # Usage: full-check [<part>]. A part splits them over several machines, as the fallback does, whose software graphics
-# chip is slow: "gpu:2/4" is the second quarter of the graphics chip's tests alone, "rest" is all
-# but those tests. Without a part, everything runs.
+# chip is slow: "gpu:2/8" is the second eighth of the graphics chip's tests, "rust" the engine's other
+# tests, "apps" what the apps get (releases, engine.dll, the Java bridge). Without a part, everything runs.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export CARGO_TARGET_DIR="$PWD/build/target"
@@ -53,48 +53,65 @@ if [[ "$part" == gpu:* ]]; then
   echo "Part $part: $(wc -l <<<"$names") graphics chip tests passed."
   exit
 fi
-# VERSION, CHANGELOG.md and MODULES.md agree for every module.
-bash tools/check-versions.sh
-# Releases to the apps, on throwaway repos.
-bash tools/tests/release.sh
-# The phone's engine: signed, and refused when changed.
-bash tools/tests/phone.sh
+# Whether this machine checks <part>: without a part, it checks all.
+checks() { [ "$part" = all ] || [ "$part" = "$1" ]; }
+[[ "$part" == @(all|rust|apps) ]] || { echo "No part called $part."; exit 1; }
+
+if checks apps; then
+  # VERSION, CHANGELOG.md and MODULES.md agree for every module.
+  bash tools/check-versions.sh
+  # Releases to the apps, on throwaway repos.
+  bash tools/tests/release.sh
+  # The phone's engine: signed, and refused when changed.
+  bash tools/tests/phone.sh
+fi
+
+rust_checks() {
+  cargo fmt --check
+  cargo clippy --locked --all-targets -- -D warnings
+  cargo test --locked
+  # The fluid on the graphics card, on this computer's device (Linux without one: Mesa's lavapipe).
+  grep -q '^gpu-test' Cargo.toml || return 0
+  cargo clippy --locked --all-targets --features share,gpu-test -- -D warnings
+  cargo clippy --locked --all-targets --features share-vulkan,gpu-test -- -D warnings
+  # "Update engine": a download checked, kept and taken.
+  cargo clippy --locked --all-targets --features update -- -D warnings
+  cargo test --locked --features update --lib update
+  # The maps handed to an app that draws on another device.
+  cargo test --locked --features share,gpu-test --test handoff
+  # The menu it draws, against its golden pictures.
+  cargo test --locked --features gpu-test --test menu
+  if [ "$part" = all ]; then gpu_tests; fi
+}
+
 ran=0
 for m in */; do
   m="${m%/}"
   [ -f "$m/VERSION" ] || continue
   echo "== $m"
-  if [ -f "$m/rust/Cargo.toml" ]; then
-    (cd "$m/rust" && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
-    # The fluid on the graphics card, on this computer's device (Linux without one: Mesa's lavapipe).
-    if grep -q '^gpu-test' "$m/rust/Cargo.toml"; then
-      (cd "$m/rust" && cargo clippy --locked --all-targets --features share,gpu-test -- -D warnings)
-      (cd "$m/rust" && cargo clippy --locked --all-targets --features share-vulkan,gpu-test -- -D warnings)
-      # "Update engine": a download checked, kept and taken.
-      (cd "$m/rust" && cargo clippy --locked --all-targets --features update -- -D warnings)
-      (cd "$m/rust" && cargo test --locked --features update --lib update)
-      # The maps handed to an app that draws on another device.
-      (cd "$m/rust" && cargo test --locked --features share,gpu-test --test handoff)
-      # The menu it draws, against its golden pictures.
-      (cd "$m/rust" && cargo test --locked --features gpu-test --test menu)
-      if [ "$part" = all ]; then (cd "$m/rust" && gpu_tests); fi
+  if checks rust && [ -f "$m/rust/Cargo.toml" ]; then
+    # (Not in a condition of its own, where set -e would let a failure pass.)
+    pushd "$m/rust" >/dev/null
+    rust_checks
+    popd >/dev/null
+  fi
+  if checks apps; then
+    # The engine as a file of its own (engine.dll): it must build cleanly; engine/rust's tests run its table.
+    if [ -f "$m/dll/Cargo.toml" ]; then (cd "$m/dll" && cargo fmt --check && cargo clippy --locked -- -D warnings); fi
+    # The Java bridge (its JNI crate is built by the script) against the same reference cases.
+    # Its own test keeps engine/android/API true to the calls, for engine files pushed to a phone.
+    if [ -f "$m/android/test-host.sh" ]; then
+      env -u CARGO_TARGET_DIR bash "$m/android/test-host.sh"
+      # One at a time: each test opens its own graphics device, and Linux's Vulkan loader (1.4) crashes
+      # when one test uses its device while another opens one.
+      (cd "$m/android" && env -u CARGO_TARGET_DIR RUST_TEST_THREADS=1 cargo test --quiet --locked)
+      # Its library as Wall runs it: a gas on the app's own Vulkan device (test-host.sh built it).
+      (cd "$m/rust" && ENGINE_FILE="$PWD/../android/target/debug/libengine_jni.so" \
+        cargo test --locked --features gpu-test,share-vulkan --test same_device)
     fi
+    # A Kotlin implementation, once a module has one.
+    if [ -f "$m/kotlin/gradlew" ]; then (cd "$m/kotlin" && ./gradlew --no-daemon check); fi
   fi
-  # The engine as a file of its own (engine.dll): it must build cleanly; engine/rust's tests run its table.
-  if [ -f "$m/dll/Cargo.toml" ]; then (cd "$m/dll" && cargo fmt --check && cargo clippy --locked -- -D warnings); fi
-  # The Java bridge (its JNI crate is built by the script) against the same reference cases.
-  # Its own test keeps engine/android/API true to the calls, for engine files pushed to a phone.
-  if [ -f "$m/android/test-host.sh" ]; then
-    env -u CARGO_TARGET_DIR bash "$m/android/test-host.sh"
-    # One at a time: each test opens its own graphics device, and Linux's Vulkan loader (1.4) crashes
-    # when one test uses its device while another opens one.
-    (cd "$m/android" && env -u CARGO_TARGET_DIR RUST_TEST_THREADS=1 cargo test --quiet --locked)
-    # Its library as Wall runs it: a gas on the app's own Vulkan device (test-host.sh built it).
-    (cd "$m/rust" && ENGINE_FILE="$PWD/../android/target/debug/libengine_jni.so" \
-      cargo test --locked --features gpu-test,share-vulkan --test same_device)
-  fi
-  # A Kotlin implementation, once a module has one.
-  if [ -f "$m/kotlin/gradlew" ]; then (cd "$m/kotlin" && ./gradlew --no-daemon check); fi
   ran=$((ran + 1))
 done
 [ "$ran" -gt 0 ] || { echo "No module has a VERSION file: nothing was checked."; exit 1; }

@@ -1,0 +1,4 @@
+# The tests compiled with some optimisation: they run several times faster than without, and
+# give the same numbers. (The engine apps get is built with --release, which this leaves alone.)
+[profile.dev]
+opt-level = 1
