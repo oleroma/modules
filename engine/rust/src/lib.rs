@@ -23,6 +23,7 @@ pub mod pack;
 pub mod physics;
 pub mod play;
 pub mod pushes;
+pub mod record;
 pub mod sdf;
 pub mod slosh;
 pub mod sound;

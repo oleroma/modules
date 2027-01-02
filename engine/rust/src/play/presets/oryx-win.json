@@ -1,0 +1,17 @@
+{
+  "on": true, "volume": 100, "voices": 16, "stereo": 0, "reverb": 0,
+  "tuning": {
+    "pitchPct": 10, "pitchNote": 42, "sharpness": 17, "ring": 13, "body": 0,
+    "instrument": "soft", "repeat": 2, "gap": 1
+  },
+  "fx": { "melody": "music_box", "melodyMode": "place", "step": 5, "contrast": 100 },
+  "bank": { "click": [
+    { "signal": "kick", "param": "level", "amount": 100 },
+    { "signal": "kick", "param": "brightness", "amount": 100 },
+    { "signal": "viscosity", "param": "decay", "amount": -100 },
+    { "signal": "viscosity", "param": "brightness", "amount": -100 },
+    { "signal": "damping", "param": "decay", "amount": -100 },
+    { "signal": "eddies", "param": "hold", "amount": 100 },
+    { "signal": "stir", "param": "brightness", "amount": 0 }
+  ] }
+}

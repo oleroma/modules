@@ -24,6 +24,7 @@ pub mod perf;
 pub mod profile;
 #[cfg(feature = "gpu")]
 mod rest;
+pub mod rows;
 pub mod saved;
 pub mod settings;
 
@@ -136,6 +137,9 @@ fn premultiplied(c: u32) -> u32 {
     };
     (a << 24) | (mul((c >> 16) & 0xFF) << 16) | (mul((c >> 8) & 0xFF) << 8) | mul(c & 0xFF)
 }
+
+/// How far at once an app's box goes, CSS px, when it is put elsewhere rather than moved ([`Host::placed`]).
+const BOX_JUMP: f32 = 1500.0;
 
 /// An sRGB colour as the engine's argb, `alpha` 0..1.
 pub fn argb(colour: [f32; 3], alpha: f32) -> i32 {
@@ -282,6 +286,8 @@ pub struct Host {
     left: f32,
     /// Which frames step on the graphics chip ([`Host::due`]).
     falls: pace::Falls,
+    /// The app's box as it last was: its top left and its size ([`Host::placed`]).
+    placed: Option<((f32, f32), (f32, f32))>,
     /// The maps: flow, dye, surface, sparkles, and the text (device px, centred on the shape; 1 by
     /// 1 and empty with no text): its cover in red, green and blue, 0..255, and its shallows'
     /// zone in alpha ([`Host::set_text`]).
@@ -362,6 +368,7 @@ impl Default for Host {
             steps: 0,
             left: 0.0,
             falls: pace::Falls::default(),
+            placed: None,
             maps: Default::default(),
             dome_for: None,
             text: false,
@@ -482,6 +489,40 @@ impl Host {
     pub fn shifted(&mut self, dx: f32, dy: f32) {
         self.shift.0 += dx;
         self.shift.1 += dy;
+    }
+
+    /// The app's box is now `size` big with its top left `at`, CSS px on the screen: what the liquid
+    /// feels of it. How far both its sides went alike, each way, is the box moving (the liquid is
+    /// carried and sloshes: [`Host::moved`]), the rest a resize (the walls that went push the liquid or
+    /// draw it after them, and it stays where it is on the screen: [`Host::shifted`]). A box that moves
+    /// while its size wobbles by a pixel is still a box moving; one put further off at once
+    /// ([`BOX_JUMP`]: another screen, or shown again elsewhere) isn't felt. The first time nothing is.
+    /// Set the shape it has then too ([`Host::set_outline`]).
+    pub fn placed(&mut self, at: (f32, f32), size: (f32, f32)) {
+        let Some((was, had)) = self.placed.replace((at, size)) else {
+            return;
+        };
+        let (left, top) = (at.0 - was.0, at.1 - was.1);
+        let (right, bottom) = (left + size.0 - had.0, top + size.1 - had.1);
+        let alike = |near: f32, far: f32| {
+            if near * far > 0.0 {
+                near.signum() * near.abs().min(far.abs())
+            } else {
+                0.0
+            }
+        };
+        let by = (alike(left, right), alike(top, bottom));
+        if by.0.hypot(by.1) >= BOX_JUMP {
+            return;
+        }
+        if by != (0.0, 0.0) {
+            self.moved(by.0, by.1);
+        }
+        // Where the new box's middle is in the old one's, past what it moved.
+        let shift = ((left + right) / 2.0 - by.0, (top + bottom) / 2.0 - by.1);
+        if shift != (0.0, 0.0) {
+            self.shifted(shift.0, shift.1);
+        }
     }
 
     /// The app keeps the liquid stirred at `level` (0..1) till the next step (as an answer being
@@ -809,7 +850,7 @@ impl Host {
     }
 
     /// The engine's cells across its dot (5.2 radii) for so many cells a radius.
-    pub(crate) fn dot_cells_of(cells_a_ripple: f32) -> i32 {
+    pub(super) fn dot_cells_of(cells_a_ripple: f32) -> i32 {
         (cells_a_ripple * 2.0 * FluidCore::MIN_R)
             .round()
             .clamp(FluidCore::MIN_N as f32, FluidCore::MAX_N_SHAPE as f32) as i32

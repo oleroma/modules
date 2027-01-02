@@ -8,6 +8,7 @@
 
 pub mod felt;
 pub mod json;
+pub mod presets;
 
 use crate::click::{fill, kind, Click, ClickAt, ClickMoment, ClickSetup, Goo, GooAt};
 use crate::feedback::signal;

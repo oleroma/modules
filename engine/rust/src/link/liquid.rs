@@ -73,6 +73,8 @@ pub(super) struct Served {
     drawn: bool,
     /// Nothing is drawn yet where it runs now: its first step is taken at once.
     blank: bool,
+    /// The app takes the record of its frames.
+    records: bool,
     #[cfg(feature = "gpu")]
     card: Option<(On, Graphics)>,
     /// Why the liquid isn't on the graphics chip, when it should be.
@@ -98,6 +100,7 @@ impl Default for Served {
             zone: 0,
             drawn: false,
             blank: true,
+            records: false,
             #[cfg(feature = "gpu")]
             card: None,
             error: None,
@@ -158,6 +161,11 @@ impl Served {
                 h.set_text_parts(&parts);
             }
             "moved" => h.moved(point(v).0, point(v).1),
+            "placed" => {
+                if let [x, y, w, height] = v.f32s().collect::<Vec<_>>()[..] {
+                    h.placed((x, y), (w, height));
+                }
+            }
             "shifted" => h.shifted(point(v).0, point(v).1),
             "typed" => h.typed(point(v), true),
             "deleted" => h.typed(point(v), false),
@@ -173,6 +181,8 @@ impl Served {
                 let (work, gap) = point(v);
                 h.frame_time(work, gap);
             }
+            "paused" => h.record().end(),
+            "records" => self.records = v.bool().unwrap_or(false),
             "switched" => h.switched(v.bool().unwrap_or(true)),
             "dt" => {
                 let steps = self.advance(v.f32().unwrap_or(0.0))?;
@@ -300,6 +310,7 @@ impl Served {
             out.bs("", "zone", p.bytes());
         }
         out.text("", "grid", &self.grid());
+        self.readout(out);
         if self.drawn {
             self.hand(out)?;
         }
@@ -307,6 +318,20 @@ impl Served {
             out.text("", "error", e);
         }
         Ok(())
+    }
+
+    /// How its frames went ([`crate::record`]), for the app's debug lines and its file.
+    fn readout(&mut self, out: &mut Pack) {
+        let governor = self.host.pace_line();
+        let records = self.records;
+        let r = self.host.record();
+        out.text("", "readout", r.line());
+        out.text("", "governor", &governor);
+        out.text("", "countdown", &r.countdown());
+        if let Some(csv) = records.then(|| r.take_csv()).flatten() {
+            out.text("", "record", &csv);
+            out.text("", "summary", &r.summary());
+        }
     }
 
     /// What the liquid's own governor lets a frame spend ([`Host::frame_time`]).
@@ -317,7 +342,7 @@ impl Served {
         Plan {
             fps: p.fps,
             budget_ms: p.budget_ms(),
-            cells: Host::dot_cells_of(perf::DOT_R / cell),
+            cells: h.dot_cells_now(),
             steps: p.liquid_hz,
             sparkles: p.sparkles,
             lobes: p.rim_lobes,
@@ -504,6 +529,14 @@ pub struct Shot {
     pub maps: Option<Arc<Maps>>,
     /// Its grid, for the debug box.
     pub grid: String,
+    /// For the debug box too: frames and steps a second and a step's time, as Goo lab writes them
+    /// (empty until half a second of frames was told); the governor, as `GovN 60fps r0 c40 3.1/14.0`;
+    /// how far the record of the frames has got; and the kept one in a few lines.
+    pub readout: String,
+    pub governor: String,
+    pub countdown: String,
+    pub summary: String,
+    record: Option<String>,
     /// Why it isn't on the graphics chip, when it was told to be; or why it doesn't run at all
     /// (the graphics failed in the built-in engine too), its maps then the last it had. None as
     /// soon as it runs; [`super::restart`] tries it afresh.
@@ -660,6 +693,30 @@ impl Liquid {
         self.at("frame", (work_ms, gap_ms));
     }
 
+    /// The goo went still, or is gone: the next frame starts another run of the record.
+    pub fn paused(&mut self) {
+        self.part.tell(|p| p.b("", "paused", true));
+    }
+
+    /// Whether to hand over the record of the frames told ([`Liquid::frame`], [`Liquid::take_record`]).
+    pub fn records(&mut self, on: bool) {
+        self.part.keep("records", |p| p.b("", "records", on));
+    }
+
+    /// The latest run of frames of 2 s or more, its last 6 s, as CSV ([`crate::record`]), for the app to
+    /// write to a file: once it is over, and about once a second while it goes on. None when there is
+    /// nothing new, or unless [`Liquid::records`].
+    pub fn take_record(&mut self) -> Option<String> {
+        self.shot.record.take()
+    }
+
+    /// The app's box is `size` big with its top left `at` on the screen: the engine tells how much of a
+    /// change the liquid feels ([`Host::placed`]). Each time either changes, beside [`Liquid::set_shape`];
+    /// no [`Liquid::moved`] or [`Liquid::shifted`] with it.
+    pub fn placed(&mut self, (x, y): (f32, f32), (w, h): (f32, f32)) {
+        self.part.tell(|p| p.fs("", "placed", &[x, y, w, h]));
+    }
+
     /// See [`Host::switched`].
     pub fn switched(&mut self, forward: bool) {
         self.part.tell(|p| p.b("", "switched", forward));
@@ -688,6 +745,11 @@ impl Liquid {
             "look" => shot.look = v.f32s().collect(),
             "liquid" => shot.liquid = v.f32s().collect(),
             "grid" => shot.grid = v.text(),
+            "readout" => shot.readout = v.text(),
+            "governor" => shot.governor = v.text(),
+            "countdown" => shot.countdown = v.text(),
+            "summary" => shot.summary = v.text(),
+            "record" => shot.record = Some(v.text()),
             "error" => shot.error = Some(v.text()),
             "level" => shot.level = v.text(),
             "plan" => {
