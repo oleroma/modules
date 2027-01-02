@@ -65,11 +65,7 @@ jobs:
           find target/debug -name '*.exe' -printf '%h\n' | sort -u | while read -r d; do
             cp warp/build/native/bin/x64/d3d10warp.dll "$d/"
           done
-          t="cargo test --locked --features share,gpu-test --test handoff goo_draw::the_edge"
-          for way in "x=1" "RUST_MIN_STACK=67108864" "RUST_MIN_STACK=1048576"; do
-            echo "== $way"; time env "$way" $t 2>&1 | tail -30 || true
-          done
-          echo "== release"; time env RUST_MIN_STACK=67108864 CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false cargo test --locked --features share,gpu-test --test handoff goo_draw::the_edge 2>&1 | tail -30 || true
+          cargo test --locked --features share,gpu-test --test handoff which 2>&1 | grep -E "WHICH|error" || true
       - name: Build engine.dll
         if: ${{ !cancelled() }}
         working-directory: engine/dll

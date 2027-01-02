@@ -335,3 +335,95 @@ fn the_liquids_colour_and_the_texts_shallows_follow_the_settings() {
     assert!(at(80.0)[3] > 0.9, "shallow over the text: {:?}", at(80.0));
     assert!(at(20.0)[3] < 0.05, "and not beside it: {:?}", at(20.0));
 }
+
+#[test]
+fn which() {
+    let (device, queue, _turn) = app_device();
+    let on = (&device, &queue);
+    let look = tools::look();
+    let l = liquid(&device, &Values::of(APP), false);
+    let try_it = |name: &str, body: &str, swaps: &[(&str, &str)]| {
+        let start = std::time::Instant::now();
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut goo = Goo::new(on.0, on.1, &look).expect("a goo");
+            let mut encoder = on.0.create_command_encoder(&Default::default());
+            let shape = outline();
+            let frame = Frame {
+                size: SIZE,
+                half: HALF,
+                outline: &shape,
+            };
+            goo.show(on.1, &mut encoder, l.shot(), &frame)
+                .expect("shown");
+            let [maps, rest] = goo.layouts();
+            let mut code = look.splice_liquid(&app(body));
+            for (a, b) in swaps {
+                assert!(code.contains(a), "WHICH no {a}");
+                code = code.replace(a, b);
+            }
+            draw(on, code, &[None, Some(maps), Some(rest)], encoder, |pass| {
+                goo.bind(pass)
+            });
+        }));
+        println!(
+            "WHICH {name}: {} in {:.1} s",
+            if ran.is_ok() { "ok" } else { "FAILS" },
+            start.elapsed().as_secs_f32()
+        );
+    };
+    try_it("edgeAt", "return vec4f(edgeAt(p));", &[]);
+    try_it("depthAt 0", "return vec4f(depthAt(p, 0.0));", &[]);
+    try_it("depthAt 4", "return vec4f(depthAt(p, 4.0));", &[]);
+    try_it("stirAt", "return vec4f(stirAt(p));", &[]);
+    try_it("shoalAt", "return vec4f(shoalAt(p));", &[]);
+    try_it(
+        "depth, no early return",
+        "return vec4f(depthAt(p, 4.0));",
+        &[("    if (soft <= 0.0) { return d; }\n", "")],
+    );
+    try_it("depth, rows by hand", "return vec4f(depthAt(p, 4.0));", &[
+        ("fn depthAt(", "fn rowAt(p: vec2f, soft: f32, x: f32) -> f32 {\n var s = 0.0;\n for (var y = -2; y <= 2; y++) { s += (1.0 - 0.4 * f32(abs(y))) * max(edgeAt(p + 0.8 * soft * vec2f(x, f32(y))), 0.0); }\n return s * (1.0 - 0.4 * abs(x));\n}\nfn depthAt("),
+        ("    for (var y = -2; y <= 2; y++) {\n        for (var x = -2; x <= 2; x++) {\n            let w = (1.0 - 0.4 * f32(abs(x))) * (1.0 - 0.4 * f32(abs(y)));\n            sum += w * max(edgeAt(p + 0.8 * soft * vec2f(f32(x), f32(y))), 0.0);\n        }\n    }\n",
+         "    sum = rowAt(p, soft, -2.0) + rowAt(p, soft, -1.0) + rowAt(p, soft, 0.0) + rowAt(p, soft, 1.0) + rowAt(p, soft, 2.0);\n"),
+    ]);
+    let whole = "return liquidAt(p);";
+    try_it("liquidAt", whole, &[]);
+    try_it("liquidAt, no taps", whole, &[("    return vec4f(fieldAt(p + vec2f(e, 0.0)), fieldAt(p - vec2f(e, 0.0)), fieldAt(p + vec2f(0.0, e)), fieldAt(p - vec2f(0.0, e)));", "    return vec4f(0.0);")]);
+    try_it(
+        "liquidAt, no shoal",
+        whole,
+        &[(
+            "    return mix(a, b, t.y);\n}\n\n// How stirred",
+            "    return 0.0;\n}\n\n// How stirred",
+        )],
+    );
+    try_it(
+        "liquidAt, edge of one texel",
+        whole,
+        &[(
+            "    return mix(a, b, t.y) - distance(at, c);",
+            "    return textureLoad(edgeMap, i, 0).r;",
+        )],
+    );
+    try_it(
+        "liquidAt, maps always",
+        whole,
+        &[("return LIQUID.on.x > 0.5;", "return true;")],
+    );
+    try_it(
+        "edge with no bounds",
+        "return vec4f(depthAt(p, 4.0));",
+        &[(
+            "let size = vec2f(textureDimensions(edgeMap));",
+            "let size = SHAPE.xy + 48.0;",
+        )],
+    );
+    let start = std::time::Instant::now();
+    let hand = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| by_hand(on, &look, &l)));
+    println!(
+        "WHICH by hand: {} in {:.1} s",
+        if hand.is_ok() { "ok" } else { "FAILS" },
+        start.elapsed().as_secs_f32()
+    );
+    panic!("WHICH end");
+}
