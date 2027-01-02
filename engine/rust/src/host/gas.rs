@@ -620,13 +620,12 @@ impl Gases {
             self.fluid
                 .frame_with(device, queue, key, source, &step, &e, t)?;
         }
-        // What goes on by itself: jets that blow, gas that shows and isn't frozen still, a lamp that
-        // shines, and light on its way down or up.
+        // What goes on by itself: jets that blow, gas that shows and isn't frozen still, and light on its
+        // way down or up. (No light shows without gas, and none drifts while the gas is frozen still.)
         let most = self.fluid.most_gas(key);
         let shows = most.is_none_or(|most| most > rest::SHOWS);
         let blows = rim.is_some() && !freeze.paused;
-        let shines = lights.as_ref().is_some_and(|l| l.lamp.is_some());
-        let moves = blows || (shows && !rests) || shines || freeze.turning();
+        let moves = blows || (shows && !rests) || freeze.turning();
         let rest = self.rests.entry(key.to_owned()).or_default();
         rest.stepped(now, asked_at, moves);
         self.fluid.light(device, queue, key, lights.as_ref());

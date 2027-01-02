@@ -639,7 +639,7 @@ fn a_jet_is_as_strong_and_as_deep_on_the_screen_however_big_its_solid_is() {
 }
 
 #[test]
-fn the_light_goes_out_with_the_pause_and_the_glow_falls_to_its_share() {
+fn the_light_falls_to_its_share_with_the_pause_and_comes_back() {
     // All the light there is as it pauses, once it has, and after it has gone on.
     let paused = |set: &[(&str, f32)]| {
         let light = |r: &Record| {
@@ -660,22 +660,17 @@ fn the_light_goes_out_with_the_pause_and_the_glow_falls_to_its_share() {
         [before, now, light(&r)]
     };
     for freeze in [("freeze", 1.0), ("freeze", 0.0)] {
-        let [lit, out, back] = paused(&[freeze, ("rim_light", 100.0), ("glow_liquid", 0.0)]);
-        assert!(
-            lit > 1.0 && out == 0.0 && back > 0.5 * lit,
-            "the lamp: {lit} {out} {back}"
-        );
+        let lamp = [freeze, ("rim_light", 20.0), ("glow_liquid", 0.0)];
         let glow = [freeze, ("rim_light", 0.0), ("glow_liquid", 0.2)];
-        let [_, left, back] = paused(&glow);
-        let [_, all, same] = paused(&[&glow[..], &[("pause_glow", 100.0)]].concat());
-        // (It levels off where it is brightest, so a little more than its share is left.)
-        assert!(
-            (0.7..0.85).contains(&(left / all)),
-            "the glow: {left} of {all}"
-        );
-        assert!(
-            (back / same - 1.0).abs() < 0.02,
-            "and it comes back: {back} {same}"
-        );
+        for light in [lamp, glow] {
+            let [_, left, back] = paused(&light);
+            let [_, all, same] = paused(&[&light[..], &[("pause_glow", 100.0)]].concat());
+            // (0.73 on the screen is about half the light.)
+            let share = left / all;
+            assert!((0.45..0.62).contains(&share), "{light:?}: {left} of {all}");
+            assert!((back / same - 1.0).abs() < 0.02, "back: {back} {same}");
+            let [lit, out, _] = paused(&[&light[..], &[("pause_glow", 0.0)]].concat());
+            assert!(lit > 0.0 && out == 0.0, "all gone: {lit} {out}");
+        }
     }
 }

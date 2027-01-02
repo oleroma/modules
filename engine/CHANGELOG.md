@@ -11,14 +11,50 @@ It only manages utility app specific stuff").
   mm, no longer radii. Round Vinyl's record on the phone's second page nothing changes.
 - New call `gases.needs(key, source, place)` says, without stepping, whether the gas has to be stepped and drawn
   and whether it wants the music, with Freeze off too once the gas has faded. An app at rest stops drawing.
-- The light follows the pause by itself: the lamp goes out over the Freezing time, the glow falls to Glow while paused
-  (`pause_glow`, new, 73 %), and both come back over the Thawing time, with Freeze off too.
+- The light follows the pause by itself: the rim light and the glow fall to Light while paused (`pause_glow`,
+  new, 73 %) over the Freezing time and come back over the Thawing time, with Freeze off too, and nothing drifts in them
+  meanwhile. This takes the place of 0.78.0's "times `glow_liquid`, `rim_light` and `gas_bloom` by what the app has now".
 - New call `gases.rate(key, steps, frames)`: a gas keeps its level's steps a second as the liquid does.
 - New settings Cover colour (`cover_colour`, 0) and Colour from deeper in (`cover_deeper`, 3 %): jets take the colours of
   the picture on the solid, which turns as `gases.turn(key, radians)` says. With an empty source the body is solid by itself.
 - What an app must change: Wall gives no source (`""`), drops its own dimming on pause, its cuts to strength and gas on
   page one and its rule for which frames step, calls `turn`, `rate` and `needs`, and carries coverColour and
   colourPick over to the new settings.
+
+## 0.78.0
+
+Needs an app change: Wall
+
+One light for a gas, drawn whole by the engine (Olex 2027-01-02, in Wall's project: "App only talks to engine for its
+effects").
+
+- **Rim light** (`rim_*`, 12 settings) is the one light source: a lamp behind the solid, even all round or in patches
+  (Unevenness, Patch size, Patch drift). It takes the place of the light behind, its rim light and its beams (`back_*`,
+  31 settings, gone). Edge width is the bright line round the record.
+- **The gas's own glow** is the engine's too, with the Glow settings it shares with the liquid: Glow (`glow_liquid`), From
+  depth and From speed, by Vinyl's own formula. At 0 it is off and costs nothing; so is the lamp, each by itself.
+- **Gas colour**: the gas takes up to four colours and Colour variety (`gas_variety`), with its size and drift.
+- **Bloom** (`gas_bloom`, `gas_bloom_size`): the real light spread, over the record too.
+- Rim light, Edge width, Glow, Colour variety and Bloom can follow the music.
+- Fixed: dark and bright lines round the solid's edge, dust that took the colour of a trace of gas, and frames that only
+  lit the gas counted as steps in the work readout.
+- Vinyl's looks start as Vinyl looks today, with the edge as the lamp's: Rim light 50, Edge width 0.6, Glow 0.7.
+- What an app must change (Wall):
+  - Give `gases.tint` all the cover's colours, as a list of one to four, linear: `gases.tint(key, &colours)`. They
+    need no lifting to full brightness first.
+  - Draw nothing of the gas itself. Put `gas::WGSL` in front of the shader and show, in linear light,
+    `gas_light(light, …)` on black, the record over it, then add `gas_light(bloom, …)` over both, and turn the sum into
+    screen colours once with `gas_screen`. `light` is all of the gas's light: added to the app's own corona it shows twice.
+    A target that holds screen colours takes `gas_screen`'s as they are.
+    Where the record is a layer of its own, the gas's layer shows light and bloom together, and over the record goes
+    `gas_screen(gas_light(bloom, …), …)` blended as a screen, c + b (1 - c), so that it stays as faint as it is.
+    The corona, its colour pass, its edge and the glare over the record go.
+  - Its sliders become the engine's: lightStrength / 100 is `glow_liquid`, and `rim_light` is 0.7 of lightStrength,
+    both with its music; speedGlow / 100 is `glow_speed`; ringWidth is `rim_edge`; vary is `gas_variety`; bloom is half
+    as much in `gas_bloom`, at Bloom size 3. packGlow and quality have no successor.
+  - Carry saved values with `gas::carried` once, then forget the `back_*` ones. Values that were never saved start from
+    `gas::looks()`.
+  - Until the engine does the pause itself: times `glow_liquid`, `rim_light` and `gas_bloom` by what the app has now.
 
 ## 0.77.0
 

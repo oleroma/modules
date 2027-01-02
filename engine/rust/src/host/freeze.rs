@@ -92,7 +92,8 @@ impl Freeze {
         })
     }
 
-    /// How much of its light the lamp gives now, 0..1, and how fast what drifts in the light goes.
+    /// How far the light is from as the pause leaves it, 0..1 (1: as set), and how fast what drifts in it
+    /// goes.
     pub fn light(&self) -> f32 {
         1.0 - self.dimmed
     }
@@ -102,17 +103,18 @@ impl Freeze {
         self.dimmed > 0.0 && !(self.paused && self.dimmed >= 1.0)
     }
 
-    /// Light `l` as the pause leaves it now, with settings `v`: the lamp goes out while the gas freezes,
-    /// the gas's own glow falls to Glow while paused, and both come back as it thaws.
+    /// Light `l` as the pause leaves it now, with settings `v`: the lamp and the gas's own glow fall to
+    /// Light while paused as the gas freezes, and come back as it thaws. (Their bloom is made of them.)
     pub fn dim(&self, v: &[f32], l: &mut Lights) {
-        let light = self.light();
-        l.lamp = l.lamp.take().filter(|_| light > 0.0);
-        if let Some(lamp) = &mut l.lamp {
-            lamp.colour = lamp.colour.map(|c| c * light);
-        }
         let left = v[S::PAUSE_GLOW as usize] / 100.0;
+        let share = left + (1.0 - left) * self.light();
+        // (A glow's strength is as the screen shows it, a lamp's colour is light: about its square.)
+        if let Some(lamp) = &mut l.lamp {
+            lamp.colour = lamp.colour.map(|c| c * share * share);
+        }
+        l.lamp = l.lamp.take().filter(|_| share > 0.0);
         if let Some(glow) = &mut l.glow {
-            glow.strength *= left + (1.0 - left) * light;
+            glow.strength *= share;
         }
         l.glow = l.glow.take().filter(|g| g.strength > 0.0);
     }

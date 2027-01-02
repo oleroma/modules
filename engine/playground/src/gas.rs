@@ -162,14 +162,15 @@ impl GasScene {
         self.vals[s as usize] * of
     }
 
-    /// The gas's own colours, linear: the main one, and three more round the colour wheel for Colour
-    /// variety, as an app has them from a cover.
+    /// The gas's own colours, linear: Hue, and others either way of it round the colour wheel for Colour
+    /// variety, as an app has them from a cover. They blend to Hue.
     fn tint(&self) -> [[f32; 3]; 4] {
         let linear = |c: f32| c.powf(2.2);
         let hue = self.get(G::HUE) / 360.0;
-        let at =
-            |turn: f32| engine::host::hsv((hue + turn).fract(), self.get(G::VIVID)).map(linear);
-        [0.0, 0.1, 0.6, 0.85].map(at)
+        let at = |turn: f32| {
+            engine::host::hsv((hue + turn).rem_euclid(1.0), self.get(G::VIVID)).map(linear)
+        };
+        [0.0, 0.14, -0.14, 0.0].map(at)
     }
 
     /// The picture's block (web/gas.wgsl's `Show`), `dpr` device px a CSS px.

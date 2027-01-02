@@ -259,16 +259,18 @@ ranges. Its grid's cells are a Performance level's Cell size (`gas::cell_of`).
 | `gases.volume(key, volume)` | How far up the device's volume is, 0 to 1, each frame or when it changes: the group Device volume moves the jets by it. Hand `hear` the music without that volume, or the track's own loudness can't be told from it. |
 | `gases.beats(key)` | How hard that music beats now, 0 to 1: all of it, its lows, mids and highs, for what the app moves itself. |
 | `settings::parts()` | Every setting that belongs to another: that one's randomness, what in the music it follows, by how much. An app shows it right under the other; in the settings' JSON it is `of` and `part`. |
-| `gas::carried(saved)` | What the music's jets saved before 0.72.0 are in today's settings. |
+| `gas::carried(saved)` | What the music's jets saved before 0.72.0, and the light behind before 0.78.0 (`back_*`), are in today's settings. |
 | `gases.step(device, queue, key, wgsl, &GasPlace { uniforms, rect, ring, cells, body, mm, colour }, t)` | Steps it up to `t`, poured by the app's WGSL source, where it lies. With no source (`""`) the engine's own is used: `body` is solid, and nothing but the jets pours (`mm`: millimetres a design unit; `colour`: its source pours colour). |
 | `gas::looks()` | Vinyl's named values to start from, every setting of each, the first its default (`host/looks/vinyl.json`). |
 | `gas::all()`, `gas::acts(setting, vals)` | The settings a gas runs on, in the order to show them, and whether one does anything with the others as they are (an app greys or hides it). |
 | `gas::cell_of(detail, mm)` | A Performance level's Cell size as a cell's size in design units. |
 | `gas::effects_of(vals, mm)`, `gas::fade_of(vals)` | What the settings make of the fluid's effects. |
 | `gases.pause(key, paused)` | Whether the solid in the gas is paused (a record that stopped), each frame or when it changes: the jets stop at once, and with Freeze on pause the gas freezes while it is and thaws after (group Pause), and its light goes down and comes back with Freeze off too: the app dims nothing itself. Go on calling `step`: frozen and left alone it takes no steps, so it costs nothing; that takes the same `uniforms` and body each frame. |
-| `gases.tint(key, rgb)` | The gas's own colour (linear), where it carries none: what the light behind it takes on inside it. White until told. |
+| `gases.tint(key, &[rgb, …])` | The gas's own one to four colours (linear), where it carries none: a cover's, say. Each counts as its hue at full brightness; Colour variety says how far apart they lie. White until told. |
 | `gases.read(key)`, `gases.colour(key)`, `gases.status()` | What shaders read: its grid and the colour it carries. |
-| `gases.light(key)` | The light the gas sends to the eye from the lamp behind its solid (group Light behind): linear rgb on the same grid, already in the gas's colour, to add to the picture. None while the lamp is off. |
+| `gases.light(key)` | All the light the gas sends to the eye, finished (groups Rim light, Glow, Gas colour): linear rgb on the same grid, to put on black behind the solid. The app adds no light of its own. None while the lamp and the glow are off. |
+| `gases.bloom(key)` | The glare of that light (group Bloom): linear rgb on a coarse grid over the same place, to add over the solid too. None while Bloom is 0 or there is no light. |
+| `gas::WGSL` | The functions an app's shader shows them with: `gas_light(texture, sampler, uv)` reads either smoothly (four reads), `gas_screen(linear, pixel)` turns the sum into screen colours (sRGB) without bands. Add in linear light, then `gas_screen` once. |
 
 ### Sound
 

@@ -1535,8 +1535,8 @@ impl Fluid {
             return;
         };
         let grids = (&sim.grids[READ], sim.coloured.then(|| &sim.grids[HUE]));
-        self.light
-            .step(device, queue, key, grids, lights, self.clock.pass());
+        // (Not timed: a frame that only lights the gas would count as a step.)
+        self.light.step(device, queue, key, grids, lights);
     }
 
     /// The light fluid `key` sends to the eye ([`Fluid::light`]), while it is lit.

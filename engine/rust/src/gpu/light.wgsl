@@ -13,10 +13,10 @@ struct Lamp {
     body: vec4<f32>,
     // the lamp's light (linear; black: off), how much of the light the gas stops goes on inside it
     light: vec4<f32>,
-    // the gas's own colours (linear), the first the main one; the first's fourth number: how much a
-    // design unit of gas as thick as 1 takes off
+    // the gas's own colours (OKLab); the first's fourth number: how much a design unit of gas as thick as
+    // 1 takes off
     colours: array<vec4<f32>, 4>,
-    // how far the gas's colour goes from the main one; one over a colour's patch; how often they turned
+    // how far the gas's colours lie apart in it; one over a colour's patch; how often they turned
     // into others; how many colours there are
     variety: vec4<f32>,
     // the coarse grid's cells across and down, a cell's sizes (design units)
@@ -54,6 +54,8 @@ struct Level { turn: u32, n: u32, along: i32, across: i32, cell: f32, a: f32, b:
 @group(0) @binding(16) var o_picture: texture_storage_2d<rgba16float, write>;
 
 const TURN: f32 = 6.2831853;
+// How fast a swirl turns where the glow From speed is half way up, a second.
+const FAST_SPIN: f32 = 20.0;
 // (`RAYS` round the lamp and `PLACES` along each: gpu/light.rs writes them in.)
 
 // The nearest place to `p` that reads only open cells: under the solid and right at its edge, that as
@@ -85,28 +87,54 @@ fn gas_at(p: vec2<f32>) -> f32 {
     return gas_near(p);
 }
 
-// The gas's own colour at `p`: the main one, and as far as Colour variety goes, patches of all of them
-// that melt into each other.
-fn own_colour(p: vec2<f32>) -> vec3<f32> {
-    let main = u.colours[0].rgb;
-    if (u.variety.x <= 0.0 || u.variety.w < 2.0) {
-        return main;
-    }
-    let n = 1.5 * smooth_chance(vec3<f32>(p * u.variety.y, u.variety.z), AGAIN);
-    let at = (0.5 + 0.5 * tanh(1.5 * n)) * (u.variety.w - 1.0);
-    let k = min(i32(at), i32(u.variety.w) - 2);
-    let here = mix(u.colours[k].rgb, u.colours[k + 1].rgb, smoothstep(0.0, 1.0, at - f32(k)));
-    return mix(main, here, u.variety.x);
+// OKLab (Ottosson 2020), from and to linear sRGB: colours mixed in it meet through even in-betweens.
+fn oklab(c: vec3<f32>) -> vec3<f32> {
+    let cone = mat3x3<f32>(
+        0.4122214708, 0.2119034982, 0.0883024619,
+        0.5363325363, 0.6806995451, 0.2817188376,
+        0.0514459929, 0.1073969566, 0.6299787005) * c;
+    return mat3x3<f32>(
+        0.2104542553, 1.9779984951, 0.0259040371,
+        0.7936177850, -2.4285922050, 0.7827717662,
+        -0.0040720468, 0.4505937099, -0.8086757660) * pow(max(cone, vec3<f32>(0.0)), vec3<f32>(1.0 / 3.0));
 }
-// The gas's colour at `p`: its own, and as far as it carries one, that one.
+fn from_oklab(c: vec3<f32>) -> vec3<f32> {
+    let q = mat3x3<f32>(
+        1.0, 1.0, 1.0,
+        0.3963377774, -0.1055613458, -0.0894841775,
+        0.2158037573, -0.0638541728, -1.2914855480) * c;
+    return clamp(mat3x3<f32>(
+        4.0767416621, -1.2684380046, -0.0041960863,
+        -3.3077115913, 2.6097574011, -0.7034186147,
+        0.2309699292, -0.3413193965, 1.7076998714) * (q * q * q), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// The gas's own colour at `p`, in OKLab: all of its colours blended, and the more Colour variety the more
+// of one of them here and of another there, in clouds that melt into each other.
+fn own_colour(p: vec2<f32>) -> vec3<f32> {
+    let n = clouds(vec3<f32>(p * u.variety.y, u.variety.z), AGAIN);
+    let shares = exp(4.0 * u.variety.x * vec4<f32>(n.x, 1.0 - n.x, n.y, 1.0 - n.y));
+    var sum = vec3<f32>(0.0);
+    var all = 0.0;
+    for (var k = 0; k < i32(u.variety.w); k++) {
+        sum += shares[k] * u.colours[k].rgb;
+        all += shares[k];
+    }
+    return sum / max(all, 1e-6);
+}
+// The gas's colour at `p`: its own, and as far as it carries one, that one, as bright as its hue gets.
 fn colour_at(p: vec2<f32>) -> vec3<f32> {
     let had = textureSampleLevel(t_tint, s, uv_of(p), 0.0);
-    let full = had.rgb / max(max(had.r, max(had.g, had.b)), 0.05);
     let carried = clamp(had.a, 0.0, 1.0);
-    if (carried >= 1.0) {
-        return full;
+    var colour = u.colours[0].rgb;
+    if (carried < 1.0 && u.variety.w > 1.0) {
+        colour = own_colour(p);
     }
-    return mix(own_colour(p), full, carried);
+    if (carried > 0.0) {
+        let full = had.rgb / max(max(had.r, max(had.g, had.b)), 0.05);
+        colour = mix(colour, oklab(full), carried);
+    }
+    return from_oklab(colour);
 }
 // What light takes on from `gas` of that colour and the dust beside it, which has none of its own.
 fn with_dust(colour: vec3<f32>, gas: f32) -> vec3<f32> {
@@ -146,6 +174,20 @@ fn smooth_chance(p: vec3<f32>, again: i32) -> f32 {
         sum += share.x * share.y * share.z * dot(slope, f - c);
     }
     return 1.6 * sum;
+}
+// Two smooth chance numbers, 0 to 1, from one lattice (value noise); they come again after `again`.
+fn clouds(p: vec3<f32>, again: i32) -> vec2<f32> {
+    let i = vec3<i32>(floor(p));
+    let f = fract(p);
+    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    var sum = vec2<f32>(0.0);
+    for (var k = 0; k < 8; k++) {
+        let corner = vec3<i32>(k & 1, (k >> 1u) & 1, k >> 2u);
+        let at = i + corner;
+        let share = mix(1.0 - w, w, vec3<f32>(corner));
+        sum += share.x * share.y * share.z * chance(vec3<i32>(at.x, at.y, at.z % again)).xy;
+    }
+    return 0.5 + 0.5 * sum;
 }
 // The patches toward `way`, `out` from the solid's middle, -1 to 1: chance in the plane, drawn out a
 // little, so that the light's edge is a wavering line and not rays.
@@ -428,8 +470,15 @@ fn facing(p: vec2<f32>) -> f32 {
     return 1.0 + dot(slope, away) / sqrt(1.0 + dot(slope, slope));
 }
 
+// The light that a screen's colour `c` (sRGB) is. What is a look is worked out as the screen's numbers, which
+// are even steps to the eye.
+fn from_screen(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
 // The lamp's light that reaches the eye from `p`, where there is `gas` of `colour`: what the gas and the
-// dust send on, the thicker the more, and the lamp itself at the solid's edge. Very bright light levels
+// dust send on, the thicker the more, and the lamp itself at the solid's edge, seen through the gas that
+// pours out there, in its colour. Very bright light levels
 // off, half keeping its colour and half going white, as it does to the eye.
 fn lamplight(p: vec2<f32>, uv: vec2<f32>, gas: f32, colour: vec3<f32>) -> vec3<f32> {
     let straight = beam_at(p);
@@ -443,7 +492,8 @@ fn lamplight(p: vec2<f32>, uv: vec2<f32>, gas: f32, colour: vec3<f32>) -> vec3<f
         let cell = u.rect.z / f32(textureDimensions(t_gas).x);
         let wide = max(u.air.z, cell);
         let far = max(distance(p, u.body.xy) - u.body.z, 0.0) / wide;
-        sent += u.air.z / wide * exp(-far * far) * straight * u.light.rgb;
+        let seen = 0.8 + 0.4 * (1.0 - exp(-0.7 * gas));
+        sent += u.air.z / wide * from_screen(exp(-far) * seen * colour) * straight * u.light.rgb;
     }
     let most = max(sent.r, max(sent.g, sent.b));
     let level = select(1.0, (1.0 - exp(-most)) / most, most > 1e-4);
@@ -451,13 +501,19 @@ fn lamplight(p: vec2<f32>, uv: vec2<f32>, gas: f32, colour: vec3<f32>) -> vec3<f
 }
 
 // The gas's own glow: the thicker it is the brighter, by From depth more than the gas there is, the
-// faster the brighter by From speed (levelling off), and white where it is brightest.
-fn own_glow(gas: f32, flow: vec2<f32>, colour: vec3<f32>) -> vec3<f32> {
-    let made = 1.0 - exp(-gas);
-    let fast = length(flow) * u.glow.w;
-    let light = made * mix(1.0, 0.3 + 1.5 * made, u.glow.y) * (1.0 + u.glow.z * fast / sqrt(1.0 + fast * fast));
-    let hot = smoothstep(0.5, 1.4, light) * 0.92;
-    return mix(colour, vec3<f32>(1.0), hot) * clamp(light * u.glow.x, 0.0, 1.0);
+// faster it whirls and flows the brighter by From speed, and whiter where it is brightest. What the
+// speed adds grows with its square, from nothing and into a ceiling: by the speed itself it fell in a
+// sharp crease where the swirl turns the other way, and drew thin dark lines. All of it is worked out as
+// a screen's numbers (`from_screen`).
+fn own_glow(gas: f32, flow: vec2<f32>, spin: f32, colour: vec3<f32>) -> vec3<f32> {
+    let made = 1.0 - exp(-0.7 * gas);
+    let flowed = flow * u.glow.w;
+    let whirled = spin / FAST_SPIN;
+    let stir = dot(flowed, flowed) + whirled * whirled;
+    let light = made * mix(1.0, 0.3 + 1.5 * made, u.glow.y) * (1.0 + u.glow.z * stir / (1.0 + stir));
+    let white = 0.65 * smoothstep(0.9, 2.4, light);
+    let c = mix(colour, vec3<f32>(1.0), white) * clamp(light * u.glow.x, 0.0, 1.0);
+    return from_screen(c);
 }
 
 // All the light the gas sends to the eye, a texel a cell of its grid.
@@ -478,7 +534,9 @@ fn cs_shown(@builtin(global_invocation_id) id: vec3<u32>) {
         shown += lamplight(p, uv, gas, colour);
     }
     if (u.glow.x > 0.0) {
-        shown += own_glow(gas, here.yz, colour);
+        // (Joined so that two bright lights don't burn out to a flat white.)
+        let glow = own_glow(gas, here.yz, here.w, colour);
+        shown = glow + shown * (1.0 - glow);
     }
     textureStore(o_picture, vec2<i32>(id.xy), vec4<f32>(shown, 1.0));
 }

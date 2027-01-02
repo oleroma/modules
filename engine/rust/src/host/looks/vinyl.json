@@ -18,11 +18,11 @@
     "note_loud": 100, "note_loud_gas": 100, "note_loud_width": 0,
     "device_volume": 0, "device_power": 100, "device_gas": 100, "device_width": 0,
     "lows_to": 200, "highs_from": 3000, "quietest": -24,
-    "rim_light": 0, "rim_hue": 40, "rim_vivid": 25, "rim_edge": 0, "rim_reach": 60, "rim_through": 10,
-    "rim_scatter": 70, "rim_relief": 6, "rim_dust": 2,
+    "rim_light": 50, "rim_light_follows": 4, "rim_light_by": 0.6, "rim_hue": 40, "rim_vivid": 0,
+    "rim_edge": 0.6, "rim_reach": 3, "rim_through": 10, "rim_scatter": 0, "rim_relief": 6, "rim_dust": 0,
     "rim_uneven": 0, "rim_patch": 30, "rim_drift": 6,
-    "glow_liquid": 0.7, "glow_depth": 1, "glow_speed": 0,
-    "gas_variety": 0, "gas_variety_size": 20, "gas_variety_drift": 6, "gas_bloom": 0, "gas_bloom_size": 5,
+    "glow_liquid": 0.7, "glow_liquid_follows": 4, "glow_liquid_by": 0.6, "glow_depth": 1, "glow_speed": 0.5,
+    "gas_variety": 50, "gas_variety_size": 30, "gas_variety_drift": 15, "gas_bloom": 20, "gas_bloom_size": 3,
     "freeze": 1, "freeze_time": 1.5, "freeze_thaw": 0.8, "freeze_nu": 100000, "pause_glow": 73
   },
   "looks": [
