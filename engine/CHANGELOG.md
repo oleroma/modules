@@ -23,6 +23,8 @@ It only manages utility app specific stuff").
 
 ## 0.79.0
 
+Needs an app change: Wall
+
 A gas's step does about half the reading for the same picture (Vinyl's gas took 11.7 ms of a frame's 16.7 on the
 phone, and over 20 in its worst seconds).
 
@@ -33,7 +35,7 @@ phone, and over 20 in its worst seconds).
   a ring, eddies, cling, thick, paused) a colour is at most 3 steps of 255 off 0.77.0's, and 8 in one cell of a lifted
   gas. The amount of gas and the steps a frame takes are the same.
 - No workgroup memory is added: it made the phone slower before (PR 47).
-- What an app must change: nothing.
+- What an app must change: nothing for this. It holds 0.78.0, which Wall must change for.
 
 ## 0.78.0
 
@@ -63,8 +65,8 @@ effects").
     Where the record is a layer of its own, the gas's layer shows light and bloom together, and over the record goes
     `gas_screen(gas_light(bloom, …), …)` blended as a screen, c + b (1 - c), so that it stays as faint as it is.
     The corona, its colour pass, its edge and the glare over the record go.
-  - Its sliders become the engine's: lightStrength / 100 is `glow_liquid`, and `rim_light` is 0.7 of lightStrength,
-    both with its music; speedGlow / 100 is `glow_speed`; ringWidth is `rim_edge`; vary is `gas_variety`; bloom is half
+  - Its sliders become the engine's: lightStrength / 100 is `glow_liquid`, and `rim_light` is
+    100 × (lightStrength / 100)², both with its music; speedGlow / 100 is `glow_speed`; ringWidth is `rim_edge`; vary is `gas_variety`; bloom is half
     as much in `gas_bloom`, at Bloom size 3. packGlow and quality have no successor.
   - Carry saved values with `gas::carried` once, then forget the `back_*` ones. Values that were never saved start from
     `gas::looks()`.
